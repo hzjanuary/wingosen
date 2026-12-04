@@ -1,0 +1,55 @@
+"""Install or remove a wingosen test package in the VM, the way a user would
+(install.ps1 elevated, as the signed-in user), and optionally reboot.
+
+  python3 tools/vmtest/host/install.py install dist/wingosen-0.1.0-<stamp> [--reboot]
+  python3 tools/vmtest/host/install.py uninstall
+"""
+import argparse
+import os
+import sys
+import time
+
+from vm import VM_USER, gput, start_agent, sysps
+
+
+def put_package(folder):
+    sysps(r'Remove-Item C:\t\pkg -Recurse -Force -ea 0; mkdir C:\t\pkg -Force | Out-Null')
+    for name in sorted(os.listdir(folder)):
+        with open(os.path.join(folder, name), 'rb') as f:
+            gput('C:\\t\\pkg\\' + name, f.read())
+
+
+def run_script(which):
+    return sysps(r'''$a=New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -Command "$env:WINGOSEN_QUIET=1; & C:\t\pkg\%(w)s.ps1 *> C:\t\%(w)s.log"'
+$p=New-ScheduledTaskPrincipal -UserId %(user)s -LogonType Interactive -RunLevel Highest
+Register-ScheduledTask -Force -TaskName wg-%(w)s -Action $a -Principal $p | Out-Null
+Remove-Item C:\t\%(w)s.log -ea 0; Start-ScheduledTask wg-%(w)s
+$n=0; do { sleep 1; $n++ } while ((Get-ScheduledTask wg-%(w)s).State -eq 'Running' -and $n -lt 120)
+Unregister-ScheduledTask wg-%(w)s -Confirm:$false
+Get-Content C:\t\%(w)s.log''' % {'w': which, 'user': VM_USER})
+
+
+def reboot():
+    sysps('shutdown /r /t 0')
+    time.sleep(90)
+    print(start_agent())
+    time.sleep(5)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('action', choices=['install', 'uninstall'])
+    ap.add_argument('package', nargs='?')
+    ap.add_argument('--reboot', action='store_true')
+    a = ap.parse_args()
+    if a.action == 'install':
+        if not a.package:
+            ap.error('install needs the package folder')
+        put_package(a.package)
+    print(run_script(a.action))
+    if a.reboot:
+        reboot()
+
+
+if __name__ == '__main__':
+    sys.exit(main())
