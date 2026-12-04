@@ -9,16 +9,18 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
+    GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, ITfCompartmentMgr,
     ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext,
     ITfContextComposition, ITfDocumentMgr, ITfEditRecord, ITfKeyEventSink, ITfKeyEventSink_Impl,
     ITfKeystrokeMgr, ITfSource, ITfTextEditSink, ITfTextEditSink_Impl, ITfTextInputProcessor,
     ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
     ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, TF_ANCHOR_END,
-    TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_ST_CORRECTION, TS_SD_READONLY,
+    TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_ST_CORRECTION, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{MAX_WORD_CHARS, Word, is_word_char, suffix_edit, trailing_word};
@@ -57,6 +59,8 @@ struct Inner {
     /// Contexts where an in-place edit was read back correctly.
     verified: HashSet<usize>,
     composition: Option<ITfComposition>,
+    /// Set once the first key after a focus change has been logged.
+    key_seen: bool,
 }
 
 #[implement(
@@ -85,6 +89,7 @@ impl TextService {
                 no_in_place: HashSet::new(),
                 verified: HashSet::new(),
                 composition: None,
+                key_seen: false,
             }),
         }
     }
@@ -154,9 +159,19 @@ impl TextService_Impl {
             }
             // The first letter in a new context is typed by us as a probe:
             // its read-back shows whether the app exposes its text at all.
-            Some(ch) if !self.inner.borrow().verified.contains(&ctx_id(ctx)) => Plan::Letter(ch),
-            Some(ch) if self.inner.borrow_mut().word.would_change(ch) => Plan::Letter(ch),
-            _ => Plan::Pass,
+            Some(ch) if !self.inner.borrow().verified.contains(&ctx_id(ctx)) => {
+                config::detail("letter: probe in a new context");
+                Plan::Letter(ch)
+            }
+            Some(ch) if self.inner.borrow_mut().word.would_change(ch) => {
+                config::detail("letter: changes the word");
+                Plan::Letter(ch)
+            }
+            Some(_) => {
+                config::detail("letter: appends, passed to the app");
+                Plan::Pass
+            }
+            None => Plan::Pass,
         }
     }
 
@@ -195,6 +210,7 @@ impl TextService_Impl {
             }
             if edit::char_after(&sel, ec)?.is_some_and(is_word_char) {
                 // Mid-word: leave the letter to the app.
+                config::detail("in-place: letter after the caret, left to the app");
                 return Ok(());
             }
             let text = match edit::text_before(&sel, ec, READ_BACK) {
@@ -205,7 +221,10 @@ impl TextService_Impl {
                     return Ok(());
                 }
             };
-            let Some(before) = trailing_word(&text) else { return Ok(()) };
+            let Some(before) = trailing_word(&text) else {
+                config::detail("in-place: no word before the caret");
+                return Ok(());
+            };
 
             let new = this.inner.borrow_mut().word.type_key(ch, before).to_owned();
             let (del_chars, insert) = suffix_edit(before, &new);
@@ -223,6 +242,7 @@ impl TextService_Impl {
                 None => String::new(),
             };
             if back.ends_with(&new) {
+                config::detail("in-place: written and read back");
                 this.inner.borrow_mut().verified.insert(ctx_id(&ctx2));
             } else {
                 config::log(&format!("read-back mismatch: wrote {new:?}, found {back:?}"));
@@ -328,10 +348,39 @@ impl TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             inner.word.reset();
             inner.composition = None;
+            inner.key_seen = false;
         }
         let ctx = doc.and_then(|d| unsafe { d.GetTop() }.ok());
+        let open = self.inner.borrow().thread_mgr.as_ref().and_then(|tm| {
+            compartment(&tm.cast().ok()?, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE)
+        });
+        let disabled = ctx
+            .as_ref()
+            .and_then(|c| compartment(&c.cast().ok()?, &GUID_COMPARTMENT_KEYBOARD_DISABLED));
+        // Transitory contexts are the ones Windows builds for apps that only
+        // speak IMM32; their text is a stand-in, not the app's document.
+        let transitory = ctx
+            .as_ref()
+            .and_then(|c| unsafe { c.GetStatus() }.ok())
+            .map(|s| s.dwStaticFlags & TS_SS_TRANSITORY != 0);
+        config::log(&format!(
+            "focus: document {}, context {}, transitory {transitory:?}, keyboard open {open:?}, disabled {disabled:?}",
+            yes_no(doc.is_some()),
+            yes_no(ctx.is_some())
+        ));
         self.attach_edit_sink(ctx);
     }
+}
+
+/// Reads an integer TSF compartment; None when it is unset.
+fn compartment(mgr: &ITfCompartmentMgr, id: &GUID) -> Option<i32> {
+    let value = unsafe { mgr.GetCompartment(id).ok()?.GetValue().ok()? };
+    let v = unsafe { &value.Anonymous.Anonymous };
+    (v.vt == VT_I4).then(|| unsafe { v.Anonymous.lVal })
+}
+
+fn yes_no(b: bool) -> &'static str {
+    if b { "yes" } else { "no" }
 }
 
 fn set_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<()> {
@@ -373,7 +422,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 }
 
 impl ITfTextInputProcessorEx_Impl for TextService_Impl {
-    fn ActivateEx(&self, ptim: Ref<ITfThreadMgr>, tid: u32, _flags: u32) -> Result<()> {
+    fn ActivateEx(&self, ptim: Ref<ITfThreadMgr>, tid: u32, flags: u32) -> Result<()> {
         guard("ActivateEx", || {
             let tm = ptim.ok()?.clone();
             {
@@ -394,7 +443,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
 
             let focus = unsafe { tm.GetFocus() }.ok();
             self.focus_changed(focus.as_ref());
-            config::log(&format!("activated, mode {:?}", self.inner.borrow().mode));
+            config::log(&format!("activated, mode {:?}, flags {flags:#x}", self.inner.borrow().mode));
             Ok(())
         })
     }
@@ -412,6 +461,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyDown", || {
+            if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
+                config::log(&format!("first key after focus, context {}", yes_no(pic.is_some())));
+            }
             let Some(ctx) = pic.as_ref() else {
                 if letter_for(wparam.0).is_some() {
                     config::log("letter key without a context");
@@ -490,8 +542,14 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 _ => String::new(),
             };
             match trailing_word(&before) {
-                Some(w) => inner.word.sync(w),
-                None => inner.word.reset(),
+                Some(w) => {
+                    config::detail(&format!("end edit: word of {} chars before the caret", w.chars().count()));
+                    inner.word.sync(w)
+                }
+                None => {
+                    config::detail("end edit: no word before the caret");
+                    inner.word.reset()
+                }
             }
             Ok(())
         })

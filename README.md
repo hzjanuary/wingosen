@@ -4,7 +4,8 @@ A Vietnamese input method for Windows, built as a Text Services Framework (TSF)
 text service. Words are corrected in place, without an underlined composition,
 wherever the app allows it.
 
-Status: first test build. Telex only, x64 only, no settings UI.
+Status: first test build. Telex only, x64 only, no settings UI. Apps that only support
+IMM32 (Notepad++, VS Code, other apps that get a transitory TSF context) do not work yet.
 
 ## Layout
 
@@ -30,8 +31,13 @@ input methods of the current user. Switch with Win+Space. `uninstall.cmd` remove
 Settings for testing live in `HKCU\Software\wingosen`:
 
 - `Mode` (string): `auto` (default), `inplace` or `composition`.
-- `Log` (DWORD): `1` writes events to `%LOCALAPPDATA%\wingosen\tsf.log`. Typed text is
-  not logged except the word involved when an in-place edit cannot be read back.
+- `Log` (DWORD): `1` writes events to `%LOCALAPPDATA%\wingosen\tsf.log`; `2` adds one line
+  per key decision. Typed text is not logged except the word involved when an in-place edit
+  cannot be read back.
+
+On a machine without Vietnamese in the language list, restart Windows once after installing:
+until then Windows keeps the Vietnamese keyboard layout under wingosen and the number row
+types Vietnamese letters.
 
 ## License
 

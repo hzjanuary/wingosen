@@ -4,6 +4,11 @@ $ProfileId = '{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'
 $Tip = "042A:$Clsid$ProfileId"
 $Dest = Join-Path $env:ProgramFiles 'wingosen'
 
+Add-Type -Namespace Wingosen -Name Native -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool MoveFileEx(string existing, string target, int flags);
+'@
+
 function Get-RegisteredDll {
     $key = "Registry::HKEY_CLASSES_ROOT\CLSID\$Clsid\InprocServer32"
     if (Test-Path $key) { (Get-ItemProperty $key).'(default)' }
@@ -16,23 +21,34 @@ function Invoke-Regsvr32([string]$dll, [switch]$Unregister) {
     if ($p.ExitCode -ne 0) { throw "regsvr32 $argList $dll failed with exit code $($p.ExitCode)" }
 }
 
+function Add-TipToUser {
+    # Set-WinUserLanguageList is what persists the list on Windows 10/11;
+    # InstallLayoutOrTip only changes the running session.
+    $list = Get-WinUserLanguageList
+    $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
+    if (-not $vi) {
+        $list.Add('vi')
+        $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
+        # A new language comes with the Windows Vietnamese keyboard; keep only wingosen.
+        $vi.InputMethodTips.Clear()
+    }
+    if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $Tip })) { $vi.InputMethodTips.Add($Tip) }
+    Set-WinUserLanguageList $list -Force
+}
+
 function Remove-TipFromUser {
     $list = Get-WinUserLanguageList
     $changed = $false
+    $emptied = @()
     foreach ($lang in $list) {
         $match = @($lang.InputMethodTips | Where-Object { $_ -ieq $Tip })
         foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m); $changed = $true }
+        # Only a language that wingosen alone kept in the list goes with it.
+        if ($match.Count -gt 0 -and $lang.InputMethodTips.Count -eq 0) { $emptied += $lang }
     }
-    # A language left without any input method cannot stay in the list.
-    $empty = @($list | Where-Object { $_.InputMethodTips.Count -eq 0 })
-    foreach ($e in $empty) { [void]$list.Remove($e) }
+    foreach ($e in $emptied) { [void]$list.Remove($e) }
     if ($changed) { Set-WinUserLanguageList $list -Force }
 }
-
-Add-Type -Namespace Wingosen -Name Native -MemberDefinition @'
-[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-public static extern bool MoveFileEx(string existing, string target, int flags);
-'@
 
 # Deletes a file now, or at the next restart when a running app still has it loaded.
 function Remove-FileOrLater([string]$path) {

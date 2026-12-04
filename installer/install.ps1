@@ -11,20 +11,19 @@ try {
     Copy-Item $src.FullName $dll -Force
     Invoke-Regsvr32 $dll
 
-    $list = Get-WinUserLanguageList
-    $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
-    if (-not $vi) {
-        $list.Add('vi')
-        $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
-        # A new language comes with the Windows Vietnamese keyboard; keep only wingosen.
-        $vi.InputMethodTips.Clear()
-    }
-    if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $Tip })) { $vi.InputMethodTips.Add($Tip) }
-    Set-WinUserLanguageList $list -Force
+    $hadVietnamese = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -eq 'vi' }).Count -gt 0
+    Add-TipToUser
 
     Remove-OldFiles
     Write-Host "wingosen installed: $dll"
-    Write-Host 'Switch to it with Win+Space. Apps that were already open may need a restart.'
+    if ($hadVietnamese) {
+        Write-Host 'Switch to it with Win+Space. Apps that were already open may need a restart.'
+    } else {
+        # Windows keeps the keyboard layout it loaded when Vietnamese was added
+        # until the next sign-in; until then the number row types Vietnamese letters.
+        Write-Host 'Vietnamese was added to your languages. Restart Windows (or sign out and in) once,' -ForegroundColor Yellow
+        Write-Host 'then switch to wingosen with Win+Space.' -ForegroundColor Yellow
+    }
 } catch {
     Write-Host "Install failed: $_" -ForegroundColor Red
 }

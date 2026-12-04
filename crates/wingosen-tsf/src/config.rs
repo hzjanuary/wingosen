@@ -44,7 +44,7 @@ pub fn edit_mode() -> EditMode {
     }
 }
 
-fn log_enabled() -> bool {
+fn log_level() -> u32 {
     let mut value = 0u32;
     let mut size = 4u32;
     let rc = unsafe {
@@ -58,20 +58,31 @@ fn log_enabled() -> bool {
             Some(&mut size),
         )
     };
-    rc.is_ok() && value != 0
+    if rc.is_ok() { value } else { 0 }
 }
 
 thread_local! {
-    static LOG_ON: bool = log_enabled();
+    static LOG_LEVEL: u32 = log_level();
 }
 
-/// Writes to the debugger and, when HKCU\Software\wingosen\Log = 1, to
+/// Like `log`, but only when Log >= 2: one line per key decision. Never
+/// includes the typed text.
+pub fn detail(msg: &str) {
+    if LOG_LEVEL.with(|l| *l) >= 2 {
+        write_line(msg);
+    }
+}
+
+/// Writes to the debugger and, when HKCU\Software\wingosen\Log >= 1, to
 /// %LOCALAPPDATA%\wingosen\tsf.log. Sandboxed apps cannot write there; the
 /// failure is ignored.
 pub fn log(msg: &str) {
-    if !LOG_ON.with(|on| *on) {
-        return;
+    if LOG_LEVEL.with(|l| *l) >= 1 {
+        write_line(msg);
     }
+}
+
+fn write_line(msg: &str) {
     let pid = std::process::id();
     let exe = std::env::current_exe()
         .ok()
