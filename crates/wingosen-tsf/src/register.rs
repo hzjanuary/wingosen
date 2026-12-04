@@ -14,7 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
 use windows::Win32::UI::TextServices::{
     CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ITfCategoryMgr,
-    ITfInputProcessorProfileMgr,
+    ITfInputProcessorProfileMgr, ITfInputProcessorProfiles,
 };
 use windows_core::{GUID, HSTRING, PCWSTR, Result};
 
@@ -149,6 +149,15 @@ pub fn unregister() -> Result<()> {
                     &PROFILE_WINGOSEN,
                     0,
                 );
+            }
+            // UnregisterProfile leaves the TIP's empty keys under CTF\TIP;
+            // the older interface removes the whole entry.
+            if let Ok(profiles) = CoCreateInstance::<_, ITfInputProcessorProfiles>(
+                &CLSID_TF_InputProcessorProfiles,
+                None,
+                CLSCTX_INPROC_SERVER,
+            ) {
+                let _ = profiles.Unregister(&CLSID_WINGOSEN);
             }
         }
     }

@@ -29,9 +29,25 @@ function Remove-TipFromUser {
     if ($changed) { Set-WinUserLanguageList $list -Force }
 }
 
+Add-Type -Namespace Wingosen -Name Native -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool MoveFileEx(string existing, string target, int flags);
+'@
+
+# Deletes a file now, or at the next restart when a running app still has it loaded.
+function Remove-FileOrLater([string]$path) {
+    Remove-Item $path -Force -ErrorAction SilentlyContinue
+    if (Test-Path $path) {
+        # MOVEFILE_DELAY_UNTIL_REBOOT
+        [void][Wingosen.Native]::MoveFileEx($path, [NullString]::Value, 4)
+        return $false
+    }
+    return $true
+}
+
 function Remove-OldFiles {
-    # Files still loaded in a running app cannot be deleted; they go on the next run.
+    $current = Get-RegisteredDll
     Get-ChildItem $Dest -Filter 'wingosen-tsf-*.dll' -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -ne (Get-RegisteredDll) } |
-        ForEach-Object { Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue }
+        Where-Object { $_.FullName -ne $current } |
+        ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
 }

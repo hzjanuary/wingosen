@@ -3,11 +3,14 @@ try {
     Remove-TipFromUser
     $dll = Get-RegisteredDll
     if ($dll -and (Test-Path $dll)) { Invoke-Regsvr32 $dll -Unregister }
+    $later = 0
     Get-ChildItem $Dest -Filter 'wingosen-tsf-*.dll' -ErrorAction SilentlyContinue |
-        ForEach-Object { Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue }
-    $left = @(Get-ChildItem $Dest -ErrorAction SilentlyContinue)
-    if ($left.Count -eq 0) { Remove-Item $Dest -Force -ErrorAction SilentlyContinue }
-    else { Write-Host "Some files are still in use and stay in $Dest until the apps using them close." }
+        ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $later++ } }
+    if ($later -eq 0) { Remove-Item $Dest -Force -ErrorAction SilentlyContinue }
+    else {
+        [void][Wingosen.Native]::MoveFileEx($Dest, [NullString]::Value, 4)
+        Write-Host "$later file(s) are still loaded by running apps; Windows deletes them at the next restart."
+    }
     Write-Host 'wingosen removed.'
 } catch {
     Write-Host "Uninstall failed: $_" -ForegroundColor Red
