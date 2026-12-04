@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+# The TSF DLL runs inside other people's processes; panics are caught at the
+# COM boundary instead of aborting the host app.
+panic = "unwind"

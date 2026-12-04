@@ -1,0 +1,157 @@
+//! COM and TSF registration, run by `regsvr32` from an elevated installer.
+
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, WIN32_ERROR};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoUninitialize,
+};
+use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CLASSES_ROOT, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+    RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
+use windows::Win32::UI::TextServices::{
+    CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD,
+    GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ITfCategoryMgr,
+    ITfInputProcessorProfileMgr,
+};
+use windows_core::{GUID, HSTRING, PCWSTR, Result};
+
+use crate::{CLSID_WINGOSEN, LANGID_VIETNAMESE, PROFILE_WINGOSEN, module};
+
+const DESCRIPTION: &str = "wingosen";
+
+/// US English keyboard layout (KLID 00000409).
+const US_LAYOUT: HKL = HKL(0x0409_0409 as *mut core::ffi::c_void);
+
+const CATEGORIES: [GUID; 3] = [
+    GUID_TFCAT_TIP_KEYBOARD,
+    // Store apps, the Start menu search box and the lock screen.
+    GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
+    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
+];
+
+fn clsid_key() -> String {
+    format!("CLSID\\{{{:?}}}", CLSID_WINGOSEN)
+}
+
+fn dll_path() -> Vec<u16> {
+    let mut buf = vec![0u16; 1024];
+    let n = unsafe { GetModuleFileNameW(Some(module().into()), &mut buf) } as usize;
+    buf.truncate(n);
+    buf
+}
+
+fn check(rc: WIN32_ERROR) -> Result<()> {
+    if rc.is_ok() { Ok(()) } else { Err(rc.to_hresult().into()) }
+}
+
+fn set_string(parent: HKEY, sub: &str, name: Option<&str>, value: &[u16]) -> Result<()> {
+    let mut key = HKEY::default();
+    unsafe {
+        check(RegCreateKeyExW(
+            parent,
+            &HSTRING::from(sub),
+            None,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut key,
+            None,
+        ))?;
+        let mut data: Vec<u16> = value.to_vec();
+        data.push(0);
+        let bytes = std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), data.len() * 2);
+        let name = name.map(HSTRING::from);
+        let rc = match &name {
+            Some(n) => RegSetValueExW(key, n, None, REG_SZ, Some(bytes)),
+            None => RegSetValueExW(key, PCWSTR::null(), None, REG_SZ, Some(bytes)),
+        };
+        let _ = RegCloseKey(key);
+        check(rc)
+    }
+}
+
+struct ComInit;
+
+impl ComInit {
+    fn new() -> Result<Self> {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+        Ok(ComInit)
+    }
+}
+
+impl Drop for ComInit {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
+pub fn register() -> Result<()> {
+    let key = clsid_key();
+    let desc: Vec<u16> = DESCRIPTION.encode_utf16().collect();
+    set_string(HKEY_CLASSES_ROOT, &key, None, &desc)?;
+    let inproc = format!("{key}\\InprocServer32");
+    set_string(HKEY_CLASSES_ROOT, &inproc, None, &dll_path())?;
+    let apartment: Vec<u16> = "Apartment".encode_utf16().collect();
+    set_string(HKEY_CLASSES_ROOT, &inproc, Some("ThreadingModel"), &apartment)?;
+
+    let _com = ComInit::new()?;
+    unsafe {
+        let profiles: ITfInputProcessorProfileMgr =
+            CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+        profiles.RegisterProfile(
+            &CLSID_WINGOSEN,
+            LANGID_VIETNAMESE,
+            &PROFILE_WINGOSEN,
+            &desc,
+            &dll_path(),
+            0,
+            // Without a substitute, Windows pairs the TIP with its legacy
+            // Vietnamese layout, which turns the number row into ă â ê ô...
+            US_LAYOUT,
+            0,
+            true,
+            0,
+        )?;
+        let categories: ITfCategoryMgr =
+            CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
+        for cat in &CATEGORIES {
+            categories.RegisterCategory(&CLSID_WINGOSEN, cat, &CLSID_WINGOSEN)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn unregister() -> Result<()> {
+    {
+        let _com = ComInit::new()?;
+        unsafe {
+            if let Ok(categories) = CoCreateInstance::<_, ITfCategoryMgr>(
+                &CLSID_TF_CategoryMgr,
+                None,
+                CLSCTX_INPROC_SERVER,
+            ) {
+                for cat in &CATEGORIES {
+                    let _ = categories.UnregisterCategory(&CLSID_WINGOSEN, cat, &CLSID_WINGOSEN);
+                }
+            }
+            if let Ok(profiles) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
+                &CLSID_TF_InputProcessorProfiles,
+                None,
+                CLSCTX_INPROC_SERVER,
+            ) {
+                let _ = profiles.UnregisterProfile(
+                    &CLSID_WINGOSEN,
+                    LANGID_VIETNAMESE,
+                    &PROFILE_WINGOSEN,
+                    0,
+                );
+            }
+        }
+    }
+    let rc = unsafe { RegDeleteTreeW(HKEY_CLASSES_ROOT, &HSTRING::from(clsid_key())) };
+    if rc == ERROR_FILE_NOT_FOUND { Ok(()) } else { check(rc) }
+}

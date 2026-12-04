@@ -1,0 +1,38 @@
+# wingosen
+
+A Vietnamese input method for Windows, built as a Text Services Framework (TSF)
+text service. Words are corrected in place, without an underlined composition,
+wherever the app allows it.
+
+Status: first test build. Telex only, x64 only, no settings UI.
+
+## Layout
+
+- `crates/bamboo-core` — Vietnamese engine, an independent copy of bamboo-core 0.6.1 (MIT, see `UPSTREAM.md`).
+- `crates/wingosen-typing` — platform-independent word tracking; tested on Linux.
+- `crates/wingosen-tsf` — the TSF DLL (Windows only).
+- `installer/` — install/uninstall scripts for test builds.
+- `tools/build/` — container that cross-compiles the DLL with llvm-mingw.
+
+## Build
+
+```sh
+cargo test -p bamboo-core -p wingosen-typing   # on Linux
+tools/package.sh                               # DLL + scripts in dist/wingosen-<version>-<stamp>/
+```
+
+## Install a test build
+
+Copy the `dist/wingosen-…` folder to Windows and run `install.cmd`. It asks for
+administrator rights, registers the DLL and adds wingosen to the Vietnamese
+input methods of the current user. Switch with Win+Space. `uninstall.cmd` removes it.
+
+Settings for testing live in `HKCU\Software\wingosen`:
+
+- `Mode` (string): `auto` (default), `inplace` or `composition`.
+- `Log` (DWORD): `1` writes events to `%LOCALAPPDATA%\wingosen\tsf.log`. Typed text is
+  not logged except the word involved when an in-place edit cannot be read back.
+
+## License
+
+GPL-3.0-or-later. `crates/bamboo-core` is MIT.
