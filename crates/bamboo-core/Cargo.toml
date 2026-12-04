@@ -1,0 +1,39 @@
+[package]
+name = "bamboo-core"
+version = "0.6.1"
+edition = "2024"
+rust-version = "1.88"
+
+description = "Vietnamese input engine, forked from bamboo-core 0.6.1 for wingosen"
+publish = false
+license = "MIT"
+repository = "https://github.com/bamboo-vi/bamboo-core"
+readme = "README.md"
+
+keywords = ["vietnamese", "ime", "input-method", "telex", "unicode"]
+categories = ["text-processing"]
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+bitflags = "2.11.1"
+phf = { version = ">=0.11, <0.14", features = ["macros"] }
+rayon = { version = "1.10", optional = true }
+rustc-hash = "2"
+wasm-bindgen = { version = "0.2", optional = true }
+
+[features]
+default = []
+parallel = ["rayon"]
+wasm = ["wasm-bindgen"]
+# C interface; the Windows DLL does not export it.
+ffi = []
+
+[dev-dependencies]
+proptest = "1.12.0"
+serial_test = "4.0.1"
+skey-engine = "0.1.23"
+uvie = "2.8.1"
+vi = "0.8.0"
+
