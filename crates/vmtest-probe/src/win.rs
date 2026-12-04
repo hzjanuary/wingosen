@@ -417,16 +417,22 @@ pub fn main() {
     std::thread::spawn(hook_thread);
     std::thread::spawn(capture_thread);
     let cmd_path = dir.join("cmd.txt");
+    let mut last_ack: Option<PathBuf> = None;
     loop {
         if let Ok(text) = fs::read_to_string(&cmd_path) {
             let _ = fs::remove_file(&cmd_path);
+            // The host has read the previous answer before sending this command.
+            if let Some(old) = last_ack.take() {
+                let _ = fs::remove_file(old);
+            }
             let text = text.trim();
             let (seq, cmd) = text.split_once(' ').unwrap_or((text, ""));
             let result = run_command(&dir, cmd);
             // One answer file per command: the host may still hold an older one open.
             let tmp = dir.join(format!("ack-{seq}.tmp"));
-            if fs::write(&tmp, &result).is_ok() {
-                let _ = fs::rename(&tmp, dir.join(format!("ack-{seq}.txt")));
+            let ack = dir.join(format!("ack-{seq}.txt"));
+            if fs::write(&tmp, &result).is_ok() && fs::rename(&tmp, &ack).is_ok() {
+                last_ack = Some(ack);
             }
         }
         std::thread::sleep(Duration::from_millis(5));

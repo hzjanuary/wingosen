@@ -130,10 +130,16 @@ def main():
     ap.add_argument('--cases', default=','.join(k[0] for k in KEYS))
     ap.add_argument('--images', type=int, default=3, help='trials per case whose frames are saved')
     ap.add_argument('--topic', default='wingosen-latency')
+    ap.add_argument('--set', action='append', metavar='NAME=VALUE',
+                    help='wingosen setting written before the apps open (empty value removes it)')
     a = ap.parse_args()
 
     cases = [k for k in KEYS if k[0] in a.cases.split(',')]
-    run = runlog.new_run(a.topic, f'latency-{a.label or a.state}', {'state': a.state, 'label': a.label})
+    settings = ime.parse_settings(a.set)
+    if settings:
+        ime.settings(**settings)
+    run = runlog.new_run(a.topic, f'latency-{a.label or a.state}',
+                         {'state': a.state, 'label': a.label, 'set': settings})
     print(run, flush=True)
     caret_blink(False)
     rows = []

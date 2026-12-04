@@ -6,7 +6,7 @@ from pathlib import Path
 
 import libvirt
 
-from vm import ga, gget, gput, u
+from vm import gget, gput, u
 
 GUEST_DIR = r'C:\t\probe'
 REPO = Path(__file__).resolve().parents[3]
@@ -32,7 +32,7 @@ def cmd(command, timeout=10):
         except libvirt.libvirtError:
             time.sleep(0.02)
             continue
-        ga('guest-exec', path='cmd.exe', arg=['/c', 'del', path])
+        # The probe deletes this file when the next command arrives.
         return result
     raise TimeoutError(f'probe did not answer {command!r}')
 

@@ -46,5 +46,14 @@ def settings(**values):
     return u('; '.join(lines))
 
 
+def parse_settings(pairs):
+    """['Transitory=message', 'Log=2'] -> {'Transitory': 'message', 'Log': 2}."""
+    out = {}
+    for pair in pairs or []:
+        name, _, value = pair.partition('=')
+        out[name] = int(value) if value.isdigit() else (value or None)
+    return out
+
+
 def installed_dll():
     return u(r"(Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\CLSID\{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}\InprocServer32' -ea 0).'(default)'")

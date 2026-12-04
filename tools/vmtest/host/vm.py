@@ -8,7 +8,6 @@ Environment: WINGOSEN_VM (libvirt domain, default win11), WINGOSEN_VM_USER
 import base64
 import json
 import os
-import shutil
 import subprocess
 import time
 
@@ -68,11 +67,39 @@ def press(keys, gap=0.06):
 
 
 def sysps(script, timeout=300):
-    """PowerShell as SYSTEM through the guest agent (vm-ps helper on the host)."""
-    tool = shutil.which('vm-ps') or os.path.expanduser('~/.local/bin/vm-ps')
-    r = subprocess.run([tool, DOMAIN, script], capture_output=True, text=True,
-                       env=dict(os.environ, VM_EXEC_TIMEOUT=str(timeout)))
-    return r.stdout + (('\nERR ' + r.stderr) if r.returncode else '')
+    """PowerShell as SYSTEM through the guest agent. Output goes through a
+    file: the agent's captured output sometimes comes back empty (about one
+    call in three on 2026-12-04)."""
+    _seq[0] += 1
+    out = r'C:\t\s%d-%d.txt' % (os.getpid(), _seq[0])
+    wrapped = ("$ProgressPreference='SilentlyContinue'; $SysOut = & {\n" + script +
+               "\n} 2>&1 | Out-String; [IO.File]::WriteAllText('" + out + "', $SysOut)")
+    encoded = base64.b64encode(wrapped.encode('utf-16le')).decode()
+    st = gexec('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded], timeout)
+    if st is None:
+        return 'ERR timeout'
+    try:
+        text = gget(out).decode('utf-8', errors='replace')
+        gexec('cmd.exe', ['/c', 'del', out], 30)
+    except libvirt.libvirtError:
+        text = 'ERR no output file'
+    code = st.get('exitcode', 0)
+    return text + (f'\nERR exit {code}' if code else '')
+
+
+def gexec(path, args, timeout):
+    """Run a program in the guest and wait for it. Always collect the status:
+    the agent keeps every unread one, and Windows reuses process ids, so an
+    unread status can later be returned for a new process with the same id."""
+    pid = ga('guest-exec', path=path, arg=args)['pid']
+    end = time.time() + timeout
+    while True:
+        st = ga('guest-exec-status', pid=pid)
+        if st.get('exited'):
+            return st
+        if time.time() > end:
+            return None
+        time.sleep(0.2)
 
 
 def ga(command, **args):

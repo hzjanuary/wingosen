@@ -14,7 +14,14 @@ NPP_CONFIG = ('<?xml version="1.0" encoding="UTF-8" ?><NotepadPlus><GUIConfigs>'
 VSCODE_SETTINGS = ('{"editor.cursorBlinking":"solid","editor.quickSuggestions":{"other":false},'
                    '"editor.wordBasedSuggestions":"off","editor.suggestOnTriggerCharacters":false,'
                    '"workbench.startupEditor":"none","editor.fontSize":20,"window.restoreWindows":"none",'
-                   '"chat.disableAIFeatures":true}')
+                   '"chat.disableAIFeatures":true%s}')
+
+
+def _vscode(extra=''):
+    return (r"New-Item -Force -ItemType Directory $env:APPDATA\Code\User | Out-Null; "
+            r"Set-Content $env:APPDATA\Code\User\settings.json '" + VSCODE_SETTINGS % extra + r"'; "
+            r'Set-Content C:\t\v.txt ""; Start-Process "' + VSCODE +
+            r'" "--disable-workspace-trust --disable-extensions C:\t\v.txt"')
 
 
 class App:
@@ -39,11 +46,9 @@ APPS = {a.name: a for a in [
         r"New-Item -Force -ItemType Directory $env:APPDATA\Notepad++ | Out-Null; "
         r"Set-Content $env:APPDATA\Notepad++\config.xml '" + NPP_CONFIG + r"'; "
         r"Start-Process 'C:\Program Files\Notepad++\notepad++.exe' '-multiInst -nosession -notabbar'", 5),
-    App('vscode', 'Code',
-        r"New-Item -Force -ItemType Directory $env:APPDATA\Code\User | Out-Null; "
-        r"Set-Content $env:APPDATA\Code\User\settings.json '" + VSCODE_SETTINGS + r"'; "
-        r'Set-Content C:\t\v.txt ""; Start-Process "' + VSCODE + r'" "--disable-workspace-trust --disable-extensions C:\t\v.txt"',
-        12, prep=_vscode_prep),
+    App('vscode', 'Code', _vscode(), 12, prep=_vscode_prep),
+    # The editor's older input path: a hidden textarea instead of EditContext.
+    App('vscodeta', 'Code', _vscode(',"editor.editContext":false,"editor.experimentalEditContextEnabled":false'), 12, prep=_vscode_prep),
     App('edgeweb', 'msedge', r"Start-Process msedge.exe '--no-first-run --start-maximized file:///C:/t/p.html'", 5),
     App('edgeaddr', 'msedge', r"Start-Process msedge.exe '--no-first-run --start-maximized file:///C:/t/p.html'", 5, addr=True),
     App('chrome', 'chrome', r"Start-Process 'C:\Program Files\Google\Chrome\Application\chrome.exe' "

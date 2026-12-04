@@ -24,7 +24,7 @@ APP_VERSIONS = r'''@{
  notepad=(Get-AppxPackage Microsoft.WindowsNotepad -ea 0).Version;
  windows=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild;
  wingosen_dll=(Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\CLSID\{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}\InprocServer32' -ea 0).'(default)';
- wingosen_settings=((Get-ItemProperty HKCU:\Software\wingosen -ea 0 | Select Mode,Log,Imm32 | ConvertTo-Json -Compress))
+ wingosen_settings=((Get-ItemProperty HKCU:\Software\wingosen -ea 0 | Select Mode,Log,Transitory | ConvertTo-Json -Compress))
 } | ConvertTo-Json -Compress'''
 
 
