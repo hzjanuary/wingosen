@@ -19,14 +19,31 @@ pub enum EditMode {
     Composition,
 }
 
-pub fn edit_mode() -> EditMode {
+/// How a word is rewritten in apps that only speak IMM32 (TSF gives them a
+/// transitory context, which does not hold the document). Experimental: the
+/// variants exist to be measured against each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transitory {
+    /// Treat the context like any other.
+    Off,
+    /// Ask the app to select the old letters, then commit the new ones.
+    Reconvert,
+    /// Send Backspace to the window directly, then commit the new letters.
+    Message,
+    /// Send Backspace and the new letters to the window directly.
+    MessageChars,
+    /// Queue fake keys with SendInput.
+    SendInput,
+}
+
+fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
     let mut buf = [0u16; 32];
     let mut size = std::mem::size_of_val(&buf) as u32;
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             w!("Software\\wingosen"),
-            w!("Mode"),
+            *name,
             RRF_RT_REG_SZ,
             None,
             Some(buf.as_mut_ptr().cast()),
@@ -34,13 +51,27 @@ pub fn edit_mode() -> EditMode {
         )
     };
     if rc.is_err() {
-        return EditMode::Auto;
+        return None;
     }
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    match String::from_utf16_lossy(&buf[..len]).to_ascii_lowercase().as_str() {
-        "inplace" => EditMode::InPlace,
-        "composition" => EditMode::Composition,
+    Some(String::from_utf16_lossy(&buf[..len]).to_ascii_lowercase())
+}
+
+pub fn edit_mode() -> EditMode {
+    match string_value(&w!("Mode")).as_deref() {
+        Some("inplace") => EditMode::InPlace,
+        Some("composition") => EditMode::Composition,
         _ => EditMode::Auto,
+    }
+}
+
+pub fn transitory() -> Transitory {
+    match string_value(&w!("Transitory")).as_deref() {
+        Some("reconvert") => Transitory::Reconvert,
+        Some("message") => Transitory::Message,
+        Some("messagechars") => Transitory::MessageChars,
+        Some("sendinput") => Transitory::SendInput,
+        _ => Transitory::Off,
     }
 }
 
@@ -65,10 +96,14 @@ thread_local! {
     static LOG_LEVEL: u32 = log_level();
 }
 
+pub fn detail_on() -> bool {
+    LOG_LEVEL.with(|l| *l) >= 2
+}
+
 /// Like `log`, but only when Log >= 2: one line per key decision. Never
 /// includes the typed text.
 pub fn detail(msg: &str) {
-    if LOG_LEVEL.with(|l| *l) >= 2 {
+    if detail_on() {
         write_line(msg);
     }
 }

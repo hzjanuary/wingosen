@@ -25,9 +25,10 @@ use windows::Win32::UI::TextServices::{
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{MAX_WORD_CHARS, Word, is_word_char, suffix_edit, trailing_word};
 
-use crate::config::{self, EditMode};
+use crate::config::{self, EditMode, Transitory};
 use crate::edit::{self, EditSession};
 use crate::guard;
+use crate::imm;
 use crate::sta::Sta;
 
 /// How far back to read for the current word, in UTF-16 units: one more than
@@ -44,6 +45,8 @@ enum Plan {
     Back,
     /// Finish the open composition, then let the app handle the key.
     EndComposition,
+    /// Rewrite the word through the app's window (IMM32 apps).
+    Imm(char),
 }
 
 struct Inner {
@@ -53,11 +56,15 @@ struct Inner {
     edit_sink: Option<(ITfSource, u32)>,
     word: Word,
     mode: EditMode,
+    transitory: Transitory,
     /// Contexts (by object address) that refused an in-place edit; they use a
     /// composition from then on.
     no_in_place: HashSet<usize>,
     /// Contexts where an in-place edit was read back correctly.
     verified: HashSet<usize>,
+    /// Contexts whose window reported its text: words there are rewritten
+    /// through the window.
+    via_window: HashSet<usize>,
     composition: Option<ITfComposition>,
     /// Set once the first key after a focus change has been logged.
     key_seen: bool,
@@ -86,8 +93,10 @@ impl TextService {
                 edit_sink: None,
                 word: Word::new(),
                 mode: EditMode::Auto,
+                transitory: Transitory::Off,
                 no_in_place: HashSet::new(),
                 verified: HashSet::new(),
+                via_window: HashSet::new(),
                 composition: None,
                 key_seen: false,
             }),
@@ -117,6 +126,22 @@ fn read_only(ctx: &ITfContext) -> bool {
     unsafe { ctx.GetStatus() }.map(|s| s.dwDynamicFlags & TS_SD_READONLY != 0).unwrap_or(true)
 }
 
+/// Undocumented compartment on a document manager that Windows builds for an
+/// IMM32 app (CUAS); bit 0 set means its context holds no real text. Chromium
+/// also marks its contexts transitory but they do hold the text, so the
+/// transitory flag alone cannot tell the two apart. Mozc uses the same check.
+const GUID_EMULATED_DOCUMENT_MGR: GUID = GUID::from_u128(0xa94c5fd2_c471_4031_9546_709c17300cb9);
+
+fn is_transitory(ctx: &ITfContext) -> bool {
+    unsafe { ctx.GetStatus() }.is_ok_and(|s| s.dwStaticFlags & TS_SS_TRANSITORY != 0)
+}
+
+fn is_imm_emulated(ctx: &ITfContext) -> bool {
+    let Ok(doc) = (unsafe { ctx.GetDocumentMgr() }) else { return false };
+    let Ok(mgr) = doc.cast::<ITfCompartmentMgr>() else { return false };
+    compartment(&mgr, &GUID_EMULATED_DOCUMENT_MGR).is_some_and(|v| v & 1 != 0)
+}
+
 fn ctx_id(ctx: &ITfContext) -> usize {
     ctx.as_raw() as usize
 }
@@ -141,6 +166,12 @@ impl TextService_Impl {
             return if composing { Plan::EndComposition } else { Plan::Pass };
         }
         let letter = letter_for(vk);
+        if let Some(ch) = letter
+            && self.wants_window(ctx)
+            && let Some(plan) = self.plan_imm(ctx, ch)
+        {
+            return plan;
+        }
         if self.uses_composition(ctx) {
             return match letter {
                 Some(ch) if !read_only(ctx) => Plan::Letter(ch),
@@ -173,6 +204,86 @@ impl TextService_Impl {
             }
             None => Plan::Pass,
         }
+    }
+
+    /// Whether to try rewriting words through the app's window. Transitory
+    /// contexts come from IMM32 apps (Notepad++) and from Chromium (Edge, VS
+    /// Code); the window path is used where the window answers, see `plan_imm`.
+    fn wants_window(&self, ctx: &ITfContext) -> bool {
+        self.inner.borrow().transitory != Transitory::Off && is_transitory(ctx)
+    }
+
+    /// Plans a letter through the app's window. None when the window does
+    /// not report its text (Edge): the context then takes the TSF path.
+    fn plan_imm(&self, ctx: &ITfContext, ch: char) -> Option<Plan> {
+        let Some(feed) = imm::focus().and_then(imm::document_feed) else {
+            config::detail("imm: no document feed, TSF path");
+            return None;
+        };
+        // Only the text before the caret is used: VS Code's feed keeps stale
+        // text after the caret (measured 2026-12-04, VS Code 1.149).
+        let before = feed.before();
+        let mut inner = self.inner.borrow_mut();
+        inner.via_window.insert(ctx_id(ctx));
+        let Some(word) = trailing_word(&before) else { return Some(Plan::Pass) };
+        inner.word.sync(word);
+        Some(if inner.word.would_change(ch) { Plan::Imm(ch) } else { Plan::Pass })
+    }
+
+    fn type_imm(&self, ctx: &ITfContext, ch: char) -> bool {
+        let start = std::time::Instant::now();
+        let Some(hwnd) = imm::focus() else { return false };
+        let Some(feed) = imm::document_feed(hwnd) else { return false };
+        let before = feed.before();
+        let Some(word) = trailing_word(&before) else { return false };
+        let new = self.inner.borrow_mut().word.type_key(ch, word).to_owned();
+        let (del_chars, insert) = suffix_edit(word, &new);
+        let delete = utf16_len_of_last_chars(word, del_chars);
+        let read_us = start.elapsed().as_micros();
+        let variant = self.inner.borrow().transitory;
+        let done = match variant {
+            Transitory::Off => false,
+            Transitory::Reconvert => {
+                imm::select_before(hwnd, &feed, delete) && self.commit_text(ctx, insert)
+            }
+            Transitory::Message => {
+                imm::send_backspaces(hwnd, delete);
+                self.commit_text(ctx, insert)
+            }
+            Transitory::MessageChars => {
+                imm::send_backspaces(hwnd, delete);
+                imm::send_chars(hwnd, insert);
+                true
+            }
+            Transitory::SendInput => imm::send_input(delete, insert),
+        };
+        // Counts and times only: never the text.
+        config::detail(&format!(
+            "imm {variant:?}: delete {delete}, insert {} units, {}, read {read_us} us, total {} us",
+            insert.encode_utf16().count(),
+            if done { "done" } else { "FAILED" },
+            start.elapsed().as_micros()
+        ));
+        done
+    }
+
+    /// Inserts `text` at the caret of a transitory context: Windows hands it
+    /// to the app as the input method's result string.
+    fn commit_text(&self, ctx: &ITfContext, text: &str) -> bool {
+        if text.is_empty() {
+            return true;
+        }
+        let ctx2 = ctx.clone();
+        let text = text.to_owned();
+        let done = Rc::new(Cell::new(false));
+        let done2 = done.clone();
+        let ran = self.edit(ctx, true, move |ec| {
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            edit::replace_before(&ctx2, ec, &sel, 0, &text, TF_ST_CORRECTION)?;
+            done2.set(true);
+            Ok(())
+        });
+        ran && done.get()
     }
 
     /// Runs `body` in a synchronous read/write edit session. Returns false
@@ -363,8 +474,9 @@ impl TextService_Impl {
             .as_ref()
             .and_then(|c| unsafe { c.GetStatus() }.ok())
             .map(|s| s.dwStaticFlags & TS_SS_TRANSITORY != 0);
+        let emulated = ctx.as_ref().map(is_imm_emulated);
         config::log(&format!(
-            "focus: document {}, context {}, transitory {transitory:?}, keyboard open {open:?}, disabled {disabled:?}",
+            "focus: document {}, context {}, transitory {transitory:?}, imm emulated {emulated:?}, keyboard open {open:?}, disabled {disabled:?}",
             yes_no(doc.is_some()),
             yes_no(ctx.is_some())
         ));
@@ -430,6 +542,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 inner.thread_mgr = Some(tm.clone());
                 inner.tid = tid;
                 inner.mode = config::edit_mode();
+                inner.transitory = config::transitory();
             }
             let km: ITfKeystrokeMgr = tm.cast()?;
             let key_sink: ITfKeyEventSink = self.to_interface();
@@ -443,7 +556,11 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
 
             let focus = unsafe { tm.GetFocus() }.ok();
             self.focus_changed(focus.as_ref());
-            config::log(&format!("activated, mode {:?}, flags {flags:#x}", self.inner.borrow().mode));
+            let (mode, transitory) = {
+                let inner = self.inner.borrow();
+                (inner.mode, inner.transitory)
+            };
+            config::log(&format!("activated, mode {mode:?}, transitory {transitory:?}, flags {flags:#x}"));
             Ok(())
         })
     }
@@ -482,6 +599,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Letter(ch) if self.uses_composition(ctx) => self.type_in_composition(ctx, ch),
                 Plan::Letter(ch) => self.type_in_place(ctx, ch),
                 Plan::Back => self.composition_backspace(ctx),
+                Plan::Imm(ch) => self.type_imm(ctx, ch),
                 Plan::EndComposition => {
                     self.end_composition(ctx);
                     false
@@ -534,6 +652,11 @@ impl ITfTextEditSink_Impl for TextService_Impl {
         guard("OnEndEdit", || {
             let Some(ctx) = pic.as_ref() else { return Ok(()) };
             let Ok(mut inner) = self.inner.try_borrow_mut() else { return Ok(()) };
+            // In window-path contexts the word is read from the app's window
+            // at each key; the context's own text may be a stand-in.
+            if inner.via_window.contains(&ctx_id(ctx)) {
+                return Ok(());
+            }
             if inner.composition.is_some() {
                 return Ok(());
             }

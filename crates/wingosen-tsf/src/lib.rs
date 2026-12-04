@@ -5,6 +5,7 @@
 
 mod config;
 mod edit;
+mod imm;
 mod register;
 mod service;
 mod sta;
