@@ -2,12 +2,14 @@
 and empty it. `ready()` returns only when the field's process has the keys."""
 import time
 
-from vm import click, foreground, key, maximize, u
+from vm import click, foreground, gput, key, maximize, u
 
 PAGE = r'C:\t\p.html'
 PAGE_HTML = (b'<!doctype html><meta charset="utf-8"><title>probe</title>'
-             b'<textarea id="t" style="width:90%;height:60%;font:24px Arial" autofocus></textarea>')
+             b'<textarea id="t" style="width:90vw;height:60vh;font:24px Arial" autofocus></textarea>')
 VSCODE = r'C:\Program Files\Microsoft VS Code\Code.exe'
+NPP_CONFIG = ('<?xml version="1.0" encoding="UTF-8" ?><NotepadPlus><GUIConfigs>'
+              '<GUIConfig name="Caret" width="1" blinkRate="0" /></GUIConfigs></NotepadPlus>')
 # Settings that keep VS Code's own animations out of the measured band.
 VSCODE_SETTINGS = ('{"editor.cursorBlinking":"solid","editor.quickSuggestions":{"other":false},'
                    '"editor.wordBasedSuggestions":"off","editor.suggestOnTriggerCharacters":false,'
@@ -31,7 +33,12 @@ def _vscode_prep():
 
 APPS = {a.name: a for a in [
     App('notepad', 'Notepad', 'Start-Process notepad.exe', 4),
-    App('npp', 'notepad++', r"Start-Process 'C:\Program Files\Notepad++\notepad++.exe' '-multiInst -nosession -notabbar'", 5),
+    # Notepad++ blinks its caret on its own timer; a config with only the caret
+    # entry turns that off (the rest falls back to defaults).
+    App('npp', 'notepad++',
+        r"New-Item -Force -ItemType Directory $env:APPDATA\Notepad++ | Out-Null; "
+        r"Set-Content $env:APPDATA\Notepad++\config.xml '" + NPP_CONFIG + r"'; "
+        r"Start-Process 'C:\Program Files\Notepad++\notepad++.exe' '-multiInst -nosession -notabbar'", 5),
     App('vscode', 'Code',
         r"New-Item -Force -ItemType Directory $env:APPDATA\Code\User | Out-Null; "
         r"Set-Content $env:APPDATA\Code\User\settings.json '" + VSCODE_SETTINGS + r"'; "
@@ -66,6 +73,8 @@ def ready(name):
     """Open the app maximized, click into its field and check it has the keys."""
     app = APPS[name]
     kill_all()
+    if 'p.html' in app.launch:
+        gput(PAGE, PAGE_HTML)
     u(app.launch)
     time.sleep(app.wait)
     maximize(app.proc)

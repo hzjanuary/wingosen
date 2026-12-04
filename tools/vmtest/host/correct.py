@@ -32,9 +32,10 @@ def main():
     lines = []
     out = open(run / 'results.jsonl', 'w')
     try:
+        # The input method is global: set it where it is known to work.
+        ime.ensure(apps.ready('notepad'), 'wingosen')
         for name in a.apps.split(','):
             app = apps.ready(name)
-            ime.ensure(app, 'wingosen')
             probe.cmd('band 0 0 1 1')
             good = 0
             for i, (keys, want) in enumerate(SENTENCES):

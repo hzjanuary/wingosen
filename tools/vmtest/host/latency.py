@@ -59,7 +59,8 @@ def calibrate(app, outdir):
     states = sorted(outdir.glob('calib-*.png'), key=lambda p: int(p.stem.split('-')[1]))
     if len(states) < 2:
         raise RuntimeError(f'{app.name}: typing changed nothing on screen')
-    skip_top = 40 if app.addr else 75
+    # Title bar and Notepad's tab strip end near 30 px; Notepad++'s first line starts at 70.
+    skip_top = 40 if app.addr else 50
     groups = [g for g in changed_rows(Image.open(states[0]), Image.open(states[-1]))
               if g[0] > skip_top and g[1] < (bottom - top) - 45]
     if not groups:
@@ -138,10 +139,19 @@ def main():
     rows = []
     out = open(run / 'results.jsonl', 'w')
     try:
+        # The input method is global: set it where it is known to work, then
+        # only record what the probe types in each app.
+        ime.ensure(apps.ready('notepad'), a.state)
         for name in a.apps.split(','):
-            app = apps.ready(name)
-            ime.ensure(app, a.state)
-            band = calibrate(app, run / 'frames' / name)
+            try:
+                app = apps.ready(name)
+                probe_text = ime.probe_text(app)
+                print(name, 'probe typed', repr(probe_text), flush=True)
+                band = calibrate(app, run / 'frames' / name)
+            except RuntimeError as e:
+                print('SKIP', e, flush=True)
+                rows.append({'app': name, 'case': 'setup', 'error': str(e), 'ok': False})
+                continue
             for trial in range(a.trials):
                 for case, prefix, measured, want_vi in cases:
                     want = want_vi if a.state == 'wingosen' else prefix + measured
@@ -154,7 +164,7 @@ def main():
                     tag = f'{name}-{case}-{trial}'
                     events = probe.fetch(tag, run / 'frames' / name, images=trial < a.images)
                     text = read_all().strip()
-                    row = {'app': name, 'case': case, 'trial': trial, 'band': band,
+                    row = {'app': name, 'case': case, 'trial': trial, 'band': band, 'probe_text': probe_text,
                            **analyse(events, VK[measured]), 'text': text, 'ok': text == want}
                     rows.append(row)
                     out.write(json.dumps(row, ensure_ascii=False) + '\n')
