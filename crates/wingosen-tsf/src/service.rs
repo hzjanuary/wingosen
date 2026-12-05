@@ -27,6 +27,7 @@ use windows::Win32::UI::TextServices::{
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{ConsoleTail, MAX_WORD_CHARS, Word, console_rewrite, is_word_char, suffix_edit, trailing_word};
 
+use crate::clickwatch;
 use crate::config::{self, EditMode, Route, Transitory};
 use crate::edit::{self, EditSession};
 use crate::guard;
@@ -57,6 +58,21 @@ enum Plan {
     Console(char),
     /// A key that types text, put behind an edit the app has not taken yet.
     Queue(Queued),
+    /// Delete the last word of a field that hides its text and send its keys
+    /// again with this one, so the word is composed again.
+    Recall,
+}
+
+/// A word composed in a field that hides its text, kept from its keys: the
+/// field cannot be read, so a tone added after Backspace rebuilds the word
+/// from them.
+struct Recall {
+    ctx: usize,
+    keys: String,
+    /// Characters the word shows.
+    chars: usize,
+    /// Characters typed after the word and not yet deleted.
+    after: usize,
 }
 
 /// Keys typed through queued edit sessions while the app is busy.
@@ -102,6 +118,15 @@ struct Inner {
     /// The context whose watched letter vanished: the next letter still
     /// belongs to the same word.
     vanished_word: Option<usize>,
+    /// Contexts that keep their text out of sight, while clicks in this
+    /// thread are watched.
+    hidden: HashSet<usize>,
+    /// Keys of the open composition, while they still spell it.
+    comp_keys: Option<String>,
+    /// The last word composed in a hidden context.
+    recall: Option<Recall>,
+    /// Backspaces and keys to send for a `Plan::Recall`.
+    replay: Option<(usize, String)>,
     /// A key replayed through SendInput, to be eaten when it arrives here.
     swallow: Option<usize>,
     /// Contexts where an in-place edit was read back correctly.
@@ -161,6 +186,10 @@ impl TextService {
                 vanished: None,
                 watch_raw: String::new(),
                 vanished_word: None,
+                hidden: HashSet::new(),
+                comp_keys: None,
+                recall: None,
+                replay: None,
                 swallow: None,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
@@ -266,6 +295,8 @@ impl TextService_Impl {
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
         let composing = self.inner.borrow().composition.is_some();
         if modifier_down() {
+            // A shortcut (Ctrl+Z, Ctrl+V) may change the text out of sight.
+            self.inner.borrow_mut().recall = None;
             return if composing { Plan::EndComposition } else { Plan::Pass };
         }
         let letter = letter_for(vk);
@@ -283,6 +314,9 @@ impl TextService_Impl {
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm(ctx, ch)
         {
+            return plan;
+        }
+        if !composing && let Some(plan) = self.recall_plan(ctx, vk, letter) {
             return plan;
         }
         if self.uses_composition(ctx) {
@@ -347,6 +381,47 @@ impl TextService_Impl {
             }
             None => Plan::Pass,
         }
+    }
+
+    /// A key in a hidden context with no composition open. Spaces and
+    /// punctuation after the last word, and Backspaces over them, are
+    /// counted; a letter right after the word sends the word's keys again
+    /// with it. Any other key, or a click, forgets the word.
+    fn recall_plan(&self, ctx: &ITfContext, vk: usize, letter: Option<char>) -> Option<Plan> {
+        let id = ctx_id(ctx);
+        let mut inner = self.inner.borrow_mut();
+        if !inner.hidden.contains(&id) {
+            return None;
+        }
+        if clickwatch::take() && inner.recall.take().is_some() {
+            config::detail("recall: word forgotten after a click");
+        }
+        let r = inner.recall.as_mut()?;
+        if r.ctx != id {
+            inner.recall = None;
+            return None;
+        }
+        if is_toggle_or_shift(vk) {
+            return None;
+        }
+        if vk == VK_BACK.0 as usize && r.after > 0 {
+            r.after -= 1;
+            return Some(Plan::Pass);
+        }
+        if let Some(ch) = letter
+            && r.after == 0
+        {
+            let replay = (r.chars, format!("{}{ch}", r.keys));
+            inner.recall = None;
+            inner.replay = Some(replay);
+            return Some(Plan::Recall);
+        }
+        if letter.is_none() && is_printable(vk) && typed_char(vk).is_some() {
+            r.after += 1;
+            return Some(Plan::Pass);
+        }
+        inner.recall = None;
+        None
     }
 
     /// Consoles hand finished text to the shell and drop it from the context,
@@ -749,9 +824,15 @@ impl TextService_Impl {
         if !(ran && empty.get()) {
             return false;
         }
+        // Clicks are watched so that a word kept from the keys is forgotten
+        // when the caret may have moved; without the watch none is kept.
+        let watched = clickwatch::start();
         let raw = {
             let mut inner = self.inner.borrow_mut();
             inner.no_in_place.insert(id);
+            if watched {
+                inner.hidden.insert(id);
+            }
             std::mem::take(&mut inner.watch_raw)
         };
         config::log("field took the letter away: context switched to composition");
@@ -789,13 +870,18 @@ impl TextService_Impl {
                     let mut inner = this.inner.borrow_mut();
                     inner.word.reset();
                     inner.composition = Some(c.clone());
+                    inner.comp_keys = Some(String::new());
                     c
                 }
             };
             let new = {
                 let mut inner = this.inner.borrow_mut();
                 let shown = inner.word.shown().to_owned();
-                inner.word.type_key(ch, &shown).to_owned()
+                let new = inner.word.type_key(ch, &shown).to_owned();
+                if let Some(keys) = inner.comp_keys.as_mut() {
+                    keys.push(ch);
+                }
+                new
             };
             set_composition_text(&ctx2, ec, &comp, &new)?;
             eaten2.set(true);
@@ -811,6 +897,8 @@ impl TextService_Impl {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
             let mut shorter = this.inner.borrow().word.shown().to_owned();
             shorter.pop();
+            // The keys no longer spell the word.
+            this.inner.borrow_mut().comp_keys = None;
             this.inner.borrow_mut().word.sync(&shorter);
             set_composition_text(&ctx2, ec, &comp, &shorter)?;
             if shorter.is_empty() {
@@ -826,8 +914,22 @@ impl TextService_Impl {
         self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
             let mut text = this.inner.borrow().word.shown().to_owned();
+            let chars = text.chars().count();
             text.push(c);
             set_composition_text(&ctx2, ec, &comp, &text)?;
+            {
+                let id = ctx_id(&ctx2);
+                let mut inner = this.inner.borrow_mut();
+                let keys = inner.comp_keys.take().filter(|k| !k.is_empty());
+                inner.recall = match keys {
+                    Some(keys) if inner.hidden.contains(&id) => {
+                        // Only a click after the word moves the caret off it.
+                        clickwatch::take();
+                        Some(Recall { ctx: id, keys, chars, after: 1 })
+                    }
+                    _ => None,
+                };
+            }
             this.finish_composition(ec);
             Ok(())
         })
@@ -845,6 +947,7 @@ impl TextService_Impl {
         let comp = {
             let mut inner = self.inner.borrow_mut();
             inner.word.reset();
+            inner.comp_keys = None;
             inner.composition.take()
         };
         if let Some(c) = comp {
@@ -875,6 +978,7 @@ impl TextService_Impl {
             inner.key_seen = false;
             inner.tail.reset();
             inner.queued = None;
+            inner.recall = None;
         }
         let ctx = doc.and_then(|d| unsafe { d.GetTop() }.ok());
         let open = self.inner.borrow().thread_mgr.as_ref().and_then(|tm| {
@@ -940,6 +1044,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
         guard("Deactivate", || {
             self.attach_edit_sink(None);
             repost::close();
+            clickwatch::stop();
             let (tm, tid, cookie) = {
                 let mut inner = self.inner.borrow_mut();
                 inner.composition = None;
@@ -1004,6 +1109,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 let mut inner = self.inner.borrow_mut();
                 inner.word.reset();
                 inner.tail.reset();
+                inner.recall = None;
             }
             Ok(())
         })
@@ -1072,6 +1178,14 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::CommitWith(c) => self.commit_with(ctx, c),
                 Plan::Imm(ch) => self.type_imm(ctx, ch),
                 Plan::Queue(key) => self.queue_key(ctx, key),
+                Plan::Recall => {
+                    let replay = self.inner.borrow_mut().replay.take();
+                    replay.is_some_and(|(n, keys)| {
+                        let sent = imm::send_keys(n, &keys);
+                        config::detail(&format!("recall: word sent again, {} keys: {}", keys.chars().count(), yes_no(sent)));
+                        sent
+                    })
+                }
                 Plan::EndComposition => {
                     self.end_composition(ctx);
                     // An IMM32 app drops a key we claimed and hand back, and a
@@ -1177,6 +1291,7 @@ impl ITfCompositionSink_Impl for TextService_Impl {
         guard("OnCompositionTerminated", || {
             let mut inner = self.inner.borrow_mut();
             inner.composition = None;
+            inner.comp_keys = None;
             inner.word.reset();
             Ok(())
         })

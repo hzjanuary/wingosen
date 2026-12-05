@@ -1,0 +1,56 @@
+//! Notices mouse clicks in this thread's windows. A click can move the caret,
+//! so a word kept from the keys alone is then no longer the one before it.
+use std::cell::Cell;
+
+use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, HHOOK, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_MBUTTONDOWN, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN,
+};
+
+thread_local! {
+    static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
+    static CLICKED: Cell<bool> = const { Cell::new(false) };
+}
+
+unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0
+        && matches!(
+            wp.0 as u32,
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_NCLBUTTONDOWN
+        )
+    {
+        CLICKED.set(true);
+    }
+    unsafe { CallNextHookEx(None, code, wp, lp) }
+}
+
+/// Starts watching this thread's mouse messages. Returns false when the hook
+/// cannot be set; a word kept from the keys is then not safe to rewrite.
+pub fn start() -> bool {
+    if HOOK.get().is_some() {
+        return true;
+    }
+    let hook = unsafe { SetWindowsHookExW(WH_MOUSE, Some(on_mouse), Some(crate::module()), GetCurrentThreadId()) };
+    match hook {
+        Ok(h) => {
+            HOOK.set(Some(h));
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Stops watching; the hook procedure lives in this DLL.
+pub fn stop() {
+    if let Some(h) = HOOK.take() {
+        let _ = unsafe { UnhookWindowsHookEx(h) };
+    }
+    CLICKED.set(false);
+}
+
+/// Whether a click came since the last call.
+pub fn take() -> bool {
+    CLICKED.replace(false)
+}

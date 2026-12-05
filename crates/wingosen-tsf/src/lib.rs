@@ -3,6 +3,7 @@
 #![cfg(windows)]
 #![allow(non_snake_case)]
 
+mod clickwatch;
 mod config;
 mod edit;
 mod imm;
