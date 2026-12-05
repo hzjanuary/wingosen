@@ -91,6 +91,12 @@ struct Inner {
     /// Contexts (by object address) that refused an in-place edit; they use a
     /// composition from then on.
     no_in_place: HashSet<usize>,
+    /// A letter just went to the app in this context: whether it has been
+    /// seen before the caret since. Cleared by any other key.
+    watch_letter: Option<(usize, bool)>,
+    /// The context where a watched letter vanished, to be checked again at
+    /// the next letter: some editors are empty for a moment between edits.
+    vanished: Option<usize>,
     /// Contexts where an in-place edit was read back correctly.
     verified: HashSet<usize>,
     /// Contexts whose window reported its text: words there are rewritten
@@ -144,6 +150,8 @@ impl TextService {
                 route: Route::Transitory,
                 ignore_after_caret: false,
                 no_in_place: HashSet::new(),
+                watch_letter: None,
+                vanished: None,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
                 imm_checked: HashSet::new(),
@@ -686,6 +694,40 @@ impl TextService_Impl {
         }
     }
 
+    /// Starts watching a letter typed in place, so that `OnEndEdit` can see
+    /// it vanish: Univer moves each letter out of its hidden editor at once.
+    fn watch_letter(&self, ctx: &ITfContext, vk: usize, plan: Plan) {
+        let mut inner = self.inner.borrow_mut();
+        let id = ctx_id(ctx);
+        let in_place = matches!(plan, Plan::Pass | Plan::Letter(_)) && letter_for(vk).is_some();
+        inner.watch_letter = (in_place && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id))
+            .then_some((id, false));
+    }
+
+    /// A context whose letter vanished, and whose field is still empty at the
+    /// next letter, keeps its text elsewhere: it gets a composition.
+    fn confirm_vanished(&self, ctx: &ITfContext, vk: usize) {
+        let id = ctx_id(ctx);
+        if self.inner.borrow_mut().vanished.take() != Some(id) || letter_for(vk).is_none() {
+            return;
+        }
+        let ctx2 = ctx.clone();
+        let empty = Rc::new(Cell::new(false));
+        let empty2 = empty.clone();
+        let ran = self.edit(ctx, false, move |ec| {
+            if let Some(sel) = edit::selection(&ctx2, ec)?
+                && edit::is_empty(&sel, ec)?
+            {
+                empty2.set(edit::text_before(&sel, ec, 1)?.is_empty() && edit::char_after(&sel, ec)?.is_none());
+            }
+            Ok(())
+        });
+        if ran && empty.get() {
+            self.inner.borrow_mut().no_in_place.insert(id);
+            config::log("field took the letter away: context switched to composition");
+        }
+    }
+
     fn refuse_in_place(&self, ctx: &ITfContext) {
         let mut inner = self.inner.borrow_mut();
         if inner.mode == EditMode::Auto {
@@ -942,7 +984,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 return Ok(false.into());
             };
+            self.confirm_vanished(ctx, wparam.0);
             let plan = self.plan(ctx, wparam.0);
+            self.watch_letter(ctx, wparam.0, plan);
             self.inner.borrow_mut().tested = Some((wparam.0, plan));
             if plan == Plan::Pass && self.console_on() {
                 self.console_pass(wparam.0);
@@ -957,7 +1001,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             let tested = self.inner.borrow_mut().tested.take();
             let (tested, plan) = match tested {
                 Some((vk, plan)) if vk == wparam.0 => (true, plan),
-                _ => (false, self.plan(ctx, wparam.0)),
+                _ => {
+                    self.confirm_vanished(ctx, wparam.0);
+                    let plan = self.plan(ctx, wparam.0);
+                    self.watch_letter(ctx, wparam.0, plan);
+                    (false, plan)
+                }
             };
             let eaten = match plan {
                 Plan::Pass => {
@@ -1044,10 +1093,25 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             if inner.composition.is_some() {
                 return Ok(());
             }
-            let before = match edit::selection(ctx, ec)? {
-                Some(sel) if edit::is_empty(&sel, ec)? => edit::text_before(&sel, ec, READ_BACK)?,
+            let sel = edit::selection(ctx, ec)?;
+            let before = match &sel {
+                Some(sel) if edit::is_empty(sel, ec)? => edit::text_before(sel, ec, READ_BACK)?,
                 _ => String::new(),
             };
+            let id = ctx_id(ctx);
+            if let Some((watched, seen)) = inner.watch_letter
+                && watched == id
+            {
+                let after = sel.as_ref().map(|s| edit::char_after(s, ec)).transpose()?.flatten();
+                if !before.is_empty() {
+                    inner.watch_letter = Some((id, true));
+                } else if seen && after.is_none() {
+                    // The letter was taken out of an emptied field with no key
+                    // pressed: the app may keep its text elsewhere.
+                    inner.watch_letter = None;
+                    inner.vanished = Some(id);
+                }
+            }
             match trailing_word(&before) {
                 Some(w) => {
                     config::detail(&format!("end edit: word of {} chars before the caret", w.chars().count()));
