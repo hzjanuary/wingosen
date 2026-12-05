@@ -47,6 +47,15 @@ def _swing(kind):
                setup=_put_java_probe)
 
 
+def _idea_prep():
+    # Each start opens a "Trial" tab over the file and a toast at the top
+    # right; close both. With neither shown, the clicks land on empty space.
+    click(0.8888, 0.1733)
+    time.sleep(1)
+    click(0.4588, 0.07)
+    time.sleep(2)
+
+
 def _put_electron_app():
     u(r'New-Item -Force -ItemType Directory C:\t\eapp | Out-Null')
     for f in ELECTRON_APP.iterdir():
@@ -110,13 +119,18 @@ APPS = {a.name: a for a in [
     App('warp', 'warp', r'Start-Process "$env:LOCALAPPDATA\Programs\Warp\warp.exe"', 10, field=(0.6, 0.93)),
     App('alacritty', 'alacritty',
         r"$env:GALLIUM_DRIVER='llvmpipe'; Start-Process C:\t\alacritty\alacritty.exe", 6),
+    # IntelliJ IDEA from the Windows zip, unpacked to C:\t\idea. First start was
+    # walked through by hand (agreement, no statistics, skip import).
+    App('idea', 'idea64',
+        r'New-Item -Force -ItemType Directory C:\t\ij | Out-Null; Set-Content C:\t\ij\probe.txt $null; '
+        r'Start-Process C:\t\idea\bin\idea64.exe C:\t\ij\probe.txt', 25, prep=_idea_prep, field=(0.65, 0.4)),
     _swing('area'),
     _swing('field'),
     _swing('pane'),
 ]}
 
 # Zalo starts with Windows and raises its window over the app under test.
-ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,javaw'
+ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,javaw,idea64'
 
 
 def kill_all():
