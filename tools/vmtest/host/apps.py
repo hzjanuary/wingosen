@@ -34,6 +34,17 @@ class App:
 
 
 ELECTRON_APP = Path(__file__).resolve().parent.parent / 'electron-app'
+JAVA_PROBE = Path(__file__).resolve().parent.parent / 'java-probe' / 'SwingProbe.java'
+
+
+def _put_java_probe():
+    gput(r'C:\t\SwingProbe.java', JAVA_PROBE.read_bytes())
+
+
+def _swing(kind):
+    # A JDK unpacked to C:\t\jdk runs the probe straight from source.
+    return App('swing' + kind, 'javaw', r"Start-Process C:\t\jdk\bin\javaw.exe 'C:\t\SwingProbe.java %s'" % kind, 6,
+               setup=_put_java_probe)
 
 
 def _put_electron_app():
@@ -99,10 +110,13 @@ APPS = {a.name: a for a in [
     App('warp', 'warp', r'Start-Process "$env:LOCALAPPDATA\Programs\Warp\warp.exe"', 10, field=(0.6, 0.93)),
     App('alacritty', 'alacritty',
         r"$env:GALLIUM_DRIVER='llvmpipe'; Start-Process C:\t\alacritty\alacritty.exe", 6),
+    _swing('area'),
+    _swing('field'),
+    _swing('pane'),
 ]}
 
 # Zalo starts with Windows and raises its window over the app under test.
-ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp'
+ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,javaw'
 
 
 def kill_all():
