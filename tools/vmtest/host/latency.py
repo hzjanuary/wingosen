@@ -52,17 +52,23 @@ def calibrate(app, outdir):
     left, top = max(left, 0), max(top, 0)
     probe.cmd(f'band {left} {top} {right - left} {bottom - top}')
     probe.cmd('start')
+    # The baseline can be stale: after an app closes, the screen may send no
+    # frame until the next key. Compare the frames after two letters instead.
+    type_('x', 0.1)
+    time.sleep(0.4)
     type_('x', 0.1)
     time.sleep(0.5)
     probe.fetch('calib', outdir)
     apps.clear(app)
     states = sorted(outdir.glob('calib-*.png'), key=lambda p: int(p.stem.split('-')[1]))
-    if len(states) < 2:
-        raise RuntimeError(f'{app.name}: typing changed nothing on screen')
+    if len(states) < 3:
+        raise RuntimeError(f'{app.name}: typing changed the screen {len(states) - 1} times, want 2')
     # Title bar and Notepad's tab strip end near 30 px; the bare Electron
     # window's first line starts at 48, Notepad++'s at 70.
     skip_top = 40
-    groups = [g for g in changed_rows(Image.open(states[0]), Image.open(states[-1]))
+    # states[0] may be stale; states[1] is the first fresh one. Status bars
+    # redraw in a frame of their own, so do not use only the last two.
+    groups = [g for g in changed_rows(Image.open(states[1]), Image.open(states[-1]))
               if g[0] > skip_top and g[1] < (bottom - top) - 45]
     if not groups:
         raise RuntimeError(f'{app.name}: no text line found')
@@ -158,6 +164,8 @@ def main():
             except RuntimeError as e:
                 print('SKIP', e, flush=True)
                 rows.append({'app': name, 'case': 'setup', 'error': str(e), 'ok': False})
+                # A skipped app left open covers the next one.
+                apps.kill_all()
                 continue
             for trial in range(a.trials):
                 for case, prefix, measured, want_vi in cases:
