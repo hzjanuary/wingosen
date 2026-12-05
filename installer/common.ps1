@@ -9,6 +9,34 @@ Add-Type -Namespace Wingosen -Name Native -MemberDefinition @'
 public static extern bool MoveFileEx(string existing, string target, int flags);
 '@
 
+# The ways of typing that are still behind switches in the service, turned on
+# for test installs. Measured 6/6 in Notepad, Notepad++, VS Code, Edge,
+# Obsidian, MarkText, Electron, Windows Terminal and Alacritty.
+$SettingsKey = 'HKCU:\Software\wingosen'
+$TestSettings = [ordered]@{
+    Transitory       = 'messagechars'
+    Route            = 'emulated'
+    IgnoreAfterCaret = 1
+    Console          = 'del'
+    ConsoleProcs     = 'alacritty.exe'
+}
+
+function Set-TestSettings {
+    # New-Item -Force on an existing key would wipe the user's other values.
+    if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey | Out-Null }
+    foreach ($name in $TestSettings.Keys) {
+        $value = $TestSettings[$name]
+        $type = if ($value -is [int]) { 'DWord' } else { 'String' }
+        Set-ItemProperty $SettingsKey $name $value -Type $type
+    }
+}
+
+function Remove-TestSettings {
+    foreach ($name in $TestSettings.Keys) {
+        Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-RegisteredDll {
     $key = "Registry::HKEY_CLASSES_ROOT\CLSID\$Clsid\InprocServer32"
     if (Test-Path $key) { (Get-ItemProperty $key).'(default)' }

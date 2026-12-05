@@ -35,7 +35,8 @@ def ensure(app, state, tries=4):
 def settings(**values):
     """HKCU\\Software\\wingosen values, read when the service activates in an app:
     set them before opening the app. Strings are REG_SZ, ints DWORD."""
-    lines = ['New-Item -Force HKCU:\\Software\\wingosen | Out-Null']
+    # New-Item -Force on an existing key would wipe the other values.
+    lines = ['if (-not (Test-Path HKCU:\\Software\\wingosen)) { New-Item HKCU:\\Software\\wingosen | Out-Null }']
     for name, value in values.items():
         if value is None:
             lines.append(f"Remove-ItemProperty HKCU:\\Software\\wingosen {name} -ea 0")

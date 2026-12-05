@@ -1,6 +1,7 @@
 . (Join-Path $PSScriptRoot 'common.ps1')
 try {
     Remove-TipFromUser
+    Remove-TestSettings
     $dll = Get-RegisteredDll
     if ($dll -and (Test-Path $dll)) { Invoke-Regsvr32 $dll -Unregister }
     $later = 0
