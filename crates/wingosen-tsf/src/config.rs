@@ -97,6 +97,12 @@ pub fn ignore_after_caret() -> bool {
     dword_value(&w!("IgnoreAfterCaret")) == Some(1)
 }
 
+/// Whether consoles type directly, rewriting words with DEL characters
+/// (experimental). Without it a console types raw letters.
+pub fn console_del() -> bool {
+    string_value(&w!("Console")).as_deref() == Some("del")
+}
+
 fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
     let mut value = 0u32;
     let mut size = 4u32;

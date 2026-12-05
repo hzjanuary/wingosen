@@ -19,11 +19,11 @@ use windows::Win32::UI::TextServices::{
     ITfContextComposition, ITfDocumentMgr, ITfEditRecord, ITfKeyEventSink, ITfKeyEventSink_Impl,
     ITfKeystrokeMgr, ITfSource, ITfTextEditSink, ITfTextEditSink_Impl, ITfTextInputProcessor,
     ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
-    ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, TF_ANCHOR_END,
-    TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_ST_CORRECTION, TS_SD_READONLY, TS_SS_TRANSITORY,
+    ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfThreadMgrEx, TF_ANCHOR_END,
+    TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{MAX_WORD_CHARS, Word, is_word_char, suffix_edit, trailing_word};
+use wingosen_typing::{ConsoleTail, MAX_WORD_CHARS, Word, console_rewrite, is_word_char, suffix_edit, trailing_word};
 
 use crate::config::{self, EditMode, Route, Transitory};
 use crate::edit::{self, EditSession};
@@ -47,6 +47,8 @@ enum Plan {
     EndComposition,
     /// Rewrite the word through the app's window (IMM32 apps).
     Imm(char),
+    /// Rewrite the word in a console by sending DEL characters.
+    Console(char),
 }
 
 struct Inner {
@@ -70,6 +72,14 @@ struct Inner {
     composition: Option<ITfComposition>,
     /// Set once the first key after a focus change has been logged.
     key_seen: bool,
+    /// Experimental switch for the console path.
+    console_del: bool,
+    /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
+    console: bool,
+    /// What the console typed since its caret last jumped.
+    tail: ConsoleTail,
+    /// Key last seen by OnTestKeyDown, so OnKeyDown does not count it twice.
+    tested: Option<usize>,
 }
 
 #[implement(
@@ -103,6 +113,10 @@ impl TextService {
                 via_window: HashSet::new(),
                 composition: None,
                 key_seen: false,
+                console_del: false,
+                console: false,
+                tail: ConsoleTail::default(),
+                tested: None,
             }),
         }
     }
@@ -120,6 +134,16 @@ fn letter_for(vk: usize) -> Option<char> {
     let caps = unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 != 0;
     let upper = key_down(VK_SHIFT.0) != caps;
     Some(if upper { lower.to_ascii_uppercase() } else { lower })
+}
+
+/// Keys that type one character in place: space, digits, punctuation.
+fn is_printable(vk: usize) -> bool {
+    matches!(vk, 0x20 | 0x30..=0x39 | 0x60..=0x6F | 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2)
+}
+
+/// Keys that do not end a word: Shift, Ctrl and Alt alone, Caps Lock.
+fn is_toggle_or_shift(vk: usize) -> bool {
+    matches!(vk, 0x10..=0x12 | 0x14 | 0xA0..=0xA5)
 }
 
 fn modifier_down() -> bool {
@@ -170,6 +194,13 @@ impl TextService_Impl {
             return if composing { Plan::EndComposition } else { Plan::Pass };
         }
         let letter = letter_for(vk);
+        if self.console_on() {
+            let Some(ch) = letter else { return Plan::Pass };
+            let mut inner = self.inner.borrow_mut();
+            let inner = &mut *inner;
+            inner.word.sync(inner.tail.word());
+            return if inner.word.would_change(ch) { Plan::Console(ch) } else { Plan::Pass };
+        }
         if let Some(ch) = letter
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm(ctx, ch)
@@ -210,6 +241,56 @@ impl TextService_Impl {
             }
             None => Plan::Pass,
         }
+    }
+
+    /// Consoles hand finished text to the shell and drop it from the context,
+    /// so the word cannot be read back: it is tracked from the keys alone.
+    fn console_on(&self) -> bool {
+        let inner = self.inner.borrow();
+        inner.console_del && inner.console
+    }
+
+    /// Updates the console tail for a key the console handles itself.
+    fn console_pass(&self, vk: usize) {
+        let mut inner = self.inner.borrow_mut();
+        if modifier_down() {
+            inner.tail.reset();
+        } else if let Some(ch) = letter_for(vk) {
+            inner.tail.push(ch);
+        } else if vk == VK_BACK.0 as usize {
+            inner.tail.back();
+        } else if is_printable(vk) {
+            // Space, digits, punctuation: only a word boundary matters.
+            inner.tail.push(' ');
+        } else if !is_toggle_or_shift(vk) {
+            // Arrows, Home, Enter, Tab, Escape: the caret may be anywhere now.
+            inner.tail.reset();
+        }
+    }
+
+    fn type_console(&self, ctx: &ITfContext, ch: char) -> bool {
+        let start = std::time::Instant::now();
+        let old = self.inner.borrow().tail.word().to_owned();
+        let new = self.inner.borrow_mut().word.type_key(ch, &old).to_owned();
+        let text = console_rewrite(&old, &new);
+        let done = self.commit_text(ctx, &text);
+        {
+            let mut inner = self.inner.borrow_mut();
+            if done {
+                inner.tail.replace_word(&new);
+            } else {
+                // The key goes to the console as a plain letter.
+                inner.tail.push(ch);
+            }
+        }
+        // Counts and times only: never the text.
+        config::detail(&format!(
+            "console: send {} units, {}, {} us",
+            text.encode_utf16().count(),
+            if done { "done" } else { "FAILED" },
+            start.elapsed().as_micros()
+        ));
+        done
     }
 
     /// Brings the word in step with the text before the caret right now.
@@ -492,6 +573,7 @@ impl TextService_Impl {
             inner.word.reset();
             inner.composition = None;
             inner.key_seen = false;
+            inner.tail.reset();
         }
         let ctx = doc.and_then(|d| unsafe { d.GetTop() }.ok());
         let open = self.inner.borrow().thread_mgr.as_ref().and_then(|tm| {
@@ -507,8 +589,16 @@ impl TextService_Impl {
             .and_then(|c| unsafe { c.GetStatus() }.ok())
             .map(|s| s.dwStaticFlags & TS_SS_TRANSITORY != 0);
         let emulated = ctx.as_ref().map(is_imm_emulated);
+        // Consoles (Windows Terminal, conhost) activate TSF with TF_TMAE_CONSOLE.
+        let active_flags = self
+            .inner
+            .borrow()
+            .thread_mgr
+            .as_ref()
+            .and_then(|tm| unsafe { tm.cast::<ITfThreadMgrEx>().ok()?.GetActiveFlags().ok() });
+        self.inner.borrow_mut().console = active_flags.is_some_and(|f| f & TF_TMAE_CONSOLE != 0);
         config::log(&format!(
-            "focus: document {}, context {}, transitory {transitory:?}, imm emulated {emulated:?}, keyboard open {open:?}, disabled {disabled:?}",
+            "focus: document {}, context {}, transitory {transitory:?}, imm emulated {emulated:?}, keyboard open {open:?}, disabled {disabled:?}, active flags {active_flags:x?}",
             yes_no(doc.is_some()),
             yes_no(ctx.is_some())
         ));
@@ -577,6 +667,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 inner.transitory = config::transitory();
                 inner.route = config::route();
                 inner.ignore_after_caret = config::ignore_after_caret();
+                inner.console_del = config::console_del();
             }
             let km: ITfKeystrokeMgr = tm.cast()?;
             let key_sink: ITfKeyEventSink = self.to_interface();
@@ -604,7 +695,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnSetFocus(&self, foreground: BOOL) -> Result<()> {
         guard("OnSetFocus", || {
             if foreground.as_bool() {
-                self.inner.borrow_mut().word.reset();
+                let mut inner = self.inner.borrow_mut();
+                inner.word.reset();
+                inner.tail.reset();
             }
             Ok(())
         })
@@ -621,15 +714,27 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 return Ok(false.into());
             };
-            Ok((self.plan(ctx, wparam.0) != Plan::Pass).into())
+            self.inner.borrow_mut().tested = Some(wparam.0);
+            let plan = self.plan(ctx, wparam.0);
+            if plan == Plan::Pass && self.console_on() {
+                self.console_pass(wparam.0);
+            }
+            Ok((plan != Plan::Pass).into())
         })
     }
 
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
+            let tested = self.inner.borrow_mut().tested.take() == Some(wparam.0);
             let eaten = match self.plan(ctx, wparam.0) {
-                Plan::Pass => false,
+                Plan::Pass => {
+                    if !tested && self.console_on() {
+                        self.console_pass(wparam.0);
+                    }
+                    false
+                }
+                Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::Letter(ch) if self.uses_composition(ctx) => self.type_in_composition(ctx, ch),
                 Plan::Letter(ch) => self.type_in_place(ctx, ch),
                 Plan::Back => self.composition_backspace(ctx),
@@ -688,7 +793,7 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             let Ok(mut inner) = self.inner.try_borrow_mut() else { return Ok(()) };
             // In window-path contexts the word is read from the app's window
             // at each key; the context's own text may be a stand-in.
-            if inner.via_window.contains(&ctx_id(ctx)) {
+            if inner.via_window.contains(&ctx_id(ctx)) || (inner.console_del && inner.console) {
                 return Ok(());
             }
             if inner.composition.is_some() {

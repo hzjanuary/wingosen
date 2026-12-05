@@ -90,10 +90,12 @@ APPS = {a.name: a for a in [
     # The first body line sits just under the note title.
     App('obsidian', 'Obsidian', OBSIDIAN, 8, field=(0.45, 0.19)),
     App('marktext', 'marktext', r'Start-Process $env:LOCALAPPDATA\Programs\marktext\marktext.exe', 8),
+    # Windows PowerShell's PSReadLine: Ctrl+A selects the line, Ctrl+C copies it.
+    App('terminal', 'WindowsTerminal', 'Start-Process wt.exe', 5),
 ]}
 
 # Zalo starts with Windows and raises its window over the app under test.
-ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo'
+ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal'
 
 
 def kill_all():
