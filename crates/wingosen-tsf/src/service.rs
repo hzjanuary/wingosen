@@ -18,7 +18,7 @@ use windows::Win32::UI::TextServices::{
     GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, ITfCompartmentMgr,
     ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext,
     ITfContextComposition, ITfDocumentMgr, ITfEditRecord, ITfKeyEventSink, ITfKeyEventSink_Impl,
-    ITfKeystrokeMgr, ITfSource, ITfTextEditSink, ITfTextEditSink_Impl, ITfTextInputProcessor,
+    ITfKeystrokeMgr, ITfRange, ITfSource, ITfTextEditSink, ITfTextEditSink_Impl, ITfTextInputProcessor,
     ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
     ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfThreadMgrEx, TF_ANCHOR_END,
     TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_E_SYNCHRONOUS, TF_ES_ASYNC, TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC,
@@ -127,6 +127,9 @@ struct Inner {
     recall: Option<Recall>,
     /// Backspaces and keys to send for a `Plan::Recall`.
     replay: Option<(usize, String)>,
+    /// When an inline suggestion was last dropped. One back at once is left
+    /// alone rather than dropped in a loop.
+    dropped_at: Option<std::time::Instant>,
     /// A key replayed through SendInput, to be eaten when it arrives here.
     swallow: Option<usize>,
     /// Contexts where an in-place edit was read back correctly.
@@ -190,6 +193,7 @@ impl TextService {
                 comp_keys: None,
                 recall: None,
                 replay: None,
+                dropped_at: None,
                 swallow: None,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
@@ -276,6 +280,14 @@ fn sync_flags(read_write: bool) -> TF_CONTEXT_EDIT_CONTEXT_FLAGS {
 
 fn ctx_id(ctx: &ITfContext) -> usize {
     ctx.as_raw() as usize
+}
+
+/// Whether the word being typed ends at the start of `sel`: the selection
+/// is empty, or it runs to the end of the text. The second is inline
+/// autocomplete (browser address bars, Excel cells): the suggested rest is
+/// selected after the letters typed, and the next key replaces it.
+fn at_word_end(sel: &ITfRange, ec: u32) -> Result<bool> {
+    Ok(edit::is_empty(sel, ec)? || edit::char_after(sel, ec)?.is_none())
 }
 
 fn utf16_len_of_last_chars(s: &str, chars: usize) -> usize {
@@ -483,7 +495,7 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         self.edit(ctx, false, move |ec| {
             let before = match edit::selection(&ctx2, ec)? {
-                Some(sel) if edit::is_empty(&sel, ec)? => edit::text_before(&sel, ec, READ_BACK)?,
+                Some(sel) if at_word_end(&sel, ec)? => edit::text_before(&sel, ec, READ_BACK)?,
                 _ => return Ok(()),
             };
             let mut inner = this.inner.borrow_mut();
@@ -719,6 +731,8 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
         let eaten2 = eaten.clone();
+        let dropped = Rc::new(Cell::new(false));
+        let dropped2 = dropped.clone();
         let granted = self.request(ctx, sync_flags(true), move |ec| {
             let Some(sel) = edit::selection(&ctx2, ec)? else {
                 config::log("in-place: no selection");
@@ -726,7 +740,18 @@ impl TextService_Impl {
                 return Ok(());
             };
             if !edit::is_empty(&sel, ec)? {
-                config::log("in-place: selection not empty");
+                // A selection running to the end of the text is an inline
+                // suggestion (address bars). It is dropped in an edit of its
+                // own and the letter typed in a second one: Chromium applies
+                // both in one edit with a range one short and leaves the
+                // suggestion's last character behind.
+                let recent = this.inner.borrow().dropped_at.is_some_and(|t| t.elapsed().as_millis() < 300);
+                if edit::char_after(&sel, ec)?.is_none() && !recent {
+                    edit::clear(&sel, ec)?;
+                    dropped2.set(true);
+                } else {
+                    config::log("in-place: selection not empty");
+                }
                 return Ok(());
             }
             let ignore_after = this.inner.borrow().ignore_after_caret;
@@ -772,6 +797,11 @@ impl TextService_Impl {
             }
             Ok(())
         });
+        if dropped.get() {
+            self.inner.borrow_mut().dropped_at = Some(std::time::Instant::now());
+            config::detail("in-place: suggestion dropped in its own edit");
+            return self.type_in_place(ctx, ch);
+        }
         match granted {
             Granted::Ran => eaten.get(),
             Granted::Busy => self.queue_key(ctx, Queued::Letter(ch)),
@@ -1253,7 +1283,7 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             }
             let sel = edit::selection(ctx, ec)?;
             let before = match &sel {
-                Some(sel) if edit::is_empty(sel, ec)? => edit::text_before(sel, ec, READ_BACK)?,
+                Some(sel) if at_word_end(sel, ec)? => edit::text_before(sel, ec, READ_BACK)?,
                 _ => String::new(),
             };
             let id = ctx_id(ctx);
