@@ -179,9 +179,77 @@ pub fn suffix_edit<'a>(old: &str, new: &'a str) -> (usize, &'a str) {
     (old[prefix..].chars().count(), &new[prefix..])
 }
 
+/// Vowels with each tone, in Telex tone-key order: none, s, f, r, x, j.
+const TONED: [(&str, &str); 12] = [
+    ("aáàảãạ", "a"),
+    ("ăắằẳẵặ", "aw"),
+    ("âấầẩẫậ", "aa"),
+    ("eéèẻẽẹ", "e"),
+    ("êếềểễệ", "ee"),
+    ("iíìỉĩị", "i"),
+    ("oóòỏõọ", "o"),
+    ("ôốồổỗộ", "oo"),
+    ("ơớờởỡợ", "ow"),
+    ("uúùủũụ", "u"),
+    ("ưứừửữự", "uw"),
+    ("yýỳỷỹỵ", "y"),
+];
+const TONE_KEYS: [char; 6] = [' ', 's', 'f', 'r', 'x', 'j'];
+
+/// Telex keys that type `word`: marks inline, the tone key last. Used to
+/// type a word again from scratch. `None` for anything but Vietnamese
+/// letters, or more than one tone.
+pub fn telex_keys(word: &str) -> Option<String> {
+    let mut keys = String::new();
+    let mut tone = None;
+    for c in word.chars() {
+        let lower = c.to_lowercase().next()?;
+        let upper = c != lower;
+        let (base, t) = if lower == 'đ' {
+            ("dd", 0)
+        } else if lower.is_ascii_lowercase() {
+            (&*lower.to_string(), 0)
+        } else {
+            TONED.iter().find_map(|(set, base)| set.chars().position(|v| v == lower).map(|t| (*base, t)))?
+        };
+        if t > 0 {
+            if tone.is_some() {
+                return None;
+            }
+            tone = Some(TONE_KEYS[t]);
+        }
+        if upper {
+            keys.extend(base.chars().map(|k| k.to_ascii_uppercase()));
+        } else {
+            keys.push_str(base);
+        }
+    }
+    keys.extend(tone);
+    Some(keys)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn telex_keys_type_the_word_back() {
+        for word in ["người", "chào", "tiê", "Việt", "đường", "được", "ĐI", "khỏe", "quả", "ban", "Tôi", "gõ"] {
+            let keys = telex_keys(word).unwrap_or_else(|| panic!("no keys for {word}"));
+            let mut w = Word::new();
+            let mut shown = String::new();
+            for k in keys.chars() {
+                shown = w.type_key(k, &shown).to_string();
+            }
+            assert_eq!(shown, word, "keys {keys}");
+        }
+    }
+
+    #[test]
+    fn telex_keys_refuse_what_is_not_a_word() {
+        assert_eq!(telex_keys("a1"), None);
+        assert_eq!(telex_keys("ầá"), None);
+    }
 
     /// Types `keys` the way the host does: plain keys reach the document and
     /// are picked up by `sync`, changing keys go through `type_key`.

@@ -25,7 +25,9 @@ use windows::Win32::UI::TextServices::{
     TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{ConsoleTail, MAX_WORD_CHARS, Word, console_rewrite, is_word_char, suffix_edit, trailing_word};
+use wingosen_typing::{
+    ConsoleTail, MAX_WORD_CHARS, Word, console_rewrite, is_word_char, suffix_edit, telex_keys, trailing_word,
+};
 
 use crate::clickwatch;
 use crate::config::{self, EditMode, Route, Transitory};
@@ -127,6 +129,18 @@ struct Inner {
     recall: Option<Recall>,
     /// Backspaces and keys to send for a `Plan::Recall`.
     replay: Option<(usize, String)>,
+    /// The start of the word left of an open composition, outside it: the
+    /// word was there before the composition began. Composing over it
+    /// instead makes Zalo and Discord keep the old text next to the new.
+    prefix: String,
+    /// A word typed again through SendInput is on its way: the composition
+    /// its first letter opens must not pick up the old word before the
+    /// caret, which the app may not have deleted yet.
+    replay_left: usize,
+    /// The last word was committed by a key and no key has moved the caret
+    /// since: the word before it is not one to come back to, and the app
+    /// may not report the committed key yet (Discord).
+    after_commit: bool,
     /// When an inline suggestion was last dropped. One back at once is left
     /// alone rather than dropped in a loop.
     dropped_at: Option<std::time::Instant>,
@@ -193,6 +207,9 @@ impl TextService {
                 comp_keys: None,
                 recall: None,
                 replay: None,
+                prefix: String::new(),
+                replay_left: 0,
+                after_commit: false,
                 dropped_at: None,
                 swallow: None,
                 verified: HashSet::new(),
@@ -875,6 +892,14 @@ impl TextService_Impl {
         sent
     }
 
+    /// A key left to the app (Backspace, arrows, Home/End) may move the
+    /// caret back onto a word.
+    fn note_caret_key(&self, vk: usize, plan: Plan) {
+        if plan == Plan::Pass && !is_toggle_or_shift(vk) {
+            self.inner.borrow_mut().after_commit = false;
+        }
+    }
+
     fn refuse_in_place(&self, ctx: &ITfContext) {
         let mut inner = self.inner.borrow_mut();
         if inner.mode == EditMode::Auto {
@@ -888,35 +913,83 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
         let eaten2 = eaten.clone();
+        let retype: Rc<std::cell::RefCell<Option<(usize, String)>>> = Rc::default();
+        let retype2 = retype.clone();
         let ran = self.edit(ctx, true, move |ec| {
             let comp = this.inner.borrow().composition.clone();
             let comp = match comp {
                 Some(c) => c,
                 None => {
                     let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+                    // A word right before the caret is kept as the start of
+                    // the word being typed, so a tone added after coming
+                    // back to it (Backspace, arrows, Home/End) lands on it.
+                    // Only where composition is the chosen mode: contexts
+                    // that fell back to it may not report their text.
+                    let replaying = std::mem::take(&mut this.inner.borrow_mut().replay_left) > 0;
+                    let after_commit = std::mem::take(&mut this.inner.borrow_mut().after_commit);
+                    let seed = match this.inner.borrow().mode {
+                        EditMode::Composition if !replaying && !after_commit => word_to_recompose(ec, &sel)?,
+                        _ => None,
+                    };
                     let cc: ITfContextComposition = ctx2.cast()?;
                     let sink: ITfCompositionSink = this.to_interface();
                     let c = unsafe { cc.StartComposition(ec, &sel, &sink)? };
                     let mut inner = this.inner.borrow_mut();
                     inner.word.reset();
                     inner.composition = Some(c.clone());
-                    inner.comp_keys = Some(String::new());
+                    match seed {
+                        Some(w) => {
+                            config::detail(&format!("composition: word of {} chars before it", w.chars().count()));
+                            inner.word.sync(&w);
+                            inner.prefix = w;
+                            // The keys typed do not spell this word.
+                            inner.comp_keys = None;
+                        }
+                        None => {
+                            inner.prefix.clear();
+                            inner.comp_keys = Some(String::new());
+                        }
+                    }
                     c
                 }
             };
-            let new = {
+            let (shown, new, prefix) = {
                 let mut inner = this.inner.borrow_mut();
                 let shown = inner.word.shown().to_owned();
                 let new = inner.word.type_key(ch, &shown).to_owned();
                 if let Some(keys) = inner.comp_keys.as_mut() {
                     keys.push(ch);
                 }
-                new
+                (shown, new, inner.prefix.clone())
             };
-            set_composition_text(&ctx2, ec, &comp, &new)?;
+            if let Some(rest) = new.strip_prefix(prefix.as_str()) {
+                set_composition_text(&ctx2, ec, &comp, rest)?;
+            } else if let Some(keys) = telex_keys(&new) {
+                // The key changes the part before the composition: type the
+                // whole word again as real keys, which the app keeps.
+                let typed = shown.strip_prefix(prefix.as_str()).unwrap_or("").to_owned();
+                set_composition_text(&ctx2, ec, &comp, &typed)?;
+                this.finish_composition(ec);
+                let backs = shown.chars().count();
+                *retype2.borrow_mut() = Some((backs, keys));
+            } else {
+                let mut typed = shown.strip_prefix(prefix.as_str()).unwrap_or("").to_owned();
+                typed.push(ch);
+                this.inner.borrow_mut().word.sync(&format!("{prefix}{typed}"));
+                set_composition_text(&ctx2, ec, &comp, &typed)?;
+            }
             eaten2.set(true);
             Ok(())
         });
+        if let Some((backs, keys)) = retype.borrow_mut().take() {
+            let sent = imm::send_keys(backs, &keys);
+            let mut inner = self.inner.borrow_mut();
+            if sent {
+                inner.replay_left = 1;
+            }
+            config::detail(&format!("composition: word typed again, {} keys: {}", keys.len(), yes_no(sent)));
+        }
         ran && eaten.get()
     }
 
@@ -930,8 +1003,10 @@ impl TextService_Impl {
             // The keys no longer spell the word.
             this.inner.borrow_mut().comp_keys = None;
             this.inner.borrow_mut().word.sync(&shorter);
-            set_composition_text(&ctx2, ec, &comp, &shorter)?;
-            if shorter.is_empty() {
+            let prefix = this.inner.borrow().prefix.clone();
+            let typed = shorter.strip_prefix(prefix.as_str()).unwrap_or("").to_owned();
+            set_composition_text(&ctx2, ec, &comp, &typed)?;
+            if typed.is_empty() {
                 this.finish_composition(ec);
             }
             Ok(())
@@ -943,7 +1018,11 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
-            let mut text = this.inner.borrow().word.shown().to_owned();
+            let mut text = {
+                let inner = this.inner.borrow();
+                let shown = inner.word.shown();
+                shown.strip_prefix(inner.prefix.as_str()).unwrap_or(shown).to_owned()
+            };
             let chars = text.chars().count();
             text.push(c);
             set_composition_text(&ctx2, ec, &comp, &text)?;
@@ -961,6 +1040,7 @@ impl TextService_Impl {
                 };
             }
             this.finish_composition(ec);
+            this.inner.borrow_mut().after_commit = true;
             Ok(())
         })
     }
@@ -978,6 +1058,7 @@ impl TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             inner.word.reset();
             inner.comp_keys = None;
+            inner.prefix.clear();
             inner.composition.take()
         };
         if let Some(c) = comp {
@@ -1053,6 +1134,16 @@ fn compartment(mgr: &ITfCompartmentMgr, id: &GUID) -> Option<i32> {
 
 fn yes_no(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
+}
+
+/// The word right before an empty selection, when nothing word-like follows
+/// the caret.
+fn word_to_recompose(ec: u32, sel: &ITfRange) -> Result<Option<String>> {
+    if !edit::is_empty(sel, ec)? || edit::char_after(sel, ec)?.is_some_and(is_word_char) {
+        return Ok(None);
+    }
+    let Ok(text) = edit::text_before(sel, ec, READ_BACK) else { return Ok(None) };
+    Ok(trailing_word(&text).filter(|w| !w.is_empty()).map(str::to_owned))
 }
 
 fn set_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<()> {
@@ -1162,6 +1253,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             let plan = self.plan(ctx, wparam.0);
             self.watch_letter(ctx, wparam.0, plan);
+            self.note_caret_key(wparam.0, plan);
             self.inner.borrow_mut().tested = Some((wparam.0, plan));
             if plan == Plan::Pass && self.console_on() {
                 self.console_pass(wparam.0);
@@ -1185,6 +1277,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     }
                     let plan = self.plan(ctx, wparam.0);
                     self.watch_letter(ctx, wparam.0, plan);
+                    self.note_caret_key(wparam.0, plan);
                     (false, plan)
                 }
             };
@@ -1322,6 +1415,7 @@ impl ITfCompositionSink_Impl for TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             inner.composition = None;
             inner.comp_keys = None;
+            inner.prefix.clear();
             inner.word.reset();
             Ok(())
         })

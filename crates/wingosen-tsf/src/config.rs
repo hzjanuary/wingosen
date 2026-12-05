@@ -59,12 +59,28 @@ fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]).to_ascii_lowercase())
 }
 
+/// Apps whose editor redraws from its own model and drops part of an
+/// in-place edit (Discord keeps the inserted text and loses the deletion).
+const COMPOSITION_PROCS: &str = "discord.exe";
+
 pub fn edit_mode() -> EditMode {
     match string_value(&w!("Mode")).as_deref() {
         Some("inplace") => EditMode::InPlace,
         Some("composition") => EditMode::Composition,
+        _ if listed(&w!("CompositionProcs"), COMPOSITION_PROCS) => EditMode::Composition,
         _ => EditMode::Auto,
     }
+}
+
+/// Whether this process's executable is in the space-separated list stored
+/// under `name`, or in `default` when the value is absent.
+fn listed(name: &windows_core::PCWSTR, default: &str) -> bool {
+    let list = string_value(name).unwrap_or_else(|| default.to_owned());
+    let Some(exe) = std::env::current_exe().ok().and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
+    else {
+        return false;
+    };
+    list.split_whitespace().any(|n| n.eq_ignore_ascii_case(&exe))
 }
 
 pub fn transitory() -> Transitory {
@@ -109,12 +125,7 @@ pub fn console_del() -> bool {
 /// space-separated list of executable names to treat as consoles, for
 /// terminals such as Alacritty that drop committed text but do not say so.
 pub fn listed_console() -> bool {
-    let Some(list) = string_value(&w!("ConsoleProcs")) else { return false };
-    let Some(exe) = std::env::current_exe().ok().and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
-    else {
-        return false;
-    };
-    list.split_whitespace().any(|name| name == exe)
+    listed(&w!("ConsoleProcs"), "")
 }
 
 fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
