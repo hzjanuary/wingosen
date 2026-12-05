@@ -92,10 +92,14 @@ APPS = {a.name: a for a in [
     App('marktext', 'marktext', r'Start-Process $env:LOCALAPPDATA\Programs\marktext\marktext.exe', 8),
     # Windows PowerShell's PSReadLine: Ctrl+A selects the line, Ctrl+C copies it.
     App('terminal', 'WindowsTerminal', 'Start-Process wt.exe', 5),
+    # The VM has no OpenGL: Mesa's opengl32.dll sits next to alacritty.exe
+    # and draws in software.
+    App('alacritty', 'alacritty',
+        r"$env:GALLIUM_DRIVER='llvmpipe'; Start-Process C:\t\alacritty\alacritty.exe", 6),
 ]}
 
 # Zalo starts with Windows and raises its window over the app under test.
-ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal'
+ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp'
 
 
 def kill_all():

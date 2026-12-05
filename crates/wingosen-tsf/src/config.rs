@@ -103,6 +103,18 @@ pub fn console_del() -> bool {
     string_value(&w!("Console")).as_deref() == Some("del")
 }
 
+/// Whether this process is listed in ConsoleProcs (experimental): a
+/// space-separated list of executable names to treat as consoles, for
+/// terminals such as Alacritty that drop committed text but do not say so.
+pub fn listed_console() -> bool {
+    let Some(list) = string_value(&w!("ConsoleProcs")) else { return false };
+    let Some(exe) = std::env::current_exe().ok().and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
+    else {
+        return false;
+    };
+    list.split_whitespace().any(|name| name == exe)
+}
+
 fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
     let mut value = 0u32;
     let mut size = 4u32;

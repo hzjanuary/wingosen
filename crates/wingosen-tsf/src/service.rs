@@ -74,6 +74,8 @@ struct Inner {
     key_seen: bool,
     /// Experimental switch for the console path.
     console_del: bool,
+    /// This process is listed in ConsoleProcs.
+    force_console: bool,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
     console: bool,
     /// What the console typed since its caret last jumped.
@@ -114,6 +116,7 @@ impl TextService {
                 composition: None,
                 key_seen: false,
                 console_del: false,
+                force_console: false,
                 console: false,
                 tail: ConsoleTail::default(),
                 tested: None,
@@ -596,7 +599,10 @@ impl TextService_Impl {
             .thread_mgr
             .as_ref()
             .and_then(|tm| unsafe { tm.cast::<ITfThreadMgrEx>().ok()?.GetActiveFlags().ok() });
-        self.inner.borrow_mut().console = active_flags.is_some_and(|f| f & TF_TMAE_CONSOLE != 0);
+        let console = active_flags.is_some_and(|f| f & TF_TMAE_CONSOLE != 0);
+        let mut inner = self.inner.borrow_mut();
+        inner.console = console || inner.force_console;
+        drop(inner);
         config::log(&format!(
             "focus: document {}, context {}, transitory {transitory:?}, imm emulated {emulated:?}, keyboard open {open:?}, disabled {disabled:?}, active flags {active_flags:x?}",
             yes_no(doc.is_some()),
@@ -668,6 +674,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 inner.route = config::route();
                 inner.ignore_after_caret = config::ignore_after_caret();
                 inner.console_del = config::console_del();
+                inner.force_console = config::listed_console();
             }
             let km: ITfKeystrokeMgr = tm.cast()?;
             let key_sink: ITfKeyEventSink = self.to_interface();
