@@ -94,6 +94,9 @@ APPS = {a.name: a for a in [
     App('terminal', 'WindowsTerminal', 'Start-Process wt.exe', 5),
     # The VM has no OpenGL: Mesa's opengl32.dll sits next to alacritty.exe
     # and draws in software.
+    # Warp types into its own editor at the bottom; the shell gets the line
+    # on Enter. Onboarding was skipped by hand once ("Skip", "Skip for now").
+    App('warp', 'warp', r'Start-Process "$env:LOCALAPPDATA\Programs\Warp\warp.exe"', 10, field=(0.6, 0.93)),
     App('alacritty', 'alacritty',
         r"$env:GALLIUM_DRIVER='llvmpipe'; Start-Process C:\t\alacritty\alacritty.exe", 6),
 ]}
