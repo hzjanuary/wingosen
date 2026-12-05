@@ -26,9 +26,13 @@ def _vscode(extra=''):
 
 
 class App:
-    def __init__(self, name, proc, launch, wait, prep=None, field=(0.35, 0.3), addr=False, setup=None):
+    def __init__(self, name, proc, launch, wait, prep=None, field=(0.35, 0.3), addr=False, setup=None,
+                 whole_change=False):
         self.name, self.proc, self.launch, self.wait = name, proc, launch, wait
         self.prep, self.field, self.addr = prep, field, addr
+        # Latency watches every area that typing changes, not only the top one:
+        # a sheet shows the text in the formula bar and in the cell.
+        self.whole_change = whole_change
         # Host-side step before launch, e.g. copying files into the VM.
         self.setup = setup
 
@@ -59,6 +63,15 @@ IDEA = (r"$o = Get-ChildItem $env:APPDATA\JetBrains -Directory -Filter IntelliJI
         r"if ($o) { Set-Content (Join-Path $o.FullName 'options\editor.xml') '" + IDEA_EDITOR + r"' }; "
         r'New-Item -Force -ItemType Directory C:\t\ij | Out-Null; Set-Content C:\t\ij\probe.txt $null; '
         r'Start-Process C:\t\idea\bin\idea64.exe C:\t\ij\probe.txt')
+
+
+# The public test sheet anyone may edit; its second tab is kept empty.
+GSHEET = ('https://docs.google.com/spreadsheets/d/1yaSjXDYO2bRCwV2DR8DatN1QGBowzmo67J7LrkAmHF0/edit')
+
+
+def _gsheet_prep():
+    click(308 / 1600, 883 / 900)
+    time.sleep(1.5)
 
 
 def _idea_prep():
@@ -136,6 +149,10 @@ APPS = {a.name: a for a in [
     # IntelliJ IDEA from the Windows zip, unpacked to C:\t\idea. First start was
     # walked through by hand (agreement, no statistics, skip import).
     App('idea', 'idea64', IDEA, 25, prep=_idea_prep, field=(0.65, 0.4)),
+    # Kiosk with a profile of its own: the VM's default Edge profile is signed in.
+    App('gsheet', 'msedge', r"Remove-Item C:\t\gs-profile -Recurse -Force -ea 0; Start-Process msedge.exe "
+        r"'--kiosk %s --edge-kiosk-type=fullscreen --no-first-run --user-data-dir=C:\t\gs-profile'" % GSHEET, 15,
+        prep=_gsheet_prep, field=(96 / 1600, 176 / 900), whole_change=True),
     _swing('area'),
     _swing('field'),
     _swing('pane'),

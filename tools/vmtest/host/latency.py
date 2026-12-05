@@ -72,7 +72,7 @@ def calibrate(app, outdir):
               if g[0] > skip_top and g[1] < (bottom - top) - 45]
     if not groups:
         raise RuntimeError(f'{app.name}: no text line found')
-    y0, y1 = groups[0]
+    y0, y1 = (groups[0][0], groups[-1][1]) if app.whole_change else groups[0]
     # Room above for marks and below for an underline, the whole line wide.
     band = (left + 4, top + max(y0 - 14, 0), right - left - 8, y1 - y0 + 1 + 34)
     probe.cmd('band %d %d %d %d' % band)
