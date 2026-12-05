@@ -11,7 +11,8 @@ use std::rc::Rc;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
+    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
     GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, ITfCompartmentMgr,
@@ -20,7 +21,8 @@ use windows::Win32::UI::TextServices::{
     ITfKeystrokeMgr, ITfSource, ITfTextEditSink, ITfTextEditSink_Impl, ITfTextInputProcessor,
     ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
     ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfThreadMgrEx, TF_ANCHOR_END,
-    TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
+    TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_E_SYNCHRONOUS, TF_ES_ASYNC, TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC,
+    TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{ConsoleTail, MAX_WORD_CHARS, Word, console_rewrite, is_word_char, suffix_edit, trailing_word};
@@ -49,6 +51,27 @@ enum Plan {
     Imm(char),
     /// Rewrite the word in a console by sending DEL characters.
     Console(char),
+    /// A key that types text, put behind an edit the app has not taken yet.
+    Queue(Queued),
+}
+
+/// Keys typed through queued edit sessions while the app is busy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Queued {
+    /// A letter, run through the engine against the word found then.
+    Letter(char),
+    /// Space, a digit or punctuation.
+    Text(char),
+    Back,
+}
+
+/// What became of a request for an edit session.
+enum Granted {
+    /// It ran, or TSF queued it (asynchronous requests).
+    Ran,
+    /// The app could not grant a synchronous session right now.
+    Busy,
+    Refused,
 }
 
 struct Inner {
@@ -80,8 +103,12 @@ struct Inner {
     console: bool,
     /// What the console typed since its caret last jumped.
     tail: ConsoleTail,
-    /// Key last seen by OnTestKeyDown, so OnKeyDown does not count it twice.
-    tested: Option<usize>,
+    /// Key last seen by OnTestKeyDown and its plan: OnKeyDown reuses the
+    /// plan instead of reading the document a second time.
+    tested: Option<(usize, Plan)>,
+    /// Context and number of queued edit sessions not yet run. While any is
+    /// pending, every text key is queued too, so keys keep their order.
+    queued: Option<(usize, u32)>,
 }
 
 #[implement(
@@ -120,6 +147,7 @@ impl TextService {
                 console: false,
                 tail: ConsoleTail::default(),
                 tested: None,
+                queued: None,
             }),
         }
     }
@@ -149,6 +177,21 @@ fn is_toggle_or_shift(vk: usize) -> bool {
     matches!(vk, 0x10..=0x12 | 0x14 | 0xA0..=0xA5)
 }
 
+/// The character a key types with the current keyboard state, for keys
+/// that type one character.
+fn typed_char(vk: usize) -> Option<char> {
+    let mut state = [0u8; 256];
+    unsafe { GetKeyboardState(&mut state) }.ok()?;
+    let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) };
+    let mut buf = [0u16; 4];
+    // Flag 4: leave the keyboard's dead-key state alone.
+    let n = unsafe { ToUnicode(vk as u32, scan, Some(&state), &mut buf, 4) };
+    if n != 1 {
+        return None;
+    }
+    char::from_u32(buf[0] as u32).filter(|c| !c.is_control())
+}
+
 fn modifier_down() -> bool {
     [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().any(|k| key_down(k.0))
 }
@@ -171,6 +214,10 @@ fn is_imm_emulated(ctx: &ITfContext) -> bool {
     let Ok(doc) = (unsafe { ctx.GetDocumentMgr() }) else { return false };
     let Ok(mgr) = doc.cast::<ITfCompartmentMgr>() else { return false };
     compartment(&mgr, &GUID_EMULATED_DOCUMENT_MGR).is_some_and(|v| v & 1 != 0)
+}
+
+fn sync_flags(read_write: bool) -> TF_CONTEXT_EDIT_CONTEXT_FLAGS {
+    if read_write { TF_ES_SYNC | TF_ES_READWRITE } else { TF_ES_SYNC | TF_ES_READ }
 }
 
 fn ctx_id(ctx: &ITfContext) -> usize {
@@ -221,6 +268,16 @@ impl TextService_Impl {
         if composing {
             return Plan::EndComposition;
         }
+        if letter.is_none() && self.has_queue(ctx) {
+            if vk == VK_BACK.0 as usize {
+                return Plan::Queue(Queued::Back);
+            }
+            if is_printable(vk)
+                && let Some(c) = typed_char(vk)
+            {
+                return Plan::Queue(Queued::Text(c));
+            }
+        }
         match letter {
             Some(_) if read_only(ctx) => {
                 config::log("letter passed: context is read-only or has no status");
@@ -233,7 +290,16 @@ impl TextService_Impl {
                 Plan::Letter(ch)
             }
             Some(ch) => {
-                self.sync_now(ctx);
+                if self.has_queue(ctx) {
+                    config::detail("letter: behind a queued edit");
+                    return Plan::Letter(ch);
+                }
+                if !self.sync_now(ctx) {
+                    // The app is busy (Notepad while it catches up with fast
+                    // typing): type the letter ourselves once it can take it.
+                    config::detail("letter: app busy, typed by us");
+                    return Plan::Letter(ch);
+                }
                 if self.inner.borrow_mut().word.would_change(ch) {
                     config::detail("letter: changes the word");
                     Plan::Letter(ch)
@@ -299,7 +365,8 @@ impl TextService_Impl {
     /// Brings the word in step with the text before the caret right now.
     /// The word kept from `OnEndEdit` can be stale: MarkText re-renders the
     /// paragraph after Backspace and reports an empty line in between.
-    fn sync_now(&self, ctx: &ITfContext) {
+    /// Returns false when the app does not grant the read.
+    fn sync_now(&self, ctx: &ITfContext) -> bool {
         let this = self.to_object();
         let ctx2 = ctx.clone();
         self.edit(ctx, false, move |ec| {
@@ -313,7 +380,7 @@ impl TextService_Impl {
                 None => inner.word.reset(),
             }
             Ok(())
-        });
+        })
     }
 
     /// Whether to try rewriting words through the app's window. Transitory
@@ -401,30 +468,128 @@ impl TextService_Impl {
         ran && done.get()
     }
 
-    /// Runs `body` in a synchronous read/write edit session. Returns false
-    /// when the app does not grant one.
+    /// Runs `body` in a synchronous edit session, read/write or read-only.
+    /// Returns false when the app does not grant one.
     fn edit(&self, ctx: &ITfContext, flags_rw: bool, body: impl FnOnce(u32) -> Result<()> + 'static) -> bool {
+        matches!(self.request(ctx, sync_flags(flags_rw), body), Granted::Ran)
+    }
+
+    fn request(
+        &self,
+        ctx: &ITfContext,
+        flags: TF_CONTEXT_EDIT_CONTEXT_FLAGS,
+        body: impl FnOnce(u32) -> Result<()> + 'static,
+    ) -> Granted {
         let tid = self.inner.borrow().tid;
-        let flags = if flags_rw { TF_ES_SYNC | TF_ES_READWRITE } else { TF_ES_SYNC | TF_ES_READ };
         match unsafe { ctx.RequestEditSession(tid, &EditSession::new(body), flags) } {
-            Ok(hr) if hr.is_ok() => true,
+            Ok(hr) if hr == TF_E_SYNCHRONOUS => {
+                config::detail("edit session refused: app busy");
+                Granted::Busy
+            }
+            Ok(hr) if hr.is_ok() => Granted::Ran,
             Ok(hr) => {
                 config::log(&format!("edit session refused: {hr:?}"));
-                false
+                Granted::Refused
             }
             Err(e) => {
                 config::log(&format!("RequestEditSession failed: {e:?}"));
+                Granted::Refused
+            }
+        }
+    }
+
+    fn has_queue(&self, ctx: &ITfContext) -> bool {
+        self.inner.borrow().queued.is_some_and(|(id, n)| id == ctx_id(ctx) && n > 0)
+    }
+
+    /// Types a key through an asynchronous edit session, which TSF runs once
+    /// the app can take it, in the order requested. Used when the app refuses
+    /// a synchronous session: passing the key on instead would type it raw.
+    /// Enter, Tab and arrows are not queued and can overtake queued keys.
+    fn queue_key(&self, ctx: &ITfContext, key: Queued) -> bool {
+        let id = ctx_id(ctx);
+        {
+            let mut inner = self.inner.borrow_mut();
+            let n = match inner.queued {
+                Some((qid, n)) if qid == id => n,
+                _ => 0,
+            };
+            if n == 0 {
+                config::detail("edit queued: app busy");
+            }
+            inner.queued = Some((id, n + 1));
+        }
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let body = move |ec| {
+            this.dequeued(id);
+            this.run_queued(&ctx2, ec, key)
+        };
+        match self.request(ctx, TF_ES_ASYNC | TF_ES_READWRITE, body) {
+            Granted::Ran => true,
+            _ => {
+                self.dequeued(id);
                 false
             }
         }
     }
 
+    fn dequeued(&self, id: usize) {
+        let mut inner = self.inner.borrow_mut();
+        inner.queued = match inner.queued {
+            Some((qid, n)) if qid == id && n > 1 => Some((qid, n - 1)),
+            Some((qid, _)) if qid == id => None,
+            other => other,
+        };
+    }
+
+    fn run_queued(&self, ctx: &ITfContext, ec: u32, key: Queued) -> Result<()> {
+        let Some(sel) = edit::selection(ctx, ec)? else {
+            config::log("queued key dropped: no selection");
+            return Ok(());
+        };
+        let empty = edit::is_empty(&sel, ec)?;
+        if !empty {
+            edit::clear(&sel, ec)?;
+        }
+        let (delete, insert) = match key {
+            Queued::Back if empty => {
+                let before = edit::text_before(&sel, ec, 2)?;
+                (before.chars().last().map_or(0, char::len_utf16), String::new())
+            }
+            Queued::Back => (0, String::new()),
+            Queued::Text(c) => (0, c.to_string()),
+            Queued::Letter(ch) => {
+                let ignore_after = self.inner.borrow().ignore_after_caret;
+                let mid_word = !ignore_after && edit::char_after(&sel, ec)?.is_some_and(is_word_char);
+                let text = if empty && !mid_word { edit::text_before(&sel, ec, READ_BACK)? } else { String::new() };
+                match trailing_word(&text) {
+                    Some(before) => {
+                        let new = self.inner.borrow_mut().word.type_key(ch, before).to_owned();
+                        let (del_chars, insert) = suffix_edit(before, &new);
+                        (utf16_len_of_last_chars(before, del_chars), insert.to_owned())
+                    }
+                    None => (0, ch.to_string()),
+                }
+            }
+        };
+        // Counts only: never the text.
+        config::detail(&format!(
+            "queued key ran: delete {delete}, insert {} units",
+            insert.encode_utf16().count()
+        ));
+        edit::replace_before(ctx, ec, &sel, delete, &insert, TF_ST_CORRECTION)
+    }
+
     fn type_in_place(&self, ctx: &ITfContext, ch: char) -> bool {
+        if self.has_queue(ctx) {
+            return self.queue_key(ctx, Queued::Letter(ch));
+        }
         let this = self.to_object();
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
         let eaten2 = eaten.clone();
-        let ran = self.edit(ctx, true, move |ec| {
+        let granted = self.request(ctx, sync_flags(true), move |ec| {
             let Some(sel) = edit::selection(&ctx2, ec)? else {
                 config::log("in-place: no selection");
                 this.refuse_in_place(&ctx2);
@@ -477,7 +642,11 @@ impl TextService_Impl {
             }
             Ok(())
         });
-        ran && eaten.get()
+        match granted {
+            Granted::Ran => eaten.get(),
+            Granted::Busy => self.queue_key(ctx, Queued::Letter(ch)),
+            Granted::Refused => false,
+        }
     }
 
     fn refuse_in_place(&self, ctx: &ITfContext) {
@@ -577,6 +746,7 @@ impl TextService_Impl {
             inner.composition = None;
             inner.key_seen = false;
             inner.tail.reset();
+            inner.queued = None;
         }
         let ctx = doc.and_then(|d| unsafe { d.GetTop() }.ok());
         let open = self.inner.borrow().thread_mgr.as_ref().and_then(|tm| {
@@ -721,8 +891,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 return Ok(false.into());
             };
-            self.inner.borrow_mut().tested = Some(wparam.0);
             let plan = self.plan(ctx, wparam.0);
+            self.inner.borrow_mut().tested = Some((wparam.0, plan));
             if plan == Plan::Pass && self.console_on() {
                 self.console_pass(wparam.0);
             }
@@ -733,8 +903,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
-            let tested = self.inner.borrow_mut().tested.take() == Some(wparam.0);
-            let eaten = match self.plan(ctx, wparam.0) {
+            let tested = self.inner.borrow_mut().tested.take();
+            let (tested, plan) = match tested {
+                Some((vk, plan)) if vk == wparam.0 => (true, plan),
+                _ => (false, self.plan(ctx, wparam.0)),
+            };
+            let eaten = match plan {
                 Plan::Pass => {
                     if !tested && self.console_on() {
                         self.console_pass(wparam.0);
@@ -746,6 +920,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Letter(ch) => self.type_in_place(ctx, ch),
                 Plan::Back => self.composition_backspace(ctx),
                 Plan::Imm(ch) => self.type_imm(ctx, ch),
+                Plan::Queue(key) => self.queue_key(ctx, key),
                 Plan::EndComposition => {
                     self.end_composition(ctx);
                     false
