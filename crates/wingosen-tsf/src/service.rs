@@ -31,6 +31,7 @@ use crate::config::{self, EditMode, Route, Transitory};
 use crate::edit::{self, EditSession};
 use crate::guard;
 use crate::imm;
+use crate::repost;
 use crate::sta::Sta;
 
 /// How far back to read for the current word, in UTF-16 units: one more than
@@ -47,6 +48,9 @@ enum Plan {
     Back,
     /// Finish the open composition, then let the app handle the key.
     EndComposition,
+    /// Add this character to the open composition and finish it, so the key
+    /// that ends a word reaches the app with the word.
+    CommitWith(char),
     /// Rewrite the word through the app's window (IMM32 apps).
     Imm(char),
     /// Rewrite the word in a console by sending DEL characters.
@@ -92,6 +96,8 @@ struct Inner {
     /// Contexts whose window reported its text: words there are rewritten
     /// through the window.
     via_window: HashSet<usize>,
+    /// Contexts already checked for an IMM32 window that hides its text.
+    imm_checked: HashSet<usize>,
     composition: Option<ITfComposition>,
     /// Set once the first key after a focus change has been logged.
     key_seen: bool,
@@ -140,6 +146,7 @@ impl TextService {
                 no_in_place: HashSet::new(),
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
+                imm_checked: HashSet::new(),
                 composition: None,
                 key_seen: false,
                 console_del: false,
@@ -251,6 +258,9 @@ impl TextService_Impl {
             inner.word.sync(inner.tail.word());
             return if inner.word.would_change(ch) { Plan::Console(ch) } else { Plan::Pass };
         }
+        if letter.is_some() {
+            self.check_hidden_text(ctx);
+        }
         if let Some(ch) = letter
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm(ctx, ch)
@@ -261,6 +271,15 @@ impl TextService_Impl {
             return match letter {
                 Some(ch) if !read_only(ctx) => Plan::Letter(ch),
                 _ if composing && vk == VK_BACK.0 as usize => Plan::Back,
+                // Shift for a capital letter keeps the word going.
+                _ if is_toggle_or_shift(vk) => Plan::Pass,
+                // An IMM32 app drops a key we claim and then hand back (Java
+                // lost every space after a word), so a key that types one
+                // character goes into the composition instead.
+                _ if composing && is_printable(vk) => match typed_char(vk) {
+                    Some(c) => Plan::CommitWith(c),
+                    None => Plan::EndComposition,
+                },
                 _ if composing => Plan::EndComposition,
                 _ => Plan::Pass,
             };
@@ -381,6 +400,24 @@ impl TextService_Impl {
             }
             Ok(())
         })
+    }
+
+    /// IMM32 apps that do not report their text (Java: Swing, IntelliJ) keep
+    /// a typed letter in the stand-in context only until they take it, so
+    /// the in-place probe reads it back and later letters find no word. They
+    /// get a composition from the first letter, as Microsoft's Telex uses.
+    fn check_hidden_text(&self, ctx: &ITfContext) {
+        let id = ctx_id(ctx);
+        {
+            let mut inner = self.inner.borrow_mut();
+            if inner.mode != EditMode::Auto || !inner.imm_checked.insert(id) {
+                return;
+            }
+        }
+        if is_imm_emulated(ctx) && imm::focus().and_then(imm::document_feed).is_none() {
+            config::log("imm: window hides its text");
+            self.refuse_in_place(ctx);
+        }
     }
 
     /// Whether to try rewriting words through the app's window. Transitory
@@ -705,6 +742,19 @@ impl TextService_Impl {
         })
     }
 
+    fn commit_with(&self, ctx: &ITfContext, c: char) -> bool {
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, true, move |ec| {
+            let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
+            let mut text = this.inner.borrow().word.shown().to_owned();
+            text.push(c);
+            set_composition_text(&ctx2, ec, &comp, &text)?;
+            this.finish_composition(ec);
+            Ok(())
+        })
+    }
+
     fn end_composition(&self, ctx: &ITfContext) {
         let this = self.to_object();
         self.edit(ctx, true, move |ec| {
@@ -811,6 +861,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
     fn Deactivate(&self) -> Result<()> {
         guard("Deactivate", || {
             self.attach_edit_sink(None);
+            repost::close();
             let (tm, tid, cookie) = {
                 let mut inner = self.inner.borrow_mut();
                 inner.composition = None;
@@ -900,7 +951,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+    fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
             let tested = self.inner.borrow_mut().tested.take();
@@ -919,11 +970,17 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Letter(ch) if self.uses_composition(ctx) => self.type_in_composition(ctx, ch),
                 Plan::Letter(ch) => self.type_in_place(ctx, ch),
                 Plan::Back => self.composition_backspace(ctx),
+                Plan::CommitWith(c) => self.commit_with(ctx, c),
                 Plan::Imm(ch) => self.type_imm(ctx, ch),
                 Plan::Queue(key) => self.queue_key(ctx, key),
                 Plan::EndComposition => {
                     self.end_composition(ctx);
-                    false
+                    // An IMM32 app drops a key we claimed and hand back, and a
+                    // key left to it in OnTestKeyDown arrives before the word
+                    // (Java). Send the key again behind the word; it comes
+                    // back here with no composition and goes through.
+                    is_imm_emulated(ctx)
+                        && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
                 }
             };
             Ok(eaten.into())

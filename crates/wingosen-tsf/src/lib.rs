@@ -7,6 +7,7 @@ mod config;
 mod edit;
 mod imm;
 mod register;
+mod repost;
 mod service;
 mod sta;
 
