@@ -37,7 +37,9 @@ pub enum Transitory {
 }
 
 fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
-    let mut buf = [0u16; 32];
+    // Room for lists of executable names; a value that does not fit fails
+    // the whole read (ERROR_MORE_DATA).
+    let mut buf = [0u16; 1024];
     let mut size = std::mem::size_of_val(&buf) as u32;
     let rc = unsafe {
         RegGetValueW(
