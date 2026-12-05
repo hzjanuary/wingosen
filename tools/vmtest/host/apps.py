@@ -1,6 +1,7 @@
 """The places the kit types into: how to open each one, focus its text field
 and empty it. `ready()` returns only when the field's process has the keys."""
 import time
+from pathlib import Path
 
 from vm import click, foreground, gput, key, maximize, u
 
@@ -25,9 +26,37 @@ def _vscode(extra=''):
 
 
 class App:
-    def __init__(self, name, proc, launch, wait, prep=None, field=(0.35, 0.3), addr=False):
+    def __init__(self, name, proc, launch, wait, prep=None, field=(0.35, 0.3), addr=False, setup=None):
         self.name, self.proc, self.launch, self.wait = name, proc, launch, wait
         self.prep, self.field, self.addr = prep, field, addr
+        # Host-side step before launch, e.g. copying files into the VM.
+        self.setup = setup
+
+
+ELECTRON_APP = Path(__file__).resolve().parent.parent / 'electron-app'
+
+
+def _put_electron_app():
+    u(r'New-Item -Force -ItemType Directory C:\t\eapp | Out-Null')
+    for f in ELECTRON_APP.iterdir():
+        gput('C:\\t\\eapp\\' + f.name, f.read_bytes())
+
+
+# A vault with one empty note, opened at start. CodeMirror draws its own
+# blinking caret; a CSS snippet stops it.
+OBSIDIAN = r"""
+$v = 'C:\t\vault'
+Remove-Item $v -Recurse -Force -ea 0
+New-Item -Force -ItemType Directory "$v\.obsidian\snippets" | Out-Null
+New-Item -Force -ItemType File "$v\probe.md" | Out-Null
+Set-Content "$v\.obsidian\snippets\noblink.css" '.cm-cursor, .cm-dropCursor { animation: none !important; }'
+Set-Content "$v\.obsidian\appearance.json" '{"enabledCssSnippets":["noblink"]}'
+Set-Content "$v\.obsidian\app.json" '{"spellcheck":false}'
+Set-Content "$v\.obsidian\workspace.json" '{"main":{"id":"m","type":"split","children":[{"id":"t","type":"tabs","children":[{"id":"l","type":"leaf","state":{"type":"markdown","state":{"file":"probe.md","mode":"source","source":false}}}]}],"direction":"vertical"},"active":"l","lastOpenFiles":["probe.md"]}'
+New-Item -Force -ItemType Directory "$env:APPDATA\obsidian" | Out-Null
+Set-Content "$env:APPDATA\obsidian\obsidian.json" '{"vaults":{"wgprobe000000001":{"path":"C:\\t\\vault","ts":1733300000000,"open":true}}}'
+Start-Process "$env:LOCALAPPDATA\Programs\Obsidian\Obsidian.exe"
+"""
 
 
 def _vscode_prep():
@@ -54,9 +83,17 @@ APPS = {a.name: a for a in [
     App('chrome', 'chrome', r"Start-Process 'C:\Program Files\Google\Chrome\Application\chrome.exe' "
         r"'--no-first-run --no-default-browser-check --start-maximized file:///C:/t/p.html'", 12),
     App('wpf', 'wpfprobe', r'Start-Process C:\t\wpfprobe.exe', 4),
+    App('electronta', 'electron', r"Start-Process C:\t\electron\electron.exe 'C:\t\eapp'", 5,
+        setup=_put_electron_app),
+    App('electronce', 'electron', r"Start-Process C:\t\electron\electron.exe 'C:\t\eapp --ce'", 5,
+        setup=_put_electron_app),
+    # The first body line sits just under the note title.
+    App('obsidian', 'Obsidian', OBSIDIAN, 8, field=(0.45, 0.19)),
+    App('marktext', 'marktext', r'Start-Process $env:LOCALAPPDATA\Programs\marktext\marktext.exe', 8),
 ]}
 
-ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe'
+# Zalo starts with Windows and raises its window over the app under test.
+ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo'
 
 
 def kill_all():
@@ -80,6 +117,8 @@ def ready(name):
     kill_all()
     if 'p.html' in app.launch:
         gput(PAGE, PAGE_HTML)
+    if app.setup:
+        app.setup()
     u(app.launch)
     time.sleep(app.wait)
     maximize(app.proc)

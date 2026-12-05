@@ -22,9 +22,12 @@ APP_VERSIONS = r'''@{
  edge=(Get-Item 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' -ea 0).VersionInfo.ProductVersion;
  chrome=(Get-Item 'C:\Program Files\Google\Chrome\Application\chrome.exe' -ea 0).VersionInfo.ProductVersion;
  notepad=(Get-AppxPackage Microsoft.WindowsNotepad -ea 0).Version;
+ obsidian=(Get-Item "$env:LOCALAPPDATA\Programs\Obsidian\Obsidian.exe" -ea 0).VersionInfo.ProductVersion;
+ marktext=(Get-Item "$env:LOCALAPPDATA\Programs\marktext\marktext.exe" -ea 0).VersionInfo.ProductVersion;
+ electron=(Get-Item 'C:\t\electron\electron.exe' -ea 0).VersionInfo.ProductVersion;
  windows=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild;
  wingosen_dll=(Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\CLSID\{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}\InprocServer32' -ea 0).'(default)';
- wingosen_settings=((Get-ItemProperty HKCU:\Software\wingosen -ea 0 | Select Mode,Log,Transitory | ConvertTo-Json -Compress))
+ wingosen_settings=((Get-ItemProperty HKCU:\Software\wingosen -ea 0 | Select Mode,Log,Transitory,Route,IgnoreAfterCaret | ConvertTo-Json -Compress))
 } | ConvertTo-Json -Compress'''
 
 

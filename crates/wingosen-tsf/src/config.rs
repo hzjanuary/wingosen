@@ -75,25 +75,47 @@ pub fn transitory() -> Transitory {
     }
 }
 
-fn log_level() -> u32 {
+/// Which transitory contexts take the window path (experimental).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// Any transitory context whose window answers a document feed.
+    Transitory,
+    /// Only contexts Windows builds for IMM32 apps (CUAS).
+    Emulated,
+}
+
+pub fn route() -> Route {
+    match string_value(&w!("Route")).as_deref() {
+        Some("emulated") => Route::Emulated,
+        _ => Route::Transitory,
+    }
+}
+
+/// Whether the in-place path ignores a letter after the caret (VS Code and
+/// MarkText keep stale text there). Experimental.
+pub fn ignore_after_caret() -> bool {
+    dword_value(&w!("IgnoreAfterCaret")) == Some(1)
+}
+
+fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
     let mut value = 0u32;
     let mut size = 4u32;
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             w!("Software\\wingosen"),
-            w!("Log"),
+            *name,
             RRF_RT_REG_DWORD,
             None,
             Some((&mut value as *mut u32).cast()),
             Some(&mut size),
         )
     };
-    if rc.is_ok() { value } else { 0 }
+    rc.is_ok().then_some(value)
 }
 
 thread_local! {
-    static LOG_LEVEL: u32 = log_level();
+    static LOG_LEVEL: u32 = dword_value(&w!("Log")).unwrap_or(0);
 }
 
 pub fn detail_on() -> bool {

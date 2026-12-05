@@ -59,8 +59,9 @@ def calibrate(app, outdir):
     states = sorted(outdir.glob('calib-*.png'), key=lambda p: int(p.stem.split('-')[1]))
     if len(states) < 2:
         raise RuntimeError(f'{app.name}: typing changed nothing on screen')
-    # Title bar and Notepad's tab strip end near 30 px; Notepad++'s first line starts at 70.
-    skip_top = 40 if app.addr else 50
+    # Title bar and Notepad's tab strip end near 30 px; the bare Electron
+    # window's first line starts at 48, Notepad++'s at 70.
+    skip_top = 40
     groups = [g for g in changed_rows(Image.open(states[0]), Image.open(states[-1]))
               if g[0] > skip_top and g[1] < (bottom - top) - 45]
     if not groups:

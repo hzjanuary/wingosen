@@ -25,7 +25,7 @@ use windows::Win32::UI::TextServices::{
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{MAX_WORD_CHARS, Word, is_word_char, suffix_edit, trailing_word};
 
-use crate::config::{self, EditMode, Transitory};
+use crate::config::{self, EditMode, Route, Transitory};
 use crate::edit::{self, EditSession};
 use crate::guard;
 use crate::imm;
@@ -57,6 +57,8 @@ struct Inner {
     word: Word,
     mode: EditMode,
     transitory: Transitory,
+    route: Route,
+    ignore_after_caret: bool,
     /// Contexts (by object address) that refused an in-place edit; they use a
     /// composition from then on.
     no_in_place: HashSet<usize>,
@@ -94,6 +96,8 @@ impl TextService {
                 word: Word::new(),
                 mode: EditMode::Auto,
                 transitory: Transitory::Off,
+                route: Route::Transitory,
+                ignore_after_caret: false,
                 no_in_place: HashSet::new(),
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
@@ -194,23 +198,50 @@ impl TextService_Impl {
                 config::detail("letter: probe in a new context");
                 Plan::Letter(ch)
             }
-            Some(ch) if self.inner.borrow_mut().word.would_change(ch) => {
-                config::detail("letter: changes the word");
-                Plan::Letter(ch)
-            }
-            Some(_) => {
-                config::detail("letter: appends, passed to the app");
-                Plan::Pass
+            Some(ch) => {
+                self.sync_now(ctx);
+                if self.inner.borrow_mut().word.would_change(ch) {
+                    config::detail("letter: changes the word");
+                    Plan::Letter(ch)
+                } else {
+                    config::detail("letter: appends, passed to the app");
+                    Plan::Pass
+                }
             }
             None => Plan::Pass,
         }
+    }
+
+    /// Brings the word in step with the text before the caret right now.
+    /// The word kept from `OnEndEdit` can be stale: MarkText re-renders the
+    /// paragraph after Backspace and reports an empty line in between.
+    fn sync_now(&self, ctx: &ITfContext) {
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            let before = match edit::selection(&ctx2, ec)? {
+                Some(sel) if edit::is_empty(&sel, ec)? => edit::text_before(&sel, ec, READ_BACK)?,
+                _ => return Ok(()),
+            };
+            let mut inner = this.inner.borrow_mut();
+            match trailing_word(&before) {
+                Some(w) => inner.word.sync(w),
+                None => inner.word.reset(),
+            }
+            Ok(())
+        });
     }
 
     /// Whether to try rewriting words through the app's window. Transitory
     /// contexts come from IMM32 apps (Notepad++) and from Chromium (Edge, VS
     /// Code); the window path is used where the window answers, see `plan_imm`.
     fn wants_window(&self, ctx: &ITfContext) -> bool {
-        self.inner.borrow().transitory != Transitory::Off && is_transitory(ctx)
+        let inner = self.inner.borrow();
+        inner.transitory != Transitory::Off
+            && match inner.route {
+                Route::Transitory => is_transitory(ctx),
+                Route::Emulated => is_imm_emulated(ctx),
+            }
     }
 
     /// Plans a letter through the app's window. None when the window does
@@ -319,7 +350,8 @@ impl TextService_Impl {
                 config::log("in-place: selection not empty");
                 return Ok(());
             }
-            if edit::char_after(&sel, ec)?.is_some_and(is_word_char) {
+            let ignore_after = this.inner.borrow().ignore_after_caret;
+            if !ignore_after && edit::char_after(&sel, ec)?.is_some_and(is_word_char) {
                 // Mid-word: leave the letter to the app.
                 config::detail("in-place: letter after the caret, left to the app");
                 return Ok(());
@@ -543,6 +575,8 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 inner.tid = tid;
                 inner.mode = config::edit_mode();
                 inner.transitory = config::transitory();
+                inner.route = config::route();
+                inner.ignore_after_caret = config::ignore_after_caret();
             }
             let km: ITfKeystrokeMgr = tm.cast()?;
             let key_sink: ITfKeyEventSink = self.to_interface();

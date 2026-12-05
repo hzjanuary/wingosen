@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>probe</title>
+<style>
+  body { margin: 20px; font: 24px Arial; }
+  #f { width: 90vw; height: 60vh; border: 1px solid #888; font: inherit; padding: 4px; }
+</style>
+<script>
+  addEventListener('DOMContentLoaded', () => {
+    const ce = new URLSearchParams(location.search).get('field') === 'ce';
+    const f = document.createElement(ce ? 'div' : 'textarea');
+    f.id = 'f';
+    if (ce) f.contentEditable = 'true';
+    document.body.append(f);
+    f.focus();
+  });
+</script>
