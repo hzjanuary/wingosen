@@ -47,6 +47,20 @@ def _swing(kind):
                setup=_put_java_probe)
 
 
+# Caret blinking, smooth caret movement and animated scrolling show up as
+# screen changes in latency runs.
+IDEA_EDITOR = ('<application><component name="EditorSettings">'
+               '<option name="IS_CARET_BLINKING" value="false" />'
+               '<option name="IS_SMOOTH_CARET_BLINKING" value="false" />'
+               '<option name="IS_SMOOTH_CARET_MOVEMENT" value="false" />'
+               '<option name="IS_ANIMATED_SCROLLING" value="false" />'
+               '</component></application>')
+IDEA = (r"$o = Get-ChildItem $env:APPDATA\JetBrains -Directory -Filter IntelliJIdea* | Select-Object -First 1; "
+        r"if ($o) { Set-Content (Join-Path $o.FullName 'options\editor.xml') '" + IDEA_EDITOR + r"' }; "
+        r'New-Item -Force -ItemType Directory C:\t\ij | Out-Null; Set-Content C:\t\ij\probe.txt $null; '
+        r'Start-Process C:\t\idea\bin\idea64.exe C:\t\ij\probe.txt')
+
+
 def _idea_prep():
     # Each start opens a "Trial" tab over the file and a toast at the top
     # right; close both. With neither shown, the clicks land on empty space.
@@ -121,9 +135,7 @@ APPS = {a.name: a for a in [
         r"$env:GALLIUM_DRIVER='llvmpipe'; Start-Process C:\t\alacritty\alacritty.exe", 6),
     # IntelliJ IDEA from the Windows zip, unpacked to C:\t\idea. First start was
     # walked through by hand (agreement, no statistics, skip import).
-    App('idea', 'idea64',
-        r'New-Item -Force -ItemType Directory C:\t\ij | Out-Null; Set-Content C:\t\ij\probe.txt $null; '
-        r'Start-Process C:\t\idea\bin\idea64.exe C:\t\ij\probe.txt', 25, prep=_idea_prep, field=(0.65, 0.4)),
+    App('idea', 'idea64', IDEA, 25, prep=_idea_prep, field=(0.65, 0.4)),
     _swing('area'),
     _swing('field'),
     _swing('pane'),

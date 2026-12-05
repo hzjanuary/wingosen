@@ -121,7 +121,9 @@ def gget(path):
     h = ga('guest-file-open', path=path, mode='rb')
     out = b''
     while True:
-        r = ga('guest-file-read', handle=h, count=1000000)
+        # Reads of 1 MB stopped answering within 30 s (2026-12-05); 256 KB
+        # takes a few ms.
+        r = ga('guest-file-read', handle=h, count=262144)
         out += base64.b64decode(r.get('buf-b64', ''))
         if r['eof'] or not r['count']:
             break

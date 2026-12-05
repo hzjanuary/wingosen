@@ -21,7 +21,7 @@ import apps
 import ime
 import probe
 import runlog
-from cases import KEYS
+from cases import DEFAULT_KEYS, KEYS
 from vm import VK, caret_blink, foreground_rect, key, read_all, type_
 
 WINDOW_S = 0.8
@@ -134,7 +134,7 @@ def main():
     ap.add_argument('--state', choices=sorted(ime.PROBE), default='wingosen')
     ap.add_argument('--label', default='', help='variant name recorded with the run')
     ap.add_argument('--trials', type=int, default=10)
-    ap.add_argument('--cases', default=','.join(k[0] for k in KEYS))
+    ap.add_argument('--cases', default=','.join(DEFAULT_KEYS))
     ap.add_argument('--images', type=int, default=3, help='trials per case whose frames are saved')
     ap.add_argument('--topic', default='wingosen-latency')
     ap.add_argument('--set', action='append', metavar='NAME=VALUE',
@@ -180,7 +180,7 @@ def main():
                     events = probe.fetch(tag, run / 'frames' / name, images=trial < a.images)
                     text = read_all().strip()
                     row = {'app': name, 'case': case, 'trial': trial, 'band': band, 'probe_text': probe_text,
-                           **analyse(events, VK[measured]), 'text': text, 'ok': text == want}
+                           **analyse(events, VK[measured]), 'text': text, 'ok': text == want.strip()}
                     rows.append(row)
                     out.write(json.dumps(row, ensure_ascii=False) + '\n')
                     out.flush()
