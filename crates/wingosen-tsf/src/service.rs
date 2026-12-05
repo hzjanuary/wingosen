@@ -967,7 +967,13 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     false
                 }
                 Plan::Console(ch) => self.type_console(ctx, ch),
-                Plan::Letter(ch) if self.uses_composition(ctx) => self.type_in_composition(ctx, ch),
+                Plan::Letter(ch) if self.uses_composition(ctx) => {
+                    let start = std::time::Instant::now();
+                    let eaten = self.type_in_composition(ctx, ch);
+                    // Time only, never the text.
+                    config::detail(&format!("composition: letter in {} us", start.elapsed().as_micros()));
+                    eaten
+                }
                 Plan::Letter(ch) => self.type_in_place(ctx, ch),
                 Plan::Back => self.composition_backspace(ctx),
                 Plan::CommitWith(c) => self.commit_with(ctx, c),
