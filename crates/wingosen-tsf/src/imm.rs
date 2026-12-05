@@ -10,7 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK,
 };
-use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CHAR, WM_KEYDOWN, WM_KEYUP};
+use windows::Win32::UI::WindowsAndMessaging::{GetMessageExtraInfo, SendMessageW, WM_CHAR, WM_KEYDOWN, WM_KEYUP};
 
 const WM_IME_REQUEST: u32 = 0x0288;
 const IMR_CONFIRMRECONVERTSTRING: usize = 0x0005;
@@ -156,10 +156,19 @@ pub fn send_chars(hwnd: HWND, text: &str) {
     }
 }
 
+/// Marks the keys `send_input` makes, so the service can tell them from the
+/// user's keys when they come back through it.
+const OWN_KEY: usize = 0x5747_4E53;
+
+/// Whether the key message being handled was made by `send_input`.
+pub fn is_own_key() -> bool {
+    unsafe { GetMessageExtraInfo() }.0 as usize == OWN_KEY
+}
+
 fn key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: OWN_KEY } },
     }
 }
 

@@ -37,7 +37,9 @@ pub enum Transitory {
 }
 
 fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
-    let mut buf = [0u16; 32];
+    // Room for process lists such as RememberProcs; a longer value fails
+    // the read as a whole (ERROR_MORE_DATA).
+    let mut buf = [0u16; 1024];
     let mut size = std::mem::size_of_val(&buf) as u32;
     let rc = unsafe {
         RegGetValueW(
@@ -107,7 +109,27 @@ pub fn console_del() -> bool {
 /// space-separated list of executable names to treat as consoles, for
 /// terminals such as Alacritty that drop committed text but do not say so.
 pub fn listed_console() -> bool {
-    let Some(list) = string_value(&w!("ConsoleProcs")) else { return false };
+    listed(&w!("ConsoleProcs"))
+}
+
+/// Whether this process is listed in RememberProcs (experimental): apps
+/// whose composition is slow to draw (IntelliJ: 25 ms a letter) and that do
+/// not report their text. The word is kept from the keys, letters that do
+/// not change it go straight to the app, and a changed word is rewritten
+/// with Backspace and characters sent to the window.
+pub fn listed_remember() -> bool {
+    listed(&w!("RememberProcs"))
+}
+
+/// EXPERIMENT: RememberVia=input rewrites with SendInput instead of
+/// messages sent to the window.
+pub fn remember_input() -> bool {
+    string_value(&w!("RememberVia")).as_deref() == Some("input")
+}
+
+/// Whether the space-separated executable names in this value include ours.
+fn listed(name: &windows_core::PCWSTR) -> bool {
+    let Some(list) = string_value(name) else { return false };
     let Some(exe) = std::env::current_exe().ok().and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
     else {
         return false;

@@ -27,6 +27,7 @@ use windows::Win32::UI::TextServices::{
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{ConsoleTail, MAX_WORD_CHARS, Word, console_rewrite, is_word_char, suffix_edit, trailing_word};
 
+use crate::clickwatch;
 use crate::config::{self, EditMode, Route, Transitory};
 use crate::edit::{self, EditSession};
 use crate::guard;
@@ -105,6 +106,9 @@ struct Inner {
     console_del: bool,
     /// This process is listed in ConsoleProcs.
     force_console: bool,
+    /// This process is listed in RememberProcs and its clicks are watched:
+    /// words are kept from the keys and rewritten through the window.
+    remember: bool,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
     console: bool,
     /// What the console typed since its caret last jumped.
@@ -112,6 +116,10 @@ struct Inner {
     /// Key last seen by OnTestKeyDown and its plan: OnKeyDown reuses the
     /// plan instead of reading the document a second time.
     tested: Option<(usize, Plan)>,
+    /// Backspaces a rewrite sent with SendInput that have not come back yet.
+    own_backs: usize,
+    /// The key OnTestKeyDown found to be one of ours, for OnKeyDown.
+    own_tested: Option<usize>,
     /// Context and number of queued edit sessions not yet run. While any is
     /// pending, every text key is queued too, so keys keep their order.
     queued: Option<(usize, u32)>,
@@ -151,9 +159,12 @@ impl TextService {
                 key_seen: false,
                 console_del: false,
                 force_console: false,
+                remember: false,
                 console: false,
                 tail: ConsoleTail::default(),
                 tested: None,
+                own_backs: 0,
+                own_tested: None,
                 queued: None,
             }),
         }
@@ -180,6 +191,9 @@ fn is_printable(vk: usize) -> bool {
 }
 
 /// Keys that do not end a word: Shift, Ctrl and Alt alone, Caps Lock.
+/// SendInput's key for a character with no key of its own.
+const VK_PACKET: usize = 0xE7;
+
 fn is_toggle_or_shift(vk: usize) -> bool {
     matches!(vk, 0x10..=0x12 | 0x14 | 0xA0..=0xA5)
 }
@@ -255,6 +269,9 @@ impl TextService_Impl {
             let Some(ch) = letter else { return Plan::Pass };
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
+            if clickwatch::take() {
+                inner.tail.reset();
+            }
             inner.word.sync(inner.tail.word());
             return if inner.word.would_change(ch) { Plan::Console(ch) } else { Plan::Pass };
         }
@@ -335,13 +352,13 @@ impl TextService_Impl {
     /// so the word cannot be read back: it is tracked from the keys alone.
     fn console_on(&self) -> bool {
         let inner = self.inner.borrow();
-        inner.console_del && inner.console
+        (inner.console_del && inner.console) || inner.remember
     }
 
     /// Updates the console tail for a key the console handles itself.
     fn console_pass(&self, vk: usize) {
         let mut inner = self.inner.borrow_mut();
-        if modifier_down() {
+        if clickwatch::take() || modifier_down() {
             inner.tail.reset();
         } else if let Some(ch) = letter_for(vk) {
             inner.tail.push(ch);
@@ -360,6 +377,9 @@ impl TextService_Impl {
         let start = std::time::Instant::now();
         let old = self.inner.borrow().tail.word().to_owned();
         let new = self.inner.borrow_mut().word.type_key(ch, &old).to_owned();
+        if self.inner.borrow().remember {
+            return self.rewrite_remembered(&old, &new, ch, start);
+        }
         let text = console_rewrite(&old, &new);
         let done = self.commit_text(ctx, &text);
         {
@@ -379,6 +399,55 @@ impl TextService_Impl {
             start.elapsed().as_micros()
         ));
         done
+    }
+
+    /// Whether this key is one a SendInput rewrite made. The extra info
+    /// mark is not always readable here, so Backspaces are also counted.
+    fn take_own_key(&self, vk: usize) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if !inner.remember {
+            return false;
+        }
+        let own = if vk == VK_BACK.0 as usize && inner.own_backs > 0 {
+            inner.own_backs -= 1;
+            true
+        } else {
+            vk == VK_PACKET || imm::is_own_key()
+        };
+        if own {
+            config::detail("own key passed");
+        }
+        own
+    }
+
+    /// Rewrites the remembered word `old` as `new` with Backspace and
+    /// characters sent to the focused window, handled before this returns.
+    fn rewrite_remembered(&self, old: &str, new: &str, ch: char, start: std::time::Instant) -> bool {
+        let Some(hwnd) = imm::focus() else {
+            // The key goes to the app as a plain letter.
+            self.inner.borrow_mut().tail.push(ch);
+            return false;
+        };
+        let (del_chars, insert) = suffix_edit(old, new);
+        let delete = utf16_len_of_last_chars(old, del_chars);
+        // Each Backspace costs IntelliJ about 30 ms more to draw than a
+        // letter; selecting with Shift+Left and typing over it was slower.
+        if !config::remember_input() {
+            imm::send_backspaces(hwnd, delete);
+            imm::send_chars(hwnd, insert);
+        } else if imm::send_input(delete, insert) {
+            self.inner.borrow_mut().own_backs += delete;
+        } else {
+            config::log("remember: SendInput failed");
+        }
+        self.inner.borrow_mut().tail.replace_word(new);
+        // Counts and times only: never the text.
+        config::detail(&format!(
+            "remember: delete {delete}, insert {} units, {} us",
+            insert.encode_utf16().count(),
+            start.elapsed().as_micros()
+        ));
+        true
     }
 
     /// Brings the word in step with the text before the caret right now.
@@ -862,6 +931,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
         guard("Deactivate", || {
             self.attach_edit_sink(None);
             repost::close();
+            clickwatch::stop();
             let (tm, tid, cookie) = {
                 let mut inner = self.inner.borrow_mut();
                 inner.composition = None;
@@ -896,6 +966,12 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 inner.ignore_after_caret = config::ignore_after_caret();
                 inner.console_del = config::console_del();
                 inner.force_console = config::listed_console();
+                // Without the click watch a kept word may be rewritten at a
+                // caret the user moved, so the mode stays off.
+                inner.remember = config::listed_remember() && clickwatch::start();
+                if config::listed_remember() && !inner.remember {
+                    config::log("remember: mouse hook not set, mode off");
+                }
             }
             let km: ITfKeystrokeMgr = tm.cast()?;
             let key_sink: ITfKeyEventSink = self.to_interface();
@@ -942,6 +1018,13 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 return Ok(false.into());
             };
+            if self.take_own_key(wparam.0) {
+                // A rewrite sent as keys: already counted in the kept word.
+                let mut inner = self.inner.borrow_mut();
+                inner.tested = None;
+                inner.own_tested = Some(wparam.0);
+                return Ok(false.into());
+            }
             let plan = self.plan(ctx, wparam.0);
             self.inner.borrow_mut().tested = Some((wparam.0, plan));
             if plan == Plan::Pass && self.console_on() {
@@ -954,6 +1037,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
+            let own = self.inner.borrow_mut().own_tested.take() == Some(wparam.0);
+            if own || self.take_own_key(wparam.0) {
+                return Ok(false.into());
+            }
             let tested = self.inner.borrow_mut().tested.take();
             let (tested, plan) = match tested {
                 Some((vk, plan)) if vk == wparam.0 => (true, plan),
@@ -1038,7 +1125,7 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             let Ok(mut inner) = self.inner.try_borrow_mut() else { return Ok(()) };
             // In window-path contexts the word is read from the app's window
             // at each key; the context's own text may be a stand-in.
-            if inner.via_window.contains(&ctx_id(ctx)) || (inner.console_del && inner.console) {
+            if inner.via_window.contains(&ctx_id(ctx)) || (inner.console_del && inner.console) || inner.remember {
                 return Ok(());
             }
             if inner.composition.is_some() {

@@ -19,6 +19,8 @@ $TestSettings = [ordered]@{
     IgnoreAfterCaret = 1
     Console          = 'del'
     ConsoleProcs     = 'alacritty.exe'
+    # JetBrains IDEs draw a composition slowly: words are kept from the keys.
+    RememberProcs    = 'idea64.exe pycharm64.exe webstorm64.exe phpstorm64.exe goland64.exe clion64.exe rider64.exe rubymine64.exe datagrip64.exe rustrover64.exe studio64.exe'
 }
 
 function Set-TestSettings {
