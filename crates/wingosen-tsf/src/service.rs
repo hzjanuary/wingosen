@@ -97,6 +97,13 @@ struct Inner {
     /// The context where a watched letter vanished, to be checked again at
     /// the next letter: some editors are empty for a moment between edits.
     vanished: Option<usize>,
+    /// Letters of the current word typed in place while watched.
+    watch_raw: String,
+    /// The context whose watched letter vanished: the next letter still
+    /// belongs to the same word.
+    vanished_word: Option<usize>,
+    /// A key replayed through SendInput, to be eaten when it arrives here.
+    swallow: Option<usize>,
     /// Contexts where an in-place edit was read back correctly.
     verified: HashSet<usize>,
     /// Contexts whose window reported its text: words there are rewritten
@@ -152,6 +159,9 @@ impl TextService {
                 no_in_place: HashSet::new(),
                 watch_letter: None,
                 vanished: None,
+                watch_raw: String::new(),
+                vanished_word: None,
+                swallow: None,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
                 imm_checked: HashSet::new(),
@@ -700,17 +710,31 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         let id = ctx_id(ctx);
         let in_place = matches!(plan, Plan::Pass | Plan::Letter(_)) && letter_for(vk).is_some();
-        inner.watch_letter = (in_place && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id))
-            .then_some((id, false));
+        let watched = in_place && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id);
+        let same_word = matches!(inner.watch_letter, Some((w, _)) if w == id) || inner.vanished_word == Some(id);
+        if !watched {
+            inner.watch_raw.clear();
+        } else if let Some(ch) = letter_for(vk) {
+            if !same_word {
+                inner.watch_raw.clear();
+            }
+            inner.watch_raw.push(ch);
+        }
+        inner.vanished_word = None;
+        inner.watch_letter = watched.then_some((id, false));
     }
 
     /// A context whose letter vanished, and whose field is still empty at the
-    /// next letter, keeps its text elsewhere: it gets a composition.
-    fn confirm_vanished(&self, ctx: &ITfContext, vk: usize) {
+    /// next letter, keeps its text elsewhere: it gets a composition. The
+    /// word's letters the app already took are deleted there and typed
+    /// again, with this key, so the whole word is composed. Returns whether
+    /// this key was replayed and must be eaten.
+    fn confirm_vanished(&self, ctx: &ITfContext, vk: usize) -> bool {
         let id = ctx_id(ctx);
-        if self.inner.borrow_mut().vanished.take() != Some(id) || letter_for(vk).is_none() {
-            return;
+        if self.inner.borrow_mut().vanished.take() != Some(id) {
+            return false;
         }
+        let Some(ch) = letter_for(vk) else { return false };
         let ctx2 = ctx.clone();
         let empty = Rc::new(Cell::new(false));
         let empty2 = empty.clone();
@@ -722,10 +746,22 @@ impl TextService_Impl {
             }
             Ok(())
         });
-        if ran && empty.get() {
-            self.inner.borrow_mut().no_in_place.insert(id);
-            config::log("field took the letter away: context switched to composition");
+        if !(ran && empty.get()) {
+            return false;
         }
+        let raw = {
+            let mut inner = self.inner.borrow_mut();
+            inner.no_in_place.insert(id);
+            std::mem::take(&mut inner.watch_raw)
+        };
+        config::log("field took the letter away: context switched to composition");
+        if raw.is_empty() {
+            return false;
+        }
+        let replay = format!("{raw}{ch}");
+        let sent = imm::send_keys(raw.chars().count(), &replay);
+        config::detail(&format!("replayed {} letters: {}", replay.chars().count(), yes_no(sent)));
+        sent
     }
 
     fn refuse_in_place(&self, ctx: &ITfContext) {
@@ -984,7 +1020,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 return Ok(false.into());
             };
-            self.confirm_vanished(ctx, wparam.0);
+            if self.confirm_vanished(ctx, wparam.0) {
+                self.inner.borrow_mut().swallow = Some(wparam.0);
+                return Ok(true.into());
+            }
             let plan = self.plan(ctx, wparam.0);
             self.watch_letter(ctx, wparam.0, plan);
             self.inner.borrow_mut().tested = Some((wparam.0, plan));
@@ -998,11 +1037,16 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
+            if self.inner.borrow_mut().swallow.take() == Some(wparam.0) {
+                return Ok(true.into());
+            }
             let tested = self.inner.borrow_mut().tested.take();
             let (tested, plan) = match tested {
                 Some((vk, plan)) if vk == wparam.0 => (true, plan),
                 _ => {
-                    self.confirm_vanished(ctx, wparam.0);
+                    if self.confirm_vanished(ctx, wparam.0) {
+                        return Ok(true.into());
+                    }
                     let plan = self.plan(ctx, wparam.0);
                     self.watch_letter(ctx, wparam.0, plan);
                     (false, plan)
@@ -1110,6 +1154,7 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                     // pressed: the app may keep its text elsewhere.
                     inner.watch_letter = None;
                     inner.vanished = Some(id);
+                    inner.vanished_word = Some(id);
                 }
             }
             match trailing_word(&before) {

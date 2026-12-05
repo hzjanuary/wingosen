@@ -7,8 +7,8 @@ use std::mem::size_of;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK,
+    GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CHAR, WM_KEYDOWN, WM_KEYUP};
 
@@ -154,6 +154,34 @@ pub fn send_chars(hwnd: HWND, text: &str) {
     for unit in text.encode_utf16() {
         unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(unit as usize)), Some(LPARAM(1))) };
     }
+}
+
+/// Queues Backspaces and letter keys (a-z, A-Z) as typed keys: unlike
+/// `send_input`, the letters come back through the input method.
+pub fn send_keys(backspaces: usize, letters: &str) -> bool {
+    let caps = unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 != 0;
+    let mut inputs = Vec::new();
+    for _ in 0..backspaces {
+        inputs.push(key(VK_BACK, 0, KEYBD_EVENT_FLAGS(0)));
+        inputs.push(key(VK_BACK, 0, KEYEVENTF_KEYUP));
+    }
+    for c in letters.chars() {
+        if !c.is_ascii_alphabetic() {
+            return false;
+        }
+        let vk = VIRTUAL_KEY(c.to_ascii_uppercase() as u16);
+        let shift = c.is_ascii_uppercase() != caps;
+        if shift {
+            inputs.push(key(VK_SHIFT, 0, KEYBD_EVENT_FLAGS(0)));
+        }
+        inputs.push(key(vk, 0, KEYBD_EVENT_FLAGS(0)));
+        inputs.push(key(vk, 0, KEYEVENTF_KEYUP));
+        if shift {
+            inputs.push(key(VK_SHIFT, 0, KEYEVENTF_KEYUP));
+        }
+    }
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    sent as usize == inputs.len()
 }
 
 fn key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
