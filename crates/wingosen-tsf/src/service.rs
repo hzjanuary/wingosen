@@ -156,6 +156,13 @@ struct Inner {
     own_sent: Option<std::time::Instant>,
     /// Diagnostic: the word before the caret as the keys should have left it.
     expect: Option<String>,
+    /// When the open composition started.
+    comp_started: Option<std::time::Instant>,
+    /// Keys and length of a word whose composition a new context cut short,
+    /// and when.
+    carry: Option<(String, usize, std::time::Instant)>,
+    /// Keys of a word whose composition the next letter takes over.
+    adopt: Option<String>,
     /// When an inline suggestion was last dropped. One back at once is left
     /// alone rather than dropped in a loop.
     dropped_at: Option<std::time::Instant>,
@@ -233,6 +240,9 @@ impl TextService {
                 own_watch: false,
                 own_sent: None,
                 expect: None,
+                comp_started: None,
+                carry: None,
+                adopt: None,
                 dropped_at: None,
                 swallow: None,
                 verified: HashSet::new(),
@@ -368,6 +378,9 @@ impl TextService_Impl {
         {
             return plan;
         }
+        if let Some(plan) = self.carry_plan(ctx, vk, letter) {
+            return plan;
+        }
         if !composing && let Some(plan) = self.recall_plan(ctx, vk, letter) {
             return plan;
         }
@@ -491,6 +504,43 @@ impl TextService_Impl {
         }
         inner.recall = None;
         None
+    }
+
+    /// The first key after a composition was cut short by a new context.
+    fn carry_plan(&self, ctx: &ITfContext, vk: usize, letter: Option<char>) -> Option<Plan> {
+        if is_toggle_or_shift(vk) || self.inner.borrow().carry.is_none() {
+            return None;
+        }
+        let (keys, chars, at) = self.inner.borrow_mut().carry.take()?;
+        // A click may have picked another cell: a Backspace there would
+        // clear it.
+        let clicked = clickwatch::take();
+        let composing = self.inner.borrow().composition.is_some();
+        let ch = letter?;
+        if clicked || composing || at.elapsed().as_millis() > 1500 || !is_imm_emulated(ctx) {
+            return None;
+        }
+        let comps =
+            ctx.cast::<ITfContextComposition>().ok().and_then(|cc| unsafe { cc.EnumCompositions() }.ok()).map(|e| {
+                let mut n = 0;
+                loop {
+                    let mut v = [None];
+                    let mut got = 0;
+                    if unsafe { e.Next(&mut v, &mut got) }.is_err() || got == 0 {
+                        break n;
+                    }
+                    n += 1;
+                }
+            });
+        if comps == Some(1) {
+            // Excel moved the composition into the editor: carry on in it.
+            config::detail(&format!("carry: composition of {chars} chars taken over in the new context"));
+            self.inner.borrow_mut().adopt = Some(keys);
+            return None;
+        }
+        config::detail(&format!("carry: word of {chars} chars typed again in the new context"));
+        self.inner.borrow_mut().replay = Some((chars, format!("{keys}{ch}")));
+        Some(Plan::Recall)
     }
 
     /// Consoles hand finished text to the shell and drop it from the context,
@@ -1154,24 +1204,42 @@ impl TextService_Impl {
                     };
                     let cc: ITfContextComposition = ctx2.cast()?;
                     let sink: ITfCompositionSink = this.to_interface();
-                    let c = unsafe { cc.StartComposition(ec, &sel, &sink)? };
-                    let mut inner = this.inner.borrow_mut();
-                    inner.word.reset();
-                    inner.composition = Some(c.clone());
-                    match seed {
-                        Some(w) => {
-                            config::detail(&format!("composition: word of {} chars before it", w.chars().count()));
-                            inner.word.sync(&w);
-                            inner.prefix = w;
-                            // The keys typed do not spell this word.
-                            inner.comp_keys = None;
+                    let adopt = this.inner.borrow_mut().adopt.take();
+                    if let Some(keys) = adopt
+                        && let Some(c) = take_over_composition(&cc, ec, &sink)
+                    {
+                        let mut inner = this.inner.borrow_mut();
+                        inner.word.reset();
+                        for k in keys.chars() {
+                            let shown = inner.word.shown().to_owned();
+                            inner.word.type_key(k, &shown);
                         }
-                        None => {
-                            inner.prefix.clear();
-                            inner.comp_keys = Some(String::new());
+                        inner.prefix.clear();
+                        inner.comp_keys = Some(keys);
+                        inner.composition = Some(c.clone());
+                        inner.comp_started = None;
+                        c
+                    } else {
+                        let c = unsafe { cc.StartComposition(ec, &sel, &sink)? };
+                        let mut inner = this.inner.borrow_mut();
+                        inner.word.reset();
+                        inner.composition = Some(c.clone());
+                        inner.comp_started = Some(std::time::Instant::now());
+                        match seed {
+                            Some(w) => {
+                                config::detail(&format!("composition: word of {} chars before it", w.chars().count()));
+                                inner.word.sync(&w);
+                                inner.prefix = w;
+                                // The keys typed do not spell this word.
+                                inner.comp_keys = None;
+                            }
+                            None => {
+                                inner.prefix.clear();
+                                inner.comp_keys = Some(String::new());
+                            }
                         }
+                        c
                     }
-                    c
                 }
             };
             let (shown, new, prefix) = {
@@ -1307,8 +1375,24 @@ impl TextService_Impl {
     fn focus_changed(&self, doc: Option<&ITfDocumentMgr>) {
         {
             let mut inner = self.inner.borrow_mut();
+            // Excel moves a cell's first letter into an editor it opens
+            // right then, ending the composition the letter started there.
+            // The next letter carries the word on there, see `carry_plan`.
+            let just_started = inner.comp_started.is_some_and(|t| t.elapsed().as_millis() < 200);
+            if inner.composition.is_some() && just_started {
+                let keys = inner.comp_keys.clone().filter(|k| !k.is_empty());
+                let chars = inner.word.shown().chars().count();
+                if let Some(keys) = keys
+                    && chars > 0
+                {
+                    clickwatch::start();
+                    clickwatch::take();
+                    inner.carry = Some((keys, chars, std::time::Instant::now()));
+                }
+            }
             inner.word.reset();
             inner.composition = None;
+            inner.adopt = None;
             inner.key_seen = false;
             inner.tail.reset();
             inner.queued = None;
@@ -1354,6 +1438,27 @@ fn compartment(mgr: &ITfCompartmentMgr, id: &GUID) -> Option<i32> {
     let value = unsafe { mgr.GetCompartment(id).ok()?.GetValue().ok()? };
     let v = unsafe { &value.Anonymous.Anonymous };
     (v.vt == VT_I4).then(|| unsafe { v.Anonymous.lVal })
+}
+
+/// Takes over the one composition another context left in this one: a
+/// composition of ours started over its text replaces it.
+fn take_over_composition(cc: &ITfContextComposition, ec: u32, sink: &ITfCompositionSink) -> Option<ITfComposition> {
+    let views = unsafe { cc.EnumCompositions() }.ok()?;
+    let mut v = [None];
+    let mut got = 0;
+    unsafe { views.Next(&mut v, &mut got) }.ok()?;
+    let view = v[0].take()?;
+    if let Ok(c) = unsafe { cc.TakeOwnership(ec, &view, sink) } {
+        return Some(c);
+    }
+    let range = unsafe { view.GetRange() }.ok()?;
+    match unsafe { cc.StartComposition(ec, &range, sink) } {
+        Ok(c) => Some(c),
+        Err(e) => {
+            config::log(&format!("composition not taken over: {e}"));
+            None
+        }
+    }
 }
 
 fn own_set(inner: &mut Inner, w: String) {
