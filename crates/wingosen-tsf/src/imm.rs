@@ -8,7 +8,7 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_SHIFT,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_LEFT, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CHAR, WM_KEYDOWN, WM_KEYUP};
 
@@ -145,6 +145,21 @@ pub fn send_backspaces(hwnd: HWND, n: usize) {
         unsafe {
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_BACK.0 as usize)), Some(down));
             SendMessageW(hwnd, WM_KEYUP, Some(WPARAM(VK_BACK.0 as usize)), Some(up));
+        }
+    }
+}
+
+/// Moves the caret `n` characters left (or right) with arrow keys delivered
+/// to the window directly.
+pub fn send_arrows(hwnd: HWND, right: bool, n: usize) {
+    let (vk, scan) = if right { (VK_RIGHT, 0x4Disize) } else { (VK_LEFT, 0x4Bisize) };
+    // Bit 24: the arrow keys are extended keys (not the keypad).
+    let down = LPARAM(1 | (scan << 16) | (1 << 24));
+    let up = LPARAM(1 | (scan << 16) | (1 << 24) | (1 << 30) | (1 << 31));
+    for _ in 0..n {
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(vk.0 as usize)), Some(down));
+            SendMessageW(hwnd, WM_KEYUP, Some(WPARAM(vk.0 as usize)), Some(up));
         }
     }
 }

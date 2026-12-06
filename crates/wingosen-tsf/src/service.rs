@@ -152,6 +152,10 @@ struct Inner {
     /// The word a separator just ended, for a Backspace over that separator.
     own_prev: Option<String>,
     own_watch: bool,
+    /// When `as_keys` last sent keys.
+    own_sent: Option<std::time::Instant>,
+    /// Diagnostic: the word before the caret as the keys should have left it.
+    expect: Option<String>,
     /// When an inline suggestion was last dropped. One back at once is left
     /// alone rather than dropped in a loop.
     dropped_at: Option<std::time::Instant>,
@@ -227,6 +231,8 @@ impl TextService {
                 own_seen: std::collections::VecDeque::new(),
                 own_prev: None,
                 own_watch: false,
+                own_sent: None,
+                expect: None,
                 dropped_at: None,
                 swallow: None,
                 verified: HashSet::new(),
@@ -418,11 +424,27 @@ impl TextService_Impl {
                     config::detail("letter: app busy, typed by us");
                     return Plan::Letter(ch);
                 }
+                {
+                    // Diagnostic: the word the keys should have left against
+                    // the one read. Counts only.
+                    let inner = self.inner.borrow();
+                    if let Some(e) = &inner.expect
+                        && e != inner.word.shown()
+                    {
+                        config::detail(&format!(
+                            "in-place: read {} chars, keys left {}",
+                            inner.word.shown().chars().count(),
+                            e.chars().count()
+                        ));
+                    }
+                }
                 if self.inner.borrow_mut().word.would_change(ch) {
                     config::detail("letter: changes the word");
                     Plan::Letter(ch)
                 } else {
                     config::detail("letter: appends, passed to the app");
+                    let mut inner = self.inner.borrow_mut();
+                    inner.expect = Some(format!("{}{ch}", inner.word.shown()));
                     Plan::Pass
                 }
             }
@@ -825,6 +847,7 @@ impl TextService_Impl {
             };
             if back.ends_with(&new) {
                 config::detail("in-place: written and read back");
+                this.inner.borrow_mut().expect = Some(new.clone());
                 this.inner.borrow_mut().verified.insert(ctx_id(&ctx2));
             } else {
                 config::log(&format!("read-back mismatch: wrote {new:?}, found {back:?}"));
@@ -917,6 +940,10 @@ impl TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             inner.after_commit = false;
             inner.seed_next = None;
+            if letter_for(vk).is_none() {
+                let sep = is_printable(vk) && typed_char(vk).is_some_and(|c| !is_word_char(c)) && !modifier_down();
+                inner.expect = sep.then(String::new);
+            }
         }
         if plan == Plan::Pass && letter_for(vk).is_none() && self.inner.borrow().as_keys {
             self.own_key(vk);
@@ -988,6 +1015,12 @@ impl TextService_Impl {
                 own_set(inner, text.clone());
                 Some(text)
             }
+            (Some(own), None) if inner.own_sent.is_some_and(|t| t.elapsed().as_millis() < 500) => {
+                // The caret may still be inside the word, where the keys
+                // just sent stepped over its end.
+                config::detail("as keys: text not caught up, word kept from the keys");
+                Some(own.clone())
+            }
             (_, None) => {
                 own_forget(inner);
                 None
@@ -1001,29 +1034,41 @@ impl TextService_Impl {
     fn type_as_keys(&self, ch: char) -> bool {
         let Some(before) = self.inner.borrow().own.clone() else { return false };
         let new = self.inner.borrow_mut().word.type_key(ch, &before).to_owned();
-        let (del_chars, insert) = suffix_edit(&before, &new);
-        let delete = utf16_len_of_last_chars(&before, del_chars);
         let Some(hwnd) = imm::focus() else { return false };
+        // Only the letters that change are retyped: the caret steps over the
+        // unchanged end of the word and back. Each deletion and letter is
+        // redrawn on its own, so "người" costs one of each, not two.
+        let (old, cur): (Vec<char>, Vec<char>) = (before.chars().collect(), new.chars().collect());
+        let head = old.iter().zip(&cur).take_while(|(a, b)| a == b).count();
+        let tail = old[head..].iter().rev().zip(cur[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+        let gone = &old[head..old.len() - tail];
+        let insert: String = cur[head..cur.len() - tail].iter().collect();
+        let skip: usize = old[old.len() - tail..].iter().map(|c| c.len_utf16()).sum();
+        let delete: usize = gone.iter().map(|c| c.len_utf16()).sum();
         let start = std::time::Instant::now();
+        imm::send_arrows(hwnd, false, skip);
         imm::send_backspaces(hwnd, delete);
-        imm::send_chars(hwnd, insert);
+        imm::send_chars(hwnd, &insert);
+        imm::send_arrows(hwnd, true, skip);
         config::detail(&format!(
-            "as keys: delete {delete}, insert {} units, sent in {} us",
+            "as keys: skip {skip}, delete {delete}, insert {} units, sent in {} us",
             insert.encode_utf16().count(),
             start.elapsed().as_micros()
         ));
         // The app may report the text between those keys too.
         let mut inner = self.inner.borrow_mut();
-        let mut step: String = before.clone();
-        for _ in 0..del_chars {
+        let end: String = old[old.len() - tail..].iter().collect();
+        let mut step: Vec<char> = old[..old.len() - tail].to_vec();
+        for _ in gone {
             step.pop();
-            own_set(&mut inner, step.clone());
+            own_set(&mut inner, step.iter().collect::<String>() + &end);
         }
         for c in insert.chars() {
             step.push(c);
-            own_set(&mut inner, step.clone());
+            own_set(&mut inner, step.iter().collect::<String>() + &end);
         }
         own_set(&mut inner, new);
+        inner.own_sent = Some(std::time::Instant::now());
         true
     }
 

@@ -121,14 +121,12 @@ pub fn console_del() -> bool {
     string_value(&w!("Console")).as_deref() == Some("del")
 }
 
-/// Whether this process is listed in ConsoleProcs (experimental): a
-/// space-separated list of executable names to treat as consoles, for
-/// terminals such as Alacritty that drop committed text but do not say so.
-/// Apps listed in AsKeysProcs (experimental, none by default) get changed
-/// letters as Backspace and WM_CHAR sent to their window instead of an
-/// in-place edit. Tried for Discord: right, but a tone ~20 ms slower than
-/// a composition, as Discord redraws on every deletion.
-const AS_KEYS_PROCS: &str = "";
+/// Apps listed in AsKeysProcs (default zalo.exe) get changed letters as
+/// Backspace and WM_CHAR sent to their window, from a word kept from the
+/// keys, instead of an in-place edit. Zalo reports its text late and now
+/// and then drops an in-place edit made right after another one ("khôoog").
+/// Discord does better with a composition: it redraws on every deletion.
+const AS_KEYS_PROCS: &str = "zalo.exe";
 
 pub fn listed_as_keys() -> bool {
     listed(&w!("AsKeysProcs"), AS_KEYS_PROCS)
@@ -140,6 +138,9 @@ pub fn plain_composition() -> bool {
     dword_value(&w!("PlainComposition")) != Some(0)
 }
 
+/// Whether this process is listed in ConsoleProcs (experimental): a
+/// space-separated list of executable names to treat as consoles, for
+/// terminals such as Alacritty that drop committed text but do not say so.
 pub fn listed_console() -> bool {
     listed(&w!("ConsoleProcs"), "")
 }
