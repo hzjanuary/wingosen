@@ -15,7 +15,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
-    GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, ITfCompartmentMgr,
+    GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, IEnumTfDisplayAttributeInfo,
+    ITfCompartmentMgr, ITfDisplayAttributeInfo, ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl,
     ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext,
     ITfContextComposition, ITfDocumentMgr, ITfEditRecord, ITfKeyEventSink, ITfKeyEventSink_Impl,
     ITfKeystrokeMgr, ITfRange, ITfSource, ITfTextEditSink, ITfTextEditSink_Impl, ITfTextInputProcessor,
@@ -26,9 +27,10 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{
-    ConsoleTail, MAX_WORD_CHARS, Word, console_rewrite, is_word_char, suffix_edit, telex_keys, trailing_word,
+    ConsoleTail, MAX_WORD_CHARS, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
 };
 
+use crate::attr;
 use crate::clickwatch;
 use crate::config::{self, EditMode, Route, Transitory};
 use crate::edit::{self, EditSession};
@@ -133,10 +135,9 @@ struct Inner {
     /// word was there before the composition began. Composing over it
     /// instead makes Zalo and Discord keep the old text next to the new.
     prefix: String,
-    /// A word typed again through SendInput is on its way: the composition
-    /// its first letter opens must not pick up the old word before the
-    /// caret, which the app may not have deleted yet.
-    replay_left: usize,
+    /// The word just rewritten before the caret, for the next composition:
+    /// the app may not report the rewrite yet.
+    seed_next: Option<String>,
     /// The last word was committed by a key and no key has moved the caret
     /// since: the word before it is not one to come back to, and the app
     /// may not report the committed key yet (Discord).
@@ -189,6 +190,7 @@ struct Inner {
     ITfThreadMgrEventSink,
     ITfTextEditSink,
     ITfCompositionSink,
+    ITfDisplayAttributeProvider,
     Agile = false
 )]
 pub struct TextService {
@@ -218,7 +220,7 @@ impl TextService {
                 recall: None,
                 replay: None,
                 prefix: String::new(),
-                replay_left: 0,
+                seed_next: None,
                 after_commit: false,
                 as_keys: config::listed_as_keys(),
                 own: None,
@@ -912,7 +914,9 @@ impl TextService_Impl {
     /// caret back onto a word.
     fn note_caret_key(&self, vk: usize, plan: Plan) {
         if plan == Plan::Pass && !is_toggle_or_shift(vk) {
-            self.inner.borrow_mut().after_commit = false;
+            let mut inner = self.inner.borrow_mut();
+            inner.after_commit = false;
+            inner.seed_next = None;
         }
         if plan == Plan::Pass && letter_for(vk).is_none() && self.inner.borrow().as_keys {
             self.own_key(vk);
@@ -1076,8 +1080,14 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
         let eaten2 = eaten.clone();
-        let retype: Rc<std::cell::RefCell<Option<(usize, String)>>> = Rc::default();
+        let retype: Rc<std::cell::RefCell<Option<(String, String)>>> = Rc::default();
         let retype2 = retype.clone();
+        if clickwatch::take() {
+            // A click may have put the caret back on a word.
+            let mut inner = self.inner.borrow_mut();
+            inner.after_commit = false;
+            inner.seed_next = None;
+        }
         let ran = self.edit(ctx, true, move |ec| {
             let comp = this.inner.borrow().composition.clone();
             let comp = match comp {
@@ -1089,10 +1099,12 @@ impl TextService_Impl {
                     // back to it (Backspace, arrows, Home/End) lands on it.
                     // Only where composition is the chosen mode: contexts
                     // that fell back to it may not report their text.
-                    let replaying = std::mem::take(&mut this.inner.borrow_mut().replay_left) > 0;
                     let after_commit = std::mem::take(&mut this.inner.borrow_mut().after_commit);
+                    let next = this.inner.borrow_mut().seed_next.take();
                     let seed = match this.inner.borrow().mode {
-                        EditMode::Composition if !replaying && !after_commit => word_to_recompose(ec, &sel)?,
+                        // Just rewritten by us: the app may not report it yet.
+                        EditMode::Composition if next.is_some() => next,
+                        EditMode::Composition if !after_commit => word_to_recompose(ec, &sel)?,
                         _ => None,
                     };
                     let cc: ITfContextComposition = ctx2.cast()?;
@@ -1128,30 +1140,33 @@ impl TextService_Impl {
             };
             if let Some(rest) = new.strip_prefix(prefix.as_str()) {
                 set_composition_text(&ctx2, ec, &comp, rest)?;
-            } else if let Some(keys) = telex_keys(&new) {
-                // The key changes the part before the composition: type the
-                // whole word again as real keys, which the app keeps.
+            } else {
+                // The key changes the part before the composition: end it and
+                // rewrite the word with keys sent to the window, which the
+                // app keeps where it drops edits to text outside it.
                 let typed = shown.strip_prefix(prefix.as_str()).unwrap_or("").to_owned();
                 set_composition_text(&ctx2, ec, &comp, &typed)?;
                 this.finish_composition(ec);
-                let backs = shown.chars().count();
-                *retype2.borrow_mut() = Some((backs, keys));
-            } else {
-                let mut typed = shown.strip_prefix(prefix.as_str()).unwrap_or("").to_owned();
-                typed.push(ch);
-                this.inner.borrow_mut().word.sync(&format!("{prefix}{typed}"));
-                set_composition_text(&ctx2, ec, &comp, &typed)?;
+                *retype2.borrow_mut() = Some((shown, new));
             }
             eaten2.set(true);
             Ok(())
         });
-        if let Some((backs, keys)) = retype.borrow_mut().take() {
-            let sent = imm::send_keys(backs, &keys);
-            let mut inner = self.inner.borrow_mut();
-            if sent {
-                inner.replay_left = 1;
+        if let Some((old, new)) = retype.borrow_mut().take() {
+            let (del_chars, insert) = suffix_edit(&old, &new);
+            let delete = utf16_len_of_last_chars(&old, del_chars);
+            let sent = imm::focus().map(|hwnd| {
+                imm::send_backspaces(hwnd, delete);
+                imm::send_chars(hwnd, insert);
+            });
+            config::detail(&format!(
+                "composition: word rewritten, delete {delete}, insert {} units: {}",
+                insert.encode_utf16().count(),
+                yes_no(sent.is_some())
+            ));
+            if sent.is_some() {
+                self.inner.borrow_mut().seed_next = Some(new);
             }
-            config::detail(&format!("composition: word typed again, {} keys: {}", keys.len(), yes_no(sent)));
         }
         ran && eaten.get()
     }
@@ -1328,11 +1343,25 @@ fn word_to_recompose(ec: u32, sel: &ITfRange) -> Result<Option<String>> {
 fn set_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<()> {
     let range = unsafe { comp.GetRange()? };
     let wide: Vec<u16> = text.encode_utf16().collect();
-    unsafe {
-        range.SetText(ec, 0, &wide)?;
-        range.Collapse(ec, TF_ANCHOR_END)?;
+    unsafe { range.SetText(ec, 0, &wide)? };
+    if let Some(atom) = attr::current() {
+        let _ = attr::apply(ctx, ec, &range, atom);
     }
+    unsafe { range.Collapse(ec, TF_ANCHOR_END)? };
     edit::set_caret(ctx, ec, &range)
+}
+
+impl ITfDisplayAttributeProvider_Impl for TextService_Impl {
+    fn EnumDisplayAttributeInfo(&self) -> Result<IEnumTfDisplayAttributeInfo> {
+        Ok(attr::infos())
+    }
+
+    fn GetDisplayAttributeInfo(&self, guid: *const GUID) -> Result<ITfDisplayAttributeInfo> {
+        if guid.is_null() {
+            return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+        }
+        attr::info(unsafe { &*guid })
+    }
 }
 
 impl ITfTextInputProcessor_Impl for TextService_Impl {
@@ -1380,6 +1409,12 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 inner.ignore_after_caret = config::ignore_after_caret();
                 inner.console_del = config::console_del();
                 inner.force_console = config::listed_console();
+            }
+            if self.inner.borrow().mode == EditMode::Composition {
+                // The word being typed is drawn like the rest of the text,
+                // and a click is noticed so the word under it can be picked up.
+                attr::set_current(if config::plain_composition() { attr::atom() } else { None });
+                clickwatch::start();
             }
             let km: ITfKeystrokeMgr = tm.cast()?;
             let key_sink: ITfKeyEventSink = self.to_interface();

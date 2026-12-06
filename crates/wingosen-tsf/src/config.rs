@@ -61,7 +61,7 @@ fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
 
 /// Apps whose editor redraws from its own model and drops part of an
 /// in-place edit (Discord keeps the inserted text and loses the deletion).
-const COMPOSITION_PROCS: &str = "";
+const COMPOSITION_PROCS: &str = "discord.exe";
 
 pub fn edit_mode() -> EditMode {
     match string_value(&w!("Mode")).as_deref() {
@@ -124,13 +124,20 @@ pub fn console_del() -> bool {
 /// Whether this process is listed in ConsoleProcs (experimental): a
 /// space-separated list of executable names to treat as consoles, for
 /// terminals such as Alacritty that drop committed text but do not say so.
-/// Apps whose editor redraws from its own model and undoes an in-place
-/// edit (Discord): changed letters go out as fake Backspaces and Unicode
-/// keys instead, the way hook-based Vietnamese input methods type.
-const AS_KEYS_PROCS: &str = "discord.exe";
+/// Apps listed in AsKeysProcs (experimental, none by default) get changed
+/// letters as Backspace and WM_CHAR sent to their window instead of an
+/// in-place edit. Tried for Discord: right, but a tone ~20 ms slower than
+/// a composition, as Discord redraws on every deletion.
+const AS_KEYS_PROCS: &str = "";
 
 pub fn listed_as_keys() -> bool {
     listed(&w!("AsKeysProcs"), AS_KEYS_PROCS)
+}
+
+/// Whether a chosen composition is drawn without an underline. Set
+/// PlainComposition to 0 to see the app's underline.
+pub fn plain_composition() -> bool {
+    dword_value(&w!("PlainComposition")) != Some(0)
 }
 
 pub fn listed_console() -> bool {
