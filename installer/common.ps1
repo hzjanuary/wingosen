@@ -3,6 +3,10 @@ $Clsid = '{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}'
 $ProfileId = '{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'
 $Tip = "042A:$Clsid$ProfileId"
 $Dest = Join-Path $env:ProgramFiles 'wingosen'
+# 32-bit apps (WPS Office, older tools) load only a 32-bit DLL, registered in
+# the 32-bit view of the registry by the 32-bit regsvr32.
+$Dest32 = Join-Path ${env:ProgramFiles(x86)} 'wingosen'
+$Regsvr32x86 = "$env:SystemRoot\SysWOW64\regsvr32.exe"
 
 Add-Type -Namespace Wingosen -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -37,16 +41,26 @@ function Remove-TestSettings {
     }
 }
 
-function Get-RegisteredDll {
-    $key = "Registry::HKEY_CLASSES_ROOT\CLSID\$Clsid\InprocServer32"
+function Get-RegisteredDll([switch]$X86) {
+    $view = if ($X86) { 'WOW6432Node\' } else { '' }
+    $key = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\${view}CLSID\$Clsid\InprocServer32"
     if (Test-Path $key) { (Get-ItemProperty $key).'(default)' }
 }
 
-function Invoke-Regsvr32([string]$dll, [switch]$Unregister) {
+function Invoke-Regsvr32([string]$dll, [switch]$Unregister, [switch]$X86) {
     $argList = @('/s')
     if ($Unregister) { $argList += '/u' }
-    $p = Start-Process "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList ($argList + "`"$dll`"") -Wait -PassThru
+    $exe = if ($X86) { $Regsvr32x86 } else { "$env:SystemRoot\System32\regsvr32.exe" }
+    $p = Start-Process $exe -ArgumentList ($argList + "`"$dll`"") -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "regsvr32 $argList $dll failed with exit code $($p.ExitCode)" }
+}
+
+# Both DLLs register the same input profile: unregistering either removes it.
+function Unregister-All {
+    $old32 = Get-RegisteredDll -X86
+    if ($old32 -and (Test-Path $old32)) { Invoke-Regsvr32 $old32 -Unregister -X86 }
+    $old = Get-RegisteredDll
+    if ($old -and (Test-Path $old)) { Invoke-Regsvr32 $old -Unregister }
 }
 
 function Add-TipToUser {
@@ -90,8 +104,10 @@ function Remove-FileOrLater([string]$path) {
 }
 
 function Remove-OldFiles {
-    $current = Get-RegisteredDll
-    Get-ChildItem $Dest -Filter 'wingosen-tsf-*.dll' -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -ne $current } |
-        ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
+    $current = @((Get-RegisteredDll), (Get-RegisteredDll -X86))
+    foreach ($dir in $Dest, $Dest32) {
+        Get-ChildItem $dir -Filter 'wingosen-tsf*.dll' -ErrorAction SilentlyContinue |
+            Where-Object { $current -notcontains $_.FullName } |
+            ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
+    }
 }

@@ -2,14 +2,18 @@
 try {
     Remove-TipFromUser
     Remove-TestSettings
-    $dll = Get-RegisteredDll
-    if ($dll -and (Test-Path $dll)) { Invoke-Regsvr32 $dll -Unregister }
+    Unregister-All
     $later = 0
-    Get-ChildItem $Dest -Filter 'wingosen-tsf-*.dll' -ErrorAction SilentlyContinue |
-        ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $later++ } }
-    if ($later -eq 0) { Remove-Item $Dest -Force -ErrorAction SilentlyContinue }
-    else {
-        [void][Wingosen.Native]::MoveFileEx($Dest, [NullString]::Value, 4)
+    foreach ($dir in $Dest, $Dest32) {
+        if (-not (Test-Path $dir)) { continue }
+        $left = 0
+        Get-ChildItem $dir -Filter 'wingosen-tsf*.dll' -ErrorAction SilentlyContinue |
+            ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $left++ } }
+        if ($left -eq 0) { Remove-Item $dir -Force -ErrorAction SilentlyContinue }
+        else { [void][Wingosen.Native]::MoveFileEx($dir, [NullString]::Value, 4) }
+        $later += $left
+    }
+    if ($later -gt 0) {
         Write-Host "$later file(s) are still loaded by running apps; Windows deletes them at the next restart."
     }
     Write-Host 'wingosen removed.'
