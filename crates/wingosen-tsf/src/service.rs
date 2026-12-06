@@ -83,6 +83,9 @@ struct Recall {
     retype: bool,
     /// Characters typed after the word and not yet deleted.
     after: usize,
+    /// The IMM32 window the word was typed in (0 for a hidden context): WPS
+    /// opens a new context in the same window when a word ends.
+    hwnd: usize,
 }
 
 /// Keys typed through queued edit sessions while the app is busy.
@@ -492,8 +495,13 @@ impl TextService_Impl {
         }
         let r = inner.recall.as_mut()?;
         if r.ctx != id {
-            inner.recall = None;
-            return None;
+            let same_window = r.hwnd != 0 && imm::focus().is_some_and(|h| h.0 as usize == r.hwnd);
+            if !same_window {
+                inner.recall = None;
+                return None;
+            }
+            config::detail("recall: word kept in a new context of its window");
+            r.ctx = id;
         }
         if is_toggle_or_shift(vk) {
             return None;
@@ -578,6 +586,19 @@ impl TextService_Impl {
     fn retype_word(&self, ctx: &ITfContext, ch: char) -> bool {
         let Some((chars, keys)) = self.inner.borrow_mut().replay.take() else { return false };
         let Some(hwnd) = imm::focus() else { return false };
+        if !imm::answers_feed(hwnd) {
+            // WPS drops Backspaces sent while it handles a key. Post them
+            // instead and queue the letter behind them: it comes back as a
+            // key and starts the composition from the word's keys.
+            imm::post_backspaces(hwnd, chars);
+            self.inner.borrow_mut().reseed = Some(keys);
+            let sent = imm::send_keys(0, &ch.to_string());
+            if !sent {
+                self.inner.borrow_mut().reseed = None;
+            }
+            config::detail(&format!("recall: word of {chars} chars queued again: {}", yes_no(sent)));
+            return sent;
+        }
         imm::send_backspaces(hwnd, chars);
         self.inner.borrow_mut().reseed = Some(keys);
         let eaten = self.type_in_composition(ctx, ch);
@@ -1475,7 +1496,10 @@ impl TextService_Impl {
             inner.key_seen = false;
             inner.tail.reset();
             inner.queued = None;
-            inner.recall = None;
+            // A word kept for its window is checked at the next key instead.
+            if inner.recall.as_ref().is_some_and(|r| r.hwnd == 0) {
+                inner.recall = None;
+            }
             own_forget(&mut inner);
         }
         let ctx = doc.and_then(|d| unsafe { d.GetTop() }.ok());
@@ -1526,13 +1550,19 @@ fn compartment(mgr: &ITfCompartmentMgr, id: &GUID) -> Option<i32> {
 fn remembered(ctx: &ITfContext, inner: &Inner, keys: String, chars: usize, after: usize) -> Option<Recall> {
     let id = ctx_id(ctx);
     let hidden = inner.hidden.contains(&id);
-    let kept = hidden || (is_imm_emulated(ctx) && imm::focus().is_some_and(imm::answers_feed));
+    // IMM32 windows: Excel's cell editor reports text it cannot be trusted
+    // with; LibreOffice and WPS report none. Java is left out: IntelliJ
+    // mangles Backspaces sent to its window.
+    let window = if hidden || !is_imm_emulated(ctx) { None } else { imm::focus() };
+    let kept = hidden || window.is_some_and(|h| imm::answers_feed(h) || !imm::is_java(h));
     if !kept || !clickwatch::start() {
         return None;
     }
     // Only a click after the word moves the caret off it.
     clickwatch::take();
-    Some(Recall { ctx: id, keys, chars, after, retype: !hidden })
+    let hwnd = window.map_or(0, |h| h.0 as usize);
+    // Retyped in a composition, after Backspaces: see `retype_word`.
+    Some(Recall { ctx: id, keys, chars, after, retype: window.is_some(), hwnd })
 }
 
 /// Takes over the one composition another context left in this one: a

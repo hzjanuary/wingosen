@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_LEFT, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetClassNameW, GetWindowLongW, SendMessageW, WM_CHAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
+    GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
 };
 
@@ -62,6 +62,13 @@ impl Feed {
 pub fn focus() -> Option<HWND> {
     let hwnd = unsafe { GetFocus() };
     (!hwnd.is_invalid()).then_some(hwnd)
+}
+
+/// Whether the window belongs to Java (AWT and Swing: SunAwtFrame and kin).
+pub fn is_java(hwnd: HWND) -> bool {
+    let mut class = [0u16; 16];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    String::from_utf16_lossy(&class[..n]).starts_with("SunAwt")
 }
 
 /// Whether the window answers a document feed request at all.
@@ -216,6 +223,19 @@ pub fn send_backspaces(hwnd: HWND, n: usize) {
         unsafe {
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_BACK.0 as usize)), Some(down));
             SendMessageW(hwnd, WM_KEYUP, Some(WPARAM(VK_BACK.0 as usize)), Some(up));
+        }
+    }
+}
+
+/// Posts `n` Backspaces to the window: it handles them once it is done with
+/// the key in hand, and before any key queued with `send_keys`.
+pub fn post_backspaces(hwnd: HWND, n: usize) {
+    let down = LPARAM(1 | (BACK_SCAN << 16));
+    let up = LPARAM(1 | (BACK_SCAN << 16) | (1 << 30) | (1 << 31));
+    for _ in 0..n {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(VK_BACK.0 as usize), down);
+            let _ = PostMessageW(Some(hwnd), WM_KEYUP, WPARAM(VK_BACK.0 as usize), up);
         }
     }
 }
