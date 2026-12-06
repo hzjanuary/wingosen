@@ -162,6 +162,8 @@ struct Inner {
     own_sent: Option<std::time::Instant>,
     /// Diagnostic: the word before the caret as the keys should have left it.
     expect: Option<String>,
+    /// Every letter is typed by us, see `config::listed_types_all`.
+    types_all: bool,
     /// When the open composition started.
     comp_started: Option<std::time::Instant>,
     /// Keys and length of a word whose composition a new context cut short,
@@ -248,6 +250,7 @@ impl TextService {
                 own_watch: false,
                 own_sent: None,
                 expect: None,
+                types_all: config::listed_types_all(),
                 comp_started: None,
                 carry: None,
                 adopt: None,
@@ -462,6 +465,9 @@ impl TextService_Impl {
                 }
                 if self.inner.borrow_mut().word.would_change(ch) {
                     config::detail("letter: changes the word");
+                    Plan::Letter(ch)
+                } else if self.inner.borrow().types_all {
+                    config::detail("letter: appends, typed by us");
                     Plan::Letter(ch)
                 } else {
                     config::detail("letter: appends, passed to the app");
@@ -738,6 +744,7 @@ impl TextService_Impl {
         let variant = self.inner.borrow().transitory;
         let done = match variant {
             Transitory::Off => false,
+            _ if feed.is_edit_control() => imm::replace_in_edit(hwnd, &feed, delete, insert),
             Transitory::Reconvert => {
                 imm::select_before(hwnd, &feed, delete) && self.commit_text(ctx, insert)
             }
@@ -939,9 +946,15 @@ impl TextService_Impl {
                     return Ok(());
                 }
             };
-            let Some(before) = trailing_word(&text) else {
-                config::detail("in-place: no word before the caret");
-                return Ok(());
+            let before = match trailing_word(&text) {
+                Some(w) => w,
+                // Starts a word: typed by us too where the app takes passed
+                // letters late, see `types_all`.
+                None if this.inner.borrow().types_all => "",
+                None => {
+                    config::detail("in-place: no word before the caret");
+                    return Ok(());
+                }
             };
 
             let new = this.inner.borrow_mut().word.type_key(ch, before).to_owned();

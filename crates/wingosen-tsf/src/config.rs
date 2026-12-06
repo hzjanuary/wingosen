@@ -132,6 +132,17 @@ pub fn listed_as_keys() -> bool {
     listed(&w!("AsKeysProcs"), AS_KEYS_PROCS)
 }
 
+/// Apps listed in TypesAllProcs (default systemsettings.exe) get every
+/// letter typed in place by the input method, not only the ones that change
+/// a word. Settings' search box takes a passed letter late, so the next
+/// letter read the word without it ("cascb ạn" at 30 ms a key). Firefox is
+/// not one: it refuses an edit made right after another one.
+const TYPES_ALL_PROCS: &str = "systemsettings.exe";
+
+pub fn listed_types_all() -> bool {
+    listed(&w!("TypesAllProcs"), TYPES_ALL_PROCS)
+}
+
 /// Whether a chosen composition is drawn without an underline. Set
 /// PlainComposition to 0 to see the app's underline.
 pub fn plain_composition() -> bool {

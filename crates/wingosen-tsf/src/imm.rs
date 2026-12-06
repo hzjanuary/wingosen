@@ -10,11 +10,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_LEFT, VK_RIGHT, VK_SHIFT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CHAR, WM_KEYDOWN, WM_KEYUP};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_STYLE, GetClassNameW, GetWindowLongW, SendMessageW, WM_CHAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
+    WM_KEYUP,
+};
 
 const WM_IME_REQUEST: u32 = 0x0288;
 const IMR_CONFIRMRECONVERTSTRING: usize = 0x0005;
 const IMR_DOCUMENTFEED: usize = 0x0007;
+const EM_GETSEL: u32 = 0x00B0;
+const EM_SETSEL: u32 = 0x00B1;
+const EM_REPLACESEL: u32 = 0x00C2;
+const ES_PASSWORD: i32 = 0x0020;
 
 /// RECONVERTSTRING from imm.h. Offsets of the composition and target are in
 /// bytes from the start of the string; lengths are in UTF-16 units.
@@ -37,11 +44,17 @@ const HEADER: usize = size_of::<ReconvertString>();
 pub struct Feed {
     text: Vec<u16>,
     caret: usize,
+    /// Read from a standard Edit control rather than a document feed.
+    edit_control: bool,
 }
 
 impl Feed {
     pub fn before(&self) -> String {
         String::from_utf16_lossy(&self.text[..self.caret])
+    }
+
+    pub fn is_edit_control(&self) -> bool {
+        self.edit_control
     }
 }
 
@@ -62,7 +75,7 @@ pub fn answers_feed(hwnd: HWND) -> bool {
 pub fn document_feed(hwnd: HWND) -> Option<Feed> {
     let size = unsafe { SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), None) }.0;
     if size < HEADER as isize || size > 1 << 20 {
-        return None;
+        return edit_control_feed(hwnd);
     }
     // u64 storage keeps the header aligned.
     let mut buf = vec![0u64; (size as usize).div_ceil(8)];
@@ -104,7 +117,59 @@ pub fn document_feed(hwnd: HWND) -> Option<Feed> {
             text.iter().filter(|u| class(u) == 'o').map(|u| format!("{u:04x}")).collect();
         crate::config::detail(&format!("feed classes: {before}|{after} others {others:?}"));
     }
-    Some(Feed { text, caret })
+    Some(Feed { text, caret, edit_control: false })
+}
+
+/// Standard Edit controls (rename boxes, Run, file dialogs) do not answer a
+/// document feed, but in their own process they give their text and caret
+/// when asked. Password fields are left alone, and so is a selection.
+fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
+    let mut class = [0u16; 16];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    if !String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Edit") {
+        return None;
+    }
+    if unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & ES_PASSWORD != 0 {
+        return None;
+    }
+    let len = unsafe { SendMessageW(hwnd, WM_GETTEXTLENGTH, None, None) }.0;
+    if !(0..=1 << 20).contains(&len) {
+        return None;
+    }
+    let mut text = vec![0u16; len as usize + 1];
+    let got = unsafe {
+        SendMessageW(hwnd, WM_GETTEXT, Some(WPARAM(text.len())), Some(LPARAM(text.as_mut_ptr() as isize)))
+    }
+    .0;
+    text.truncate((got.max(0) as usize).min(len as usize));
+    let (mut start, mut end) = (0u32, 0u32);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            EM_GETSEL,
+            Some(WPARAM(&mut start as *mut u32 as usize)),
+            Some(LPARAM(&mut end as *mut u32 as isize)),
+        )
+    };
+    if start != end || end as usize > text.len() {
+        return None;
+    }
+    crate::config::detail(&format!("feed: edit control, {} units, caret at {end}", text.len()));
+    Some(Feed { text, caret: end as usize, edit_control: true })
+}
+
+/// Replaces the `units` UTF-16 units before an Edit control's caret with
+/// `text` in one undoable step. An Edit control deletes on the Backspace
+/// character, not on the key, so `send_backspaces` leaves some (Run) as is.
+pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> bool {
+    let Some(start) = feed.caret.checked_sub(units) else { return false };
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    unsafe {
+        SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(feed.caret as isize)));
+        SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
+    }
+    true
 }
 
 /// Asks the app to select the `units` UTF-16 units before its caret, as an
