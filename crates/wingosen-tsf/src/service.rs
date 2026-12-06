@@ -141,6 +141,16 @@ struct Inner {
     /// since: the word before it is not one to come back to, and the app
     /// may not report the committed key yet (Discord).
     after_commit: bool,
+    /// Changed letters go to the window as keys, see `config::listed_as_keys`.
+    as_keys: bool,
+    /// For `as_keys`: the word before the caret as the keys left it. The app
+    /// reports its text late (Discord), so this is trusted over a read that
+    /// matches one of `own_seen`, the word's states of the last second.
+    own: Option<String>,
+    own_seen: std::collections::VecDeque<(String, std::time::Instant)>,
+    /// The word a separator just ended, for a Backspace over that separator.
+    own_prev: Option<String>,
+    own_watch: bool,
     /// When an inline suggestion was last dropped. One back at once is left
     /// alone rather than dropped in a loop.
     dropped_at: Option<std::time::Instant>,
@@ -210,6 +220,11 @@ impl TextService {
                 prefix: String::new(),
                 replay_left: 0,
                 after_commit: false,
+                as_keys: config::listed_as_keys(),
+                own: None,
+                own_seen: std::collections::VecDeque::new(),
+                own_prev: None,
+                own_watch: false,
                 dropped_at: None,
                 swallow: None,
                 verified: HashSet::new(),
@@ -383,6 +398,7 @@ impl TextService_Impl {
                 config::log("letter passed: context is read-only or has no status");
                 Plan::Pass
             }
+            Some(ch) if self.inner.borrow().as_keys => self.plan_as_keys(ctx, ch),
             // The first letter in a new context is typed by us as a probe:
             // its read-back shows whether the app exposes its text at all.
             Some(ch) if !self.inner.borrow().verified.contains(&ctx_id(ctx)) => {
@@ -898,6 +914,153 @@ impl TextService_Impl {
         if plan == Plan::Pass && !is_toggle_or_shift(vk) {
             self.inner.borrow_mut().after_commit = false;
         }
+        if plan == Plan::Pass && letter_for(vk).is_none() && self.inner.borrow().as_keys {
+            self.own_key(vk);
+        }
+    }
+
+    /// `as_keys`: the key decides from the word wingosen kept, so the word
+    /// is checked against the text first.
+    fn plan_as_keys(&self, ctx: &ITfContext, ch: char) -> Plan {
+        let start = std::time::Instant::now();
+        let Some(w) = self.own_word(ctx) else { return Plan::Pass };
+        config::detail(&format!("as keys: word read in {} us", start.elapsed().as_micros()));
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        if w.is_empty() {
+            inner.word.reset();
+        } else {
+            inner.word.sync(&w);
+        }
+        if inner.word.would_change(ch) {
+            config::detail("as keys: letter changes the word");
+            Plan::Letter(ch)
+        } else {
+            own_set(inner, format!("{w}{ch}"));
+            Plan::Pass
+        }
+    }
+
+    /// The word before the caret: the one kept from the keys while the text
+    /// shows it or one of its recent states, else the text's. None mid-word
+    /// or when the text cannot be read.
+    fn own_word(&self, ctx: &ITfContext) -> Option<String> {
+        if !self.inner.borrow().own_watch {
+            // Without the click watch a click could move the caret unseen.
+            let watched = clickwatch::start();
+            self.inner.borrow_mut().own_watch = watched;
+        }
+        if clickwatch::take() {
+            own_forget(&mut self.inner.borrow_mut());
+        }
+        let ctx2 = ctx.clone();
+        let read: Rc<std::cell::RefCell<Option<String>>> = Rc::default();
+        let read2 = read.clone();
+        self.edit(ctx, false, move |ec| {
+            if let Some(sel) = edit::selection(&ctx2, ec)?
+                && at_word_end(&sel, ec)?
+            {
+                let text = edit::text_before(&sel, ec, READ_BACK)?;
+                *read2.borrow_mut() = Some(trailing_word(&text).unwrap_or("").to_owned());
+            }
+            Ok(())
+        });
+        let text = read.borrow_mut().take();
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        let fresh = |t: &std::time::Instant| t.elapsed().as_millis() < 1000;
+        match (&inner.own, text) {
+            (Some(own), Some(text)) if inner.own_watch && (*own == text || inner.own_seen.iter().any(|(w, t)| *w == text && fresh(t))) => {
+                if *own != text {
+                    config::detail("as keys: text not caught up, word kept from the keys");
+                }
+                Some(own.clone())
+            }
+            (_, Some(text)) => {
+                if inner.own.is_some() {
+                    config::detail("as keys: text changed out of sight, word read again");
+                }
+                own_forget(inner);
+                own_set(inner, text.clone());
+                Some(text)
+            }
+            (_, None) => {
+                own_forget(inner);
+                None
+            }
+        }
+    }
+
+    /// Sends the change a letter makes to the word straight to the window,
+    /// handled before the next key: queued keys (SendInput) arrive behind
+    /// keys typed meanwhile when the app is slow.
+    fn type_as_keys(&self, ch: char) -> bool {
+        let Some(before) = self.inner.borrow().own.clone() else { return false };
+        let new = self.inner.borrow_mut().word.type_key(ch, &before).to_owned();
+        let (del_chars, insert) = suffix_edit(&before, &new);
+        let delete = utf16_len_of_last_chars(&before, del_chars);
+        let Some(hwnd) = imm::focus() else { return false };
+        let start = std::time::Instant::now();
+        imm::send_backspaces(hwnd, delete);
+        imm::send_chars(hwnd, insert);
+        config::detail(&format!(
+            "as keys: delete {delete}, insert {} units, sent in {} us",
+            insert.encode_utf16().count(),
+            start.elapsed().as_micros()
+        ));
+        // The app may report the text between those keys too.
+        let mut inner = self.inner.borrow_mut();
+        let mut step: String = before.clone();
+        for _ in 0..del_chars {
+            step.pop();
+            own_set(&mut inner, step.clone());
+        }
+        for c in insert.chars() {
+            step.push(c);
+            own_set(&mut inner, step.clone());
+        }
+        own_set(&mut inner, new);
+        true
+    }
+
+    /// A key other than a letter, left to the app.
+    fn own_key(&self, vk: usize) {
+        if is_toggle_or_shift(vk) {
+            return;
+        }
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        if modifier_down() {
+            own_forget(inner);
+            return;
+        }
+        if vk == VK_BACK.0 as usize {
+            match inner.own.clone() {
+                Some(w) if !w.is_empty() => {
+                    let mut w = w;
+                    w.pop();
+                    own_set(inner, w);
+                }
+                Some(_) => match inner.own_prev.take() {
+                    Some(prev) => own_set(inner, prev),
+                    None => own_forget(inner),
+                },
+                None => {}
+            }
+            return;
+        }
+        match typed_char(vk) {
+            Some(c) if is_printable(vk) && !is_word_char(c) => {
+                let prev = inner.own.take();
+                own_set(inner, String::new());
+                inner.own_prev = prev.filter(|w| !w.is_empty());
+            }
+            Some(c) if is_printable(vk) => match inner.own.clone() {
+                Some(w) => own_set(inner, format!("{w}{c}")),
+                None => {}
+            },
+            _ => own_forget(inner),
+        }
     }
 
     fn refuse_in_place(&self, ctx: &ITfContext) {
@@ -1090,6 +1253,7 @@ impl TextService_Impl {
             inner.tail.reset();
             inner.queued = None;
             inner.recall = None;
+            own_forget(&mut inner);
         }
         let ctx = doc.and_then(|d| unsafe { d.GetTop() }.ok());
         let open = self.inner.borrow().thread_mgr.as_ref().and_then(|tm| {
@@ -1132,6 +1296,21 @@ fn compartment(mgr: &ITfCompartmentMgr, id: &GUID) -> Option<i32> {
     (v.vt == VT_I4).then(|| unsafe { v.Anonymous.lVal })
 }
 
+fn own_set(inner: &mut Inner, w: String) {
+    inner.own_seen.push_back((w.clone(), std::time::Instant::now()));
+    while inner.own_seen.len() > 64 {
+        inner.own_seen.pop_front();
+    }
+    inner.own = Some(w);
+    inner.own_prev = None;
+}
+
+fn own_forget(inner: &mut Inner) {
+    inner.own = None;
+    inner.own_prev = None;
+    inner.own_seen.clear();
+}
+
 fn yes_no(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
@@ -1166,6 +1345,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             self.attach_edit_sink(None);
             repost::close();
             clickwatch::stop();
+            self.inner.borrow_mut().own_watch = false;
             let (tm, tid, cookie) = {
                 let mut inner = self.inner.borrow_mut();
                 inner.composition = None;
@@ -1231,6 +1411,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.word.reset();
                 inner.tail.reset();
                 inner.recall = None;
+                own_forget(&mut inner);
             }
             Ok(())
         })
@@ -1296,6 +1477,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     config::detail(&format!("composition: letter in {} us", start.elapsed().as_micros()));
                     eaten
                 }
+                Plan::Letter(ch) if self.inner.borrow().as_keys => self.type_as_keys(ch),
                 Plan::Letter(ch) => self.type_in_place(ctx, ch),
                 Plan::Back => self.composition_backspace(ctx),
                 Plan::CommitWith(c) => self.commit_with(ctx, c),
