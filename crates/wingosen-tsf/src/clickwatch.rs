@@ -38,7 +38,10 @@ pub fn start() -> bool {
             HOOK.set(Some(h));
             true
         }
-        Err(_) => false,
+        Err(e) => {
+            crate::config::detail(&format!("click watch not started: {e}"));
+            false
+        }
     }
 }
 

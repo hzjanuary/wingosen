@@ -12,7 +12,7 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
-    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
     GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, IEnumTfDisplayAttributeInfo,
@@ -86,6 +86,9 @@ struct Recall {
     /// The IMM32 window the word was typed in (0 for a hidden context): WPS
     /// opens a new context in the same window when a word ends.
     hwnd: usize,
+    /// Characters the caret was moved left with the Left key and not yet
+    /// moved back with Right.
+    left: usize,
 }
 
 /// Keys typed through queued edit sessions while the app is busy.
@@ -504,6 +507,30 @@ impl TextService_Impl {
             r.ctx = id;
         }
         if is_toggle_or_shift(vk) {
+            return None;
+        }
+        // The caret is followed only over characters known to be there: Left
+        // over the word and what was typed after it, Right only back over
+        // those. Right past them may or may not move, if the line ends there.
+        // With Shift the arrows select, and a later arrow collapses the
+        // selection instead of moving.
+        let arrow = vk == VK_LEFT.0 as usize || vk == VK_RIGHT.0 as usize;
+        if arrow && key_down(VK_SHIFT.0) {
+            inner.recall = None;
+            return None;
+        }
+        if vk == VK_LEFT.0 as usize && r.left < r.chars + r.after {
+            r.left += 1;
+            config::detail(&format!("recall: caret {} left of the word's place", r.left));
+            return Some(Plan::Pass);
+        }
+        if vk == VK_RIGHT.0 as usize && r.left > 0 {
+            r.left -= 1;
+            config::detail(&format!("recall: caret {} left of the word's place", r.left));
+            return Some(Plan::Pass);
+        }
+        if r.left > 0 {
+            inner.recall = None;
             return None;
         }
         if vk == VK_BACK.0 as usize && r.after > 0 {
@@ -1444,6 +1471,25 @@ impl TextService_Impl {
         });
     }
 
+    /// Keeps the word of the composition a Left key ends, for a tone typed
+    /// once the caret is back at its end. The key is counted here: it is
+    /// posted to the window again, and posted keys never reach the input
+    /// method (only keys from the input queue do; logged in Writer and WPS).
+    fn remember_for_left(&self, ctx: &ITfContext) {
+        let (keys, chars) = {
+            let inner = self.inner.borrow();
+            let shown = inner.word.shown();
+            let chars = shown.strip_prefix(inner.prefix.as_str()).unwrap_or(shown).chars().count();
+            (inner.comp_keys.clone().filter(|k| !k.is_empty()), chars)
+        };
+        let recall = keys
+            .filter(|_| chars > 0)
+            .and_then(|keys| remembered(ctx, &self.inner.borrow(), keys, chars, 0))
+            .map(|r| Recall { left: 1, ..r });
+        config::detail(&format!("recall: word kept at a Left key: {}", yes_no(recall.is_some())));
+        self.inner.borrow_mut().recall = recall;
+    }
+
     fn finish_composition(&self, ec: u32) {
         let comp = {
             let mut inner = self.inner.borrow_mut();
@@ -1562,7 +1608,7 @@ fn remembered(ctx: &ITfContext, inner: &Inner, keys: String, chars: usize, after
     clickwatch::take();
     let hwnd = window.map_or(0, |h| h.0 as usize);
     // Retyped in a composition, after Backspaces: see `retype_word`.
-    Some(Recall { ctx: id, keys, chars, after, retype: window.is_some(), hwnd })
+    Some(Recall { ctx: id, keys, chars, after, retype: window.is_some(), hwnd, left: 0 })
 }
 
 /// Takes over the one composition another context left in this one: a
@@ -1803,13 +1849,23 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
                 Plan::EndComposition => {
+                    // Only where the Left key is sent again below and so
+                    // comes back through `recall_plan` to be counted.
+                    let left = wparam.0 == VK_LEFT.0 as usize && !modifier_down() && !key_down(VK_SHIFT.0);
+                    if left && is_imm_emulated(ctx) {
+                        self.remember_for_left(ctx);
+                    }
                     self.end_composition(ctx);
                     // An IMM32 app drops a key we claimed and hand back, and a
                     // key left to it in OnTestKeyDown arrives before the word
                     // (Java). Send the key again behind the word; it comes
                     // back here with no composition and goes through.
-                    is_imm_emulated(ctx)
-                        && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
+                    let sent = is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam));
+                    if left && !sent {
+                        // The key goes to the app unseen: the caret is lost.
+                        self.inner.borrow_mut().recall = None;
+                    }
+                    sent
                 }
             };
             Ok(eaten.into())
