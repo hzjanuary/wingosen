@@ -65,16 +65,22 @@ enum Plan {
     /// Delete the last word of a field that hides its text and send its keys
     /// again with this one, so the word is composed again.
     Recall,
+    /// Delete the last word through the app's window and compose it again
+    /// from its keys with this letter (Excel's cell editor).
+    Retype(char),
 }
 
-/// A word composed in a field that hides its text, kept from its keys: the
-/// field cannot be read, so a tone added after Backspace rebuilds the word
-/// from them.
+/// A word composed where the text cannot be read back (a field that hides
+/// it, Excel's cell editor), kept from its keys: a tone added after
+/// Backspace rebuilds the word from them.
 struct Recall {
     ctx: usize,
     keys: String,
     /// Characters the word shows.
     chars: usize,
+    /// Rewritten in a composition after Backspaces sent to the window,
+    /// rather than by sending all its keys again.
+    retype: bool,
     /// Characters typed after the word and not yet deleted.
     after: usize,
 }
@@ -163,6 +169,8 @@ struct Inner {
     carry: Option<(String, usize, std::time::Instant)>,
     /// Keys of a word whose composition the next letter takes over.
     adopt: Option<String>,
+    /// Keys of a word just deleted, to start the next composition from.
+    reseed: Option<String>,
     /// When an inline suggestion was last dropped. One back at once is left
     /// alone rather than dropped in a loop.
     dropped_at: Option<std::time::Instant>,
@@ -243,6 +251,7 @@ impl TextService {
                 comp_started: None,
                 carry: None,
                 adopt: None,
+                reseed: None,
                 dropped_at: None,
                 swallow: None,
                 verified: HashSet::new(),
@@ -472,9 +481,6 @@ impl TextService_Impl {
     fn recall_plan(&self, ctx: &ITfContext, vk: usize, letter: Option<char>) -> Option<Plan> {
         let id = ctx_id(ctx);
         let mut inner = self.inner.borrow_mut();
-        if !inner.hidden.contains(&id) {
-            return None;
-        }
         if clickwatch::take() && inner.recall.take().is_some() {
             config::detail("recall: word forgotten after a click");
         }
@@ -489,6 +495,15 @@ impl TextService_Impl {
         if vk == VK_BACK.0 as usize && r.after > 0 {
             r.after -= 1;
             return Some(Plan::Pass);
+        }
+        if let Some(ch) = letter
+            && r.after == 0
+            && r.retype
+        {
+            let replay = (r.chars, r.keys.clone());
+            inner.recall = None;
+            inner.replay = Some(replay);
+            return Some(Plan::Retype(ch));
         }
         if let Some(ch) = letter
             && r.after == 0
@@ -516,7 +531,6 @@ impl TextService_Impl {
         // clear it.
         let clicked = clickwatch::take();
         let composing = self.inner.borrow().composition.is_some();
-        let ch = letter?;
         if clicked || composing || at.elapsed().as_millis() > 1500 || !is_imm_emulated(ctx) {
             return None;
         }
@@ -532,6 +546,15 @@ impl TextService_Impl {
                     n += 1;
                 }
             });
+        let Some(ch) = letter else {
+            // A space or punctuation after a one-letter word: the composition
+            // Excel moved ends as that word, before the key.
+            if comps == Some(1) && is_printable(vk) && typed_char(vk).is_some() {
+                config::detail(&format!("carry: composition of {chars} chars finished in the new context"));
+                self.finish_carried(ctx, keys);
+            }
+            return None;
+        };
         if comps == Some(1) {
             // Excel moved the composition into the editor: carry on in it.
             config::detail(&format!("carry: composition of {chars} chars taken over in the new context"));
@@ -541,6 +564,47 @@ impl TextService_Impl {
         config::detail(&format!("carry: word of {chars} chars typed again in the new context"));
         self.inner.borrow_mut().replay = Some((chars, format!("{keys}{ch}")));
         Some(Plan::Recall)
+    }
+
+    /// Deletes the remembered word with Backspaces the window handles at once
+    /// (it redraws once, where queued keys redraw after each) and composes it
+    /// again from its keys with `ch`.
+    fn retype_word(&self, ctx: &ITfContext, ch: char) -> bool {
+        let Some((chars, keys)) = self.inner.borrow_mut().replay.take() else { return false };
+        let Some(hwnd) = imm::focus() else { return false };
+        imm::send_backspaces(hwnd, chars);
+        self.inner.borrow_mut().reseed = Some(keys);
+        let eaten = self.type_in_composition(ctx, ch);
+        config::detail(&format!("recall: word of {chars} chars composed again: {}", yes_no(eaten)));
+        eaten
+    }
+
+    /// Takes over the composition another context left here and ends it as
+    /// the word `keys` spell.
+    fn finish_carried(&self, ctx: &ITfContext, keys: String) {
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, true, move |ec| {
+            let cc: ITfContextComposition = ctx2.cast()?;
+            let sink: ITfCompositionSink = this.to_interface();
+            let Some(c) = take_over_composition(&cc, ec, &sink) else { return Ok(()) };
+            let text = {
+                let mut inner = this.inner.borrow_mut();
+                inner.word.reset();
+                for k in keys.chars() {
+                    let shown = inner.word.shown().to_owned();
+                    inner.word.type_key(k, &shown);
+                }
+                inner.composition = Some(c.clone());
+                inner.word.shown().to_owned()
+            };
+            set_composition_text(&ctx2, ec, &c, &text)?;
+            this.finish_composition(ec);
+            // The key that ends the word is counted when it goes through.
+            let recall = remembered(&ctx2, &this.inner.borrow(), keys.clone(), text.chars().count(), 0);
+            this.inner.borrow_mut().recall = recall;
+            Ok(())
+        });
     }
 
     /// Consoles hand finished text to the shell and drop it from the context,
@@ -1225,17 +1289,27 @@ impl TextService_Impl {
                         inner.word.reset();
                         inner.composition = Some(c.clone());
                         inner.comp_started = Some(std::time::Instant::now());
-                        match seed {
-                            Some(w) => {
-                                config::detail(&format!("composition: word of {} chars before it", w.chars().count()));
-                                inner.word.sync(&w);
-                                inner.prefix = w;
-                                // The keys typed do not spell this word.
-                                inner.comp_keys = None;
+                        if let Some(keys) = inner.reseed.take() {
+                            for k in keys.chars() {
+                                let shown = inner.word.shown().to_owned();
+                                inner.word.type_key(k, &shown);
                             }
-                            None => {
-                                inner.prefix.clear();
-                                inner.comp_keys = Some(String::new());
+                            inner.prefix.clear();
+                            inner.comp_keys = Some(keys);
+                        } else {
+                            match seed {
+                                Some(w) => {
+                                    let n = w.chars().count();
+                                    config::detail(&format!("composition: word of {n} chars before it"));
+                                    inner.word.sync(&w);
+                                    inner.prefix = w;
+                                    // The keys typed do not spell this word.
+                                    inner.comp_keys = None;
+                                }
+                                None => {
+                                    inner.prefix.clear();
+                                    inner.comp_keys = Some(String::new());
+                                }
                             }
                         }
                         c
@@ -1318,17 +1392,9 @@ impl TextService_Impl {
             text.push(c);
             set_composition_text(&ctx2, ec, &comp, &text)?;
             {
-                let id = ctx_id(&ctx2);
-                let mut inner = this.inner.borrow_mut();
-                let keys = inner.comp_keys.take().filter(|k| !k.is_empty());
-                inner.recall = match keys {
-                    Some(keys) if inner.hidden.contains(&id) => {
-                        // Only a click after the word moves the caret off it.
-                        clickwatch::take();
-                        Some(Recall { ctx: id, keys, chars, after: 1 })
-                    }
-                    _ => None,
-                };
+                let keys = this.inner.borrow_mut().comp_keys.take().filter(|k| !k.is_empty());
+                let recall = keys.and_then(|keys| remembered(&ctx2, &this.inner.borrow(), keys, chars, 1));
+                this.inner.borrow_mut().recall = recall;
             }
             this.finish_composition(ec);
             this.inner.borrow_mut().after_commit = true;
@@ -1438,6 +1504,22 @@ fn compartment(mgr: &ITfCompartmentMgr, id: &GUID) -> Option<i32> {
     let value = unsafe { mgr.GetCompartment(id).ok()?.GetValue().ok()? };
     let v = unsafe { &value.Anonymous.Anonymous };
     (v.vt == VT_I4).then(|| unsafe { v.Anonymous.lVal })
+}
+
+/// A word just finished, followed by `after` typed characters, kept from its keys
+/// where the app's own account of its text cannot be used: windows that hide
+/// it, and IMM32 windows that report a caret past their text (Excel's cell
+/// editor). Only while clicks are watched: a click moves the caret off it.
+fn remembered(ctx: &ITfContext, inner: &Inner, keys: String, chars: usize, after: usize) -> Option<Recall> {
+    let id = ctx_id(ctx);
+    let hidden = inner.hidden.contains(&id);
+    let kept = hidden || (is_imm_emulated(ctx) && imm::focus().is_some_and(imm::answers_feed));
+    if !kept || !clickwatch::start() {
+        return None;
+    }
+    // Only a click after the word moves the caret off it.
+    clickwatch::take();
+    Some(Recall { ctx: id, keys, chars, after, retype: !hidden })
 }
 
 /// Takes over the one composition another context left in this one: a
@@ -1676,6 +1758,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                         sent
                     })
                 }
+                Plan::Retype(ch) => self.retype_word(ctx, ch),
                 Plan::EndComposition => {
                     self.end_composition(ctx);
                     // An IMM32 app drops a key we claimed and hand back, and a

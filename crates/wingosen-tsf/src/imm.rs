@@ -51,6 +51,12 @@ pub fn focus() -> Option<HWND> {
     (!hwnd.is_invalid()).then_some(hwnd)
 }
 
+/// Whether the window answers a document feed request at all.
+pub fn answers_feed(hwnd: HWND) -> bool {
+    let size = unsafe { SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), None) }.0;
+    size >= HEADER as isize
+}
+
 /// Asks the app for the text around its caret (IMR_DOCUMENTFEED). None when
 /// the app does not answer or the answer does not add up.
 pub fn document_feed(hwnd: HWND) -> Option<Feed> {
