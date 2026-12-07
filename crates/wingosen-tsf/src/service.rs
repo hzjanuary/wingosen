@@ -1399,7 +1399,19 @@ impl TextService_Impl {
                 let typed = shown.strip_prefix(prefix.as_str()).unwrap_or("").to_owned();
                 set_composition_text(&ctx2, ec, &comp, &typed)?;
                 this.finish_composition(ec);
-                *retype2.borrow_mut() = Some((shown, new));
+                if is_imm_emulated(&ctx2) || is_transitory(&ctx2) {
+                    *retype2.borrow_mut() = Some((shown, new));
+                } else if let Some(sel) = edit::selection(&ctx2, ec)? {
+                    // A full text store (Word, PowerPoint) keeps edits outside
+                    // a composition: rewrite the word with one.
+                    let (del_chars, insert) = suffix_edit(&shown, &new);
+                    let delete = utf16_len_of_last_chars(&shown, del_chars);
+                    let done = edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION).is_ok();
+                    config::detail(&format!("composition: word rewritten in place: {}", yes_no(done)));
+                    if done {
+                        this.inner.borrow_mut().seed_next = Some(new);
+                    }
+                }
             }
             eaten2.set(true);
             Ok(())
