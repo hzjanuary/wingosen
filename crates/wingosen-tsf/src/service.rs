@@ -362,7 +362,36 @@ fn utf16_len_of_last_chars(s: &str, chars: usize) -> usize {
     s.chars().rev().take(chars).map(char::len_utf16).sum()
 }
 
+/// Composition mode for this thread: the word being typed is drawn like the
+/// rest of the text, and a click is noticed so the word under it can be
+/// picked up.
+fn start_composition_mode() {
+    attr::set_current(if config::plain_composition() { attr::atom() } else { None });
+    clickwatch::start();
+}
+
 impl TextService_Impl {
+    /// Chromium windows (browsers, Electron, WebView2) report an in-place
+    /// edit back only after they process it. Keys that arrive closer than
+    /// about 20 ms apart then read a stale word, so the tone lands on the
+    /// last letter ("laaus" gives "laaá"). A composition keeps the word
+    /// itself, so these threads switch to it. Checked per key: the focus
+    /// window may not exist yet when the service activates.
+    fn compose_in_chromium(&self) {
+        {
+            let inner = self.inner.borrow();
+            // Zalo (Electron) cuts a composition mid-word: it keeps its keys path.
+            if inner.mode != EditMode::Auto || inner.as_keys || inner.types_all || inner.console {
+                return;
+            }
+        }
+        if imm::focus().is_some_and(imm::is_chromium) {
+            self.inner.borrow_mut().mode = EditMode::Composition;
+            start_composition_mode();
+            config::log("chromium window: composition mode");
+        }
+    }
+
     fn uses_composition(&self, ctx: &ITfContext) -> bool {
         let inner = self.inner.borrow();
         match inner.mode {
@@ -373,6 +402,7 @@ impl TextService_Impl {
     }
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        self.compose_in_chromium();
         let composing = self.inner.borrow().composition.is_some();
         if modifier_down() {
             // A shortcut (Ctrl+Z, Ctrl+V) may change the text out of sight.
@@ -1670,11 +1700,23 @@ fn yes_no(b: bool) -> &'static str {
 /// The word right before an empty selection, when nothing word-like follows
 /// the caret.
 fn word_to_recompose(ec: u32, sel: &ITfRange) -> Result<Option<String>> {
-    if !edit::is_empty(sel, ec)? || edit::char_after(sel, ec)?.is_some_and(is_word_char) {
+    if !edit::is_empty(sel, ec)? {
+        config::detail("composition: selection not empty, no word picked up");
         return Ok(None);
     }
-    let Ok(text) = edit::text_before(sel, ec, READ_BACK) else { return Ok(None) };
-    Ok(trailing_word(&text).filter(|w| !w.is_empty()).map(str::to_owned))
+    if edit::char_after(sel, ec)?.is_some_and(is_word_char) {
+        config::detail("composition: letter after the caret, no word picked up");
+        return Ok(None);
+    }
+    let Ok(text) = edit::text_before(sel, ec, READ_BACK) else {
+        config::detail("composition: text before the caret unreadable");
+        return Ok(None);
+    };
+    let word = trailing_word(&text).filter(|w| !w.is_empty()).map(str::to_owned);
+    if word.is_none() {
+        config::detail(&format!("composition: no word in {} chars before the caret", text.chars().count()));
+    }
+    Ok(word)
 }
 
 fn set_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<()> {
@@ -1750,10 +1792,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 inner.force_console = config::listed_console();
             }
             if self.inner.borrow().mode == EditMode::Composition {
-                // The word being typed is drawn like the rest of the text,
-                // and a click is noticed so the word under it can be picked up.
-                attr::set_current(if config::plain_composition() { attr::atom() } else { None });
-                clickwatch::start();
+                start_composition_mode();
             }
             let km: ITfKeystrokeMgr = tm.cast()?;
             let key_sink: ITfKeyEventSink = self.to_interface();

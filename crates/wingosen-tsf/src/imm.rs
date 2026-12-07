@@ -71,6 +71,15 @@ pub fn is_java(hwnd: HWND) -> bool {
     String::from_utf16_lossy(&class[..n]).starts_with("SunAwt")
 }
 
+/// Whether the window belongs to Chromium: Chrome, Edge and other browsers,
+/// Electron apps and WebView2 hosts (Chrome_WidgetWin_1,
+/// Chrome_RenderWidgetHostHWND).
+pub fn is_chromium(hwnd: HWND) -> bool {
+    let mut class = [0u16; 32];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    String::from_utf16_lossy(&class[..n]).starts_with("Chrome_")
+}
+
 /// Whether the window answers a document feed request at all.
 pub fn answers_feed(hwnd: HWND) -> bool {
     let size = unsafe { SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), None) }.0;

@@ -59,12 +59,11 @@ fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]).to_ascii_lowercase())
 }
 
-/// Apps that get a composition from the first letter:
-/// - Discord redraws from its own model and drops part of an in-place edit
-///   (it keeps the inserted text and loses the deletion).
-/// - Word and PowerPoint undo a composed word in one step, as with
-///   Microsoft's Telex, and redraw it once per key instead of several times.
-const COMPOSITION_PROCS: &str = "discord.exe winword.exe powerpnt.exe";
+/// Apps that get a composition from the first letter, besides Chromium
+/// windows (see `TextService::compose_in_chromium`): Word and PowerPoint
+/// undo a composed word in one step, as with Microsoft's Telex, and redraw
+/// it once per key instead of several times.
+const COMPOSITION_PROCS: &str = "winword.exe powerpnt.exe";
 
 pub fn edit_mode() -> EditMode {
     match string_value(&w!("Mode")).as_deref() {
