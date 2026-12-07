@@ -1,6 +1,7 @@
 //! A display attribute with no underline. Apps draw a composition with their
 //! own underline unless the input method gives one; Chromium honours
 //! `TF_LS_NONE` and then draws the word like any other text.
+use crate::guard;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -62,34 +63,36 @@ struct PlainInfo;
 
 impl ITfDisplayAttributeInfo_Impl for PlainInfo_Impl {
     fn GetGUID(&self) -> Result<GUID> {
-        Ok(GUID_ATTR_PLAIN)
+        guard("GetGUID", || Ok(GUID_ATTR_PLAIN))
     }
 
     fn GetDescription(&self) -> Result<BSTR> {
-        Ok(BSTR::from("wingosen word being typed"))
+        guard("GetDescription", || Ok(BSTR::from("wingosen word being typed")))
     }
 
     fn GetAttributeInfo(&self, pda: *mut TF_DISPLAYATTRIBUTE) -> Result<()> {
-        if pda.is_null() {
-            return Err(E_INVALIDARG.into());
-        }
-        let mut da = TF_DISPLAYATTRIBUTE::default();
-        da.crText.r#type = TF_CT_NONE;
-        da.crBk.r#type = TF_CT_NONE;
-        da.lsStyle = TF_LS_NONE;
-        da.fBoldLine = false.into();
-        da.crLine.r#type = TF_CT_NONE;
-        da.bAttr = TF_ATTR_INPUT;
-        unsafe { *pda = da };
-        Ok(())
+        guard("GetAttributeInfo", || {
+            if pda.is_null() {
+                return Err(E_INVALIDARG.into());
+            }
+            let mut da = TF_DISPLAYATTRIBUTE::default();
+            da.crText.r#type = TF_CT_NONE;
+            da.crBk.r#type = TF_CT_NONE;
+            da.lsStyle = TF_LS_NONE;
+            da.fBoldLine = false.into();
+            da.crLine.r#type = TF_CT_NONE;
+            da.bAttr = TF_ATTR_INPUT;
+            unsafe { *pda = da };
+            Ok(())
+        })
     }
 
     fn SetAttributeInfo(&self, _pda: *const TF_DISPLAYATTRIBUTE) -> Result<()> {
-        Ok(())
+        guard("SetAttributeInfo", || Ok(()))
     }
 
     fn Reset(&self) -> Result<()> {
-        Ok(())
+        guard("Reset", || Ok(()))
     }
 }
 
@@ -100,31 +103,37 @@ struct PlainEnum {
 
 impl IEnumTfDisplayAttributeInfo_Impl for PlainEnum_Impl {
     fn Clone(&self) -> Result<IEnumTfDisplayAttributeInfo> {
-        Ok(PlainEnum { done: AtomicBool::new(self.done.load(Ordering::Relaxed)) }.into())
+        guard("Clone", || Ok(PlainEnum { done: AtomicBool::new(self.done.load(Ordering::Relaxed)) }.into()))
     }
 
     fn Next(&self, count: u32, out: *mut Option<ITfDisplayAttributeInfo>, fetched: *mut u32) -> Result<()> {
-        let n = if count > 0 && !out.is_null() && !self.done.swap(true, Ordering::Relaxed) {
-            unsafe { *out = Some(PlainInfo.into()) };
-            1
-        } else {
-            0
-        };
-        if !fetched.is_null() {
-            unsafe { *fetched = n };
-        }
-        if n == count { Ok(()) } else { Err(S_FALSE.into()) }
+        guard("Next", || {
+            let n = if count > 0 && !out.is_null() && !self.done.swap(true, Ordering::Relaxed) {
+                unsafe { *out = Some(PlainInfo.into()) };
+                1
+            } else {
+                0
+            };
+            if !fetched.is_null() {
+                unsafe { *fetched = n };
+            }
+            if n == count { Ok(()) } else { Err(S_FALSE.into()) }
+        })
     }
 
     fn Reset(&self) -> Result<()> {
-        self.done.store(false, Ordering::Relaxed);
-        Ok(())
+        guard("Reset", || {
+            self.done.store(false, Ordering::Relaxed);
+            Ok(())
+        })
     }
 
     fn Skip(&self, count: u32) -> Result<()> {
-        if count > 0 {
-            self.done.store(true, Ordering::Relaxed);
-        }
-        Ok(())
+        guard("Skip", || {
+            if count > 0 {
+                self.done.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        })
     }
 }

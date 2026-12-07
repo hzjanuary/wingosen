@@ -1674,14 +1674,16 @@ fn set_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: 
 
 impl ITfDisplayAttributeProvider_Impl for TextService_Impl {
     fn EnumDisplayAttributeInfo(&self) -> Result<IEnumTfDisplayAttributeInfo> {
-        Ok(attr::infos())
+        guard("EnumDisplayAttributeInfo", || Ok(attr::infos()))
     }
 
     fn GetDisplayAttributeInfo(&self, guid: *const GUID) -> Result<ITfDisplayAttributeInfo> {
-        if guid.is_null() {
-            return Err(windows::Win32::Foundation::E_INVALIDARG.into());
-        }
-        attr::info(unsafe { &*guid })
+        guard("GetDisplayAttributeInfo", || {
+            if guid.is_null() {
+                return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+            }
+            attr::info(unsafe { &*guid })
+        })
     }
 }
 

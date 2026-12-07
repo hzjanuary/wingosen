@@ -109,10 +109,12 @@ pub fn document_feed(hwnd: HWND) -> Option<Feed> {
     let bytes = unsafe { std::slice::from_raw_parts((rs as *const u8).add(start), len * 2) };
     let text: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
     if crate::config::detail_on() {
-        // Character classes around the caret (L letter, s space, n line break,
-        // 0 NUL, o other): enough to see the layout without logging text.
+        // Character classes around the caret (L letter, d digit, s space,
+        // n line break, 0 NUL, o other): enough to see the layout without
+        // logging text, digits and punctuation included.
         let class = |u: &u16| match char::from_u32(*u as u32) {
             Some(c) if c.is_alphabetic() => 'L',
+            Some(c) if c.is_numeric() => 'd',
             Some(' ') => 's',
             Some('\r' | '\n') => 'n',
             Some('\0') => '0',
@@ -120,9 +122,7 @@ pub fn document_feed(hwnd: HWND) -> Option<Feed> {
         };
         let before: String = text[..caret].iter().map(class).collect();
         let after: String = text[caret..].iter().map(class).collect();
-        let others: Vec<String> =
-            text.iter().filter(|u| class(u) == 'o').map(|u| format!("{u:04x}")).collect();
-        crate::config::detail(&format!("feed classes: {before}|{after} others {others:?}"));
+        crate::config::detail(&format!("feed classes: {before}|{after}"));
     }
     Some(Feed { text, caret, edit_control: false })
 }
