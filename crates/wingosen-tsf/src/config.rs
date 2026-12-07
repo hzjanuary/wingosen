@@ -145,15 +145,21 @@ pub fn listed_types_all() -> bool {
     listed(&w!("TypesAllProcs"), TYPES_ALL_PROCS)
 }
 
-/// Whether a chosen composition is drawn without an underline. Set
-/// PlainComposition to 0 to see the app's underline.
-/// Whether a word picked up before the caret in a transitory context goes
-/// into the composition (experimental, ComposeOverWord=1), so a tone added
-/// after coming back to it rewrites it in one edit instead of keys.
+/// Apps listed in ComposeOverWordProcs (default notion.exe discord.exe) put
+/// a word read before the caret into the composition, so a tone added after
+/// coming back to it rewrites the word in one edit. Elsewhere the word is
+/// rewritten with Backspace and WM_CHAR. Tone after coming back over a
+/// space, keys / one edit: Notion 169 ms with a flicker / 121 ms without
+/// one, Discord 72 / 58 ms, but Slack 48 / 67 ms. Teams types in
+/// msedgewebview2.exe, shared with other apps, so it is not listed.
+const COMPOSE_OVER_WORD_PROCS: &str = "notion.exe discord.exe";
+
 pub fn compose_over_word() -> bool {
-    dword_value(&w!("ComposeOverWord")) == Some(1)
+    listed(&w!("ComposeOverWordProcs"), COMPOSE_OVER_WORD_PROCS)
 }
 
+/// Whether a chosen composition is drawn without an underline. Set
+/// PlainComposition to 0 to see the app's underline.
 pub fn plain_composition() -> bool {
     dword_value(&w!("PlainComposition")) != Some(0)
 }
