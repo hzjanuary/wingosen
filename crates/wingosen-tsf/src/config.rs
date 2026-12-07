@@ -19,14 +19,33 @@ pub enum EditMode {
     Composition,
 }
 
-pub fn edit_mode() -> EditMode {
-    let mut buf = [0u16; 32];
+/// How a word is rewritten in apps that only speak IMM32 (TSF gives them a
+/// transitory context, which does not hold the document). Experimental: the
+/// variants exist to be measured against each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transitory {
+    /// Treat the context like any other.
+    Off,
+    /// Ask the app to select the old letters, then commit the new ones.
+    Reconvert,
+    /// Send Backspace to the window directly, then commit the new letters.
+    Message,
+    /// Send Backspace and the new letters to the window directly.
+    MessageChars,
+    /// Queue fake keys with SendInput.
+    SendInput,
+}
+
+fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
+    // Room for lists of executable names; a value that does not fit fails
+    // the whole read (ERROR_MORE_DATA).
+    let mut buf = [0u16; 1024];
     let mut size = std::mem::size_of_val(&buf) as u32;
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             w!("Software\\wingosen"),
-            w!("Mode"),
+            *name,
             RRF_RT_REG_SZ,
             None,
             Some(buf.as_mut_ptr().cast()),
@@ -34,41 +53,141 @@ pub fn edit_mode() -> EditMode {
         )
     };
     if rc.is_err() {
-        return EditMode::Auto;
+        return None;
     }
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    match String::from_utf16_lossy(&buf[..len]).to_ascii_lowercase().as_str() {
-        "inplace" => EditMode::InPlace,
-        "composition" => EditMode::Composition,
+    Some(String::from_utf16_lossy(&buf[..len]).to_ascii_lowercase())
+}
+
+/// Apps that get a composition from the first letter:
+/// - Discord redraws from its own model and drops part of an in-place edit
+///   (it keeps the inserted text and loses the deletion).
+/// - Word and PowerPoint undo a composed word in one step, as with
+///   Microsoft's Telex, and redraw it once per key instead of several times.
+const COMPOSITION_PROCS: &str = "discord.exe winword.exe powerpnt.exe";
+
+pub fn edit_mode() -> EditMode {
+    match string_value(&w!("Mode")).as_deref() {
+        Some("inplace") => EditMode::InPlace,
+        Some("composition") => EditMode::Composition,
+        _ if listed(&w!("CompositionProcs"), COMPOSITION_PROCS) => EditMode::Composition,
         _ => EditMode::Auto,
     }
 }
 
-fn log_level() -> u32 {
+/// Whether this process's executable is in the space-separated list stored
+/// under `name`, or in `default` when the value is absent.
+fn listed(name: &windows_core::PCWSTR, default: &str) -> bool {
+    let list = string_value(name).unwrap_or_else(|| default.to_owned());
+    let Some(exe) = std::env::current_exe().ok().and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
+    else {
+        return false;
+    };
+    list.split_whitespace().any(|n| n.eq_ignore_ascii_case(&exe))
+}
+
+pub fn transitory() -> Transitory {
+    match string_value(&w!("Transitory")).as_deref() {
+        Some("reconvert") => Transitory::Reconvert,
+        Some("message") => Transitory::Message,
+        Some("messagechars") => Transitory::MessageChars,
+        Some("sendinput") => Transitory::SendInput,
+        _ => Transitory::Off,
+    }
+}
+
+/// Which transitory contexts take the window path (experimental).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// Any transitory context whose window answers a document feed.
+    Transitory,
+    /// Only contexts Windows builds for IMM32 apps (CUAS).
+    Emulated,
+}
+
+pub fn route() -> Route {
+    match string_value(&w!("Route")).as_deref() {
+        Some("emulated") => Route::Emulated,
+        _ => Route::Transitory,
+    }
+}
+
+/// Whether the in-place path ignores a letter after the caret (VS Code and
+/// MarkText keep stale text there). Experimental.
+pub fn ignore_after_caret() -> bool {
+    dword_value(&w!("IgnoreAfterCaret")) == Some(1)
+}
+
+/// Whether consoles type directly, rewriting words with DEL characters
+/// (experimental). Without it a console types raw letters.
+pub fn console_del() -> bool {
+    string_value(&w!("Console")).as_deref() == Some("del")
+}
+
+/// Apps listed in AsKeysProcs (default zalo.exe) get changed letters as
+/// Backspace and WM_CHAR sent to their window, from a word kept from the
+/// keys, instead of an in-place edit. Zalo reports its text late and now
+/// and then drops an in-place edit made right after another one ("khôoog").
+/// Discord does better with a composition: it redraws on every deletion.
+const AS_KEYS_PROCS: &str = "zalo.exe";
+
+pub fn listed_as_keys() -> bool {
+    listed(&w!("AsKeysProcs"), AS_KEYS_PROCS)
+}
+
+/// Apps listed in TypesAllProcs (default systemsettings.exe) get every
+/// letter typed in place by the input method, not only the ones that change
+/// a word. Settings' search box takes a passed letter late, so the next
+/// letter read the word without it ("cascb ạn" at 30 ms a key). Firefox is
+/// not one: it refuses an edit made right after another one.
+const TYPES_ALL_PROCS: &str = "systemsettings.exe";
+
+pub fn listed_types_all() -> bool {
+    listed(&w!("TypesAllProcs"), TYPES_ALL_PROCS)
+}
+
+/// Whether a chosen composition is drawn without an underline. Set
+/// PlainComposition to 0 to see the app's underline.
+pub fn plain_composition() -> bool {
+    dword_value(&w!("PlainComposition")) != Some(0)
+}
+
+/// Whether this process is listed in ConsoleProcs (experimental): a
+/// space-separated list of executable names to treat as consoles, for
+/// terminals such as Alacritty that drop committed text but do not say so.
+pub fn listed_console() -> bool {
+    listed(&w!("ConsoleProcs"), "")
+}
+
+fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
     let mut value = 0u32;
     let mut size = 4u32;
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             w!("Software\\wingosen"),
-            w!("Log"),
+            *name,
             RRF_RT_REG_DWORD,
             None,
             Some((&mut value as *mut u32).cast()),
             Some(&mut size),
         )
     };
-    if rc.is_ok() { value } else { 0 }
+    rc.is_ok().then_some(value)
 }
 
 thread_local! {
-    static LOG_LEVEL: u32 = log_level();
+    static LOG_LEVEL: u32 = dword_value(&w!("Log")).unwrap_or(0);
+}
+
+pub fn detail_on() -> bool {
+    LOG_LEVEL.with(|l| *l) >= 2
 }
 
 /// Like `log`, but only when Log >= 2: one line per key decision. Never
 /// includes the typed text.
 pub fn detail(msg: &str) {
-    if LOG_LEVEL.with(|l| *l) >= 2 {
+    if detail_on() {
         write_line(msg);
     }
 }

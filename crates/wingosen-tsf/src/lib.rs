@@ -3,9 +3,13 @@
 #![cfg(windows)]
 #![allow(non_snake_case)]
 
+mod attr;
+mod clickwatch;
 mod config;
 mod edit;
+mod imm;
 mod register;
+mod repost;
 mod service;
 mod sta;
 

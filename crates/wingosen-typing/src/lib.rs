@@ -76,6 +76,60 @@ impl Word {
     }
 }
 
+/// Text typed into a console since its caret last moved in a way the input
+/// method cannot follow. Consoles hand text to the shell and drop it from
+/// the TSF context, so this is the only record of the word before the caret.
+#[derive(Default)]
+pub struct ConsoleTail {
+    text: String,
+}
+
+impl ConsoleTail {
+    /// Enough for the word before the caret and a few characters before it.
+    const MAX_CHARS: usize = 2 * MAX_WORD_CHARS;
+
+    /// The word before the caret, empty when there is none or it is too long.
+    pub fn word(&self) -> &str {
+        trailing_word(&self.text).unwrap_or("")
+    }
+
+    /// The console typed `c` itself. A character that is not a letter only
+    /// matters as a word boundary.
+    pub fn push(&mut self, c: char) {
+        self.text.push(c);
+        let extra = self.text.chars().count().saturating_sub(Self::MAX_CHARS);
+        if extra > 0 {
+            let cut = self.text.char_indices().nth(extra).map_or(self.text.len(), |(i, _)| i);
+            self.text.drain(..cut);
+        }
+    }
+
+    pub fn back(&mut self) {
+        self.text.pop();
+    }
+
+    pub fn reset(&mut self) {
+        self.text.clear();
+    }
+
+    /// The word before the caret was rewritten to `new`.
+    pub fn replace_word(&mut self, new: &str) {
+        let keep = self.text.len() - self.word().len();
+        self.text.truncate(keep);
+        self.text.push_str(new);
+    }
+}
+
+/// What to send a console to turn `old` into `new`: one DEL per character
+/// to remove, then the new tail. Consoles turn DEL into Backspace; 0x08
+/// would arrive as Ctrl+Backspace, which deletes a whole word.
+pub fn console_rewrite(old: &str, new: &str) -> String {
+    let (dels, tail) = suffix_edit(old, new);
+    let mut out = "\u{7f}".repeat(dels);
+    out.push_str(tail);
+    out
+}
+
 fn is_append(shown: &str, out: &str, ch: char) -> bool {
     out.len() == shown.len() + ch.len_utf8() && out.starts_with(shown) && out.ends_with(ch)
 }
@@ -242,6 +296,67 @@ mod tests {
         assert_eq!(trailing_word("a.b"), Some("b"));
         assert_eq!(trailing_word(&"a".repeat(33)), None);
         assert_eq!(trailing_word(&"a".repeat(32)), Some("a".repeat(32).as_str()));
+    }
+
+    #[test]
+    fn console_rewrite_uses_del() {
+        assert_eq!(console_rewrite("viêt", "việt"), "\u{7f}\u{7f}ệt");
+        assert_eq!(console_rewrite("dd", "đ"), "\u{7f}\u{7f}đ");
+        assert_eq!(console_rewrite("", "a"), "a");
+        // 0x08 would reach the shell as Ctrl+Backspace (delete word).
+        assert!(!console_rewrite("ab", "ác").contains('\u{8}'));
+    }
+
+    /// Types `keys` into a console the way the text service does: letters
+    /// that change the word are rewritten, every other key goes through.
+    fn console_type(tail: &mut ConsoleTail, w: &mut Word, keys: &[&str]) {
+        for k in keys {
+            if *k == "BS" {
+                tail.back();
+                continue;
+            }
+            for ch in k.chars() {
+                if !ch.is_alphabetic() {
+                    tail.push(ch);
+                    continue;
+                }
+                let old = tail.word().to_owned();
+                w.sync(&old);
+                if w.would_change(ch) {
+                    let new = w.type_key(ch, &old).to_owned();
+                    tail.replace_word(&new);
+                } else {
+                    tail.push(ch);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn console_tail_follows_words() {
+        let (mut tail, mut w) = (ConsoleTail::default(), Word::new());
+        console_type(&mut tail, &mut w, &["vieet nguwowif"]);
+        assert_eq!(tail.text, "viêt người");
+        assert_eq!(tail.word(), "người");
+    }
+
+    #[test]
+    fn console_tail_keeps_the_word_across_space_and_backspace() {
+        let (mut tail, mut w) = (ConsoleTail::default(), Word::new());
+        console_type(&mut tail, &mut w, &["vieet ", "BS", "j"]);
+        assert_eq!(tail.text, "việt");
+    }
+
+    #[test]
+    fn console_tail_stays_bounded() {
+        let mut tail = ConsoleTail::default();
+        for _ in 0..200 {
+            tail.push('a');
+        }
+        assert_eq!(tail.text.chars().count(), ConsoleTail::MAX_CHARS);
+        assert_eq!(tail.word(), "");
+        tail.reset();
+        assert_eq!(tail.word(), "");
     }
 
     #[test]

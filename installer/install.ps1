@@ -2,14 +2,22 @@
 try {
     $src = Get-ChildItem $PSScriptRoot -Filter 'wingosen-tsf-*.dll' | Select-Object -First 1
     if (-not $src) { throw 'wingosen-tsf-*.dll not found next to install.ps1' }
+    $src32 = Get-ChildItem $PSScriptRoot -Filter 'wingosen-tsf32-*.dll' | Select-Object -First 1
 
-    $old = Get-RegisteredDll
-    if ($old -and (Test-Path $old)) { Invoke-Regsvr32 $old -Unregister }
+    Unregister-All
 
+    if ($src32 -and (Test-Path $Regsvr32x86)) {
+        New-Item -ItemType Directory -Force $Dest32 | Out-Null
+        $dll32 = Get-FreeDllPath $Dest32 $src32.Name
+        Copy-Item $src32.FullName $dll32 -Force
+        Invoke-Regsvr32 $dll32 -X86
+    }
+    # The 64-bit DLL registers last: the profile's icon then comes from it.
     New-Item -ItemType Directory -Force $Dest | Out-Null
-    $dll = Join-Path $Dest $src.Name
+    $dll = Get-FreeDllPath $Dest $src.Name
     Copy-Item $src.FullName $dll -Force
     Invoke-Regsvr32 $dll
+    Set-TestSettings
 
     $hadVietnamese = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -eq 'vi' }).Count -gt 0
     Add-TipToUser

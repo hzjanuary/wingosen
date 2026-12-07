@@ -76,6 +76,11 @@ pub fn char_after(at: &ITfRange, ec: u32) -> Result<Option<char>> {
     Ok(read(&r, ec, 2)?.chars().next())
 }
 
+/// Deletes the text of `range`.
+pub fn clear(range: &ITfRange, ec: u32) -> Result<()> {
+    unsafe { range.SetText(ec, 0, &[]) }
+}
+
 /// Replaces the `delete` UTF-16 units before the caret `at` with `insert`,
 /// then puts the caret after the inserted text. Fails without touching the
 /// document when fewer than `delete` units precede the caret.

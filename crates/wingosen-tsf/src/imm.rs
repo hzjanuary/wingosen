@@ -1,0 +1,298 @@
+//! Reaching the text of apps that only speak IMM32 (Notepad++, Electron).
+//! TSF gives those apps a transitory context: a stand-in that holds only what
+//! the input method is composing, never the document. The app's window still
+//! answers IMM requests, and messages sent to it edit its text.
+
+use std::mem::size_of;
+
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_LEFT, VK_RIGHT, VK_SHIFT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
+    WM_KEYUP,
+};
+
+const WM_IME_REQUEST: u32 = 0x0288;
+const IMR_CONFIRMRECONVERTSTRING: usize = 0x0005;
+const IMR_DOCUMENTFEED: usize = 0x0007;
+const EM_GETSEL: u32 = 0x00B0;
+const EM_SETSEL: u32 = 0x00B1;
+const EM_REPLACESEL: u32 = 0x00C2;
+const ES_PASSWORD: i32 = 0x0020;
+
+/// RECONVERTSTRING from imm.h. Offsets of the composition and target are in
+/// bytes from the start of the string; lengths are in UTF-16 units.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ReconvertString {
+    size: u32,
+    version: u32,
+    str_len: u32,
+    str_offset: u32,
+    comp_str_len: u32,
+    comp_str_offset: u32,
+    target_str_len: u32,
+    target_str_offset: u32,
+}
+
+const HEADER: usize = size_of::<ReconvertString>();
+
+/// The text an app reports around its caret (usually the current line).
+pub struct Feed {
+    text: Vec<u16>,
+    caret: usize,
+    /// Read from a standard Edit control rather than a document feed.
+    edit_control: bool,
+}
+
+impl Feed {
+    pub fn before(&self) -> String {
+        String::from_utf16_lossy(&self.text[..self.caret])
+    }
+
+    pub fn is_edit_control(&self) -> bool {
+        self.edit_control
+    }
+}
+
+/// The window with the keyboard focus on this (the app's UI) thread.
+pub fn focus() -> Option<HWND> {
+    let hwnd = unsafe { GetFocus() };
+    (!hwnd.is_invalid()).then_some(hwnd)
+}
+
+/// Whether the window belongs to Java (AWT and Swing: SunAwtFrame and kin).
+pub fn is_java(hwnd: HWND) -> bool {
+    let mut class = [0u16; 16];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    String::from_utf16_lossy(&class[..n]).starts_with("SunAwt")
+}
+
+/// Whether the window answers a document feed request at all.
+pub fn answers_feed(hwnd: HWND) -> bool {
+    let size = unsafe { SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), None) }.0;
+    size >= HEADER as isize
+}
+
+/// Asks the app for the text around its caret (IMR_DOCUMENTFEED). None when
+/// the app does not answer or the answer does not add up.
+pub fn document_feed(hwnd: HWND) -> Option<Feed> {
+    let size = unsafe { SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), None) }.0;
+    if size < HEADER as isize || size > 1 << 20 {
+        return edit_control_feed(hwnd);
+    }
+    // u64 storage keeps the header aligned.
+    let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+    let rs = buf.as_mut_ptr() as *mut ReconvertString;
+    unsafe { (*rs).size = size as u32 };
+    let got = unsafe {
+        SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), Some(LPARAM(rs as isize)))
+    };
+    if got.0 == 0 {
+        return None;
+    }
+    let h = unsafe { *rs };
+    // Positions only, never the text.
+    crate::config::detail(&format!(
+        "feed: size {size}, str len {} at {}, comp len {} at {}, target len {} at {}",
+        h.str_len, h.str_offset, h.comp_str_len, h.comp_str_offset, h.target_str_len, h.target_str_offset
+    ));
+    let start = h.str_offset as usize;
+    let len = h.str_len as usize;
+    let caret = h.comp_str_offset as usize / 2;
+    if start < HEADER || start + len * 2 > size as usize || caret > len || h.comp_str_len != 0 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts((rs as *const u8).add(start), len * 2) };
+    let text: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    Some(Feed { text, caret, edit_control: false })
+}
+
+/// Standard Edit controls (rename boxes, Run, file dialogs) do not answer a
+/// document feed, but in their own process they give their text and caret
+/// when asked. Password fields are left alone, and so is a selection.
+fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
+    let mut class = [0u16; 16];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    if !String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Edit") {
+        return None;
+    }
+    if unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & ES_PASSWORD != 0 {
+        return None;
+    }
+    let len = unsafe { SendMessageW(hwnd, WM_GETTEXTLENGTH, None, None) }.0;
+    if !(0..=1 << 20).contains(&len) {
+        return None;
+    }
+    let mut text = vec![0u16; len as usize + 1];
+    let got = unsafe {
+        SendMessageW(hwnd, WM_GETTEXT, Some(WPARAM(text.len())), Some(LPARAM(text.as_mut_ptr() as isize)))
+    }
+    .0;
+    text.truncate((got.max(0) as usize).min(len as usize));
+    let (mut start, mut end) = (0u32, 0u32);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            EM_GETSEL,
+            Some(WPARAM(&mut start as *mut u32 as usize)),
+            Some(LPARAM(&mut end as *mut u32 as isize)),
+        )
+    };
+    if start != end || end as usize > text.len() {
+        return None;
+    }
+    crate::config::detail(&format!("feed: edit control, {} units, caret at {end}", text.len()));
+    Some(Feed { text, caret: end as usize, edit_control: true })
+}
+
+/// Replaces the `units` UTF-16 units before an Edit control's caret with
+/// `text` in one undoable step. An Edit control deletes on the Backspace
+/// character, not on the key, so `send_backspaces` leaves some (Run) as is.
+pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> bool {
+    let Some(start) = feed.caret.checked_sub(units) else { return false };
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    unsafe {
+        SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(feed.caret as isize)));
+        SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
+    }
+    true
+}
+
+/// Asks the app to select the `units` UTF-16 units before its caret, as an
+/// input method does to reconvert text (IMR_CONFIRMRECONVERTSTRING). Text the
+/// input method commits next replaces the selection.
+pub fn select_before(hwnd: HWND, feed: &Feed, units: usize) -> bool {
+    if units == 0 {
+        return true;
+    }
+    if units > feed.caret {
+        return false;
+    }
+    let mut buf = vec![0u64; (HEADER + feed.text.len() * 2).div_ceil(8)];
+    let rs = buf.as_mut_ptr() as *mut ReconvertString;
+    let from = ((feed.caret - units) * 2) as u32;
+    unsafe {
+        *rs = ReconvertString {
+            size: (HEADER + feed.text.len() * 2) as u32,
+            version: 0,
+            str_len: feed.text.len() as u32,
+            str_offset: HEADER as u32,
+            comp_str_len: units as u32,
+            comp_str_offset: from,
+            target_str_len: units as u32,
+            target_str_offset: from,
+        };
+        let dst = (rs as *mut u8).add(HEADER) as *mut u16;
+        std::ptr::copy_nonoverlapping(feed.text.as_ptr(), dst, feed.text.len());
+    }
+    let ok = unsafe {
+        SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_CONFIRMRECONVERTSTRING)), Some(LPARAM(rs as isize)))
+    };
+    ok.0 != 0
+}
+
+const BACK_SCAN: isize = 0x0E;
+
+/// Delivers Backspace to the window directly: handled before this call
+/// returns, so it cannot be overtaken by keys still in the queue.
+pub fn send_backspaces(hwnd: HWND, n: usize) {
+    let down = LPARAM(1 | (BACK_SCAN << 16));
+    let up = LPARAM(1 | (BACK_SCAN << 16) | (1 << 30) | (1 << 31));
+    for _ in 0..n {
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_BACK.0 as usize)), Some(down));
+            SendMessageW(hwnd, WM_KEYUP, Some(WPARAM(VK_BACK.0 as usize)), Some(up));
+        }
+    }
+}
+
+/// Posts `n` Backspaces to the window: it handles them once it is done with
+/// the key in hand, and before any key queued with `send_keys`.
+pub fn post_backspaces(hwnd: HWND, n: usize) {
+    let down = LPARAM(1 | (BACK_SCAN << 16));
+    let up = LPARAM(1 | (BACK_SCAN << 16) | (1 << 30) | (1 << 31));
+    for _ in 0..n {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(VK_BACK.0 as usize), down);
+            let _ = PostMessageW(Some(hwnd), WM_KEYUP, WPARAM(VK_BACK.0 as usize), up);
+        }
+    }
+}
+
+/// Moves the caret `n` characters left (or right) with arrow keys delivered
+/// to the window directly.
+pub fn send_arrows(hwnd: HWND, right: bool, n: usize) {
+    let (vk, scan) = if right { (VK_RIGHT, 0x4Disize) } else { (VK_LEFT, 0x4Bisize) };
+    // Bit 24: the arrow keys are extended keys (not the keypad).
+    let down = LPARAM(1 | (scan << 16) | (1 << 24));
+    let up = LPARAM(1 | (scan << 16) | (1 << 24) | (1 << 30) | (1 << 31));
+    for _ in 0..n {
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(vk.0 as usize)), Some(down));
+            SendMessageW(hwnd, WM_KEYUP, Some(WPARAM(vk.0 as usize)), Some(up));
+        }
+    }
+}
+
+/// Delivers text to the window as WM_CHAR, one UTF-16 unit each.
+pub fn send_chars(hwnd: HWND, text: &str) {
+    for unit in text.encode_utf16() {
+        unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(unit as usize)), Some(LPARAM(1))) };
+    }
+}
+
+/// Queues Backspaces and letter keys (a-z, A-Z) as typed keys: unlike
+/// `send_input`, the letters come back through the input method.
+pub fn send_keys(backspaces: usize, letters: &str) -> bool {
+    let caps = unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 != 0;
+    let mut inputs = Vec::new();
+    for _ in 0..backspaces {
+        inputs.push(key(VK_BACK, 0, KEYBD_EVENT_FLAGS(0)));
+        inputs.push(key(VK_BACK, 0, KEYEVENTF_KEYUP));
+    }
+    for c in letters.chars() {
+        if !c.is_ascii_alphabetic() {
+            return false;
+        }
+        let vk = VIRTUAL_KEY(c.to_ascii_uppercase() as u16);
+        let shift = c.is_ascii_uppercase() != caps;
+        if shift {
+            inputs.push(key(VK_SHIFT, 0, KEYBD_EVENT_FLAGS(0)));
+        }
+        inputs.push(key(vk, 0, KEYBD_EVENT_FLAGS(0)));
+        inputs.push(key(vk, 0, KEYEVENTF_KEYUP));
+        if shift {
+            inputs.push(key(VK_SHIFT, 0, KEYEVENTF_KEYUP));
+        }
+    }
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    sent as usize == inputs.len()
+}
+
+fn key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+    }
+}
+
+/// The way most Vietnamese input methods on Windows work: queue fake
+/// Backspaces and the new text behind the key being handled.
+pub fn send_input(backspaces: usize, text: &str) -> bool {
+    let mut inputs = Vec::new();
+    for _ in 0..backspaces {
+        inputs.push(key(VK_BACK, 0, KEYBD_EVENT_FLAGS(0)));
+        inputs.push(key(VK_BACK, 0, KEYEVENTF_KEYUP));
+    }
+    for unit in text.encode_utf16() {
+        inputs.push(key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE));
+        inputs.push(key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+    }
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    sent as usize == inputs.len()
+}
