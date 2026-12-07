@@ -1365,10 +1365,20 @@ impl TextService_Impl {
                     };
                     // A word read from the text (not one we just wrote, which
                     // the app may not show yet) can be composed over where the
-                    // app drops edits outside the composition.
-                    let over = match &seed {
+                    // app drops edits outside the composition. Only when the
+                    // key changes it: a rich-text app replaces the range as
+                    // plain text, losing formatting inside the word.
+                    let mut over = match &seed {
+                        // Not when the word is typed again from its keys
+                        // (reseed): the text before the caret is another one.
                         Some(w) if read_from_text && config::compose_over_word()
-                            && (is_imm_emulated(&ctx2) || is_transitory(&ctx2)) =>
+                            && this.inner.borrow().reseed.is_none()
+                            && (is_imm_emulated(&ctx2) || is_transitory(&ctx2))
+                            && {
+                                let mut inner = this.inner.borrow_mut();
+                                inner.word.sync(w);
+                                inner.word.would_change(ch)
+                            } =>
                         {
                             word_range(&sel, ec, w)?
                         }
@@ -1392,7 +1402,17 @@ impl TextService_Impl {
                         inner.comp_started = None;
                         c
                     } else {
-                        let c = unsafe { cc.StartComposition(ec, over.as_ref().unwrap_or(&sel), &sink)? };
+                        let c = match over.as_ref().map(|r| unsafe { cc.StartComposition(ec, r, &sink) }) {
+                            Some(Ok(c)) => c,
+                            started => {
+                                if started.is_some() {
+                                    // Refused over committed text: rewrite the word with keys.
+                                    config::detail("composition: refused over the word, started at the caret");
+                                    over = None;
+                                }
+                                unsafe { cc.StartComposition(ec, &sel, &sink)? }
+                            }
+                        };
                         let mut inner = this.inner.borrow_mut();
                         inner.word.reset();
                         inner.composition = Some(c.clone());
