@@ -127,13 +127,20 @@ mod tests {
     #[test]
     fn held_too_long_does_not_tap() {
         let late = MAX_TAP_MS + 1;
-        assert_eq!(run(&[("down", Ctrl, 0), ("down", Shift, 10), ("up", Shift, late), ("up", Ctrl, late)]), [false, false]);
+        let events = [("down", Ctrl, 0), ("down", Shift, 10), ("up", Shift, late), ("up", Ctrl, late)];
+        assert_eq!(run(&events), [false, false]);
     }
 
     #[test]
     fn key_repeat_while_held_still_taps() {
-        let events =
-            [("down", Ctrl, 0), ("down", Ctrl, 30), ("down", Shift, 40), ("down", Shift, 70), ("up", Ctrl, 100), ("up", Shift, 110)];
+        let events = [
+            ("down", Ctrl, 0),
+            ("down", Ctrl, 30),
+            ("down", Shift, 40),
+            ("down", Shift, 70),
+            ("up", Ctrl, 100),
+            ("up", Shift, 110),
+        ];
         assert_eq!(run(&events), [false, true]);
     }
 
@@ -155,7 +162,8 @@ mod tests {
 
     #[test]
     fn letters_typed_before_the_chord_do_not_spoil_it() {
-        let events = [("down", Other, 0), ("down", Ctrl, 100), ("down", Shift, 110), ("up", Ctrl, 150), ("up", Shift, 160)];
+        let events =
+            [("down", Other, 0), ("down", Ctrl, 100), ("down", Shift, 110), ("up", Ctrl, 150), ("up", Shift, 160)];
         assert_eq!(run(&events), [false, true]);
     }
 
