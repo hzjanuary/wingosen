@@ -3,7 +3,7 @@
 //! the word before the caret after every edit (`sync`), and this type keeps the
 //! engine in step with it.
 
-use bamboo_core::{Engine, InputMethod, Mode};
+use ngosen_bamboo::bamboo_core::{Engine, InputMethod, Mode};
 
 /// Longest word the engine can hold (its transformation buffer).
 pub const MAX_WORD_CHARS: usize = 32;

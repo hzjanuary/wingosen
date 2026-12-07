@@ -4,13 +4,15 @@ Delta on top of the workspace `AGENTS.md`.
 
 ## Commands
 
-- Tests (Linux): `cargo test -p bamboo-core -p wingosen-typing`
+- Tests (Linux): `cargo test -p wingosen-typing`
 - Windows DLL: `tools/build/build.sh x64`; test package: `tools/package.sh`
 - `wingosen-tsf` only compiles for Windows targets; `cargo check` on Linux skips it.
 
 ## Boundaries
 
-- `crates/bamboo-core` is our own copy and does not track upstream. Change it freely, keep the MIT notice.
+- The typing core is `ngosen-bamboo` from ngosen/ngosen, pinned by commit in
+  `crates/wingosen-typing/Cargo.toml` and shared with Ngó Sen on Linux and Android. Core changes go
+  there, not into a copy here.
 - `crates/wingosen-typing` holds every decision that does not need Windows; keep it testable on Linux.
 - `crates/wingosen-tsf` runs inside other people's processes: every COM entry point goes through
   `guard()` (no panic may unwind into the host), state goes through `Sta` (apartment thread only).
