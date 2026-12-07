@@ -8,13 +8,13 @@ try {
 
     if ($src32 -and (Test-Path $Regsvr32x86)) {
         New-Item -ItemType Directory -Force $Dest32 | Out-Null
-        $dll32 = Join-Path $Dest32 $src32.Name
+        $dll32 = Get-FreeDllPath $Dest32 $src32.Name
         Copy-Item $src32.FullName $dll32 -Force
         Invoke-Regsvr32 $dll32 -X86
     }
     # The 64-bit DLL registers last: the profile's icon then comes from it.
     New-Item -ItemType Directory -Force $Dest | Out-Null
-    $dll = Join-Path $Dest $src.Name
+    $dll = Get-FreeDllPath $Dest $src.Name
     Copy-Item $src.FullName $dll -Force
     Invoke-Regsvr32 $dll
     Set-TestSettings

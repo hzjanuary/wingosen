@@ -103,6 +103,31 @@ function Remove-FileOrLater([string]$path) {
     return $true
 }
 
+# Paths Windows deletes or renames at the next restart, queued by an earlier
+# install or uninstall while an app still had the file loaded. Read only:
+# other programs keep their own entries there.
+function Get-PendingRestartPaths {
+    $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+    $ops = (Get-ItemProperty $key -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations
+    # Entries read '\??\C:\...', on Windows 11 with a prefix: '*1\??\C:\...'.
+    @($ops | Where-Object { $_ } | ForEach-Object { $_ -replace '^[^\\]*\\\?\?\\', '' })
+}
+
+# Where to copy a new DLL. Not over a file of the same name, which may still
+# be loaded, nor onto a path queued for deletion at the next restart: Windows
+# would delete the new file in its place, even when the old one is gone.
+function Get-FreeDllPath([string]$dir, [string]$name) {
+    $pending = Get-PendingRestartPaths
+    $stem = [IO.Path]::GetFileNameWithoutExtension($name)
+    $path = Join-Path $dir $name
+    $n = 2
+    while ((Test-Path $path) -or ($pending -contains $path)) {
+        $path = Join-Path $dir "$stem-$n.dll"
+        $n++
+    }
+    $path
+}
+
 function Remove-OldFiles {
     $current = @((Get-RegisteredDll), (Get-RegisteredDll -X86))
     foreach ($dir in $Dest, $Dest32) {
