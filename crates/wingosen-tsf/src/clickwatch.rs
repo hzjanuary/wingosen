@@ -12,6 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 thread_local! {
     static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
     static CLICKED: Cell<bool> = const { Cell::new(false) };
+    static COUNT: Cell<u32> = const { Cell::new(0) };
 }
 
 unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -22,6 +23,7 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
         )
     {
         CLICKED.set(true);
+        COUNT.set(COUNT.get().wrapping_add(1));
     }
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }
@@ -56,4 +58,10 @@ pub fn stop() {
 /// Whether a click came since the last call.
 pub fn take() -> bool {
     CLICKED.replace(false)
+}
+
+/// Clicks seen so far; compared before and after, it does not clear the flag
+/// `take` reads.
+pub fn count() -> u32 {
+    COUNT.get()
 }

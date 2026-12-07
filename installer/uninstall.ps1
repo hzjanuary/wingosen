@@ -2,6 +2,8 @@
 try {
     Remove-TipFromUser
     Remove-TestSettings
+    Restore-WindowsCtrlShift
+    Remove-Item $ModeFile -Force -ErrorAction SilentlyContinue
     Unregister-All
     $later = 0
     foreach ($dir in $Dest, $Dest32) {

@@ -16,7 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::TextServices::{
     GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, IEnumTfDisplayAttributeInfo,
-    ITfCompartmentMgr, ITfDisplayAttributeInfo, ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl,
+    ITfCompartment, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfDisplayAttributeInfo, ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl,
     ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext,
     ITfContextComposition, ITfDocumentMgr, ITfEditRecord, ITfKeyEventSink, ITfKeyEventSink_Impl,
     ITfKeystrokeMgr, ITfRange, ITfSource, ITfTextEditSink, ITfTextEditSink_Impl, ITfTextInputProcessor,
@@ -27,7 +27,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{
-    ConsoleTail, MAX_WORD_CHARS, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
+    ConsoleTail, MAX_WORD_CHARS, ModifierTap, TapKey, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
 };
 
 use crate::attr;
@@ -172,6 +172,15 @@ struct Inner {
     types_all: bool,
     /// When the open composition started.
     comp_started: Option<std::time::Instant>,
+    /// Ctrl+Shift tapped on their own switches Vietnamese and English.
+    tap: ModifierTap,
+    /// Clicks seen when the chord began: a click while it is held makes it
+    /// a Ctrl+Shift+click, not a switch.
+    tap_clicks: u32,
+    /// English: every key goes to the app untouched.
+    english: bool,
+    /// The mode shared by every process, and the cookie of our sink on it.
+    shared: Option<(ITfCompartment, u32)>,
     /// Keys and length of a word whose composition a new context cut short,
     /// and when.
     carry: Option<(String, usize, std::time::Instant)>,
@@ -218,6 +227,7 @@ struct Inner {
     ITfTextEditSink,
     ITfCompositionSink,
     ITfDisplayAttributeProvider,
+    ITfCompartmentEventSink,
     Agile = false
 )]
 pub struct TextService {
@@ -258,6 +268,10 @@ impl TextService {
                 expect: None,
                 types_all: config::listed_types_all(),
                 comp_started: None,
+                tap: ModifierTap::new(),
+                tap_clicks: 0,
+                english: false,
+                shared: None,
                 carry: None,
                 adopt: None,
                 reseed: None,
@@ -1770,6 +1784,11 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                     let _ = unsafe { source.UnadviseSink(cookie) };
                 }
             }
+            if let Some((comp, cookie)) = self.inner.borrow_mut().shared.take()
+                && let Ok(source) = comp.cast::<ITfSource>()
+            {
+                let _ = unsafe { source.UnadviseSink(cookie) };
+            }
             config::log("deactivated");
             Ok(())
         })
@@ -1804,6 +1823,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
             self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
+            self.watch_mode(&tm);
             let focus = unsafe { tm.GetFocus() }.ok();
             self.focus_changed(focus.as_ref());
             let (mode, transitory) = {
@@ -1819,6 +1839,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
 impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnSetFocus(&self, foreground: BOOL) -> Result<()> {
         guard("OnSetFocus", || {
+            self.inner.borrow_mut().tap.reset();
             if foreground.as_bool() {
                 let mut inner = self.inner.borrow_mut();
                 inner.word.reset();
@@ -1832,6 +1853,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyDown", || {
+            self.tap_down(wparam.0);
+            if self.inner.borrow().english {
+                return Ok(false.into());
+            }
             if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
                 config::log(&format!("first key after focus, context {}", yes_no(pic.is_some())));
             }
@@ -1858,6 +1883,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
+            // Ctrl and Shift come here without OnTestKeyDown.
+            self.tap_down(wparam.0);
+            if self.inner.borrow().english {
+                return Ok(false.into());
+            }
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
             if self.inner.borrow_mut().swallow.take() == Some(wparam.0) {
                 return Ok(true.into());
@@ -1929,16 +1959,165 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnTestKeyUp(&self, _pic: Ref<ITfContext>, _w: WPARAM, _l: LPARAM) -> Result<BOOL> {
-        Ok(false.into())
+    fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
+        guard("OnTestKeyUp", || {
+            self.tap_up(pic.as_ref(), w.0);
+            Ok(false.into())
+        })
     }
 
-    fn OnKeyUp(&self, _pic: Ref<ITfContext>, _w: WPARAM, _l: LPARAM) -> Result<BOOL> {
-        Ok(false.into())
+    fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
+        guard("OnKeyUp", || {
+            self.tap_up(pic.as_ref(), w.0);
+            Ok(false.into())
+        })
     }
 
     fn OnPreservedKey(&self, _pic: Ref<ITfContext>, _guid: *const GUID) -> Result<BOOL> {
         Ok(false.into())
+    }
+}
+
+impl ITfCompartmentEventSink_Impl for TextService_Impl {
+    fn OnChange(&self, _guid: *const GUID) -> Result<()> {
+        guard("OnChange", || {
+            let Some(vietnamese) = self.shared_mode() else { return Ok(()) };
+            let mut inner = self.inner.borrow_mut();
+            if inner.english == !vietnamese {
+                return Ok(());
+            }
+            inner.english = !vietnamese;
+            // What was tracked in the other mode no longer matches the text.
+            inner.word.reset();
+            inner.tail.reset();
+            inner.recall = None;
+            drop(inner);
+            // The app that switched may not be able to save it.
+            config::save_vietnamese(vietnamese);
+            config::log(&format!("mode: {} (switched in another window)", mode_name(vietnamese)));
+            Ok(())
+        })
+    }
+}
+
+/// Vietnamese (1) or English (0), shared by every process through a global
+/// compartment: a switch in one app reaches all of them, elevated and
+/// sandboxed ones included (measured 2026-12-07).
+const MODE_COMPARTMENT: GUID = GUID::from_u128(0x5e0f1c2a_8b7d_4e63_a1f4_3c9d2b6e7a10);
+
+fn mode_name(vietnamese: bool) -> &'static str {
+    if vietnamese { "Vietnamese" } else { "English" }
+}
+
+fn tap_key(vk: usize) -> TapKey {
+    match vk {
+        v if v == VK_CONTROL.0 as usize => TapKey::Ctrl,
+        v if v == VK_SHIFT.0 as usize => TapKey::Shift,
+        _ => TapKey::Other,
+    }
+}
+
+fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+impl TextService_Impl {
+    /// Subscribes to the shared mode; the first process after sign-in sets
+    /// it from the saved value.
+    fn watch_mode(&self, tm: &ITfThreadMgr) {
+        let got = (|| -> Result<(ITfCompartment, u32)> {
+            let comp = unsafe { tm.GetGlobalCompartment()?.GetCompartment(&MODE_COMPARTMENT)? };
+            let sink: ITfCompartmentEventSink = self.to_interface();
+            let unknown: IUnknown = sink.cast()?;
+            let cookie = unsafe { comp.cast::<ITfSource>()?.AdviseSink(&ITfCompartmentEventSink::IID, &unknown)? };
+            Ok((comp, cookie))
+        })();
+        match got {
+            Ok(shared) => self.inner.borrow_mut().shared = Some(shared),
+            Err(e) => {
+                config::log(&format!("mode: shared compartment unavailable: {e:?}"));
+                return;
+            }
+        }
+        let vietnamese = match self.shared_mode() {
+            Some(v) => v,
+            None => {
+                let v = config::saved_vietnamese();
+                // Set first: our own sink hears this change too.
+                self.inner.borrow_mut().english = !v;
+                self.set_shared_mode(v);
+                v
+            }
+        };
+        self.inner.borrow_mut().english = !vietnamese;
+        config::log(&format!("mode: {}", mode_name(vietnamese)));
+    }
+
+    fn shared_mode(&self) -> Option<bool> {
+        let inner = self.inner.borrow();
+        let comp = &inner.shared.as_ref()?.0;
+        let value = unsafe { comp.GetValue().ok()? };
+        let v = unsafe { &value.Anonymous.Anonymous };
+        (v.vt == VT_I4).then(|| unsafe { v.Anonymous.lVal } != 0)
+    }
+
+    fn set_shared_mode(&self, vietnamese: bool) -> bool {
+        let (comp, tid) = {
+            let inner = self.inner.borrow();
+            (inner.shared.as_ref().map(|m| m.0.clone()), inner.tid)
+        };
+        let Some(comp) = comp else { return false };
+        let value = windows::Win32::System::Variant::VARIANT::from(i32::from(vietnamese));
+        match unsafe { comp.SetValue(tid, &value) } {
+            Ok(()) => true,
+            Err(e) => {
+                config::log(&format!("mode: not shared: {e:?}"));
+                false
+            }
+        }
+    }
+
+    fn tap_down(&self, vk: usize) {
+        let key = tap_key(vk);
+        let mut inner = self.inner.borrow_mut();
+        if key != TapKey::Other && !inner.tap.held() {
+            inner.tap_clicks = if clickwatch::start() { clickwatch::count() } else { u32::MAX };
+        }
+        inner.tap.down(key, now_ms());
+    }
+
+    fn tap_up(&self, ctx: Option<&ITfContext>, vk: usize) {
+        let tapped = {
+            let mut inner = self.inner.borrow_mut();
+            let tapped = inner.tap.up(tap_key(vk), now_ms());
+            // u32::MAX: clicks could not be watched; switch anyway.
+            tapped && (inner.tap_clicks == u32::MAX || inner.tap_clicks == clickwatch::count())
+        };
+        if tapped {
+            self.switch_mode(ctx);
+        }
+    }
+
+    fn switch_mode(&self, ctx: Option<&ITfContext>) {
+        let vietnamese = self.inner.borrow().english;
+        if !vietnamese
+            && let Some(ctx) = ctx
+            && self.inner.borrow().composition.is_some()
+        {
+            // The word typed so far stays as it is.
+            self.end_composition(ctx);
+        }
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.english = !vietnamese;
+            inner.word.reset();
+            inner.tail.reset();
+            inner.recall = None;
+        }
+        self.set_shared_mode(vietnamese);
+        config::save_vietnamese(vietnamese);
+        config::log(&format!("mode: {} (Ctrl+Shift)", mode_name(vietnamese)));
     }
 }
 

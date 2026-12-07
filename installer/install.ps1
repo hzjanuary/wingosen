@@ -18,6 +18,8 @@ try {
     Copy-Item $src.FullName $dll -Force
     Invoke-Regsvr32 $dll
     Set-TestSettings
+    Disable-WindowsCtrlShift
+    New-ModeFile
 
     $hadVietnamese = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -eq 'vi' }).Count -gt 0
     Add-TipToUser
