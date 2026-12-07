@@ -147,6 +147,13 @@ pub fn listed_types_all() -> bool {
 
 /// Whether a chosen composition is drawn without an underline. Set
 /// PlainComposition to 0 to see the app's underline.
+/// Whether a word picked up before the caret in a transitory context goes
+/// into the composition (experimental, ComposeOverWord=1), so a tone added
+/// after coming back to it rewrites it in one edit instead of keys.
+pub fn compose_over_word() -> bool {
+    dword_value(&w!("ComposeOverWord")) == Some(1)
+}
+
 pub fn plain_composition() -> bool {
     dword_value(&w!("PlainComposition")) != Some(0)
 }

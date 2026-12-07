@@ -1355,10 +1355,23 @@ impl TextService_Impl {
                     // that fell back to it may not report their text.
                     let after_commit = std::mem::take(&mut this.inner.borrow_mut().after_commit);
                     let next = this.inner.borrow_mut().seed_next.take();
-                    let seed = match this.inner.borrow().mode {
+                    let mode = this.inner.borrow().mode;
+                    let read_from_text = next.is_none();
+                    let seed = match mode {
                         // Just rewritten by us: the app may not report it yet.
                         EditMode::Composition if next.is_some() => next,
                         EditMode::Composition if !after_commit => word_to_recompose(ec, &sel)?,
+                        _ => None,
+                    };
+                    // A word read from the text (not one we just wrote, which
+                    // the app may not show yet) can be composed over where the
+                    // app drops edits outside the composition.
+                    let over = match &seed {
+                        Some(w) if read_from_text && config::compose_over_word()
+                            && (is_imm_emulated(&ctx2) || is_transitory(&ctx2)) =>
+                        {
+                            word_range(&sel, ec, w)?
+                        }
                         _ => None,
                     };
                     let cc: ITfContextComposition = ctx2.cast()?;
@@ -1379,7 +1392,7 @@ impl TextService_Impl {
                         inner.comp_started = None;
                         c
                     } else {
-                        let c = unsafe { cc.StartComposition(ec, &sel, &sink)? };
+                        let c = unsafe { cc.StartComposition(ec, over.as_ref().unwrap_or(&sel), &sink)? };
                         let mut inner = this.inner.borrow_mut();
                         inner.word.reset();
                         inner.composition = Some(c.clone());
@@ -1397,7 +1410,8 @@ impl TextService_Impl {
                                     let n = w.chars().count();
                                     config::detail(&format!("composition: word of {n} chars before it"));
                                     inner.word.sync(&w);
-                                    inner.prefix = w;
+                                    // Composed over, the word is part of the composition.
+                                    inner.prefix = if over.is_some() { String::new() } else { w };
                                     // The keys typed do not spell this word.
                                     inner.comp_keys = None;
                                 }
@@ -1717,6 +1731,20 @@ fn word_to_recompose(ec: u32, sel: &ITfRange) -> Result<Option<String>> {
         config::detail(&format!("composition: no word in {} chars before the caret", text.chars().count()));
     }
     Ok(word)
+}
+
+/// The range of `word` right before the empty selection `sel`, or None when
+/// the text there is shorter.
+fn word_range(sel: &ITfRange, ec: u32, word: &str) -> Result<Option<ITfRange>> {
+    let units = word.encode_utf16().count() as i32;
+    let r = unsafe { sel.Clone()? };
+    let mut moved = 0i32;
+    unsafe { r.ShiftStart(ec, -units, &mut moved, std::ptr::null())? };
+    if moved != -units {
+        return Ok(None);
+    }
+    config::detail(&format!("composition: composed over {units} units before the caret"));
+    Ok(Some(r))
 }
 
 fn set_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<()> {
