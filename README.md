@@ -9,7 +9,6 @@ IMM32 (Notepad++, VS Code, other apps that get a transitory TSF context) do not 
 
 ## Layout
 
-- `crates/bamboo-core` — Vietnamese engine, an independent copy of bamboo-core 0.6.1 (MIT, see `UPSTREAM.md`).
 - `crates/wingosen-typing` — platform-independent word tracking; tested on Linux.
 - `crates/wingosen-tsf` — the TSF DLL (Windows only).
 - `installer/` — install/uninstall scripts for test builds.
@@ -18,7 +17,7 @@ IMM32 (Notepad++, VS Code, other apps that get a transitory TSF context) do not 
 ## Build
 
 ```sh
-cargo test -p bamboo-core -p wingosen-typing   # on Linux
+cargo test -p wingosen-typing   # on Linux
 tools/package.sh                               # DLL + scripts in dist/wingosen-<version>-<stamp>/
 ```
 
@@ -41,4 +40,6 @@ types Vietnamese letters.
 
 ## License
 
-GPL-3.0-or-later. `crates/bamboo-core` is MIT.
+GPL-3.0-only. The typing core comes from `ngosen-bamboo` in
+[ngosen/ngosen](https://github.com/ngosen/ngosen) (LGPL-2.1-or-later), which builds on
+[bamboo-core](https://github.com/bamboo-vi/bamboo-core) (MIT).
