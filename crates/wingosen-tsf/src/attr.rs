@@ -109,7 +109,7 @@ impl IEnumTfDisplayAttributeInfo_Impl for PlainEnum_Impl {
     fn Next(&self, count: u32, out: *mut Option<ITfDisplayAttributeInfo>, fetched: *mut u32) -> Result<()> {
         guard("Next", || {
             let n = if count > 0 && !out.is_null() && !self.done.swap(true, Ordering::Relaxed) {
-                unsafe { *out = Some(PlainInfo.into()) };
+                unsafe { out.write(Some(PlainInfo.into())) };
                 1
             } else {
                 0

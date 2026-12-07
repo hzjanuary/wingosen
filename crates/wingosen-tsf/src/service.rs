@@ -1025,7 +1025,11 @@ impl TextService_Impl {
                 this.inner.borrow_mut().expect = Some(new.clone());
                 this.inner.borrow_mut().verified.insert(ctx_id(&ctx2));
             } else {
-                config::log(&format!("read-back mismatch: wrote {new:?}, found {back:?}"));
+                config::log(&format!(
+                    "read-back mismatch: wrote {} chars, found {}",
+                    new.chars().count(),
+                    back.chars().count()
+                ));
                 this.refuse_in_place(&ctx2);
             }
             Ok(())

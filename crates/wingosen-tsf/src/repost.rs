@@ -23,7 +23,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     if msg != WM_HOP {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
-    if let Some((target, vk, lparam)) = PENDING.with_borrow_mut(|q| q.pop_front()) {
+    // A panic must not unwind out of a window procedure into the host.
+    let next = std::panic::catch_unwind(|| PENDING.with_borrow_mut(|q| q.pop_front())).ok().flatten();
+    if let Some((target, vk, lparam)) = next {
         let _ = unsafe { PostMessageW(Some(target), WM_KEYDOWN, vk, lparam) };
     }
     LRESULT(0)
