@@ -404,6 +404,21 @@ fn is_imm_emulated(ctx: &ITfContext) -> bool {
     compartment(&mgr, &GUID_EMULATED_DOCUMENT_MGR).is_some_and(|v| v & 1 != 0)
 }
 
+/// The caret and the text before it, when the caret is still where the Space
+/// that dropped keys left it in this context, with nothing selected.
+fn take_back_caret(inner: &Inner, ctx: &ITfContext, ec: u32) -> Result<Option<(ITfRange, String)>> {
+    let Some((id, left, caret)) = &inner.back_at else { return Ok(None) };
+    if *id != ctx_id(ctx) {
+        return Ok(None);
+    }
+    let Some(sel) = edit::selection(ctx, ec)? else { return Ok(None) };
+    if !edit::is_empty(&sel, ec)? || !unsafe { sel.IsEqualStart(ec, caret, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool()) {
+        return Ok(None);
+    }
+    let text = edit::text_before(&sel, ec, LEAD_READ).unwrap_or_default();
+    Ok((&text == left).then_some((sel, text)))
+}
+
 fn sync_flags(read_write: bool) -> TF_CONTEXT_EDIT_CONTEXT_FLAGS {
     if read_write { TF_ES_SYNC | TF_ES_READWRITE } else { TF_ES_SYNC | TF_ES_READ }
 }
@@ -663,6 +678,23 @@ impl TextService_Impl {
         if read_only(ctx) || self.has_queue(ctx) {
             return Plan::Pass;
         }
+        // Checked before the key is claimed: an IMM32 app may drop a key
+        // claimed and then handed back.
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let here = Rc::new(Cell::new(false));
+        let here2 = here.clone();
+        self.edit(ctx, false, move |ec| {
+            here2.set(take_back_caret(&this.inner.borrow(), &ctx2, ec)?.is_some());
+            Ok(())
+        });
+        if !here.get() {
+            config::detail("take back: caret not where the Space left it");
+            let mut inner = self.inner.borrow_mut();
+            inner.word.forget_take_back();
+            inner.back_at = None;
+            return Plan::Pass;
+        }
         Plan::TakeBack
     }
 
@@ -674,21 +706,11 @@ impl TextService_Impl {
         let eaten = Rc::new(Cell::new(false));
         let eaten2 = eaten.clone();
         let granted = self.request(ctx, sync_flags(true), move |ec| {
-            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
-            if !edit::is_empty(&sel, ec)? {
-                return Ok(());
-            }
-            let Ok(text) = edit::text_before(&sel, ec, LEAD_READ) else { return Ok(()) };
-            let at = this.inner.borrow_mut().back_at.take();
-            let same_caret = at.as_ref().is_some_and(|(_, left, caret)| {
-                left == &text && unsafe { sel.IsEqualStart(ec, caret, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
-            });
-            if !same_caret {
-                // The caret moved or the text changed since the Space.
+            let found = take_back_caret(&this.inner.borrow(), &ctx2, ec)?;
+            let Some((sel, text)) = found else {
                 config::detail("take back: caret not where the Space left it");
-                this.inner.borrow_mut().word.forget_take_back();
                 return Ok(());
-            }
+            };
             let Some((del_chars, insert)) = this.inner.borrow_mut().word.take_back(&text) else {
                 config::detail("take back: field changed, left to the app");
                 return Ok(());
@@ -703,6 +725,10 @@ impl TextService_Impl {
             eaten2.set(true);
             Ok(())
         });
+        // One Backspace only, taken back or not: a later one deletes.
+        let mut inner = self.inner.borrow_mut();
+        inner.word.forget_take_back();
+        inner.back_at = None;
         matches!(granted, Granted::Ran) && eaten.get()
     }
 
