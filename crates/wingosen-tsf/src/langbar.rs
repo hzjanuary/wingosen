@@ -10,11 +10,11 @@ use windows::Win32::UI::TextServices::{
     GUID_LBI_INPUTMODE, ITfLangBarItem_Impl, ITfLangBarItemButton, ITfLangBarItemButton_Impl, ITfLangBarItemSink,
     ITfMenu, ITfSource_Impl, TF_LANGBARITEMINFO, TF_LBI_CLK_LEFT, TF_LBI_CLK_RIGHT, TF_LBI_ICON,
     TF_LBI_STYLE_BTN_BUTTON, TF_LBI_STYLE_BTN_MENU, TF_LBI_STYLE_SHOWNINTRAY, TF_LBI_TEXT, TF_LBI_TOOLTIP,
-    TF_LBMENUF_RADIOCHECKED, TF_LBMENUF_SEPARATOR, TfLBIClick,
+    TF_LBMENUF_SEPARATOR, TfLBIClick,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, GA_PARENT, GetAncestor, GetDesktopWindow, GetWindowThreadProcessId, CreatePopupMenu, DestroyMenu, GetSystemMetrics, HICON,
-    KillTimer, LR_DEFAULTCOLOR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    KillTimer, LR_DEFAULTCOLOR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MF_SEPARATOR, MF_STRING,
     MessageBoxW, PostMessageW, SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
 };
@@ -23,9 +23,13 @@ use windows_core::{BSTR, GUID, HSTRING, IUnknown, Interface, PCWSTR, Ref, Result
 use crate::sta::Sta;
 use crate::{CLSID_WINGOSEN, config, guard};
 
-const MENU_VIETNAMESE: u32 = 1;
-const MENU_ENGLISH: u32 = 2;
-const MENU_ABOUT: u32 = 3;
+const MENU_SWITCH: u32 = 1;
+const MENU_ABOUT: u32 = 2;
+
+/// One line that names the mode a click goes to.
+fn switch_label(english: bool) -> &'static str {
+    if english { "Chuyển sang tiếng Việt" } else { "Chuyển sang tiếng Anh" }
+}
 
 /// Cookie handed out for the one sink TSF advises.
 const SINK_COOKIE: u32 = 1;
@@ -135,8 +139,7 @@ impl ModeButton {
 
     fn select(&self, id: u32) {
         match id {
-            MENU_VIETNAMESE => self.switch_to(false),
-            MENU_ENGLISH => self.switch_to(true),
+            MENU_SWITCH => self.switch_to(!self.english()),
             MENU_ABOUT => show_about_later(),
             _ => {}
         }
@@ -167,11 +170,9 @@ impl ModeButton {
             return;
         };
         let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-        let check = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
-        let english = self.english();
+        let switch = HSTRING::from(format!("{}\tCtrl+Shift", switch_label(self.english())));
         unsafe {
-            let _ = AppendMenuW(menu, check(!english), MENU_VIETNAMESE as usize, w!("Tiếng Việt\tCtrl+Shift"));
-            let _ = AppendMenuW(menu, check(english), MENU_ENGLISH as usize, w!("Tiếng Anh\tCtrl+Shift"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_SWITCH as usize, &switch);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT as usize, w!("Giới thiệu wingosen"));
             // Without it the menu stays open after a click elsewhere.
@@ -241,13 +242,11 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
         guard("InitMenu", || {
             let Some(menu) = menu.as_ref() else { return Ok(()) };
             let english = self.english();
-            let radio = |on: bool| if on { TF_LBMENUF_RADIOCHECKED } else { 0 };
             let add = |id: u32, flags: u32, text: &str| {
                 let text: Vec<u16> = text.encode_utf16().collect();
                 unsafe { menu.AddMenuItem(id, flags, HBITMAP::default(), HBITMAP::default(), &text, std::ptr::null_mut()) }
             };
-            add(MENU_VIETNAMESE, radio(!english), "Tiếng Việt")?;
-            add(MENU_ENGLISH, radio(english), "Tiếng Anh")?;
+            add(MENU_SWITCH, 0, switch_label(english))?;
             add(0, TF_LBMENUF_SEPARATOR, "")?;
             add(MENU_ABOUT, 0, "Giới thiệu wingosen")?;
             Ok(())
