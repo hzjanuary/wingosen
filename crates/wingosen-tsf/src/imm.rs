@@ -297,6 +297,21 @@ pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> boo
     true
 }
 
+/// Replaces the `units` UTF-16 units before `feed`'s caret with `text` when
+/// `tail` units were typed after that caret since, leaving the caret after
+/// them.
+pub fn replace_before_tail(hwnd: HWND, feed: &Feed, units: usize, text: &str, tail: usize) {
+    let Some(start) = feed.caret.checked_sub(units) else { return };
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    let caret = start + wide.len() + tail;
+    wide.push(0);
+    unsafe {
+        SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(feed.caret as isize)));
+        SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
+        SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(caret)), Some(LPARAM(caret as isize)));
+    }
+}
+
 /// Asks the app to select the `units` UTF-16 units before its caret, as an
 /// input method does to reconvert text (IMR_CONFIRMRECONVERTSTRING). Text the
 /// input method commits next replaces the selection.

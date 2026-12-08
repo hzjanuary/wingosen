@@ -205,6 +205,9 @@ struct Inner {
     dropped_at: Option<std::time::Instant>,
     /// A key replayed through SendInput, to be eaten when it arrives here.
     swallow: Option<usize>,
+    /// A Backspace went to a window-route app: what it did is read at the
+    /// next key, once the app has handled it.
+    window_back: bool,
     /// Contexts where an in-place edit was read back correctly.
     verified: HashSet<usize>,
     /// Contexts whose window reported its text: words there are rewritten
@@ -300,6 +303,7 @@ impl TextService {
                 reseed: None,
                 dropped_at: None,
                 swallow: None,
+                window_back: false,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
                 imm_checked: HashSet::new(),
@@ -463,8 +467,11 @@ impl TextService_Impl {
         // only, so those paths see a composing digit as punctuation.
         let plain_letter = letter_for(vk);
         let letter = plain_letter.or_else(|| self.composing_key(vk));
-        if vk == 0x08 && !composing && self.wants_window(ctx) {
+        if std::mem::take(&mut self.inner.borrow_mut().window_back) {
             self.follow_window_backspace();
+        }
+        if vk == 0x08 && !composing && self.wants_window(ctx) {
+            self.inner.borrow_mut().window_back = true;
         }
         if self.console_on() {
             // Only keys that consult the engine sync it: syncing on Backspace
@@ -920,6 +927,10 @@ impl TextService_Impl {
     /// Follows a Backspace the app takes on the window route, where the word
     /// is otherwise read only at letters and word ends: the word left after
     /// it, emptied or another word reached, is seen as such.
+    /// Brings the word in step with what the last Backspace left, read after
+    /// the app handled it: a Backspace bound to something else (scrolling)
+    /// leaves the text, and its keys, as they were. One Backspace at a time
+    /// keeps the keys of the letters left.
     fn follow_window_backspace(&self) {
         let Some(hwnd) = imm::focus() else { return };
         let Some(feed) = imm::document_feed(hwnd) else { return };
@@ -929,11 +940,8 @@ impl TextService_Impl {
         if self.inner.borrow().transitory == Transitory::SendInput && !feed.is_edit_control() {
             return;
         }
-        let mut before = feed.before();
-        // At a line start the line changes, which `check_document` sees.
-        if before.pop().is_none() {
-            return;
-        }
+        // Across a line start the line changes, which `check_document` sees.
+        let before = feed.before();
         let mut inner = self.inner.borrow_mut();
         check_document(&mut inner, hwnd);
         sync_word(&mut inner, &before);
@@ -1057,12 +1065,18 @@ impl TextService_Impl {
             // A read-only control would ignore the key; EM_REPLACESEL would not.
             // The separator as a typed character: the control (or its
             // subclass) may filter it, as a file name field filters "/".
+            // The separator as a typed character, first: the control (or its
+            // subclass) may filter it, as a file name field filters "/". The
+            // word changes only once the separator landed.
             _ if feed.is_edit_control() && separator => {
                 let body = insert.strip_suffix(ch).unwrap_or(insert);
-                let done = imm::edit_read_only(hwnd)
-                    || ((delete == 0 && body.is_empty()) || imm::replace_in_edit(hwnd, &feed, delete, body));
-                imm::send_chars(hwnd, &insert[body.len()..]);
-                done
+                let tail = &insert[body.len()..];
+                imm::send_chars(hwnd, tail);
+                let landed = imm::document_feed(hwnd).is_some_and(|f| f.before() == format!("{before}{tail}"));
+                if landed && (delete > 0 || !body.is_empty()) {
+                    imm::replace_before_tail(hwnd, &feed, delete, body, tail.encode_utf16().count());
+                }
+                true
             }
             _ if feed.is_edit_control() => imm::edit_read_only(hwnd) || imm::replace_in_edit(hwnd, &feed, delete, insert),
             Transitory::Reconvert => {
