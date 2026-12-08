@@ -115,6 +115,7 @@ impl Word {
         if let Some(ch) = single_appended(&self.shown, before) {
             if self.literal {
                 self.shown.push(ch);
+                self.end_literal_at(ch);
                 return;
             }
             if self.step(ch, before) {
@@ -205,7 +206,18 @@ impl Word {
         self.out.push_str(before);
         self.out.push(ch);
         self.shown.clone_from(&self.out);
+        self.end_literal_at(ch);
         &self.out
+    }
+
+    /// A punctuation mark ends the literal run: what is shown stays as it is
+    /// and the next syllable starts a new engine word.
+    fn end_literal_at(&mut self, ch: char) {
+        if self.literal && !ch.is_alphabetic() {
+            self.literal = false;
+            self.committed.clone_from(&self.shown);
+            self.typing().reset();
+        }
     }
 }
 
@@ -492,6 +504,16 @@ mod tests {
         want.pop();
         want.push_str("a ");
         assert_eq!(type_composed(w(), "file[bl4a<a "), want, "typed {typed:?}");
+    }
+
+    #[test]
+    fn literal_ends_at_punctuation() {
+        // After Backspace "file[blô" is typed literally; "[" ends that, so
+        // the next syllable composes again.
+        let w = || word_with("Microsoft layout");
+        let after_bracket = type_composed(w(), "file[bl4a<[");
+        let full = type_composed(w(), "file[bl4a<[ba8 ");
+        assert_eq!(full, format!("{after_bracket}bá "));
     }
 
     #[test]

@@ -66,6 +66,16 @@ def input_method():
     return u('(Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).InputMethod')
 
 
+def clear_input_method():
+    """Removes InputMethod and reads it back in the same request: a second
+    request would replace this one if the agent were still busy. Returns
+    True once it reads as unset; TIMEOUT or a value means unverified."""
+    use_method(None)
+    left = u('Remove-ItemProperty HKCU:\\Software\\wingosen InputMethod -ea 0; '
+             '"[" + (Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).InputMethod + "]"')
+    return left == '[]'
+
+
 def parse_settings(pairs):
     """['Transitory=message', 'Log=2'] -> {'Transitory': 'message', 'Log': 2}."""
     out = {}

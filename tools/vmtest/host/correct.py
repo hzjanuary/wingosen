@@ -122,11 +122,9 @@ def main():
             # Other tools probe with Telex keys: leave the VM on Telex. A
             # failure here must not keep the run from being recorded.
             try:
-                ime.settings(InputMethod=None)
-                # The agent answers TIMEOUT rather than raising: read it back.
-                left = ime.input_method()
-                if left:
-                    raise RuntimeError(f'InputMethod reads {left!r}')
+                # The agent answers TIMEOUT rather than raising: confirm it.
+                if not ime.clear_input_method():
+                    raise RuntimeError('InputMethod removal not confirmed')
             except Exception as e:  # noqa: BLE001
                 print(f'could not put the VM back on Telex: {e}', file=sys.stderr)
                 lines.append(f'VM may still be on {want_method}: {e}')
