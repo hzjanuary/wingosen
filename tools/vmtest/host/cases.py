@@ -58,7 +58,9 @@ DROP_SENTENCES = [
     ('dduowjcd ', 'được '),
     (['dduowjcd ', 'BS'], 'đượcd'),
     ('coongty ', 'công ty '),
-    (['coongty ', 'BS'], 'côngty'),
+    # The split shown first in the same case: a plain Backspace after an
+    # unsplit 'côngty ' would also leave 'côngty'.
+    (['coongty ', 'coongty ', 'BS'], 'công ty côngty'),
     # Only right after the Space: a letter typed and deleted ends it.
     (['dduowjcd ', 'a', 'BS', 'BS'], 'được'),
 ]
