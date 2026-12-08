@@ -219,6 +219,12 @@ impl Word {
         Some((delete, insert))
     }
 
+    /// Whether `take_back` may have something to bring back: the last key
+    /// was a word end that dropped keys.
+    pub fn can_take_back(&self) -> bool {
+        self.back.is_some()
+    }
+
     /// What the word becomes when `end` (Space, punctuation) ends it, `end`
     /// included: an English word the engine gave marks to comes back
     /// ("isue" -> "issue "). Leaves the engine as it was.

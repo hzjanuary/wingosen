@@ -52,6 +52,17 @@ LINE_SENTENCES = [
     (['issue', 'BS', 'BS', 'BS', 'h', ' '], 'ih '),
 ]
 
+# Space drops keys typed after a word or splits a kept word; Backspace right
+# after brings the keys back. Case 0 is the control: dropping works at all.
+DROP_SENTENCES = [
+    ('dduowjcd ', 'được '),
+    (['dduowjcd ', 'BS'], 'đượcd'),
+    ('coongty ', 'công ty '),
+    (['coongty ', 'BS'], 'côngty'),
+    # Only right after the Space: a letter typed and deleted ends it.
+    (['dduowjcd ', 'a', 'BS', 'BS'], 'được'),
+]
+
 # The same kinds of sentence typed with VNI (InputMethod=VNI): digits compose.
 VNI_SENTENCES = [
     ('Vie65t Nam ', 'Việt Nam '),

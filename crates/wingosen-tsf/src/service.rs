@@ -76,6 +76,9 @@ enum Plan {
     /// Delete the last word through the app's window and compose it again
     /// from its keys with this letter (Excel's cell editor).
     Retype(char),
+    /// Backspace right after a Space that dropped keys (`dduowjcd` gave
+    /// `được `): the keys come back in place.
+    TakeBack,
 }
 
 /// A word composed where the text cannot be read back (a field that hides
@@ -457,6 +460,9 @@ impl TextService_Impl {
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
         self.compose_in_chromium();
+        // Only the in-place route takes dropped keys back: elsewhere Space
+        // drops none.
+        self.inner.borrow_mut().word.set_drop_tail(false);
         let composing = self.inner.borrow().composition.is_some();
         if modifier_down() {
             // A shortcut (Ctrl+Z, Ctrl+V) may change the text out of sight.
@@ -622,8 +628,57 @@ impl TextService_Impl {
                     Plan::Pass
                 }
             }
+            None if vk == VK_BACK.0 as usize => self.plan_take_back(ctx),
             None => self.plan_word_end(ctx, vk),
         }
+    }
+
+    /// Backspace in a context that takes in-place edits, right after a Space
+    /// that dropped keys: claimed to bring them back.
+    fn plan_take_back(&self, ctx: &ITfContext) -> Plan {
+        {
+            let mut inner = self.inner.borrow_mut();
+            if inner.as_keys || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace) {
+                return Plan::Pass;
+            }
+            if !inner.verified.contains(&ctx_id(ctx)) || !check_clicks(&mut inner) || !inner.word.can_take_back() {
+                return Plan::Pass;
+            }
+        }
+        if read_only(ctx) || self.has_queue(ctx) {
+            return Plan::Pass;
+        }
+        Plan::TakeBack
+    }
+
+    /// Brings back the keys the last Space dropped, if the field still ends
+    /// with what it left. False leaves the Backspace to the app.
+    fn take_back_in_place(&self, ctx: &ITfContext) -> bool {
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let eaten = Rc::new(Cell::new(false));
+        let eaten2 = eaten.clone();
+        let granted = self.request(ctx, sync_flags(true), move |ec| {
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            if !edit::is_empty(&sel, ec)? {
+                return Ok(());
+            }
+            let Ok(text) = edit::text_before(&sel, ec, LEAD_READ) else { return Ok(()) };
+            let Some((del_chars, insert)) = this.inner.borrow_mut().word.take_back(&text) else {
+                config::detail("take back: field changed, left to the app");
+                return Ok(());
+            };
+            let delete = utf16_len_of_last_chars(&text, del_chars);
+            if let Err(e) = edit::replace_before(&ctx2, ec, &sel, delete, &insert, TF_ST_CORRECTION) {
+                config::log(&format!("take back failed: {e:?}"));
+                this.inner.borrow_mut().word.moved();
+                return Ok(());
+            }
+            config::detail("take back: keys brought back");
+            eaten2.set(true);
+            Ok(())
+        });
+        matches!(granted, Granted::Ran) && eaten.get()
     }
 
     /// Space or punctuation in a context that takes in-place edits: rewritten
@@ -647,6 +702,8 @@ impl TextService_Impl {
             // A queued key could land after a caret move: left to the app.
             return Plan::Pass;
         }
+        // Here Backspace can take dropped keys back (`plan_take_back`).
+        self.inner.borrow_mut().word.set_drop_tail(true);
         // Claimed, the key must be written: IMM32 hosts may drop a key given
         // back. So the caret is checked here too, not only at the edit.
         if self.inner.borrow_mut().word.end_changes(c) && self.caret_ends_word(ctx) {
@@ -1333,6 +1390,7 @@ impl TextService_Impl {
                 let mut inner = this.inner.borrow_mut();
                 let watched = check_clicks(&mut inner);
                 sync_word(&mut inner, &text);
+                inner.word.set_drop_tail(true);
                 if !watched || !inner.word.end_changes(ch) {
                     config::detail("word end: no change here, left to the app");
                     return Ok(());
@@ -2436,6 +2494,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     })
                 }
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
+                Plan::TakeBack => self.take_back_in_place(ctx),
                 Plan::EndComposition => {
                     // Only where the Left key is sent again below and so
                     // comes back through `recall_plan` to be counted.
