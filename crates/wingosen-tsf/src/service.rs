@@ -472,13 +472,6 @@ impl TextService_Impl {
         {
             return plan;
         }
-        if letter.is_none()
-            && let Some(c) = word_end_char(vk)
-            && self.wants_window(ctx)
-            && let Some(plan) = self.plan_imm_end(ctx, c)
-        {
-            return plan;
-        }
         if let Some(plan) = self.carry_plan(ctx, vk, plain_letter) {
             return plan;
         }
@@ -900,60 +893,13 @@ impl TextService_Impl {
         Some(if inner.word.would_change(ch) { Plan::Imm(ch) } else { Plan::Pass })
     }
 
-    /// Plans Space or punctuation through the app's window: sent with the
-    /// word when ending it changes it. None as in `plan_imm`.
-    fn plan_imm_end(&self, ctx: &ITfContext, c: char) -> Option<Plan> {
-        let feed = imm::focus().and_then(imm::document_feed)?;
-        let before = feed.before();
-        let mut inner = self.inner.borrow_mut();
-        inner.via_window.insert(ctx_id(ctx));
-        if trailing_word(&before).is_none() {
-            return Some(Plan::Pass);
-        }
-        sync_word(&mut inner, &before);
-        Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
-    }
-
-    /// Sends one character the way `type_imm` sends text, where that needs
-    /// no document feed.
-    fn send_plain_imm(&self, ctx: &ITfContext, hwnd: HWND, ch: char) -> bool {
-        let text = ch.to_string();
-        let variant = self.inner.borrow().transitory;
-        config::detail(&format!("imm {variant:?}: word unreadable, separator sent as it is"));
-        match variant {
-            Transitory::Message | Transitory::Reconvert => self.commit_text(ctx, &text),
-            Transitory::MessageChars => {
-                imm::send_chars(hwnd, &text);
-                true
-            }
-            Transitory::SendInput => imm::send_input(0, &text),
-            _ => false,
-        }
-    }
-
     fn type_imm(&self, ctx: &ITfContext, ch: char) -> bool {
         let start = std::time::Instant::now();
         let Some(hwnd) = imm::focus() else { return false };
-        let separator = self.inner.borrow_mut().word.is_word_end(ch);
-        let feed = imm::document_feed(hwnd);
-        let before = feed.as_ref().map(|f| f.before()).unwrap_or_default();
-        let (Some(feed), Some(word)) = (feed.as_ref(), trailing_word(&before)) else {
-            // Claimed, a separator must still arrive: IMM32 apps may not
-            // get the key back. Sent as it is, without the word.
-            return separator && self.send_plain_imm(ctx, hwnd, ch);
-        };
-        let new = {
-            let mut inner = self.inner.borrow_mut();
-            if inner.word.is_word_end(ch) {
-                // Planned on an earlier feed: the word here must still be one
-                // ending changes. Else the key is sent as it is: once claimed,
-                // IMM32 apps may not get it back.
-                sync_word(&mut inner, &before);
-                if inner.word.end_changes(ch) { inner.word.type_key(ch, word).to_owned() } else { format!("{word}{ch}") }
-            } else {
-                inner.word.type_key(ch, word).to_owned()
-            }
-        };
+        let Some(feed) = imm::document_feed(hwnd) else { return false };
+        let before = feed.before();
+        let Some(word) = trailing_word(&before) else { return false };
+        let new = self.inner.borrow_mut().word.type_key(ch, word).to_owned();
         let (del_chars, insert) = suffix_edit(word, &new);
         let delete = utf16_len_of_last_chars(word, del_chars);
         let read_us = start.elapsed().as_micros();
