@@ -13,8 +13,7 @@ cp "$root/dist/wingosen-x86_64-pc-windows-gnullvm.dll" "$out/wingosen-tsf-$ver-$
 cp "$root/dist/wingosen-i686-pc-windows-gnullvm.dll" "$out/wingosen-tsf32-$ver-$stamp.dll"
 cp "$root"/installer/*.cmd "$root"/installer/*.ps1 "$out/"
 # The DLLs embed these word lists; their notices must travel with them.
-mkdir -p "$out/licenses"
-cp "$root"/crates/wingosen-typing/data/*.license "$out/licenses/"
+cp "$root"/crates/wingosen-typing/data/*.license "$out/"
 # PowerShell 5 reads BOM-less scripts as ANSI; keep them ASCII.
 if grep -lP '[^\x00-\x7F]' "$out"/*.ps1; then echo "non-ASCII in installer scripts" >&2; exit 1; fi
 # Windows wants CRLF in .cmd files.
