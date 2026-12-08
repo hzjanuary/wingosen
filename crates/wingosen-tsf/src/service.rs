@@ -1317,7 +1317,9 @@ impl TextService_Impl {
     fn note_caret_key(&self, vk: usize, plan: Plan) {
         // VK_PROCESSKEY and VK_PACKET carry text, ours included (SendInput).
         let types_text = is_printable(vk) || letter_for(vk).is_some() || matches!(vk, 0x08 | 0xE5 | 0xE7);
-        if !types_text && !is_toggle_or_shift(vk) && self.inner.borrow().composition.is_none() {
+        // Num Lock, Scroll Lock, volume and media keys leave the caret alone.
+        let still = matches!(vk, 0x90 | 0x91 | 0xAD..=0xB3);
+        if !types_text && !still && !is_toggle_or_shift(vk) && self.inner.borrow().composition.is_none() {
             // Keys that type no text (arrows, Home, Tab, Enter, F3 to find
             // next) may move the caret or select: the word it lands on was
             // not typed with the keys kept so far. A composition's word is

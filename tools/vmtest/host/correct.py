@@ -65,6 +65,9 @@ def main():
     if a.cases == 'caret' and any(apps.APPS[n].addr for n in a.apps.split(',')):
         # CLICK clicks the app's field, not an address bar.
         ap.error('--cases caret needs apps typed into their field, not an address bar')
+    if a.cases == 'caret' and any(v.split('=')[0] in ('Route', 'Transitory', 'Mode') for v in a.set or []):
+        # Its controls expect each app's default route to restore words.
+        ap.error('--cases caret runs on the default routes only')
     settings = ime.parse_settings(a.set)
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.

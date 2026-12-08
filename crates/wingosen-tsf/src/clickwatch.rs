@@ -40,7 +40,10 @@ pub fn start() -> bool {
     if HOOK.get().is_some() {
         return true;
     }
-    let hook = unsafe { SetWindowsHookExW(WH_MOUSE, Some(on_mouse), Some(crate::module()), GetCurrentThreadId()) };
+    // No module for a hook on a thread of this process: naming the DLL
+    // takes a slot in a session-wide table of hook modules, and each build
+    // has a new DLL name; once the table is full the hook fails (0x7E).
+    let hook = unsafe { SetWindowsHookExW(WH_MOUSE, Some(on_mouse), None, GetCurrentThreadId()) };
     match hook {
         Ok(h) => {
             HOOK.set(Some(h));
