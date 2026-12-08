@@ -8,6 +8,7 @@ mod clickwatch;
 mod config;
 mod edit;
 mod imm;
+mod langbar;
 mod register;
 mod repost;
 mod service;
