@@ -224,8 +224,8 @@ struct Inner {
     word_presses: u32,
     /// The click watch's start count when the word's keys were last trusted.
     word_watch: u32,
-    /// The Scintilla document the word's keys were typed in.
-    word_document: Option<isize>,
+    /// The Scintilla document and line the word's keys were typed on.
+    word_document: Option<(isize, isize)>,
     /// This process is listed in ConsoleProcs.
     force_console: bool,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
@@ -2123,11 +2123,12 @@ fn check_clicks(inner: &mut Inner) -> bool {
     true
 }
 
-/// Forgets the word's keys when a Scintilla editor shows another document:
-/// a tab change (Ctrl+wheel over the tabs) keeps the same window and line
-/// text may read the same.
+/// Forgets the word's keys when a Scintilla editor's caret is in another
+/// document or on another line: a tab change (Ctrl+wheel over the tabs)
+/// keeps the same window, Backspace can join lines, and the feed shows one
+/// line, whose text may read the same.
 fn check_document(inner: &mut Inner, hwnd: HWND) {
-    let document = imm::scintilla_document(hwnd);
+    let document = imm::scintilla_place(hwnd);
     if document != inner.word_document {
         inner.word_document = document;
         inner.word.moved();

@@ -38,6 +38,13 @@ CARET_SENTENCES = [
     ('issue! ', 'issue! '),
 ]
 
+# Backspace back across a line break onto an identical word: in an editor
+# whose document feed shows one line (Notepad++), the word above reads the
+# same. Not for terminals: Enter runs the line.
+LINE_SENTENCES = [
+    (['issue', '\n', 'issue', 'BS', 'BS', 'BS', 'BS', 'BS', ' '], 'isue '),
+]
+
 # The same kinds of sentence typed with VNI (InputMethod=VNI): digits compose.
 VNI_SENTENCES = [
     ('Vie65t Nam ', 'Việt Nam '),

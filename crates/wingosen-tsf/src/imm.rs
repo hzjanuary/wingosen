@@ -23,6 +23,9 @@ const EM_SETSEL: u32 = 0x00B1;
 const EM_REPLACESEL: u32 = 0x00C2;
 const ES_PASSWORD: i32 = 0x0020;
 const ES_READONLY: i32 = 0x0800;
+const ES_MULTILINE: i32 = 0x0004;
+const ES_AUTOVSCROLL: i32 = 0x0040;
+const ES_AUTOHSCROLL: i32 = 0x0080;
 const EM_GETLIMITTEXT: u32 = 0x00D5;
 
 /// RECONVERTSTRING from imm.h. Offsets of the composition and target are in
@@ -99,6 +102,8 @@ const SCI_REPLACESEL: u32 = 2170;
 const SCI_DELETEBACKNOTLINE: u32 = 2344;
 const SCI_GETDOCPOINTER: u32 = 2357;
 const SCI_GETSELECTIONNCARETVIRTUALSPACE: u32 = 2581;
+const SCI_GETCURRENTPOS: u32 = 2008;
+const SCI_LINEFROMPOSITION: u32 = 2166;
 const SC_CP_UTF8: isize = 65001;
 
 /// Whether the window is a Scintilla editor (Notepad++ and others).
@@ -125,10 +130,19 @@ pub fn scintilla_plain_caret(hwnd: HWND) -> bool {
         && unsafe { SendMessageW(hwnd, SCI_GETSELECTIONNCARETVIRTUALSPACE, Some(WPARAM(0)), None) }.0 == 0
 }
 
-/// The document a Scintilla editor shows: Notepad++ swaps documents in one
-/// window when its tab changes. None for other windows.
-pub fn scintilla_document(hwnd: HWND) -> Option<isize> {
-    is_scintilla(hwnd).then(|| unsafe { SendMessageW(hwnd, SCI_GETDOCPOINTER, None, None) }.0)
+/// Where a Scintilla editor's caret is: its document (Notepad++ swaps
+/// documents in one window when its tab changes) and line (the document
+/// feed shows only the caret's line). None for other windows.
+pub fn scintilla_place(hwnd: HWND) -> Option<(isize, isize)> {
+    if !is_scintilla(hwnd) {
+        return None;
+    }
+    unsafe {
+        let document = SendMessageW(hwnd, SCI_GETDOCPOINTER, None, None).0;
+        let pos = SendMessageW(hwnd, SCI_GETCURRENTPOS, None, None).0;
+        let line = SendMessageW(hwnd, SCI_LINEFROMPOSITION, Some(WPARAM(pos as usize)), None).0;
+        Some((document, line))
+    }
 }
 
 /// Deletes `chars` characters before a Scintilla editor's caret and inserts
@@ -237,8 +251,14 @@ pub fn edit_read_only(hwnd: HWND) -> bool {
 }
 
 /// Whether an Edit control can take `units` more UTF-16 units: past its
-/// limit, EM_REPLACESEL cuts the text short.
+/// limit, or past its edge when it does not scroll, EM_REPLACESEL cuts the
+/// text short.
 pub fn edit_has_room(hwnd: HWND, feed: &Feed, units: usize) -> bool {
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+    let scrolls = if style & ES_MULTILINE != 0 { style & ES_AUTOVSCROLL != 0 } else { style & ES_AUTOHSCROLL != 0 };
+    if !scrolls {
+        return false;
+    }
     let limit = unsafe { SendMessageW(hwnd, EM_GETLIMITTEXT, None, None) }.0.max(0) as usize;
     feed.text.len() + units <= limit
 }
