@@ -222,9 +222,21 @@ impl Word {
     /// character ("ss" makes "s" in "isue"); "i" + "h" must give "ih". Where
     /// no run shows `before` ("basx" less "x" is "bas", which "bas" types as
     /// "bá"), the engine's own Backspace after all the keys. False if that
-    /// does not show `before` either.
+    /// does not show `before` either. A word rebuilt from text has no keys:
+    /// the engine's Backspace alone, which keeps the marks of what is left.
     fn back(&mut self, before: &str) -> bool {
-        let Some(mut keys) = self.keys.take() else { return false };
+        let Some(mut keys) = self.keys.take() else {
+            self.steps += 2;
+            let t = self.typing();
+            t.key(Key::Backspace);
+            let commit = t.take_commit();
+            if !commit.is_empty() || t.preedit() != before {
+                return false;
+            }
+            self.shown.clear();
+            self.shown.push_str(before);
+            return true;
+        };
         let t = self.typing();
         let mut replay = |keys: &[Key]| {
             t.reset();
@@ -783,6 +795,30 @@ mod tests {
         }
         assert_eq!(typed, plain);
         assert_eq!(w.end_word(' '), "bass ", "typed {typed:?}, left {doc:?}");
+    }
+
+    #[test]
+    fn backspace_in_a_rebuilt_word_uses_the_engine() {
+        // A word taken up from the page has no keys to replay: Backspace goes
+        // to the engine, which keeps the marks of the letters left.
+        let mut w = Word::new();
+        let mut doc = String::from("việt");
+        w.sync(&doc);
+        for c in "j".chars() {
+            if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+            w.sync(&doc);
+        }
+        doc.pop();
+        w.sync(&doc);
+        let mut fresh = Word::new();
+        fresh.sync(&doc);
+        let want = if fresh.would_change('a') { fresh.type_key('a', &doc).to_string() } else { format!("{doc}a") };
+        let got = if w.would_change('a') { w.type_key('a', &doc).to_string() } else { format!("{doc}a") };
+        assert!(got.starts_with("viê"), "left {doc:?}, got {got:?}, fresh {want:?}");
     }
 
     #[test]

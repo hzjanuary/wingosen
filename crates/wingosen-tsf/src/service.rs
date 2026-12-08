@@ -205,6 +205,9 @@ struct Inner {
     dropped_at: Option<std::time::Instant>,
     /// A key replayed through SendInput, to be eaten when it arrives here.
     swallow: Option<usize>,
+    /// Backspaces a SendInput rewrite sent that have not come back yet: not
+    /// the user's, so not followed on the window route.
+    own_backs: usize,
     /// Contexts where an in-place edit was read back correctly.
     verified: HashSet<usize>,
     /// Contexts whose window reported its text: words there are rewritten
@@ -300,6 +303,7 @@ impl TextService {
                 reseed: None,
                 dropped_at: None,
                 swallow: None,
+                own_backs: 0,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
                 imm_checked: HashSet::new(),
@@ -463,12 +467,15 @@ impl TextService_Impl {
         // only, so those paths see a composing digit as punctuation.
         let plain_letter = letter_for(vk);
         let letter = plain_letter.or_else(|| self.composing_key(vk));
-        // SendInput rewrites come back as keys: not the user's Backspaces.
-        if vk == 0x08
-            && !composing
-            && self.inner.borrow().transitory != Transitory::SendInput
-            && self.wants_window(ctx)
-        {
+        // A SendInput rewrite's Backspaces come back as keys, ahead of any
+        // other: those are not the user's.
+        let own_back = {
+            let mut inner = self.inner.borrow_mut();
+            let own = vk == 0x08 && inner.own_backs > 0;
+            inner.own_backs = if own { inner.own_backs - 1 } else { 0 };
+            own
+        };
+        if vk == 0x08 && !own_back && !composing && self.wants_window(ctx) {
             self.follow_window_backspace();
         }
         if self.console_on() {
@@ -1068,7 +1075,13 @@ impl TextService_Impl {
                 imm::send_chars(hwnd, insert);
                 true
             }
-            Transitory::SendInput => imm::send_input(delete, insert),
+            Transitory::SendInput => {
+                let sent = imm::send_input(delete, insert);
+                if sent {
+                    self.inner.borrow_mut().own_backs = delete;
+                }
+                sent
+            }
         };
         // Counts and times only: never the text.
         config::detail(&format!(

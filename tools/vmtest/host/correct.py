@@ -26,6 +26,8 @@ from vm import caret_blink, click, press, read_all, roll, shot
 # Suites whose cases count only next to a control that restored (case 0, or
 # the case before a click case).
 GATED = ('caret', 'lines')
+# Multiline editors the lines suite was checked in.
+LINE_APPS = {'notepad', 'npp', 'vscode'}
 
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
@@ -50,7 +52,9 @@ def rescore(run):
             # As at run time: nothing counts where the probe saw no IME, and a
             # case with a control only next to that control passing.
             control = r.get('control')
-            r['inconclusive'] = r.get('ime_on') is False or (
+            # Runs older than the ime_on field kept the probe's text.
+            ime_on = r.get('ime_on', 'â' in r.get('probe_text', 'â'))
+            r['inconclusive'] = ime_on is False or (
                 control is not None and not texts.get((r['app'], control), False))
             r['ok'] = r['ok'] and not r['inconclusive']
         good, n = totals.get(r['app'], (0, 0))
@@ -89,9 +93,10 @@ def main():
     if a.cases == 'lines' and a.roll:
         # Rolled keys cannot send the arrows its cases use.
         ap.error('--cases lines does not take --roll')
-    if a.cases == 'lines' and set(a.apps.split(',')) & {'terminal', 'warp', 'alacritty'}:
-        # Enter would run the line in a shell.
-        ap.error('--cases lines needs editors, not terminals')
+    if a.cases == 'lines' and not set(a.apps.split(',')) <= LINE_APPS:
+        # Its cases cross lines with Enter: a shell would run the line, a
+        # single-line field (swingfield, an address bar) would drop it.
+        ap.error(f'--cases lines takes multiline editors only: {",".join(sorted(LINE_APPS))}')
     if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
         # Rows are paired with their control by app and case.
         ap.error('--cases caret runs each app once')
