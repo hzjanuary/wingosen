@@ -12,6 +12,14 @@ SENTENCES = [
     ('hoaf binhf, khoong sao ', 'hoà bình, không sao '),
 ]
 
+# English words the engine gives marks to come back when Space or a full stop
+# ends them (Telex): "isue" -> "issue".
+ENGLISH_SENTENCES = [
+    ('issue office ', 'issue office '),
+    ('Mowr issue nayf. ', 'Mở issue này. '),
+    ('Gui office cho banj. ', 'Gui office cho bạn. '),
+]
+
 # The same kinds of sentence typed with VNI (InputMethod=VNI): digits compose.
 VNI_SENTENCES = [
     ('Vie65t Nam ', 'Việt Nam '),

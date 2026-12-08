@@ -325,6 +325,15 @@ fn is_toggle_or_shift(vk: usize) -> bool {
 
 /// The character a key types with the current keyboard state, for keys
 /// that type one character.
+/// The character a key that ends a word types: Space or punctuation, not a
+/// letter or digit (digits may compose, see `composing_key`).
+fn word_end_char(vk: usize) -> Option<char> {
+    if !is_printable(vk) {
+        return None;
+    }
+    typed_char(vk).filter(|c| *c == ' ' || c.is_ascii_punctuation())
+}
+
 fn typed_char(vk: usize) -> Option<char> {
     let mut state = [0u8; 256];
     unsafe { GetKeyboardState(&mut state) }.ok()?;
@@ -434,11 +443,17 @@ impl TextService_Impl {
         let plain_letter = letter_for(vk);
         let letter = plain_letter.or_else(|| self.composing_key(vk));
         if self.console_on() {
-            let Some(ch) = letter else { return Plan::Pass };
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
             inner.word.sync(inner.tail.word());
-            return if inner.word.would_change(ch) { Plan::Console(ch) } else { Plan::Pass };
+            return match letter {
+                Some(ch) if inner.word.would_change(ch) => Plan::Console(ch),
+                Some(_) => Plan::Pass,
+                None => match word_end_char(vk) {
+                    Some(c) if inner.word.end_changes(c) => Plan::Console(c),
+                    _ => Plan::Pass,
+                },
+            };
         }
         if letter.is_some() {
             self.check_hidden_text(ctx);
@@ -535,7 +550,32 @@ impl TextService_Impl {
                     Plan::Pass
                 }
             }
-            None => Plan::Pass,
+            None => self.plan_word_end(ctx, vk),
+        }
+    }
+
+    /// Space or punctuation in a context that takes in-place edits: rewritten
+    /// when ending the word changes it (an English word comes back),
+    /// otherwise left to the app as before.
+    fn plan_word_end(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        let Some(c) = word_end_char(vk) else { return Plan::Pass };
+        {
+            let inner = self.inner.borrow();
+            if inner.as_keys || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace) {
+                return Plan::Pass;
+            }
+            if !inner.verified.contains(&ctx_id(ctx)) || self.has_queue(ctx) {
+                return Plan::Pass;
+            }
+        }
+        if read_only(ctx) || !self.sync_now(ctx) {
+            return Plan::Pass;
+        }
+        if self.inner.borrow_mut().word.end_changes(c) {
+            config::detail("word end: changes the word");
+            Plan::Letter(c)
+        } else {
+            Plan::Pass
         }
     }
 
@@ -1557,13 +1597,14 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
-            let mut text = {
-                let inner = this.inner.borrow();
-                let shown = inner.word.shown();
-                shown.strip_prefix(inner.prefix.as_str()).unwrap_or(shown).to_owned()
+            let (text, chars) = {
+                let mut inner = this.inner.borrow_mut();
+                let chars = inner.word.shown().strip_prefix(inner.prefix.as_str()).unwrap_or(inner.word.shown()).chars().count();
+                // The word as ending it leaves it: an English word comes back.
+                let ended = inner.word.end_word(c);
+                let text = ended.strip_prefix(inner.prefix.as_str()).unwrap_or(&ended).to_owned();
+                (text, chars)
             };
-            let chars = text.chars().count();
-            text.push(c);
             set_composition_text(&ctx2, ec, &comp, &text)?;
             {
                 let keys = this.inner.borrow_mut().comp_keys.take().filter(|k| !k.is_empty());

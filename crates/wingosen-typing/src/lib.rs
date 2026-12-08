@@ -103,6 +103,27 @@ impl Word {
         !is_append(&self.shown, &new, ch)
     }
 
+    /// What the word becomes when `end` (Space, punctuation) ends it, `end`
+    /// included: an English word the engine gave marks to comes back
+    /// ("isue" -> "issue "). Leaves the engine as it was.
+    pub fn end_word(&mut self, end: char) -> String {
+        let plain = format!("{}{end}", self.shown);
+        if self.literal || self.shown.is_empty() || end.is_alphabetic() || self.composes_with(end) {
+            return plain;
+        }
+        let peek = self.typing().peek(Key::Char(end));
+        if !peek.took {
+            return plain;
+        }
+        format!("{}{}{}", self.committed, peek.commit, peek.preedit)
+    }
+
+    /// Whether ending the word with `end` changes it beyond adding `end`.
+    pub fn end_changes(&mut self, end: char) -> bool {
+        let plain = format!("{}{end}", self.shown);
+        self.end_word(end) != plain
+    }
+
     /// Brings the engine in step with `before`, the word now left of the caret.
     pub fn sync(&mut self, before: &str) {
         if before == self.shown {
@@ -355,8 +376,17 @@ mod tests {
             w.sync(word);
         }
         for ch in keys.chars() {
-            if ch == ' ' {
-                doc.push(' ');
+            if ch == ' ' || ch == '.' {
+                // Ends the word: rewritten when that changes it (English
+                // restored), else left to the app.
+                let before = trailing_word(&doc).unwrap().to_string();
+                if w.end_changes(ch) {
+                    let new = w.type_key(ch, &before).to_string();
+                    doc.truncate(doc.len() - before.len());
+                    doc.push_str(&new);
+                } else {
+                    doc.push(ch);
+                }
                 w.sync(trailing_word(&doc).unwrap());
                 continue;
             }
@@ -373,20 +403,24 @@ mod tests {
         doc
     }
 
-    /// Ngo Sen's engine typed directly, one word at a time: the text it
-    /// shows before each Space (the host leaves Space to the app).
+    /// Ngo Sen's engine typed directly, one word at a time: each Space goes
+    /// to the engine too; the last word shows as it stands.
     fn type_with_engine(keys: &str) -> String {
         let mut out = String::new();
-        for word in keys.split(' ') {
+        let words: Vec<&str> = keys.split(' ').collect();
+        for (i, word) in words.iter().enumerate() {
             let mut t = Typing::new(&settings(), lists());
             for ch in word.chars() {
                 t.key(Key::Char(ch));
                 out.push_str(&t.take_commit());
             }
-            out.push_str(t.preedit());
-            out.push(' ');
+            if i + 1 < words.len() {
+                t.key(Key::Char(' '));
+                out.push_str(&t.take_commit());
+            } else {
+                out.push_str(t.preedit());
+            }
         }
-        out.pop();
         out
     }
 
@@ -423,10 +457,9 @@ mod tests {
         let mut comp = String::new();
         for ch in keys.chars() {
             if ch == ' ' {
-                // Space ends the composition with the tracker's word, as
+                // Space ends the composition with the word it ends, as
                 // commit_with does.
-                done.push_str(w.shown());
-                done.push(' ');
+                done.push_str(&w.end_word(' '));
                 comp.clear();
                 w.reset();
                 continue;
@@ -525,6 +558,35 @@ mod tests {
         let w = || word_with("VNI");
         let after_back = type_composed(w(), "blo6a<");
         assert_eq!(type_composed(w(), "blo6a<2ba1 "), format!("{after_back}2ba1 "));
+    }
+
+    #[test]
+    fn english_comes_back_at_the_word_end() {
+        assert_eq!(type_through_host("issue "), "issue ");
+        assert_eq!(type_through_host("office."), "office.");
+        assert_eq!(type_through_host("xin issue vieetj "), "xin issue việt ");
+        // The VM's english suite (tools/vmtest/host/cases.py).
+        assert_eq!(type_through_host("issue office "), "issue office ");
+        assert_eq!(type_through_host("Mowr issue nayf. "), "Mở issue này. ");
+        assert_eq!(type_through_host("Gui office cho banj. "), "Gui office cho bạn. ");
+        // Words that only gain the key are left to the app.
+        let mut w = Word::new();
+        w.sync("việt");
+        assert!(!w.end_changes(' '));
+        // In a composition too.
+        assert_eq!(type_composed(Word::new(), "issue "), "issue ");
+    }
+
+    #[test]
+    fn word_end_does_not_touch_held_or_literal_text() {
+        let mut w = Word::new();
+        w.sync("café");
+        assert!(!w.end_changes(' '));
+        assert_eq!(w.end_word('.'), "café.");
+        // A VNI digit composes, it does not end the word.
+        let mut v = word_with("VNI");
+        v.sync("viet");
+        assert!(!v.end_changes('6'));
     }
 
     #[test]
