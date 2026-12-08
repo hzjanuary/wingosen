@@ -24,14 +24,19 @@ $SettingsKey = 'HKCU:\Software\wingosen'
 $TestSettings = [ordered]@{
     Transitory       = 'messagechars'
     Route            = 'emulated'
-    IgnoreAfterCaret = 1
     Console          = 'del'
     ConsoleProcs     = 'alacritty.exe'
 }
 
+# Written by earlier test installs; removed at install and uninstall.
+$RetiredSettings = @('IgnoreAfterCaret')
+
 function Set-TestSettings {
     # New-Item -Force on an existing key would wipe the user's other values.
     if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey | Out-Null }
+    foreach ($name in $RetiredSettings) {
+        Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
+    }
     foreach ($name in $TestSettings.Keys) {
         $value = $TestSettings[$name]
         $type = if ($value -is [int]) { 'DWord' } else { 'String' }
@@ -40,7 +45,7 @@ function Set-TestSettings {
 }
 
 function Remove-TestSettings {
-    foreach ($name in $TestSettings.Keys) {
+    foreach ($name in @($TestSettings.Keys) + $RetiredSettings) {
         Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
     }
 }

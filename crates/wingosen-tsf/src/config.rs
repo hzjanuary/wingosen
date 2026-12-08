@@ -113,10 +113,15 @@ pub fn route() -> Route {
     }
 }
 
-/// Whether the in-place path ignores a letter after the caret (VS Code and
-/// MarkText keep stale text there). Experimental.
+/// Apps listed in IgnoreAfterCaretProcs (default code.exe marktext.exe) let
+/// the in-place path rewrite a word with a letter after the caret: they keep
+/// stale text there. Elsewhere such a letter means the caret is inside a
+/// word, and the key goes to the app; rewriting the part before the caret
+/// turned "té|t" + s into "test" in Notepad.
+const IGNORE_AFTER_CARET_PROCS: &str = "code.exe marktext.exe";
+
 pub fn ignore_after_caret() -> bool {
-    dword_value(&w!("IgnoreAfterCaret")) == Some(1)
+    listed(&w!("IgnoreAfterCaretProcs"), IGNORE_AFTER_CARET_PROCS)
 }
 
 /// Whether consoles type directly, rewriting words with DEL characters
