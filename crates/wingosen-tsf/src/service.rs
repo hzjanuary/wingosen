@@ -331,7 +331,7 @@ fn word_end_char(vk: usize) -> Option<char> {
     if !is_printable(vk) {
         return None;
     }
-    typed_char(vk).filter(|c| *c == ' ' || c.is_ascii_punctuation())
+    typed_char(vk).filter(|c| wingosen_typing::ends_word(*c))
 }
 
 fn typed_char(vk: usize) -> Option<char> {
@@ -443,17 +443,14 @@ impl TextService_Impl {
         let plain_letter = letter_for(vk);
         let letter = plain_letter.or_else(|| self.composing_key(vk));
         if self.console_on() {
+            // Only keys that consult the engine sync it: syncing on Backspace
+            // after a Space would drop the keys of the word it brings back.
+            let Some(ch) = letter.or_else(|| word_end_char(vk)) else { return Plan::Pass };
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
             inner.word.sync(inner.tail.word());
-            return match letter {
-                Some(ch) if inner.word.would_change(ch) => Plan::Console(ch),
-                Some(_) => Plan::Pass,
-                None => match word_end_char(vk) {
-                    Some(c) if inner.word.end_changes(c) => Plan::Console(c),
-                    _ => Plan::Pass,
-                },
-            };
+            let changes = if letter.is_some() { inner.word.would_change(ch) } else { inner.word.end_changes(ch) };
+            return if changes { Plan::Console(ch) } else { Plan::Pass };
         }
         if letter.is_some() {
             self.check_hidden_text(ctx);
@@ -1599,10 +1596,22 @@ impl TextService_Impl {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
             let (text, chars) = {
                 let mut inner = this.inner.borrow_mut();
-                let chars = inner.word.shown().strip_prefix(inner.prefix.as_str()).unwrap_or(inner.word.shown()).chars().count();
                 // The word as ending it leaves it: an English word comes back.
+                // Only the composition's range is rewritten, so a change to
+                // the text before it (the prefix) is not made.
                 let ended = inner.word.end_word(c);
-                let text = ended.strip_prefix(inner.prefix.as_str()).unwrap_or(&ended).to_owned();
+                let text = match ended.strip_prefix(inner.prefix.as_str()) {
+                    Some(rest) => rest.to_owned(),
+                    None => {
+                        let shown = inner.word.shown();
+                        let mut t = shown.strip_prefix(inner.prefix.as_str()).unwrap_or(shown).to_owned();
+                        t.push(c);
+                        t
+                    }
+                };
+                // Letters the composition commits, for recall: the key is
+                // counted on its own.
+                let chars = text.chars().count() - 1;
                 (text, chars)
             };
             set_composition_text(&ctx2, ec, &comp, &text)?;

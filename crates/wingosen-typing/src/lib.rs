@@ -108,7 +108,7 @@ impl Word {
     /// ("isue" -> "issue "). Leaves the engine as it was.
     pub fn end_word(&mut self, end: char) -> String {
         let plain = format!("{}{end}", self.shown);
-        if self.literal || self.shown.is_empty() || end.is_alphabetic() || self.composes_with(end) {
+        if self.literal || self.shown.is_empty() || !ends_word(end) || self.composes_with(end) {
             return plain;
         }
         let peek = self.typing().peek(Key::Char(end));
@@ -306,6 +306,12 @@ fn single_appended(shown: &str, before: &str) -> Option<char> {
     let mut it = rest.chars();
     let ch = it.next()?;
     it.next().is_none().then_some(ch)
+}
+
+/// Keys whose end of a word may bring an English word back: Space and
+/// punctuation. Digits are not (they may compose, or just follow a word).
+pub fn ends_word(c: char) -> bool {
+    c == ' ' || c.is_ascii_punctuation()
 }
 
 /// Letters the tracker treats as part of a word.
@@ -575,6 +581,15 @@ mod tests {
         assert!(!w.end_changes(' '));
         // In a composition too.
         assert_eq!(type_composed(Word::new(), "issue "), "issue ");
+    }
+
+    #[test]
+    fn end_word_only_for_space_and_punctuation() {
+        // A digit is no word end in Telex: "tuán1", not "tuans1".
+        let mut w = Word::new();
+        w.sync("tuán");
+        assert_eq!(w.end_word('1'), "tuán1");
+        assert!(ends_word(' ') && ends_word('.') && !ends_word('1') && !ends_word('a'));
     }
 
     #[test]
