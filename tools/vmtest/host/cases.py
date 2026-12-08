@@ -3,8 +3,9 @@
 # Whole sentences for correctness. A list mixes text with named keys (vm.K).
 SENTENCES = [
     (['vieetj', 'BS', 't', ' '], 'việt '),
-    # Tone added after leaving the word and coming back with Backspace.
-    (['vieet ', 'BS', 'j', ' '], 'việt '),
+    # Tone added after leaving the word and coming back with Backspace. The
+    # word must be one Space keeps: "viêt" is no word, Space gives "vieet".
+    (['hoa ', 'BS', 'f', ' '], 'hoà '),
     ('Tooi ddang gox tieengs Vieetj treen mays tinhs cuar minhf ', 'Tôi đang gõ tiếng Việt trên máy tính của mình '),
     ('nguwowif nhuwngx dduwowngf truwowngf thuowngf ', 'người những đường trường thường '),
     ('Xin chaof 123 cacs banj. ', 'Xin chào 123 các bạn. '),

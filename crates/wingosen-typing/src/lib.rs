@@ -44,6 +44,10 @@ pub struct Word {
     /// The word cannot be rebuilt as written (a pasted "café"): its keys are
     /// typed as they are until the word ends.
     literal: bool,
+    /// The engine's word was rebuilt from the field's text rather than typed
+    /// (pasted, or come back to with Backspace): ending it leaves it as it
+    /// is, so a pasted "Tuán" does not lose its mark.
+    rebuilt: bool,
 }
 
 impl Default for Word {
@@ -54,7 +58,7 @@ impl Default for Word {
 
 impl Word {
     pub fn new() -> Self {
-        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false }
+        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false, rebuilt: false }
     }
 
     fn typing(&mut self) -> &mut Typing {
@@ -86,6 +90,7 @@ impl Word {
         self.shown.clear();
         self.committed.clear();
         self.literal = false;
+        self.rebuilt = false;
     }
 
     /// Whether typing `ch` would change the word beyond appending `ch`.
@@ -108,7 +113,7 @@ impl Word {
     /// ("isue" -> "issue "). Leaves the engine as it was.
     pub fn end_word(&mut self, end: char) -> String {
         let plain = format!("{}{end}", self.shown);
-        if self.literal || self.shown.is_empty() || !ends_word(end) || self.composes_with(end) {
+        if self.literal || self.rebuilt || self.shown.is_empty() || !ends_word(end) || self.composes_with(end) {
             return plain;
         }
         let peek = self.typing().peek(Key::Char(end));
@@ -167,6 +172,7 @@ impl Word {
     fn resync(&mut self, before: &str) {
         let committed = std::mem::take(&mut self.committed);
         self.literal = false;
+        self.rebuilt = true;
         self.shown.clear();
         self.shown.push_str(before);
         if !committed.is_empty() && before.starts_with(&committed) {
@@ -598,6 +604,13 @@ mod tests {
         w.sync("café");
         assert!(!w.end_changes(' '));
         assert_eq!(w.end_word('.'), "café.");
+        // Text the engine did not see typed keeps its marks.
+        let mut p = Word::new();
+        p.sync("Tuán");
+        assert_eq!(p.end_word(' '), "Tuán ");
+        assert_eq!(type_after(Word::new(), "Tuán", " "), "Tuán ");
+        // A word come back to with Backspace is not ended twice.
+        assert_eq!(type_after(Word::new(), "hoa", "f "), "hoà ");
         // A VNI digit composes, it does not end the word.
         let mut v = word_with("VNI");
         v.sync("viet");

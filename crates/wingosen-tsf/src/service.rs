@@ -448,6 +448,9 @@ impl TextService_Impl {
             let Some(ch) = letter.or_else(|| word_end_char(vk)) else { return Plan::Pass };
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
+            if letter.is_none() && inner.tail.word().is_empty() {
+                return Plan::Pass;
+            }
             inner.word.sync(inner.tail.word());
             let changes = if letter.is_some() { inner.word.would_change(ch) } else { inner.word.end_changes(ch) };
             return if changes { Plan::Console(ch) } else { Plan::Pass };
@@ -503,6 +506,7 @@ impl TextService_Impl {
                 Plan::Pass
             }
             Some(ch) if self.inner.borrow().as_keys => self.plan_as_keys(ctx, ch),
+            None if self.inner.borrow().as_keys => self.plan_as_keys_end(ctx, vk),
             // The first letter in a new context is typed by us as a probe:
             // its read-back shows whether the app exposes its text at all.
             Some(ch) if !self.inner.borrow().verified.contains(&ctx_id(ctx)) => {
@@ -1026,7 +1030,10 @@ impl TextService_Impl {
                 (before.chars().last().map_or(0, char::len_utf16), String::new())
             }
             Queued::Back => (0, String::new()),
-            Queued::Text(c) => (0, c.to_string()),
+            Queued::Text(c) => match self.queued_word_end(ctx, ec, &sel, empty, c)? {
+                Some(edit) => edit,
+                None => (0, c.to_string()),
+            },
             Queued::Letter(ch) => {
                 let ignore_after = self.inner.borrow().ignore_after_caret;
                 let mid_word = !ignore_after && edit::char_after(&sel, ec)?.is_some_and(is_word_char);
@@ -1047,6 +1054,33 @@ impl TextService_Impl {
             insert.encode_utf16().count()
         ));
         edit::replace_before(ctx, ec, &sel, delete, &insert, TF_ST_CORRECTION)
+    }
+
+    /// A queued Space or punctuation, run once the edits before it landed:
+    /// the delete and insert that end the word when that changes it.
+    fn queued_word_end(&self, ctx: &ITfContext, ec: u32, sel: &ITfRange, empty: bool, c: char) -> Result<Option<(usize, String)>> {
+        {
+            let inner = self.inner.borrow();
+            if !empty
+                || !wingosen_typing::ends_word(c)
+                || inner.as_keys
+                || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace)
+                || !inner.verified.contains(&ctx_id(ctx))
+            {
+                return Ok(None);
+            }
+        }
+        let text = edit::text_before(sel, ec, READ_BACK)?;
+        let Some(before) = trailing_word(&text) else { return Ok(None) };
+        let mut inner = self.inner.borrow_mut();
+        inner.word.sync(before);
+        if !inner.word.end_changes(c) {
+            return Ok(None);
+        }
+        let new = inner.word.type_key(c, before).to_owned();
+        let (del_chars, insert) = suffix_edit(before, &new);
+        config::detail("queued word end: changes the word");
+        Ok(Some((utf16_len_of_last_chars(before, del_chars), insert.to_owned())))
     }
 
     fn type_in_place(&self, ctx: &ITfContext, ch: char) -> bool {
@@ -1251,6 +1285,27 @@ impl TextService_Impl {
         }
     }
 
+    /// `as_keys`: Space or punctuation is sent with the word when ending the
+    /// word changes it, else left to the app (`own_key` follows it).
+    fn plan_as_keys_end(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        let Some(c) = word_end_char(vk) else { return Plan::Pass };
+        if read_only(ctx) {
+            return Plan::Pass;
+        }
+        let Some(w) = self.own_word(ctx) else { return Plan::Pass };
+        if w.is_empty() {
+            return Plan::Pass;
+        }
+        let mut inner = self.inner.borrow_mut();
+        inner.word.sync(&w);
+        if inner.word.end_changes(c) {
+            config::detail("as keys: word end changes the word");
+            Plan::Letter(c)
+        } else {
+            Plan::Pass
+        }
+    }
+
     /// The word before the caret: the one kept from the keys while the text
     /// shows it or one of its recent states, else the text's. None mid-word
     /// or when the text cannot be read.
@@ -1346,7 +1401,14 @@ impl TextService_Impl {
             step.push(c);
             own_set(&mut inner, step.iter().collect::<String>() + &end);
         }
-        own_set(&mut inner, new);
+        if wingosen_typing::ends_word(ch) {
+            // The word ended: as after a separator left to the app.
+            let ended = new.trim_end_matches(ch).to_owned();
+            own_set(&mut inner, String::new());
+            inner.own_prev = Some(ended).filter(|w| !w.is_empty());
+        } else {
+            own_set(&mut inner, new);
+        }
         inner.own_sent = Some(std::time::Instant::now());
         true
     }
