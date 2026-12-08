@@ -46,6 +46,10 @@ use crate::sta::Sta;
 /// the longest word so an over-long run of letters can be recognised.
 const READ_BACK: usize = MAX_WORD_CHARS + 1;
 
+/// Characters before the word that tell one word from another that reads
+/// the same, see `sync_word`.
+const LEAD_CHARS: usize = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Plan {
     /// Let the app handle the key.
@@ -167,6 +171,9 @@ struct Inner {
     /// The word a separator just ended, for a Backspace over that separator.
     own_prev: Option<String>,
     own_watch: bool,
+    /// The last characters before the word the tracker follows, see
+    /// `sync_word`.
+    word_lead: String,
     /// When `as_keys` last sent keys.
     own_sent: Option<std::time::Instant>,
     /// Diagnostic: the word before the caret as the keys should have left it.
@@ -268,6 +275,7 @@ impl TextService {
                 own: None,
                 own_seen: std::collections::VecDeque::new(),
                 own_prev: None,
+                word_lead: String::new(),
                 own_watch: false,
                 own_sent: None,
                 expect: None,
@@ -569,8 +577,13 @@ impl TextService_Impl {
                 return Plan::Pass;
             }
         }
-        if read_only(ctx) || !self.sync_now(ctx) {
+        if read_only(ctx) {
             return Plan::Pass;
+        }
+        if !self.sync_now(ctx) {
+            // The app is busy: end the word once it can take the edit.
+            config::detail("word end: app busy, queued");
+            return Plan::Queue(Queued::Text(c));
         }
         if self.inner.borrow_mut().word.end_changes(c) {
             config::detail("word end: changes the word");
@@ -824,14 +837,10 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         self.edit(ctx, false, move |ec| {
             let before = match edit::selection(&ctx2, ec)? {
-                Some(sel) if at_word_end(&sel, ec)? => edit::text_before(&sel, ec, READ_BACK)?,
+                Some(sel) if at_word_end(&sel, ec)? => edit::text_before(&sel, ec, READ_BACK + LEAD_CHARS)?,
                 _ => return Ok(()),
             };
-            let mut inner = this.inner.borrow_mut();
-            match trailing_word(&before) {
-                Some(w) => inner.word.sync(w),
-                None => inner.word.reset(),
-            }
+            sync_word(&mut this.inner.borrow_mut(), &before);
             Ok(())
         })
     }
@@ -1070,10 +1079,10 @@ impl TextService_Impl {
                 return Ok(None);
             }
         }
-        let text = edit::text_before(sel, ec, READ_BACK)?;
+        let Ok(text) = edit::text_before(sel, ec, READ_BACK + LEAD_CHARS) else { return Ok(None) };
         let Some(before) = trailing_word(&text) else { return Ok(None) };
         let mut inner = self.inner.borrow_mut();
-        inner.word.sync(before);
+        sync_word(&mut inner, &text);
         if !inner.word.end_changes(c) {
             return Ok(None);
         }
@@ -1401,8 +1410,9 @@ impl TextService_Impl {
             step.push(c);
             own_set(&mut inner, step.iter().collect::<String>() + &end);
         }
-        if wingosen_typing::ends_word(ch) {
-            // The word ended: as after a separator left to the app.
+        if new.chars().last().is_some_and(|c| !is_word_char(c)) {
+            // The word ended (not a VIQR mark that composed): as after a
+            // separator left to the app.
             let ended = new.trim_end_matches(ch).to_owned();
             own_set(&mut inner, String::new());
             inner.own_prev = Some(ended).filter(|w| !w.is_empty());
@@ -1418,6 +1428,8 @@ impl TextService_Impl {
         if is_toggle_or_shift(vk) {
             return;
         }
+        // VIQR's marks compose: the word goes on.
+        let composing = self.composing_key(vk).is_some();
         let mut inner = self.inner.borrow_mut();
         let inner = &mut *inner;
         if modifier_down() {
@@ -1440,7 +1452,7 @@ impl TextService_Impl {
             return;
         }
         match typed_char(vk) {
-            Some(c) if is_printable(vk) && !is_word_char(c) => {
+            Some(c) if is_printable(vk) && !is_word_char(c) && !composing => {
                 let prev = inner.own.take();
                 own_set(inner, String::new());
                 inner.own_prev = prev.filter(|w| !w.is_empty());
@@ -1854,6 +1866,24 @@ fn take_over_composition(cc: &ITfContextComposition, ec: u32, sink: &ITfComposit
             config::log(&format!("composition not taken over: {e}"));
             None
         }
+    }
+}
+
+/// Brings the word in step with `text`, the text before the caret. A word
+/// with other text before it than last time is another word even when it
+/// reads the same (the caret moved to an identical word): the keys typed
+/// for one are not the other's.
+fn sync_word(inner: &mut Inner, text: &str) {
+    let word = trailing_word(text).unwrap_or("");
+    let lead: String = text[..text.len() - word.len()].chars().rev().take(LEAD_CHARS).collect();
+    if lead != inner.word_lead {
+        inner.word.reset();
+        inner.word_lead = lead;
+    }
+    if word.is_empty() {
+        inner.word.reset();
+    } else {
+        inner.word.sync(word);
     }
 }
 
@@ -2478,7 +2508,7 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             }
             let sel = edit::selection(ctx, ec)?;
             let before = match &sel {
-                Some(sel) if at_word_end(sel, ec)? => edit::text_before(sel, ec, READ_BACK)?,
+                Some(sel) if at_word_end(sel, ec)? => edit::text_before(sel, ec, READ_BACK + LEAD_CHARS)?,
                 _ => String::new(),
             };
             let id = ctx_id(ctx);
@@ -2497,14 +2527,13 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 }
             }
             match trailing_word(&before) {
-                Some(w) => {
-                    config::detail(&format!("end edit: word of {} chars before the caret", w.chars().count()));
-                    inner.word.sync(w)
-                }
-                None => {
-                    config::detail("end edit: no word before the caret");
-                    inner.word.reset()
-                }
+                Some(w) => config::detail(&format!("end edit: word of {} chars before the caret", w.chars().count())),
+                None => config::detail("end edit: no word before the caret"),
+            }
+            // Keys sent as keys report each step of the rewrite; the word
+            // is kept from the keys instead (`own_word`), with their history.
+            if !inner.as_keys {
+                sync_word(&mut inner, &before);
             }
             Ok(())
         })
