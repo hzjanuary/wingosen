@@ -48,7 +48,14 @@ pub struct Word {
     /// (pasted, or come back to with Backspace): ending it leaves it as it
     /// is, so a pasted "Tuán" does not lose its mark.
     rebuilt: bool,
+    /// Keys the engine replays since the word started over: the core
+    /// replays them all on each peek, so Backspace keeps them only up to
+    /// `MAX_STEPS`.
+    steps: usize,
 }
+
+/// Steps kept through Backspace before the word is rebuilt instead.
+const MAX_STEPS: usize = 24;
 
 impl Default for Word {
     fn default() -> Self {
@@ -58,7 +65,7 @@ impl Default for Word {
 
 impl Word {
     pub fn new() -> Self {
-        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false, rebuilt: false }
+        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false, rebuilt: false, steps: 0 }
     }
 
     fn typing(&mut self) -> &mut Typing {
@@ -91,6 +98,7 @@ impl Word {
         self.committed.clear();
         self.literal = false;
         self.rebuilt = false;
+        self.steps = 0;
     }
 
     /// Whether typing `ch` would change the word beyond appending `ch`.
@@ -148,12 +156,38 @@ impl Word {
                 return;
             }
         }
+        // One character taken off the end (Backspace): the engine takes it
+        // back with the keys it had, so an English word still comes back.
+        if !self.literal
+            && self.steps < MAX_STEPS
+            && self.committed.is_empty()
+            && self.shown.strip_prefix(before).is_some_and(|gone| gone.chars().count() == 1)
+            && self.back(before)
+        {
+            return;
+        }
         self.resync(before);
+    }
+
+    /// Backspace in the engine; false if it shows something other than
+    /// `before`.
+    fn back(&mut self, before: &str) -> bool {
+        self.steps += 2;
+        let t = self.typing();
+        t.key(Key::Backspace);
+        let commit = t.take_commit();
+        if !commit.is_empty() || t.preedit() != before {
+            return false;
+        }
+        self.shown.clear();
+        self.shown.push_str(before);
+        true
     }
 
     /// Types the one key that took the word to `before`; false if the engine
     /// shows something else.
     fn step(&mut self, ch: char, before: &str) -> bool {
+        self.steps += 1;
         let t = self.typing();
         let took = t.key(Key::Char(ch));
         let commit = t.take_commit();
@@ -199,6 +233,7 @@ impl Word {
     /// the word began on each peek, and edits that never empty the word
     /// would otherwise pile up.
     fn rebuilds(&mut self, word: &str) -> bool {
+        self.steps = 1;
         let t = self.typing();
         t.reset();
         if !word.is_empty() {
@@ -213,6 +248,7 @@ impl Word {
         self.sync(before);
         self.out.clear();
         if !self.literal {
+            self.steps += 1;
             let t = self.typing();
             let took = t.key(Key::Char(ch));
             let commit = t.take_commit();
@@ -587,6 +623,24 @@ mod tests {
         assert!(!w.end_changes(' '));
         // In a composition too.
         assert_eq!(type_composed(Word::new(), "issue "), "issue ");
+    }
+
+    #[test]
+    fn backspace_in_a_typed_word_keeps_its_keys() {
+        let mut w = Word::new();
+        let mut doc = String::new();
+        for c in "issuek".chars() {
+            if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+            w.sync(&doc);
+        }
+        doc.pop();
+        w.sync(&doc);
+        assert_eq!(doc, "isue");
+        assert_eq!(w.end_word(' '), "issue ");
     }
 
     #[test]

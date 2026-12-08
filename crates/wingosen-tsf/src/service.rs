@@ -48,7 +48,7 @@ const READ_BACK: usize = MAX_WORD_CHARS + 1;
 
 /// Characters before the word that tell one word from another that reads
 /// the same, see `sync_word`.
-const LEAD_CHARS: usize = 8;
+const LEAD_CHARS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Plan {
@@ -472,6 +472,13 @@ impl TextService_Impl {
         {
             return plan;
         }
+        if letter.is_none()
+            && let Some(c) = word_end_char(vk)
+            && self.wants_window(ctx)
+            && let Some(plan) = self.plan_imm_end(ctx, c)
+        {
+            return plan;
+        }
         if let Some(plan) = self.carry_plan(ctx, vk, plain_letter) {
             return plan;
         }
@@ -892,6 +899,18 @@ impl TextService_Impl {
         Some(if inner.word.would_change(ch) { Plan::Imm(ch) } else { Plan::Pass })
     }
 
+    /// Plans Space or punctuation through the app's window: sent with the
+    /// word when ending it changes it. None as in `plan_imm`.
+    fn plan_imm_end(&self, ctx: &ITfContext, c: char) -> Option<Plan> {
+        let feed = imm::focus().and_then(imm::document_feed)?;
+        let before = feed.before();
+        let mut inner = self.inner.borrow_mut();
+        inner.via_window.insert(ctx_id(ctx));
+        let Some(word) = trailing_word(&before) else { return Some(Plan::Pass) };
+        inner.word.sync(word);
+        Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
+    }
+
     fn type_imm(&self, ctx: &ITfContext, ch: char) -> bool {
         let start = std::time::Instant::now();
         let Some(hwnd) = imm::focus() else { return false };
@@ -1043,6 +1062,10 @@ impl TextService_Impl {
                 Some(edit) => edit,
                 None => (0, c.to_string()),
             },
+            Queued::Letter(ch) if wingosen_typing::ends_word(ch) => match self.queued_word_end(ctx, ec, &sel, empty, ch)? {
+                Some(edit) => edit,
+                None => (0, ch.to_string()),
+            },
             Queued::Letter(ch) => {
                 let ignore_after = self.inner.borrow().ignore_after_caret;
                 let mid_word = !ignore_after && edit::char_after(&sel, ec)?.is_some_and(is_word_char);
@@ -1129,7 +1152,7 @@ impl TextService_Impl {
                 config::detail("in-place: letter after the caret, left to the app");
                 return Ok(());
             }
-            let text = match edit::text_before(&sel, ec, READ_BACK) {
+            let text = match edit::text_before(&sel, ec, READ_BACK + LEAD_CHARS) {
                 Ok(t) => t,
                 Err(e) => {
                     config::log(&format!("in-place: cannot read text: {e:?}"));
@@ -1148,6 +1171,16 @@ impl TextService_Impl {
                 }
             };
 
+            if wingosen_typing::ends_word(ch) {
+                // Planned on an earlier read: the word here must still be
+                // one ending changes, else the key goes to the app.
+                let mut inner = this.inner.borrow_mut();
+                sync_word(&mut inner, &text);
+                if !inner.word.end_changes(ch) {
+                    config::detail("word end: no change here, left to the app");
+                    return Ok(());
+                }
+            }
             let new = this.inner.borrow_mut().word.type_key(ch, before).to_owned();
             let (del_chars, insert) = suffix_edit(before, &new);
             let delete = utf16_len_of_last_chars(before, del_chars);
@@ -1258,6 +1291,13 @@ impl TextService_Impl {
     /// A key left to the app (Backspace, arrows, Home/End) may move the
     /// caret back onto a word.
     fn note_caret_key(&self, vk: usize, plan: Plan) {
+        if (0x21..=0x28).contains(&vk) {
+            // Page, Home, End and arrows move the caret: the word it lands
+            // on was not typed with the keys kept so far.
+            let mut inner = self.inner.borrow_mut();
+            inner.word.reset();
+            inner.word_lead.clear();
+        }
         if plan == Plan::Pass && !is_toggle_or_shift(vk) {
             let mut inner = self.inner.borrow_mut();
             inner.after_commit = false;
@@ -1428,8 +1468,11 @@ impl TextService_Impl {
         if is_toggle_or_shift(vk) {
             return;
         }
-        // VIQR's marks compose: the word goes on.
-        let composing = self.composing_key(vk).is_some();
+        // A composing key (VNI digit, VIQR mark) was planned as a letter,
+        // which kept it already.
+        if self.composing_key(vk).is_some() {
+            return;
+        }
         let mut inner = self.inner.borrow_mut();
         let inner = &mut *inner;
         if modifier_down() {
@@ -1452,7 +1495,7 @@ impl TextService_Impl {
             return;
         }
         match typed_char(vk) {
-            Some(c) if is_printable(vk) && !is_word_char(c) && !composing => {
+            Some(c) if is_printable(vk) && !is_word_char(c) => {
                 let prev = inner.own.take();
                 own_set(inner, String::new());
                 inner.own_prev = prev.filter(|w| !w.is_empty());
@@ -1668,7 +1711,7 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
-            let (text, chars) = {
+            let (text, chars, changed) = {
                 let mut inner = this.inner.borrow_mut();
                 // The word as ending it leaves it: an English word comes back.
                 // Only the composition's range is rewritten, so a change to
@@ -1686,11 +1729,13 @@ impl TextService_Impl {
                 // Letters the composition commits, for recall: the key is
                 // counted on its own.
                 let chars = text.chars().count() - 1;
-                (text, chars)
+                let changed = ended != format!("{}{c}", inner.word.shown());
+                (text, chars, changed)
             };
             set_composition_text(&ctx2, ec, &comp, &text)?;
             {
-                let keys = this.inner.borrow_mut().comp_keys.take().filter(|k| !k.is_empty());
+                // A word the ending changed is not what its keys type again.
+                let keys = this.inner.borrow_mut().comp_keys.take().filter(|k| !k.is_empty() && !changed);
                 let recall = keys.and_then(|keys| remembered(&ctx2, &this.inner.borrow(), keys, chars, 1));
                 this.inner.borrow_mut().recall = recall;
             }
