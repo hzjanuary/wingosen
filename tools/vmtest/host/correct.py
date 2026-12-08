@@ -19,7 +19,7 @@ import apps
 import ime
 import probe
 import runlog
-from cases import SENTENCES, WORDS
+from cases import SENTENCES, VNI_SENTENCES, WORDS
 from vm import caret_blink, press, read_all, roll, shot
 
 
@@ -55,7 +55,7 @@ def main():
     ap.add_argument('--apps', required=True)
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
-    ap.add_argument('--cases', choices=['sentences', 'words'], default='sentences')
+    ap.add_argument('--cases', choices=['sentences', 'words', 'vni'], default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
     ap.add_argument('--set', action='append', metavar='NAME=VALUE',
@@ -63,6 +63,12 @@ def main():
     a = ap.parse_args()
 
     settings = ime.parse_settings(a.set)
+    # Each suite is written for one input method; a value left on the VM by an
+    # earlier run would score it against the wrong keys.
+    want_method = 'VNI' if a.cases == 'vni' else None
+    if settings.get('InputMethod', want_method) != want_method:
+        ap.error(f'--cases {a.cases} needs InputMethod={want_method or "(unset)"}')
+    settings['InputMethod'] = want_method
     if settings:
         ime.settings(**settings)
     if a.roll:
@@ -72,7 +78,7 @@ def main():
     else:
         pace = f'{int(a.gap * 1000)} ms/key'
         type_keys = lambda keys: press(keys, a.gap)  # noqa: E731
-    cases = WORDS if a.cases == 'words' else SENTENCES
+    cases = {'words': WORDS, 'vni': VNI_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
     print(run, flush=True)

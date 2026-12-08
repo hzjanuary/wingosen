@@ -107,6 +107,10 @@ impl Word {
             return;
         }
         let t = self.typing();
+        // Start the word over: the core replays every step since the word
+        // began on each peek, and edits that never empty the word would
+        // otherwise pile up.
+        t.reset();
         t.rebuild(before);
         if t.preedit() == before {
             self.shown.clear();
@@ -122,22 +126,28 @@ impl Word {
     /// new word that should replace `before`.
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.sync(before);
+        self.out.clear();
+        if self.shown != before {
+            // The engine could not take up `before` (see `sync`): keep it and
+            // add the key as typed.
+            self.out.push_str(before);
+            self.out.push(ch);
+            return &self.out;
+        }
         let t = self.typing();
         let took = t.key(Key::Char(ch));
         let commit = t.take_commit();
         let preedit = t.preedit().to_owned();
-        self.out.clear();
         if took {
             self.out.push_str(&commit);
             self.out.push_str(&preedit);
+            // The engine's word, digits included: in a composition it is
+            // what the next key's `before` will be.
+            self.shown = preedit;
         } else {
             // Left to the caller: the key is typed as it is.
             self.out.push_str(before);
             self.out.push(ch);
-        }
-        self.shown.clear();
-        self.shown.push_str(trailing_word(&self.out).unwrap_or(""));
-        if self.shown != preedit {
             self.reset();
         }
         &self.out
@@ -254,7 +264,19 @@ mod tests {
     /// Types `keys` the way the host does: plain keys reach the document and
     /// are picked up by `sync`, changing keys go through `type_key`.
     fn type_through_host(keys: &str) -> String {
+        type_into(Word::new(), keys)
+    }
+
+    /// A word typed with `input_method`, without touching the shared settings
+    /// other tests run under.
+    fn word_with(input_method: &str) -> Word {
+        let settings = TypingSettings { input_method: input_method.into(), ..TypingSettings::default() };
         let mut w = Word::new();
+        w.typing = Some(Typing::new(&settings, lists()));
+        w
+    }
+
+    fn type_into(mut w: Word, keys: &str) -> String {
         let mut doc = String::new();
         for ch in keys.chars() {
             if ch == ' ' {
@@ -315,6 +337,79 @@ mod tests {
         assert_eq!(type_through_host("issue"), "isue");
         assert_eq!(type_through_host("hoaf"), "hoà");
         assert_eq!(type_through_host("vieetj nam"), "việt nam");
+    }
+
+    /// Types `keys` the way a composition does: every key goes through
+    /// `type_key` with the tracker's own word as `before`, as the service's
+    /// composition path passes it.
+    fn type_composed(mut w: Word, keys: &str) -> String {
+        let mut done = String::new();
+        let mut comp = String::new();
+        for ch in keys.chars() {
+            if ch == ' ' {
+                done.push_str(&comp);
+                done.push(' ');
+                comp.clear();
+                w.reset();
+                continue;
+            }
+            let before = w.shown().to_owned();
+            comp = w.type_key(ch, &before).to_string();
+        }
+        done + &comp
+    }
+
+    #[test]
+    fn digits_stay_in_a_vni_composition() {
+        assert_eq!(type_composed(word_with("VNI"), "12 "), "12 ");
+        assert_eq!(type_composed(word_with("VNI"), "Vie65t 2026"), "Việt 2026");
+        assert_eq!(type_composed(word_with("Telex"), "vieetj"), "việt");
+    }
+
+    #[test]
+    fn type_key_keeps_a_word_the_engine_cannot_hold() {
+        let mut w = Word::new();
+        assert_eq!(w.type_key('s', "café"), "cafés");
+        // The tracker forgot it, so the next key starts afresh.
+        assert_eq!(w.type_key('a', ""), "a");
+    }
+
+    #[test]
+    fn edits_that_keep_the_word_do_not_pile_up() {
+        // Backspace back and forth: each resync starts the word over, so
+        // peeks stay as cheap as for a fresh two-letter word.
+        let mut w = Word::new();
+        for _ in 0..2000 {
+            w.sync("ba");
+            w.sync("b");
+        }
+        w.sync("ba");
+        let t = std::time::Instant::now();
+        for _ in 0..100 {
+            w.would_change('s');
+        }
+        assert!(t.elapsed().as_millis() < 200, "100 peeks took {:?}", t.elapsed());
+        assert_eq!(w.type_key('s', "ba"), "bá");
+    }
+
+    #[test]
+    fn vni_digits_compose() {
+        let mut w = word_with("VNI");
+        assert!(w.composes_with('6'));
+        assert!(!w.composes_with('a'));
+        assert!(!word_with("Telex").composes_with('6'));
+        for (keys, want) in [
+            ("Vie65t Nam", "Việt Nam"),
+            ("d9u7o7ng2", "đường"),
+            ("to6i", "tôi"),
+            ("nguo7i2", "người"),
+            ("hoa2", "hoà"),
+            ("a61", "ấ"),
+            // Not a syllable: the keys come back as typed.
+            ("aa1", "aa1"),
+        ] {
+            assert_eq!(type_into(word_with("VNI"), keys), want, "keys: {keys}");
+        }
     }
 
     #[test]

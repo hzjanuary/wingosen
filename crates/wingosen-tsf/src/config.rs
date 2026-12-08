@@ -179,14 +179,19 @@ pub fn listed_console() -> bool {
 }
 
 /// InputMethod is one of the names Ngo Sen lists on Linux ("Telex", "VNI",
-/// "Telex + VNI", "VIQR"...), Telex when unset. TonePlace=new puts tones as
-/// in "hòa"; the default is the old place, "hoà", as on Linux.
+/// "VIQR"...), Telex when unset. ModernStyle keeps the Linux option's name and
+/// default: 1 types "hoà", "thuý"; 0 types "hòa", "thúy".
 pub fn typing_settings() -> wingosen_typing::TypingSettings {
     let mut settings = wingosen_typing::TypingSettings::default();
+    // string_value lowercases; the core wants the name as it lists it.
     if let Some(name) = string_value(&w!("InputMethod")) {
-        settings.input_method = name;
+        match wingosen_typing::INPUT_METHODS.iter().find(|m| m.eq_ignore_ascii_case(&name)) {
+            Some(m) => settings.input_method = (*m).to_string(),
+            None => log("InputMethod not known, typing Telex"),
+        }
     }
-    settings.old_tone_place = string_value(&w!("TonePlace")).as_deref() != Some("new");
+    // The core calls the "hoà" place old_tone_place.
+    settings.old_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
     settings
 }
 

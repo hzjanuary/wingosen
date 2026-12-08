@@ -429,7 +429,10 @@ impl TextService_Impl {
             self.inner.borrow_mut().recall = None;
             return if composing { Plan::EndComposition } else { Plan::Pass };
         }
-        let letter = letter_for(vk).or_else(|| self.composing_key(vk));
+        // Replaying a remembered word (carry, recall) sends letter keys
+        // only, so those paths see a composing digit as punctuation.
+        let plain_letter = letter_for(vk);
+        let letter = plain_letter.or_else(|| self.composing_key(vk));
         if self.console_on() {
             let Some(ch) = letter else { return Plan::Pass };
             let mut inner = self.inner.borrow_mut();
@@ -446,10 +449,10 @@ impl TextService_Impl {
         {
             return plan;
         }
-        if let Some(plan) = self.carry_plan(ctx, vk, letter) {
+        if let Some(plan) = self.carry_plan(ctx, vk, plain_letter) {
             return plan;
         }
-        if !composing && let Some(plan) = self.recall_plan(ctx, vk, letter) {
+        if !composing && let Some(plan) = self.recall_plan(ctx, vk, plain_letter) {
             return plan;
         }
         if self.uses_composition(ctx) {
