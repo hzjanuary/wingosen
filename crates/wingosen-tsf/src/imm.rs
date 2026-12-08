@@ -23,10 +23,6 @@ const EM_SETSEL: u32 = 0x00B1;
 const EM_REPLACESEL: u32 = 0x00C2;
 const ES_PASSWORD: i32 = 0x0020;
 const ES_READONLY: i32 = 0x0800;
-const ES_MULTILINE: i32 = 0x0004;
-const ES_AUTOVSCROLL: i32 = 0x0040;
-const ES_AUTOHSCROLL: i32 = 0x0080;
-const EM_GETLIMITTEXT: u32 = 0x00D5;
 
 /// RECONVERTSTRING from imm.h. Offsets of the composition and target are in
 /// bytes from the start of the string; lengths are in UTF-16 units.
@@ -104,7 +100,7 @@ const SCI_GETDOCPOINTER: u32 = 2357;
 const SCI_GETSELECTIONNCARETVIRTUALSPACE: u32 = 2581;
 const SCI_GETCURRENTPOS: u32 = 2008;
 const SCI_LINEFROMPOSITION: u32 = 2166;
-const SCI_GETSTYLEINDEXAT: u32 = 2038;
+const SCI_GETSTYLEAT: u32 = 2010;
 const SCI_STYLEGETCHANGEABLE: u32 = 2492;
 const SCI_STYLEGETVISIBLE: u32 = 2491;
 const SCI_POSITIONBEFORE: u32 = 2417;
@@ -179,7 +175,9 @@ pub fn scintilla_changeable(hwnd: HWND, chars: usize) -> bool {
         start = send(SCI_POSITIONBEFORE, start).max(0) as usize;
     }
     (start..end).all(|pos| {
-        let style = send(SCI_GETSTYLEINDEXAT, pos).max(0) as usize;
+        // GETSTYLEAT, not GETSTYLEINDEXAT: Notepad++ 8.4's Scintilla lacks
+        // the latter. It returns a signed char.
+        let style = send(SCI_GETSTYLEAT, pos) as usize & 0xFF;
         send(SCI_STYLEGETCHANGEABLE, style) != 0 && send(SCI_STYLEGETVISIBLE, style) != 0
     })
 }
@@ -274,20 +272,6 @@ pub fn edit_read_only(hwnd: HWND) -> bool {
     (unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & ES_READONLY) != 0
 }
 
-/// Whether an Edit control can take `units` more UTF-16 units: past its
-/// limit, or past its edge when it does not scroll, EM_REPLACESEL cuts the
-/// text short.
-pub fn edit_has_room(hwnd: HWND, feed: &Feed, units: usize) -> bool {
-    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
-    let scrolls = if style & ES_MULTILINE != 0 { style & ES_AUTOVSCROLL != 0 } else { style & ES_AUTOHSCROLL != 0 };
-    if !scrolls {
-        return false;
-    }
-    // Unsigned: an unlimited field reports 0xFFFFFFFF, -1 in a 32-bit LRESULT.
-    let limit = unsafe { SendMessageW(hwnd, EM_GETLIMITTEXT, None, None) }.0 as u32 as usize;
-    feed.text.len() + units <= limit
-}
-
 /// Replaces the `units` UTF-16 units before an Edit control's caret with
 /// `text` in one undoable step. An Edit control deletes on the Backspace
 /// character, not on the key, so `send_backspaces` leaves some (Run) as is.
@@ -300,21 +284,6 @@ pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> boo
         SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
     }
     true
-}
-
-/// Replaces the `units` UTF-16 units before `feed`'s caret with `text` when
-/// `tail` units were typed after that caret since, leaving the caret after
-/// them.
-pub fn replace_before_tail(hwnd: HWND, feed: &Feed, units: usize, text: &str, tail: usize) {
-    let Some(start) = feed.caret.checked_sub(units) else { return };
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
-    let caret = start + wide.len() + tail;
-    wide.push(0);
-    unsafe {
-        SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(feed.caret as isize)));
-        SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
-        SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(caret)), Some(LPARAM(caret as isize)));
-    }
 }
 
 /// Asks the app to select the `units` UTF-16 units before its caret, as an

@@ -524,6 +524,8 @@ impl TextService_Impl {
             // Queued letters go first: the separator joins the queue.
             && !self.has_queue(ctx)
             && let Some(c) = word_end_char(vk)
+            // Shift+Space may be an editor command, which WM_CHAR would skip.
+            && !(c == ' ' && key_down(VK_SHIFT.0))
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm_end(ctx, c)
         {
@@ -1032,32 +1034,12 @@ impl TextService_Impl {
                 check_document(&mut inner, hwnd);
                 let safe = check_clicks(&mut inner) && imm_end_safe(&inner, feed, hwnd);
                 sync_word(&mut inner, &before);
-                // An Edit control cuts text past its limit: the restored word
-                // must fit, else the separator alone (cut as typing would be).
-                // Previewed first, so a word that does not fit keeps its keys.
-                let grows = |new: &str| new.encode_utf16().count().saturating_sub(word.encode_utf16().count());
-                let fits = |new: &str| {
-                    if feed.is_edit_control() {
-                        // Only letters go past the control's key filter: a
-                        // VIQR "?" restored into the word would not.
-                        let body = new.strip_suffix(ch).unwrap_or(new);
-                        body.chars().all(char::is_alphabetic) && imm::edit_has_room(hwnd, feed, grows(new))
-                    } else if imm::is_scintilla(hwnd) {
-                        // Text styled as not changeable refuses deletion.
-                        imm::scintilla_changeable(hwnd, suffix_edit(word, new).0)
-                    } else {
-                        true
-                    }
-                };
-                let preview = inner.word.end_word(ch);
-                if safe && inner.word.end_changes(ch) && fits(&preview) {
+                // Text styled as protected refuses deletion: previewed first,
+                // so a word left alone keeps its keys.
+                let fits = |new: &str| imm::scintilla_changeable(hwnd, suffix_edit(word, new).0);
+                if safe && inner.word.end_changes(ch) && fits(&inner.word.end_word(ch)) {
                     rewrite = true;
-                    if feed.is_edit_control() {
-                        // Taken by the word once the control took the separator.
-                        preview
-                    } else {
-                        inner.word.type_key(ch, word).to_owned()
-                    }
+                    inner.word.type_key(ch, word).to_owned()
                 } else {
                     format!("{word}{ch}")
                 }
@@ -1071,22 +1053,6 @@ impl TextService_Impl {
         let variant = self.inner.borrow().transitory;
         let done = match variant {
             Transitory::Off => false,
-            // The separator as a typed character, first: the control (or its
-            // subclass) may filter it, as a file name field filters "/". The
-            // word changes only once the separator landed.
-            _ if feed.is_edit_control() && separator => {
-                let body = insert.strip_suffix(ch).unwrap_or(insert);
-                let tail = &insert[body.len()..];
-                imm::send_chars(hwnd, tail);
-                let landed = imm::document_feed(hwnd).is_some_and(|f| f.before() == format!("{before}{tail}"));
-                if landed && (delete > 0 || !body.is_empty()) {
-                    imm::replace_before_tail(hwnd, &feed, delete, body, tail.encode_utf16().count());
-                }
-                if landed && rewrite {
-                    self.inner.borrow_mut().word.type_key(ch, word);
-                }
-                true
-            }
             // A read-only control would ignore the key; EM_REPLACESEL would not.
             _ if feed.is_edit_control() => imm::edit_read_only(hwnd) || imm::replace_in_edit(hwnd, &feed, delete, insert),
             Transitory::Reconvert => {
@@ -2156,13 +2122,12 @@ fn sync_word(inner: &mut Inner, text: &str) {
 fn imm_end_safe(inner: &Inner, feed: &imm::Feed, hwnd: HWND) -> bool {
     // Messagechars only for Scintilla, which can say there is one plain
     // caret; other windows could select, overtype or hold several carets.
-    // An Edit control: writable; its room is checked on the actual rewrite.
-    let atomic = if feed.is_edit_control() {
-        !imm::edit_read_only(hwnd)
-    } else {
-        inner.transitory == Transitory::MessageChars && imm::scintilla_plain_caret(hwnd)
-    };
-    atomic && !feed.char_after().is_some_and(is_word_char)
+    // Edit controls are left out: a rewrite there would get past their key
+    // filters and split their single undo step.
+    inner.transitory == Transitory::MessageChars
+        && !feed.is_edit_control()
+        && imm::scintilla_plain_caret(hwnd)
+        && !feed.char_after().is_some_and(is_word_char)
 }
 
 /// Forgets the word's keys when a mouse button went down since the last
