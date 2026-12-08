@@ -21,7 +21,8 @@ use windows_core::{GUID, HSTRING, PCWSTR, Result};
 
 use crate::{CLSID_WINGOSEN, LANGID_VIETNAMESE, PROFILE_WINGOSEN, module};
 
-const DESCRIPTION: &str = "wingosen";
+// The name users see; wingosen is only the repository name.
+const DESCRIPTION: &str = "Ngó Sen";
 
 /// US English keyboard layout (KLID 00000409).
 const US_LAYOUT: HKL = HKL(0x0409_0409 as *mut core::ffi::c_void);

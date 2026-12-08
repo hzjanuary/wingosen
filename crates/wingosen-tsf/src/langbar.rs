@@ -174,7 +174,7 @@ impl ModeButton {
         unsafe {
             let _ = AppendMenuW(menu, MF_STRING, MENU_SWITCH as usize, &switch);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT as usize, w!("Giới thiệu wingosen"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT as usize, w!("Giới thiệu Ngó Sen"));
             // Without it the menu stays open after a click elsewhere.
             let _ = SetForegroundWindow(owner);
             let id = TrackPopupMenuEx(
@@ -205,7 +205,7 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
             info.dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_BTN_MENU | TF_LBI_STYLE_SHOWNINTRAY;
             info.ulSort = 0;
             info.szDescription = [0; 32];
-            for (d, s) in info.szDescription.iter_mut().zip("wingosen".encode_utf16()) {
+            for (d, s) in info.szDescription.iter_mut().zip("Ngó Sen".encode_utf16()) {
                 *d = s;
             }
             Ok(())
@@ -221,7 +221,7 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     }
 
     fn GetTooltipString(&self) -> Result<BSTR> {
-        guard("GetTooltipString", || Ok(BSTR::from(format!("wingosen: {} (Ctrl+Shift để đổi)", self.label()))))
+        guard("GetTooltipString", || Ok(BSTR::from(format!("Ngó Sen: {} (Ctrl+Shift để đổi)", self.label()))))
     }
 }
 
@@ -248,7 +248,7 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
             };
             add(MENU_SWITCH, 0, switch_label(english))?;
             add(0, TF_LBMENUF_SEPARATOR, "")?;
-            add(MENU_ABOUT, 0, "Giới thiệu wingosen")?;
+            add(MENU_ABOUT, 0, "Giới thiệu Ngó Sen")?;
             Ok(())
         })
     }
@@ -364,10 +364,10 @@ fn show_about_later() {
         unsafe {
             let _ = KillTimer(None, id);
             let text = HSTRING::from(format!(
-                "wingosen {}\n\nBộ gõ tiếng Việt cho Windows, cùng lõi với Ngó Sen.\nCtrl+Shift: đổi Việt/Anh.",
+                "Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.\nCtrl+Shift: đổi Việt/Anh.",
                 env!("CARGO_PKG_VERSION")
             ));
-            MessageBoxW(None, &text, w!("wingosen"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+            MessageBoxW(None, &text, w!("Ngó Sen"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
         }
     }
     unsafe {

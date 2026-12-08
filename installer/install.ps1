@@ -27,14 +27,14 @@ try {
     try { Disable-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
 
     Remove-OldFiles
-    Write-Host "wingosen installed: $dll"
+    Write-Host "$AppName installed: $dll"
     if ($hadVietnamese) {
         Write-Host 'Switch to it with Win+Space. Apps that were already open may need a restart.'
     } else {
         # Windows keeps the keyboard layout it loaded when Vietnamese was added
         # until the next sign-in; until then the number row types Vietnamese letters.
         Write-Host 'Vietnamese was added to your languages. Restart Windows (or sign out and in) once,' -ForegroundColor Yellow
-        Write-Host 'then switch to wingosen with Win+Space.' -ForegroundColor Yellow
+        Write-Host "then switch to $AppName with Win+Space." -ForegroundColor Yellow
     }
 } catch {
     Write-Host "Install failed: $_" -ForegroundColor Red
