@@ -155,12 +155,13 @@ impl ModeButton {
                 st.window = window;
             }
         }
-        let owner = found.or_else(|| unsafe {
-            let active = GetActiveWindow();
-            let w = if active.0.is_null() { GetFocus() } else { active };
-            (!w.0.is_null()).then_some(w)
-        });
-        let owner = owner.map(highest_own_window);
+        let me = unsafe { GetCurrentThreadId() };
+        let own = |w: HWND| !w.0.is_null() && unsafe { GetWindowThreadProcessId(w, None) } == me;
+        let owner = [found, Some(unsafe { GetActiveWindow() }), Some(unsafe { GetFocus() })]
+            .into_iter()
+            .flatten()
+            .find(|&w| own(w))
+            .map(highest_own_window);
         let Some(owner) = owner else {
             config::log("menu: no window to hold it");
             return;
@@ -298,7 +299,13 @@ impl ITfSource_Impl for ModeButton_Impl {
                 return Err(CONNECT_E_ADVISELIMIT.into());
             }
             let sink: ITfLangBarItemSink = unknown.ok()?.cast()?;
-            self.state.borrow_mut().sink = Some(sink);
+            // QueryInterface may have re-entered and advised another sink.
+            let mut st = self.state.borrow_mut();
+            if st.sink.is_some() {
+                return Err(CONNECT_E_ADVISELIMIT.into());
+            }
+            st.sink = Some(sink);
+            drop(st);
             config::detail("button: sink advised");
             Ok(SINK_COOKIE)
         })
