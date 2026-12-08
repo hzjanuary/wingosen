@@ -463,7 +463,12 @@ impl TextService_Impl {
         // only, so those paths see a composing digit as punctuation.
         let plain_letter = letter_for(vk);
         let letter = plain_letter.or_else(|| self.composing_key(vk));
-        if vk == 0x08 && !composing && self.wants_window(ctx) {
+        // SendInput rewrites come back as keys: not the user's Backspaces.
+        if vk == 0x08
+            && !composing
+            && self.inner.borrow().transitory != Transitory::SendInput
+            && self.wants_window(ctx)
+        {
             self.follow_window_backspace();
         }
         if self.console_on() {

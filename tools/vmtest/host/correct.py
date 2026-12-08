@@ -83,6 +83,9 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
+    if a.cases == 'lines' and a.roll:
+        # Rolled keys cannot send the arrows its cases use.
+        ap.error('--cases lines does not take --roll')
     if a.cases == 'lines' and set(a.apps.split(',')) & {'terminal', 'warp', 'alacritty'}:
         # Enter would run the line in a shell.
         ap.error('--cases lines needs editors, not terminals')
@@ -166,7 +169,8 @@ def main():
                 # A click case counts only next to its control, the case
                 # before it, having restored; a case with neither (issue!)
                 # needs words to restore here at all: case 0 restored.
-                is_control = a.cases in GATED and i + 1 < len(cases) and 'CLICK' in cases[i + 1][0]
+                # Case 0, and each case before a click case, is a control.
+                is_control = a.cases in GATED and (i == 0 or (i + 1 < len(cases) and 'CLICK' in cases[i + 1][0]))
                 control = None
                 if a.cases in GATED and 'CLICK' in parts:
                     control = i - 1
