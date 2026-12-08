@@ -3,7 +3,8 @@
 use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows::Win32::System::Ole::{CONNECT_E_CANNOTCONNECT, CONNECT_E_NOCONNECTION};
+use windows::Win32::System::Ole::{CONNECT_E_ADVISELIMIT, CONNECT_E_CANNOTCONNECT, CONNECT_E_NOCONNECTION};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus};
 use windows::Win32::UI::TextServices::{
     GUID_LBI_INPUTMODE, ITfLangBarItem_Impl, ITfLangBarItemButton, ITfLangBarItemButton_Impl, ITfLangBarItemSink,
@@ -12,7 +13,7 @@ use windows::Win32::UI::TextServices::{
     TF_LBMENUF_RADIOCHECKED, TF_LBMENUF_SEPARATOR, TfLBIClick,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyMenu, GetSystemMetrics, HICON,
+    AppendMenuW, CreateIconFromResourceEx, GA_PARENT, GetAncestor, GetDesktopWindow, GetWindowThreadProcessId, CreatePopupMenu, DestroyMenu, GetSystemMetrics, HICON,
     KillTimer, LR_DEFAULTCOLOR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MF_CHECKED, MF_SEPARATOR, MF_STRING,
     MessageBoxW, PostMessageW, SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
@@ -31,19 +32,35 @@ const SINK_COOKIE: u32 = 1;
 
 const SIZES: [i32; 6] = [16, 20, 24, 32, 40, 48];
 
+/// CreateIconFromResourceEx wants its buffer DWORD-aligned; include_bytes!
+/// promises no alignment.
+#[repr(C, align(4))]
+struct Aligned<B: ?Sized>(B);
+
+macro_rules! aligned {
+    ($path:expr) => {{
+        static A: &Aligned<[u8]> = &Aligned(*include_bytes!($path));
+        &A.0
+    }};
+}
+
 macro_rules! icon_set {
     ($name:literal) => {
         [
-            include_bytes!(concat!("../icons/", $name, "-16.png")).as_slice(),
-            include_bytes!(concat!("../icons/", $name, "-20.png")).as_slice(),
-            include_bytes!(concat!("../icons/", $name, "-24.png")).as_slice(),
-            include_bytes!(concat!("../icons/", $name, "-32.png")).as_slice(),
-            include_bytes!(concat!("../icons/", $name, "-40.png")).as_slice(),
-            include_bytes!(concat!("../icons/", $name, "-48.png")).as_slice(),
+            aligned!(concat!("../icons/", $name, "-16.png")),
+            aligned!(concat!("../icons/", $name, "-20.png")),
+            aligned!(concat!("../icons/", $name, "-24.png")),
+            aligned!(concat!("../icons/", $name, "-32.png")),
+            aligned!(concat!("../icons/", $name, "-40.png")),
+            aligned!(concat!("../icons/", $name, "-48.png")),
         ]
     };
 }
 
+// Ngo Sen's colour logos, the default.
+static V_COLOUR: [&[u8]; 6] = icon_set!("v");
+static E_COLOUR: [&[u8]; 6] = icon_set!("e");
+// Plain letters (TrayIcon=letters), one colour as Windows draws its own.
 static V_WHITE: [&[u8]; 6] = icon_set!("v-white");
 static V_BLACK: [&[u8]; 6] = icon_set!("v-black");
 static E_WHITE: [&[u8]; 6] = icon_set!("e-white");
@@ -143,6 +160,7 @@ impl ModeButton {
             let w = if active.0.is_null() { GetFocus() } else { active };
             (!w.0.is_null()).then_some(w)
         });
+        let owner = owner.map(highest_own_window);
         let Some(owner) = owner else {
             config::log("menu: no window to hold it");
             return;
@@ -201,7 +219,7 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     }
 
     fn GetTooltipString(&self) -> Result<BSTR> {
-        Ok(BSTR::from(format!("wingosen: {} (Ctrl+Shift để đổi)", self.label())))
+        guard("GetTooltipString", || Ok(BSTR::from(format!("wingosen: {} (Ctrl+Shift để đổi)", self.label()))))
     }
 }
 
@@ -244,11 +262,16 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
 
     fn GetIcon(&self) -> Result<HICON> {
         guard("GetIcon", || {
-            let set = match (self.english(), light_taskbar()) {
-                (false, false) => &V_WHITE,
-                (false, true) => &V_BLACK,
-                (true, false) => &E_WHITE,
-                (true, true) => &E_BLACK,
+            let english = self.english();
+            let set = if !config::tray_letters() {
+                if english { &E_COLOUR } else { &V_COLOUR }
+            } else {
+                match (english, light_taskbar()) {
+                    (false, false) => &V_WHITE,
+                    (false, true) => &V_BLACK,
+                    (true, false) => &E_WHITE,
+                    (true, true) => &E_BLACK,
+                }
             };
             let want = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
             let i = SIZES.iter().position(|&s| s >= want).unwrap_or(SIZES.len() - 1);
@@ -261,7 +284,7 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
     }
 
     fn GetText(&self) -> Result<BSTR> {
-        Ok(BSTR::from(self.label()))
+        guard("GetText", || Ok(BSTR::from(self.label())))
     }
 }
 
@@ -270,6 +293,9 @@ impl ITfSource_Impl for ModeButton_Impl {
         guard("AdviseSink", || {
             if unsafe { riid.as_ref() } != Some(&ITfLangBarItemSink::IID) {
                 return Err(CONNECT_E_CANNOTCONNECT.into());
+            }
+            if self.state.borrow().sink.is_some() {
+                return Err(CONNECT_E_ADVISELIMIT.into());
             }
             let sink: ITfLangBarItemSink = unknown.ok()?.cast()?;
             self.state.borrow_mut().sink = Some(sink);
@@ -306,6 +332,23 @@ fn light_taskbar() -> bool {
     };
     // Unset: Windows 10 before 1903, whose taskbar is dark.
     rc.is_ok() && value == 1
+}
+
+/// The menu closes on an outside click only when held by a top-level
+/// window, but it must belong to this thread: Windows 11 Notepad runs its
+/// frame and its text field on different threads (ERROR_INVALID_PARAMETER).
+fn highest_own_window(mut hwnd: HWND) -> HWND {
+    let me = unsafe { GetCurrentThreadId() };
+    loop {
+        let parent = unsafe { GetAncestor(hwnd, GA_PARENT) };
+        if parent.0.is_null() || parent == unsafe { GetDesktopWindow() } {
+            return hwnd;
+        }
+        if unsafe { GetWindowThreadProcessId(parent, None) } != me {
+            return hwnd;
+        }
+        hwnd = parent;
+    }
 }
 
 /// The click comes from the taskbar through a call that waits for it to

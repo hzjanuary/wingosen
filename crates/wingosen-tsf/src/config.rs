@@ -160,6 +160,12 @@ pub fn listed_console() -> bool {
     listed(&w!("ConsoleProcs"), "")
 }
 
+/// TrayIcon=letters shows plain V / E in the taskbar instead of the colour
+/// logos; for the settings window.
+pub fn tray_letters() -> bool {
+    string_value(&w!("TrayIcon")).as_deref() == Some("letters")
+}
+
 /// Where the mode is remembered across sign-ins: a file, not the registry.
 /// A packaged app (Windows 11 Notepad) writes HKCU into a private copy only
 /// it reads, but changes to a file that already exists in AppData reach the
