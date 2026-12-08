@@ -34,6 +34,11 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }
 
+/// Whether this thread's mouse messages are being watched.
+pub fn running() -> bool {
+    HOOK.get().is_some()
+}
+
 /// Starts watching this thread's mouse messages. Returns false when the hook
 /// cannot be set; a word kept from the keys is then not safe to rewrite.
 pub fn start() -> bool {

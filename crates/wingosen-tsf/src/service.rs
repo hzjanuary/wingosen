@@ -1990,8 +1990,15 @@ fn sync_word(inner: &mut Inner, text: &str) {
 /// `note_caret_key`. False when clicks cannot be seen: a word end then
 /// leaves the word alone.
 fn check_clicks(inner: &mut Inner) -> bool {
+    let was_running = clickwatch::running();
     if !clickwatch::start() {
         return false;
+    }
+    if !was_running {
+        // Clicks before the watch began were not seen.
+        inner.word_presses = clickwatch::presses();
+        inner.word.moved();
+        return true;
     }
     let presses = clickwatch::presses();
     if presses != inner.word_presses {

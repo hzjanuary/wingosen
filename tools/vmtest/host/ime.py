@@ -66,6 +66,13 @@ def input_method():
     return u('(Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).InputMethod')
 
 
+def route_settings():
+    """Mode, Route and Transitory values set on the VM, as 'Name=value' text;
+    '' when none is set."""
+    return u("$k = Get-ItemProperty HKCU:\\Software\\wingosen -ea 0; "
+             "@('Mode','Route','Transitory') | ForEach-Object { if ($null -ne $k.$_) { \"$_=$($k.$_)\" } }").strip()
+
+
 def clear_input_method():
     """Removes InputMethod and reads it back in the same request: a second
     request would replace this one if the agent were still busy. Returns

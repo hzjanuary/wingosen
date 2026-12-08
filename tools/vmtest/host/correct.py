@@ -68,6 +68,13 @@ def main():
     if a.cases == 'caret' and any(v.split('=')[0] in ('Route', 'Transitory', 'Mode') for v in a.set or []):
         # Its controls expect each app's default route to restore words.
         ap.error('--cases caret runs on the default routes only')
+    if a.cases == 'caret':
+        # Values left by an earlier run would change the route as well.
+        # The installer writes Route=emulated and Transitory=messagechars
+        # (installer/common.ps1); anything else is a different route.
+        left = sorted(ime.route_settings().split())
+        if left != ['Route=emulated', 'Transitory=messagechars']:
+            ap.error(f'--cases caret runs on the installed routes only; the VM has {left}')
     settings = ime.parse_settings(a.set)
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.
@@ -125,6 +132,8 @@ def main():
                 got = read_all()
                 ok = same_text(got, want)
                 good += ok
+                if i == 0:
+                    first_ok = ok
                 if not ok:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
@@ -132,7 +141,11 @@ def main():
                 out.write(json.dumps(row, ensure_ascii=False) + '\n')
                 out.flush()
                 print(name, i, 'OK ' if ok else 'BAD', repr(got), f'inj={injected}', flush=True)
-            lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}')
+            note = ''
+            if a.cases == 'caret' and not first_ok:
+                # Without a word end that restores, a click has nothing to stop.
+                note = ' (control s0 failed: no restoring route here, click cases prove nothing)'
+            lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
             apps.kill_all()
         status = 0
     finally:
