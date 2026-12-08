@@ -592,9 +592,8 @@ impl TextService_Impl {
             return Plan::Pass;
         }
         if !self.sync_now(ctx) {
-            // The app is busy: end the word once it can take the edit.
-            config::detail("word end: app busy, queued");
-            return Plan::Queue(Queued::Text(c));
+            // A queued key could land after a caret move: left to the app.
+            return Plan::Pass;
         }
         if self.inner.borrow_mut().word.end_changes(c) {
             config::detail("word end: changes the word");
@@ -910,8 +909,10 @@ impl TextService_Impl {
         let before = feed.before();
         let mut inner = self.inner.borrow_mut();
         inner.via_window.insert(ctx_id(ctx));
-        let Some(word) = trailing_word(&before) else { return Some(Plan::Pass) };
-        inner.word.sync(word);
+        if trailing_word(&before).is_none() {
+            return Some(Plan::Pass);
+        }
+        sync_word(&mut inner, &before);
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
     }
 
@@ -921,18 +922,18 @@ impl TextService_Impl {
         let Some(feed) = imm::document_feed(hwnd) else { return false };
         let before = feed.before();
         let Some(word) = trailing_word(&before) else { return false };
-        {
+        let new = {
             let mut inner = self.inner.borrow_mut();
             if inner.word.is_word_end(ch) {
                 // Planned on an earlier feed: the word here must still be one
-                // ending changes, else the key goes to the app.
-                inner.word.sync(word);
-                if !inner.word.end_changes(ch) {
-                    return false;
-                }
+                // ending changes. Else the key is sent as it is: once claimed,
+                // IMM32 apps may not get it back.
+                sync_word(&mut inner, &before);
+                if inner.word.end_changes(ch) { inner.word.type_key(ch, word).to_owned() } else { format!("{word}{ch}") }
+            } else {
+                inner.word.type_key(ch, word).to_owned()
             }
-        }
-        let new = self.inner.borrow_mut().word.type_key(ch, word).to_owned();
+        };
         let (del_chars, insert) = suffix_edit(word, &new);
         let delete = utf16_len_of_last_chars(word, del_chars);
         let read_us = start.elapsed().as_micros();
