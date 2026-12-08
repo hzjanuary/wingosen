@@ -1339,9 +1339,10 @@ impl TextService_Impl {
             return Plan::Pass;
         }
         let Some(w) = self.own_word(ctx) else { return Plan::Pass };
-        if w.is_empty() || !self.selection_empty(ctx) {
+        if w.is_empty() || !self.caret_ends_word(ctx) {
             // A selection (an inline completion) is the app's to replace:
-            // keys sent for the word would delete it first.
+            // keys sent for the word would delete it first. Mid-word, the
+            // word goes on after the caret.
             return Plan::Pass;
         }
         let mut inner = self.inner.borrow_mut();
@@ -1354,19 +1355,21 @@ impl TextService_Impl {
         }
     }
 
-    /// Whether the context shows a caret with nothing selected; false when
-    /// it cannot be read.
-    fn selection_empty(&self, ctx: &ITfContext) -> bool {
+    /// Whether the context shows a caret with nothing selected and no
+    /// letter of the word after it; false when it cannot be read.
+    fn caret_ends_word(&self, ctx: &ITfContext) -> bool {
         let ctx2 = ctx.clone();
-        let empty = Rc::new(Cell::new(false));
-        let empty2 = empty.clone();
+        let ignore_after = self.inner.borrow().ignore_after_caret;
+        let ends = Rc::new(Cell::new(false));
+        let ends2 = ends.clone();
         self.edit(ctx, false, move |ec| {
             if let Some(sel) = edit::selection(&ctx2, ec)? {
-                empty2.set(edit::is_empty(&sel, ec)?);
+                let after = edit::char_after(&sel, ec)?;
+                ends2.set(edit::is_empty(&sel, ec)? && (ignore_after || !after.is_some_and(is_word_char)));
             }
             Ok(())
         });
-        empty.get()
+        ends.get()
     }
 
     /// The word before the caret: the one kept from the keys while the text
