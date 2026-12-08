@@ -178,6 +178,18 @@ pub fn listed_console() -> bool {
     listed(&w!("ConsoleProcs"), "")
 }
 
+/// InputMethod is one of the names Ngo Sen lists on Linux ("Telex", "VNI",
+/// "Telex + VNI", "VIQR"...), Telex when unset. TonePlace=new puts tones as
+/// in "hòa"; the default is the old place, "hoà", as on Linux.
+pub fn typing_settings() -> wingosen_typing::TypingSettings {
+    let mut settings = wingosen_typing::TypingSettings::default();
+    if let Some(name) = string_value(&w!("InputMethod")) {
+        settings.input_method = name;
+    }
+    settings.old_tone_place = string_value(&w!("TonePlace")).as_deref() != Some("new");
+    settings
+}
+
 /// TrayIcon=letters shows plain V / E in the taskbar instead of the colour
 /// logos; for the settings window.
 pub fn tray_letters() -> bool {

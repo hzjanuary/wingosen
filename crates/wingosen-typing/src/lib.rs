@@ -5,7 +5,10 @@
 
 use ngosen_bamboo::bamboo_core::{Engine, InputMethod, Mode};
 
+mod lists;
 mod tap;
+pub use lists::{lists, preload_lists};
+pub use ngosen_bamboo::typing::Settings as TypingSettings;
 pub use tap::{MAX_TAP_MS, ModifierTap, TapKey};
 
 /// Longest word the engine can hold (its transformation buffer).
