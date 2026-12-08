@@ -1086,8 +1086,10 @@ impl TextService_Impl {
         }
         // Mid-word, as for a letter: the text after the caret goes on.
         let ignore_after = self.inner.borrow().ignore_after_caret;
-        if !ignore_after && edit::char_after(sel, ec).ok().flatten().is_some_and(is_word_char) {
-            return Ok(None);
+        match edit::char_after(sel, ec) {
+            Ok(after) if ignore_after || !after.is_some_and(is_word_char) => {}
+            // Mid-word, or the caret cannot be shown to end the word.
+            _ => return Ok(None),
         }
         let Ok(text) = edit::text_before(sel, ec, LEAD_READ) else { return Ok(None) };
         let Some(before) = trailing_word(&text) else { return Ok(None) };
@@ -1301,6 +1303,9 @@ impl TextService_Impl {
         }
         if plan == Plan::Pass && letter_for(vk).is_none() && self.inner.borrow().as_keys {
             self.own_key(vk);
+        } else if self.inner.borrow().as_keys && modifier_down() && !is_toggle_or_shift(vk) {
+            // A shortcut (Ctrl+A, Ctrl+V) may change the field unseen.
+            own_forget(&mut self.inner.borrow_mut());
         }
     }
 
