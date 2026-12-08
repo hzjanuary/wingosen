@@ -19,8 +19,12 @@ import apps
 import ime
 import probe
 import runlog
-from cases import ENGLISH_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS
-from vm import caret_blink, press, read_all, roll, shot
+from cases import CARET_SENTENCES, ENGLISH_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS
+from vm import caret_blink, click, press, read_all, roll, shot
+
+
+# How long `vm.click` takes: a caret control pauses as long.
+CLICK_SECONDS = 0.15 + 0.06 + 0.3
 
 
 def same_text(got, want):
@@ -33,9 +37,15 @@ def rescore(run):
     from pathlib import Path
     run = Path(run)
     rows = [json.loads(line) for line in (run / 'results.jsonl').read_text().splitlines()]
+    caret = json.loads((run / 'meta.json').read_text()).get('cases') == 'caret'
+    texts = {(r['app'], r['sentence']): same_text(r['got'], r['want']) for r in rows}
     totals = {}
     for r in rows:
         r['ok'] = same_text(r['got'], r['want'])
+        if caret and r.get('control') is not None:
+            # As at run time: a click case counts only next to its passing control.
+            r['inconclusive'] = not texts.get((r['app'], r['control']), False)
+            r['ok'] = r['ok'] and not r['inconclusive']
         good, n = totals.get(r['app'], (0, 0))
         totals[r['app']] = (good + r['ok'], n + 1)
     (run / 'results.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows))
@@ -55,13 +65,30 @@ def main():
     ap.add_argument('--apps', required=True)
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
-    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english'], default='sentences')
+    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret'], default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
     ap.add_argument('--set', action='append', metavar='NAME=VALUE',
                     help='wingosen setting written before the apps open (empty value removes it)')
     a = ap.parse_args()
 
+    if a.cases == 'caret' and any(apps.APPS[n].addr for n in a.apps.split(',')):
+        # CLICK clicks the app's field, not an address bar.
+        ap.error('--cases caret needs apps typed into their field, not an address bar')
+    if a.cases == 'caret' and any(v.split('=')[0].lower() != 'log' for v in a.set or []):
+        # Its controls expect each app's installed route to restore words;
+        # any other setting (Mode, Console, per-app lists) may change it.
+        ap.error('--cases caret takes no --set but Log')
+    if a.cases == 'caret' and len(set(a.apps.split(','))) != len(a.apps.split(',')):
+        # Rows are paired with their control by app and case.
+        ap.error('--cases caret runs each app once')
+    if a.cases == 'caret':
+        # Values left by an earlier run would change the route as well.
+        # The installer writes these ($TestSettings in installer/common.ps1);
+        # anything else, per-app lists included, is a different route.
+        left = sorted(ime.route_settings().split())
+        if left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
+            ap.error(f'--cases caret runs on the installed routes only; the VM has {left}')
     settings = ime.parse_settings(a.set)
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.
@@ -78,12 +105,16 @@ def main():
     else:
         pace = f'{int(a.gap * 1000)} ms/key'
         type_keys = lambda keys: press(keys, a.gap)  # noqa: E731
-    cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES}.get(a.cases, SENTENCES)
+    cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
     print(run, flush=True)
     lines = []
     out = None
+    # Caret apps whose no-click control failed: their click cases prove nothing.
+    inconclusive = []
+    # Caret cases that failed next to a passing control: a regression.
+    caret_failed = False
     # Stays nonzero unless every app ran through.
     status = 1
     try:
@@ -97,26 +128,69 @@ def main():
             print(name, 'probe typed', repr(probe_text), flush=True)
             probe.cmd('band 0 0 1 1')
             good = 0
+            oks = []
+            controls_failed = False
             for i, (keys, want) in enumerate(cases):
                 apps.clear(app)
                 probe.cmd('start')
-                type_keys(keys)
+                # 'CLICK' clicks the app's field between runs of keys; 'PAUSE'
+                # waits as long without clicking.
+                parts = [keys] if isinstance(keys, str) else keys
+                run_keys = []
+                # None marks the end: it cannot be a key name ('END' is one).
+                for k in parts + [None]:
+                    if k in ('CLICK', 'PAUSE', None):
+                        if run_keys:
+                            type_keys(run_keys)
+                            run_keys = []
+                        if k == 'CLICK':
+                            time.sleep(0.3)
+                            click(*app.field)
+                        elif k == 'PAUSE':
+                            time.sleep(0.3 + CLICK_SECONDS)
+                    else:
+                        run_keys.append(k)
                 time.sleep(0.5)
                 events = probe.fetch(f'{name}-s{i}', run / 'keys', images=False)
                 injected = sum(1 for e in events if e[1] == 'key' and e[4] == 'inj')
                 got = read_all()
                 ok = same_text(got, want)
+                oks.append(ok)
+                # A click case counts only next to its control, the case
+                # before it, having restored; a case with neither (issue!)
+                # needs words to restore here at all: case 0 restored.
+                is_control = a.cases == 'caret' and i + 1 < len(cases) and 'CLICK' in cases[i + 1][0]
+                control = None
+                if a.cases == 'caret' and 'CLICK' in parts:
+                    control = i - 1
+                elif a.cases == 'caret' and not is_control and i > 0:
+                    control = 0
+                unproven = control is not None and not oks[control]
+                if unproven:
+                    ok = False
+                if is_control and not ok:
+                    controls_failed = True
                 good += ok
+                # A failed control is inconclusive (3), not a regression (4).
+                caret_failed |= a.cases == 'caret' and not ok and not unproven and not is_control
                 if not ok:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
-                       'probe_text': probe_text}
+                       'probe_text': probe_text, 'inconclusive': unproven, 'control': control}
                 out.write(json.dumps(row, ensure_ascii=False) + '\n')
                 out.flush()
-                print(name, i, 'OK ' if ok else 'BAD', repr(got), f'inj={injected}', flush=True)
-            lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}')
+                verdict = 'N/A' if unproven else ('OK ' if ok else 'BAD')
+                print(name, i, verdict, repr(got), f'inj={injected}', flush=True)
+            note = ''
+            if controls_failed:
+                # Without a word end that restores, a click has nothing to stop.
+                note = ' (a control failed: its click case is inconclusive)'
+                inconclusive.append(name)
+            lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
             apps.kill_all()
-        status = 0
+        # Caret runs gate on their result: a failure exits 4, a failed
+        # control (nothing proven) exits 3.
+        status = 4 if caret_failed else 3 if inconclusive else 0
     finally:
         if want_method:
             # Other tools probe with Telex keys: leave the VM on Telex. A

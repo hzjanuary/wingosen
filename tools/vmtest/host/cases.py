@@ -21,6 +21,23 @@ ENGLISH_SENTENCES = [
     ('Gui office cho banj. ', 'Gui office cho bạn. '),
 ]
 
+# A click between a word and its Space: the caret lands where it was, the
+# text reads the same, yet the word's keys must be forgotten, as for a click
+# onto an identical word elsewhere. 'CLICK' clicks the app's field below the
+# text, which puts the caret at its end.
+CARET_SENTENCES = [
+    # Each click case follows its control: the same keys with a pause as
+    # long as the click where the click goes. It must restore, or the click
+    # case proves nothing.
+    (['issue', 'PAUSE', ' '], 'issue '),
+    (['issue', 'CLICK', ' '], 'isue '),
+    (['Gui office', 'PAUSE', ' cho banj. '], 'Gui office cho bạn. '),
+    (['Gui office', 'CLICK', ' cho banj. '], 'Gui ofice cho bạn. '),
+    # Shift still held for '!' when the word is restored. The routes these
+    # apps use do not send Backspace keys, so this is no Shift+Backspace test.
+    ('issue! ', 'issue! '),
+]
+
 # The same kinds of sentence typed with VNI (InputMethod=VNI): digits compose.
 VNI_SENTENCES = [
     ('Vie65t Nam ', 'Việt Nam '),

@@ -13,6 +13,8 @@ thread_local! {
     static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
     static CLICKED: Cell<bool> = const { Cell::new(false) };
     static COUNT: Cell<u32> = const { Cell::new(0) };
+    static PRESSES: Cell<u32> = const { Cell::new(0) };
+    static STARTS: Cell<u32> = const { Cell::new(0) };
 }
 
 unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -24,6 +26,7 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     {
         CLICKED.set(true);
         COUNT.set(COUNT.get().wrapping_add(1));
+        PRESSES.set(PRESSES.get().wrapping_add(1));
     }
     // Ctrl+Shift+wheel is a shortcut (zoom) but does not move the caret.
     if code >= 0 && matches!(wp.0 as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
@@ -32,16 +35,26 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }
 
+/// How many times the watch has started on this thread: clicks between
+/// two starts were not seen.
+pub fn starts() -> u32 {
+    STARTS.get()
+}
+
 /// Starts watching this thread's mouse messages. Returns false when the hook
 /// cannot be set; a word kept from the keys is then not safe to rewrite.
 pub fn start() -> bool {
     if HOOK.get().is_some() {
         return true;
     }
-    let hook = unsafe { SetWindowsHookExW(WH_MOUSE, Some(on_mouse), Some(crate::module()), GetCurrentThreadId()) };
+    // No module for a hook on a thread of this process: naming the DLL
+    // takes a slot in a session-wide table of hook modules, and each build
+    // has a new DLL name; once the table is full the hook fails (0x7E).
+    let hook = unsafe { SetWindowsHookExW(WH_MOUSE, Some(on_mouse), None, GetCurrentThreadId()) };
     match hook {
         Ok(h) => {
             HOOK.set(Some(h));
+            STARTS.set(STARTS.get().wrapping_add(1));
             true
         }
         Err(e) => {
@@ -62,6 +75,12 @@ pub fn stop() {
 /// Whether a click came since the last call.
 pub fn take() -> bool {
     CLICKED.replace(false)
+}
+
+/// Mouse buttons pressed so far, wheel turns left out: a press can move the
+/// caret, select or paste; a wheel turn only scrolls.
+pub fn presses() -> u32 {
+    PRESSES.get()
 }
 
 /// Clicks and wheel turns seen so far; compared before and after, it does
