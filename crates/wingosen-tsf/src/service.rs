@@ -463,6 +463,9 @@ impl TextService_Impl {
         // only, so those paths see a composing digit as punctuation.
         let plain_letter = letter_for(vk);
         let letter = plain_letter.or_else(|| self.composing_key(vk));
+        if vk == 0x08 && !composing && self.wants_window(ctx) {
+            self.follow_window_backspace();
+        }
         if self.console_on() {
             // Only keys that consult the engine sync it: syncing on Backspace
             // after a Space would drop the keys of the word it brings back.
@@ -914,6 +917,22 @@ impl TextService_Impl {
     /// Whether to try rewriting words through the app's window. Transitory
     /// contexts come from IMM32 apps (Notepad++) and from Chromium (Edge, VS
     /// Code); the window path is used where the window answers, see `plan_imm`.
+    /// Follows a Backspace the app takes on the window route, where the word
+    /// is otherwise read only at letters and word ends: the word left after
+    /// it, emptied or another word reached, is seen as such.
+    fn follow_window_backspace(&self) {
+        let Some(hwnd) = imm::focus() else { return };
+        let Some(feed) = imm::document_feed(hwnd) else { return };
+        let mut before = feed.before();
+        // At a line start the line changes, which `check_document` sees.
+        if before.pop().is_none() {
+            return;
+        }
+        let mut inner = self.inner.borrow_mut();
+        check_document(&mut inner, hwnd);
+        sync_word(&mut inner, &before);
+    }
+
     fn wants_window(&self, ctx: &ITfContext) -> bool {
         let inner = self.inner.borrow();
         inner.transitory != Transitory::Off

@@ -23,6 +23,10 @@ from cases import CARET_SENTENCES, ENGLISH_SENTENCES, LINE_SENTENCES, SENTENCES,
 from vm import caret_blink, click, press, read_all, roll, shot
 
 
+# Suites whose cases count only next to a control that restored (case 0, or
+# the case before a click case).
+GATED = ('caret', 'lines')
+
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
 
@@ -37,7 +41,7 @@ def rescore(run):
     from pathlib import Path
     run = Path(run)
     rows = [json.loads(line) for line in (run / 'results.jsonl').read_text().splitlines()]
-    caret = json.loads((run / 'meta.json').read_text()).get('cases') == 'caret'
+    caret = json.loads((run / 'meta.json').read_text()).get('cases') in GATED
     texts = {(r['app'], r['sentence']): same_text(r['got'], r['want']) for r in rows}
     totals = {}
     for r in rows:
@@ -72,17 +76,20 @@ def main():
                     help='wingosen setting written before the apps open (empty value removes it)')
     a = ap.parse_args()
 
-    if a.cases == 'caret' and any(apps.APPS[n].addr for n in a.apps.split(',')):
+    if a.cases in GATED and any(apps.APPS[n].addr for n in a.apps.split(',')):
         # CLICK clicks the app's field, not an address bar.
         ap.error('--cases caret needs apps typed into their field, not an address bar')
-    if a.cases == 'caret' and any(v.split('=')[0].lower() != 'log' for v in a.set or []):
+    if a.cases in GATED and any(v.split('=')[0].lower() != 'log' for v in a.set or []):
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases == 'caret' and len(set(a.apps.split(','))) != len(a.apps.split(',')):
+    if a.cases == 'lines' and set(a.apps.split(',')) & {'terminal', 'warp', 'alacritty'}:
+        # Enter would run the line in a shell.
+        ap.error('--cases lines needs editors, not terminals')
+    if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
         # Rows are paired with their control by app and case.
         ap.error('--cases caret runs each app once')
-    if a.cases == 'caret':
+    if a.cases in GATED:
         # Values left by an earlier run would change the route as well.
         # The installer writes these ($TestSettings in installer/common.ps1);
         # anything else, per-app lists included, is a different route.
@@ -159,11 +166,11 @@ def main():
                 # A click case counts only next to its control, the case
                 # before it, having restored; a case with neither (issue!)
                 # needs words to restore here at all: case 0 restored.
-                is_control = a.cases == 'caret' and i + 1 < len(cases) and 'CLICK' in cases[i + 1][0]
+                is_control = a.cases in GATED and i + 1 < len(cases) and 'CLICK' in cases[i + 1][0]
                 control = None
-                if a.cases == 'caret' and 'CLICK' in parts:
+                if a.cases in GATED and 'CLICK' in parts:
                     control = i - 1
-                elif a.cases == 'caret' and not is_control and i > 0:
+                elif a.cases in GATED and not is_control and i > 0:
                     control = 0
                 unproven = control is not None and not oks[control]
                 if unproven:
@@ -172,7 +179,7 @@ def main():
                     controls_failed = True
                 good += ok
                 # A failed control is inconclusive (3), not a regression (4).
-                caret_failed |= a.cases == 'caret' and not ok and not unproven and not is_control
+                caret_failed |= a.cases in GATED and not ok and not unproven and not is_control
                 if not ok:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,

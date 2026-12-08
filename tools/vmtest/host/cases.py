@@ -42,7 +42,12 @@ CARET_SENTENCES = [
 # whose document feed shows one line (Notepad++), the word above reads the
 # same. Not for terminals: Enter runs the line.
 LINE_SENTENCES = [
+    # Control: words restore here at all.
+    ('issue ', 'issue '),
     (['issue', '\n', 'issue', 'BS', 'BS', 'BS', 'BS', 'BS', ' '], 'isue '),
+    # Backspace over a word and the spaces before it, onto an identical word
+    # with the same 32 characters before it (arrows keep the first as typed).
+    ([' ' * 32 + 'issue', 'LEFT', 'RIGHT', ' ' * 32 + 'issue'] + ['BS'] * 36 + [' '], ' ' * 32 + 'isue '),
 ]
 
 # The same kinds of sentence typed with VNI (InputMethod=VNI): digits compose.
