@@ -101,6 +101,8 @@ const SCI_GETSELECTIONNCARETVIRTUALSPACE: u32 = 2581;
 const SCI_GETCURRENTPOS: u32 = 2008;
 const SCI_LINEFROMPOSITION: u32 = 2166;
 const SCI_GETSTYLEAT: u32 = 2010;
+const SCI_GETSELECTIONMODE: u32 = 2423;
+const SC_SEL_STREAM: isize = 0;
 const SCI_STYLEGETCHANGEABLE: u32 = 2492;
 const SCI_STYLEGETVISIBLE: u32 = 2491;
 const SCI_POSITIONBEFORE: u32 = 2417;
@@ -128,6 +130,8 @@ pub fn scintilla_plain_caret(hwnd: HWND) -> bool {
         && ask(SCI_GETOVERTYPE) == 0
         && ask(SCI_GETSELECTIONS) == 1
         && ask(SCI_GETSELECTIONEMPTY) != 0
+        // REPLACESEL would leave column selection mode, typing would not.
+        && ask(SCI_GETSELECTIONMODE) == SC_SEL_STREAM
         && unsafe { SendMessageW(hwnd, SCI_GETSELECTIONNCARETVIRTUALSPACE, Some(WPARAM(0)), None) }.0 == 0
 }
 
