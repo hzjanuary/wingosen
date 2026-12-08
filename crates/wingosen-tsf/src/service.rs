@@ -217,6 +217,8 @@ struct Inner {
     key_seen: bool,
     /// Experimental switch for the console path.
     console_del: bool,
+    /// Clicks seen when the console tail was last trusted.
+    console_clicks: u32,
     /// This process is listed in ConsoleProcs.
     force_console: bool,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
@@ -297,6 +299,7 @@ impl TextService {
                 composition: None,
                 key_seen: false,
                 console_del: false,
+                console_clicks: 0,
                 force_console: false,
                 console: false,
                 tail: ConsoleTail::default(),
@@ -454,8 +457,21 @@ impl TextService_Impl {
             // Only keys that consult the engine sync it: syncing on Backspace
             // after a Space would drop the keys of the word it brings back.
             let Some(ch) = letter.or_else(|| word_end_char(vk)) else { return Plan::Pass };
+            // A click can paste (right click) or move the caret: the tail
+            // kept from the keys no longer ends the line. Without the click
+            // watch word ends are left alone.
+            let watched = clickwatch::start();
+            let clicks = clickwatch::count();
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
+            if !watched && letter.is_none() {
+                return Plan::Pass;
+            }
+            if clicks != inner.console_clicks {
+                inner.console_clicks = clicks;
+                inner.tail.reset();
+                inner.word.moved();
+            }
             if letter.is_none() && inner.tail.word().is_empty() {
                 return Plan::Pass;
             }
@@ -584,7 +600,9 @@ impl TextService_Impl {
             // A queued key could land after a caret move: left to the app.
             return Plan::Pass;
         }
-        if self.inner.borrow_mut().word.end_changes(c) {
+        // Claimed, the key must be written: IMM32 hosts may drop a key given
+        // back. So the caret is checked here too, not only at the edit.
+        if self.inner.borrow_mut().word.end_changes(c) && self.caret_ends_word(ctx) {
             config::detail("word end: changes the word");
             Plan::Letter(c)
         } else {
