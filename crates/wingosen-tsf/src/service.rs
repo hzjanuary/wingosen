@@ -50,6 +50,10 @@ const READ_BACK: usize = MAX_WORD_CHARS + 1;
 /// the same, see `sync_word`.
 const LEAD_CHARS: usize = 32;
 
+/// UTF-16 units read to see the word and its lead whole, each character up
+/// to two units.
+const LEAD_READ: usize = (READ_BACK + LEAD_CHARS) * 2;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Plan {
     /// Let the app handle the key.
@@ -844,7 +848,7 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         self.edit(ctx, false, move |ec| {
             let before = match edit::selection(&ctx2, ec)? {
-                Some(sel) if at_word_end(&sel, ec)? => edit::text_before(&sel, ec, READ_BACK + LEAD_CHARS)?,
+                Some(sel) if at_word_end(&sel, ec)? => edit::text_before(&sel, ec, LEAD_READ)?,
                 _ => return Ok(()),
             };
             sync_word(&mut this.inner.borrow_mut(), &before);
@@ -917,6 +921,17 @@ impl TextService_Impl {
         let Some(feed) = imm::document_feed(hwnd) else { return false };
         let before = feed.before();
         let Some(word) = trailing_word(&before) else { return false };
+        {
+            let mut inner = self.inner.borrow_mut();
+            if inner.word.is_word_end(ch) {
+                // Planned on an earlier feed: the word here must still be one
+                // ending changes, else the key goes to the app.
+                inner.word.sync(word);
+                if !inner.word.end_changes(ch) {
+                    return false;
+                }
+            }
+        }
         let new = self.inner.borrow_mut().word.type_key(ch, word).to_owned();
         let (del_chars, insert) = suffix_edit(word, &new);
         let delete = utf16_len_of_last_chars(word, del_chars);
@@ -1062,7 +1077,7 @@ impl TextService_Impl {
                 Some(edit) => edit,
                 None => (0, c.to_string()),
             },
-            Queued::Letter(ch) if wingosen_typing::ends_word(ch) => match self.queued_word_end(ctx, ec, &sel, empty, ch)? {
+            Queued::Letter(ch) if self.inner.borrow_mut().word.is_word_end(ch) => match self.queued_word_end(ctx, ec, &sel, empty, ch)? {
                 Some(edit) => edit,
                 None => (0, ch.to_string()),
             },
@@ -1094,7 +1109,6 @@ impl TextService_Impl {
         {
             let inner = self.inner.borrow();
             if !empty
-                || !wingosen_typing::ends_word(c)
                 || inner.as_keys
                 || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace)
                 || !inner.verified.contains(&ctx_id(ctx))
@@ -1102,7 +1116,12 @@ impl TextService_Impl {
                 return Ok(None);
             }
         }
-        let Ok(text) = edit::text_before(sel, ec, READ_BACK + LEAD_CHARS) else { return Ok(None) };
+        // Mid-word, as for a letter: the text after the caret goes on.
+        let ignore_after = self.inner.borrow().ignore_after_caret;
+        if !ignore_after && edit::char_after(sel, ec).ok().flatten().is_some_and(is_word_char) {
+            return Ok(None);
+        }
+        let Ok(text) = edit::text_before(sel, ec, LEAD_READ) else { return Ok(None) };
         let Some(before) = trailing_word(&text) else { return Ok(None) };
         let mut inner = self.inner.borrow_mut();
         sync_word(&mut inner, &text);
@@ -1152,7 +1171,7 @@ impl TextService_Impl {
                 config::detail("in-place: letter after the caret, left to the app");
                 return Ok(());
             }
-            let text = match edit::text_before(&sel, ec, READ_BACK + LEAD_CHARS) {
+            let text = match edit::text_before(&sel, ec, LEAD_READ) {
                 Ok(t) => t,
                 Err(e) => {
                     config::log(&format!("in-place: cannot read text: {e:?}"));
@@ -1171,7 +1190,7 @@ impl TextService_Impl {
                 }
             };
 
-            if wingosen_typing::ends_word(ch) {
+            if this.inner.borrow_mut().word.is_word_end(ch) {
                 // Planned on an earlier read: the word here must still be
                 // one ending changes, else the key goes to the app.
                 let mut inner = this.inner.borrow_mut();
@@ -1291,9 +1310,10 @@ impl TextService_Impl {
     /// A key left to the app (Backspace, arrows, Home/End) may move the
     /// caret back onto a word.
     fn note_caret_key(&self, vk: usize, plan: Plan) {
-        if (0x21..=0x28).contains(&vk) {
+        if (0x21..=0x28).contains(&vk) && self.inner.borrow().composition.is_none() {
             // Page, Home, End and arrows move the caret: the word it lands
-            // on was not typed with the keys kept so far.
+            // on was not typed with the keys kept so far. A composition's
+            // word is kept for recall first (`remember_for_left`).
             let mut inner = self.inner.borrow_mut();
             inner.word.reset();
             inner.word_lead.clear();
@@ -1942,6 +1962,8 @@ fn own_set(inner: &mut Inner, w: String) {
 }
 
 fn own_forget(inner: &mut Inner) {
+    // The caret may be on another word now: its keys are not these.
+    inner.word.reset();
     inner.own = None;
     inner.own_prev = None;
     inner.own_seen.clear();
@@ -2553,7 +2575,7 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             }
             let sel = edit::selection(ctx, ec)?;
             let before = match &sel {
-                Some(sel) if at_word_end(sel, ec)? => edit::text_before(sel, ec, READ_BACK + LEAD_CHARS)?,
+                Some(sel) if at_word_end(sel, ec)? => edit::text_before(sel, ec, LEAD_READ)?,
                 _ => String::new(),
             };
             let id = ctx_id(ctx);

@@ -85,6 +85,12 @@ impl Word {
         !ch.is_alphabetic() && self.typing().composes_with(Key::Char(ch))
     }
 
+    /// Whether `ch` ends the word with this input method: Space or
+    /// punctuation that does not compose (VIQR's marks, VNI's digits do).
+    pub fn is_word_end(&mut self, ch: char) -> bool {
+        ends_word(ch) && !self.composes_with(ch)
+    }
+
     /// The word the tracker believes is before the caret.
     pub fn shown(&self) -> &str {
         &self.shown
@@ -121,7 +127,7 @@ impl Word {
     /// ("isue" -> "issue "). Leaves the engine as it was.
     pub fn end_word(&mut self, end: char) -> String {
         let plain = format!("{}{end}", self.shown);
-        if self.literal || self.rebuilt || self.shown.is_empty() || !ends_word(end) || self.composes_with(end) {
+        if self.literal || self.rebuilt || self.shown.is_empty() || !self.is_word_end(end) {
             return plain;
         }
         let peek = self.typing().peek(Key::Char(end));
@@ -650,6 +656,10 @@ mod tests {
         w.sync("tuán");
         assert_eq!(w.end_word('1'), "tuán1");
         assert!(ends_word(' ') && ends_word('.') && !ends_word('1') && !ends_word('a'));
+        // VIQR's marks are punctuation that composes: no word end there.
+        let mut q = word_with("VIQR");
+        assert!(!q.is_word_end('\'') && !q.is_word_end('^') && q.is_word_end(' '));
+        assert!(w.is_word_end('\''));
     }
 
     #[test]
