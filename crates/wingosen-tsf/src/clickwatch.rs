@@ -6,7 +6,7 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HHOOK, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_MBUTTONDOWN, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN,
+    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN,
 };
 
 thread_local! {
@@ -23,6 +23,10 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
         )
     {
         CLICKED.set(true);
+        COUNT.set(COUNT.get().wrapping_add(1));
+    }
+    // Ctrl+Shift+wheel is a shortcut (zoom) but does not move the caret.
+    if code >= 0 && matches!(wp.0 as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
         COUNT.set(COUNT.get().wrapping_add(1));
     }
     unsafe { CallNextHookEx(None, code, wp, lp) }
@@ -60,8 +64,8 @@ pub fn take() -> bool {
     CLICKED.replace(false)
 }
 
-/// Clicks seen so far; compared before and after, it does not clear the flag
-/// `take` reads.
+/// Clicks and wheel turns seen so far; compared before and after, it does
+/// not clear the flag `take` reads.
 pub fn count() -> u32 {
     COUNT.get()
 }

@@ -1988,11 +1988,9 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
                 return Ok(());
             }
             inner.english = !vietnamese;
-            // What was tracked in the other mode no longer matches the text.
-            inner.word.reset();
-            inner.tail.reset();
-            inner.recall = None;
             drop(inner);
+            self.end_any_composition(None);
+            forget_for_mode(&mut self.inner.borrow_mut());
             // The app that switched may not be able to save it.
             config::save_vietnamese(vietnamese);
             config::log(&format!("mode: {} (switched in another window)", mode_name(vietnamese)));
@@ -2005,6 +2003,27 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
 /// compartment: a switch in one app reaches all of them, elevated and
 /// sandboxed ones included (measured 2026-12-07).
 const MODE_COMPARTMENT: GUID = GUID::from_u128(0x5e0f1c2a_8b7d_4e63_a1f4_3c9d2b6e7a10);
+
+/// What a switch makes stale: words and keys kept for the caret's place.
+/// In English keys pass without the checks that would clear them when the
+/// caret moves, so after a switch the caret may be anywhere.
+fn forget_for_mode(inner: &mut Inner) {
+    inner.word.reset();
+    inner.tail.reset();
+    inner.recall = None;
+    inner.replay = None;
+    inner.seed_next = None;
+    inner.after_commit = false;
+    inner.carry = None;
+    inner.adopt = None;
+    inner.reseed = None;
+    inner.expect = None;
+    own_forget(inner);
+}
+
+fn other_modifier_down() -> bool {
+    [VK_MENU, VK_LWIN, VK_RWIN].iter().any(|k| key_down(k.0))
+}
 
 fn mode_name(vietnamese: bool) -> &'static str {
     if vietnamese { "Vietnamese" } else { "English" }
@@ -2042,7 +2061,11 @@ impl TextService_Impl {
             }
         }
         let vietnamese = match self.shared_mode() {
-            Some(v) => v,
+            Some(v) => {
+                // Start search may have switched with no app able to save it.
+                config::save_vietnamese(v);
+                v
+            }
             None => {
                 let v = config::saved_vietnamese();
                 // Set first: our own sink hears this change too.
@@ -2082,10 +2105,16 @@ impl TextService_Impl {
     fn tap_down(&self, vk: usize) {
         let key = tap_key(vk);
         let mut inner = self.inner.borrow_mut();
-        if key != TapKey::Other && !inner.tap.held() {
+        let starts = key != TapKey::Other && !inner.tap.held();
+        if starts {
             inner.tap_clicks = if clickwatch::start() { clickwatch::count() } else { u32::MAX };
         }
         inner.tap.down(key, now_ms());
+        // Alt or Win held from before: Ctrl+Shift+Alt is a shortcut too, and
+        // Windows may not pass Alt or Win to this sink.
+        if starts && other_modifier_down() {
+            inner.tap.down(TapKey::Other, now_ms());
+        }
     }
 
     fn tap_up(&self, ctx: Option<&ITfContext>, vk: usize) {
@@ -2093,29 +2122,67 @@ impl TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             let tapped = inner.tap.up(tap_key(vk), now_ms());
             // u32::MAX: clicks could not be watched; switch anyway.
-            tapped && (inner.tap_clicks == u32::MAX || inner.tap_clicks == clickwatch::count())
+            tapped
+                && !other_modifier_down()
+                && (inner.tap_clicks == u32::MAX || inner.tap_clicks == clickwatch::count())
         };
         if tapped {
             self.switch_mode(ctx);
         }
     }
 
+    /// Commits an open composition as it stands. When the app is busy the
+    /// edit is queued; when it cannot run at all the composition is let go,
+    /// so the next word never builds on it.
+    fn end_any_composition(&self, ctx: Option<&ITfContext>) {
+        let Some(comp) = self.inner.borrow().composition.clone() else { return };
+        let ctx = match ctx {
+            Some(c) => Some(c.clone()),
+            None => unsafe { comp.GetRange().and_then(|r| r.GetContext()) }.ok(),
+        };
+        let this = self.to_object();
+        let ended = comp.clone();
+        let body = move |ec| {
+            let mine = this.inner.borrow().composition.as_ref() == Some(&ended);
+            if mine {
+                this.finish_composition(ec);
+            } else {
+                let _ = unsafe { ended.EndComposition(ec) };
+            }
+            Ok(())
+        };
+        let granted = match ctx {
+            Some(ctx) => match self.request(&ctx, sync_flags(true), body) {
+                Granted::Busy => {
+                    let this = self.to_object();
+                    let ended = comp.clone();
+                    let body = move |ec| {
+                        if this.inner.borrow().composition.as_ref() == Some(&ended) {
+                            this.finish_composition(ec);
+                        }
+                        Ok(())
+                    };
+                    self.request(&ctx, TF_ES_ASYNC | TF_ES_READWRITE, body)
+                }
+                g => g,
+            },
+            None => Granted::Refused,
+        };
+        if !matches!(granted, Granted::Ran) {
+            config::log("mode: composition could not be ended; let go");
+            let mut inner = self.inner.borrow_mut();
+            inner.composition = None;
+            inner.comp_keys = None;
+            inner.prefix.clear();
+        }
+    }
+
     fn switch_mode(&self, ctx: Option<&ITfContext>) {
         let vietnamese = self.inner.borrow().english;
-        if !vietnamese
-            && let Some(ctx) = ctx
-            && self.inner.borrow().composition.is_some()
-        {
-            // The word typed so far stays as it is.
-            self.end_composition(ctx);
-        }
-        {
-            let mut inner = self.inner.borrow_mut();
-            inner.english = !vietnamese;
-            inner.word.reset();
-            inner.tail.reset();
-            inner.recall = None;
-        }
+        // The word typed so far stays as it is.
+        self.end_any_composition(ctx);
+        self.inner.borrow_mut().english = !vietnamese;
+        forget_for_mode(&mut self.inner.borrow_mut());
         self.set_shared_mode(vietnamese);
         config::save_vietnamese(vietnamese);
         config::log(&format!("mode: {} (Ctrl+Shift)", mode_name(vietnamese)));

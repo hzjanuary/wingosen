@@ -18,11 +18,12 @@ try {
     Copy-Item $src.FullName $dll -Force
     Invoke-Regsvr32 $dll
     Set-TestSettings
-    Disable-WindowsCtrlShift
     New-ModeFile
 
     $hadVietnamese = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -eq 'vi' }).Count -gt 0
     Add-TipToUser
+    # Last, so a failed install never leaves Windows without its Ctrl+Shift.
+    try { Disable-WindowsCtrlShift } catch { Restore-WindowsCtrlShift; throw }
 
     Remove-OldFiles
     Write-Host "wingosen installed: $dll"
