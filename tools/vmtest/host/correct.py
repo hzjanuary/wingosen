@@ -65,9 +65,10 @@ def main():
     if a.cases == 'caret' and any(apps.APPS[n].addr for n in a.apps.split(',')):
         # CLICK clicks the app's field, not an address bar.
         ap.error('--cases caret needs apps typed into their field, not an address bar')
-    if a.cases == 'caret' and any(v.split('=')[0] in ('Route', 'Transitory', 'Mode') for v in a.set or []):
-        # Its controls expect each app's default route to restore words.
-        ap.error('--cases caret runs on the default routes only')
+    if a.cases == 'caret' and any(v.split('=')[0].lower() != 'log' for v in a.set or []):
+        # Its controls expect each app's installed route to restore words;
+        # any other setting (Mode, Console, per-app lists) may change it.
+        ap.error('--cases caret takes no --set but Log')
     if a.cases == 'caret':
         # Values left by an earlier run would change the route as well.
         # The installer writes Route=emulated and Transitory=messagechars
@@ -97,6 +98,8 @@ def main():
     print(run, flush=True)
     lines = []
     out = None
+    # Caret apps whose no-click control failed: their click cases prove nothing.
+    inconclusive = []
     # Stays nonzero unless every app ran through.
     status = 1
     try:
@@ -131,23 +134,30 @@ def main():
                 injected = sum(1 for e in events if e[1] == 'key' and e[4] == 'inj')
                 got = read_all()
                 ok = same_text(got, want)
-                good += ok
                 if i == 0:
                     first_ok = ok
+                # A click case passes only next to a control that restored.
+                unproven = a.cases == 'caret' and i > 0 and not first_ok
+                if unproven:
+                    ok = False
+                good += ok
                 if not ok:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
-                       'probe_text': probe_text}
+                       'probe_text': probe_text, 'inconclusive': unproven if a.cases == 'caret' else False}
                 out.write(json.dumps(row, ensure_ascii=False) + '\n')
                 out.flush()
-                print(name, i, 'OK ' if ok else 'BAD', repr(got), f'inj={injected}', flush=True)
+                verdict = 'N/A' if a.cases == 'caret' and unproven else ('OK ' if ok else 'BAD')
+                print(name, i, verdict, repr(got), f'inj={injected}', flush=True)
             note = ''
             if a.cases == 'caret' and not first_ok:
                 # Without a word end that restores, a click has nothing to stop.
-                note = ' (control s0 failed: no restoring route here, click cases prove nothing)'
+                note = ' (control s0 failed: click cases inconclusive)'
+                inconclusive.append(name)
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
             apps.kill_all()
-        status = 0
+        # A failed control is not a pass.
+        status = 3 if inconclusive else 0
     finally:
         if want_method:
             # Other tools probe with Telex keys: leave the VM on Telex. A
