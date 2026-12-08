@@ -108,6 +108,9 @@ def main():
         left = sorted(ime.route_settings().split())
         if left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
             ap.error(f'--cases caret runs on the installed routes only; the VM has {left}')
+    if a.cases == 'lock' and ime.lock_word_key().lower() not in ('', 'ctrl'):
+        # Its cases tap Ctrl: another lock key (or none) fails a working build.
+        ap.error('--cases lock needs LockWordKey unset or ctrl on the VM')
     settings = ime.parse_settings(a.set)
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.

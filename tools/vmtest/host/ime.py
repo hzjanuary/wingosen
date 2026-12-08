@@ -68,11 +68,17 @@ def input_method():
 
 def route_settings():
     """The values on the VM that choose how text reaches an app (Mode, Route,
-    Transitory, Console and every per-app *Procs list) or what a key does
-    (LockWordKey), as 'Name=value' lines; '' when none is set."""
+    Transitory, Console and every per-app *Procs list), as 'Name=value'
+    lines; '' when none is set."""
     return u("$k = Get-Item HKCU:\\Software\\wingosen -ea 0; if ($k) { $k.GetValueNames() | "
-             "Where-Object { $_ -in 'Mode','Route','Transitory','Console','LockWordKey' -or $_ -like '*Procs' } | "
+             "Where-Object { $_ -in 'Mode','Route','Transitory','Console' -or $_ -like '*Procs' } | "
              "ForEach-Object { \"$_=$($k.GetValue($_))\" } }").strip()
+
+
+def lock_word_key():
+    """The LockWordKey value on the VM: '' when unset (Ctrl), TIMEOUT if the
+    agent did not answer."""
+    return u('(Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).LockWordKey').strip()
 
 
 def clear_input_method():

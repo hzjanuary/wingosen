@@ -227,7 +227,7 @@ impl Word {
         // One character taken off the end (Backspace): the engine takes it
         // back with the keys it had, so an English word still comes back.
         let own_part = self.committed.is_empty()
-            || (self.fixed_start && before.len() > self.committed.len() && before.starts_with(&self.committed));
+            || (self.fixed_start && before.starts_with(&self.committed));
         if !self.literal
             && self.steps < MAX_STEPS
             && own_part
@@ -912,6 +912,19 @@ mod tests {
         assert_eq!(doc, "disuet");
         doc.pop();
         w.sync(&doc);
+        assert_eq!(w.end_word(' '), "dissue ");
+    }
+
+    #[test]
+    fn backspace_back_to_a_lock_starts_the_new_word_afresh() {
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "d");
+        w.lock();
+        let mut doc = type_text(&mut w, &doc, "x");
+        doc.pop();
+        w.sync(&doc);
+        let doc = type_text(&mut w, &doc, "issue");
+        assert_eq!(doc, "disue");
         assert_eq!(w.end_word(' '), "dissue ");
     }
 

@@ -406,12 +406,15 @@ fn is_imm_emulated(ctx: &ITfContext) -> bool {
     compartment(&mgr, &GUID_EMULATED_DOCUMENT_MGR).is_some_and(|v| v & 1 != 0)
 }
 
-/// Keeps the word before the caret as shown, if one is being typed.
-fn lock_shown_word(inner: &mut Inner) {
-    if inner.word.shown().chars().last().is_some_and(is_word_char) {
-        inner.word.lock();
-        config::detail("lock key: word kept as shown");
+/// Keeps the word before the caret as shown, if one is being typed; true
+/// if one was.
+fn lock_shown_word(inner: &mut Inner) -> bool {
+    if !inner.word.shown().chars().last().is_some_and(is_word_char) {
+        return false;
     }
+    inner.word.lock();
+    config::detail("lock key: word kept as shown");
+    true
 }
 
 fn sync_flags(read_write: bool) -> TF_CONTEXT_EDIT_CONTEXT_FLAGS {
@@ -1214,9 +1217,12 @@ impl TextService_Impl {
             if edit::is_empty(&sel, ec)?
                 && let Ok(text) = edit::text_before(&sel, ec, LEAD_READ)
             {
+                let composed = self.uses_composition(ctx);
                 let mut inner = self.inner.borrow_mut();
                 sync_word(&mut inner, &text);
-                lock_shown_word(&mut inner);
+                if lock_shown_word(&mut inner) && composed {
+                    inner.after_commit = true;
+                }
             }
             return Ok(());
         }
@@ -2734,8 +2740,10 @@ impl TextService_Impl {
                 return;
             }
             // A word just rewritten outside its composition, for the next
-            // letter to compose over (`seed_next`).
-            (had_comp, inner.seed_next.take().is_some())
+            // letter to compose over (`seed_next`), or one Excel moved into a
+            // new context, for the next letter to carry on (`carry`).
+            let carried = inner.carry.take().is_some() | inner.adopt.take().is_some();
+            (had_comp, inner.seed_next.take().is_some() || carried)
         };
         // A composition still open (Shift taps pass to the app) is committed
         // as shown; one that ended at the press already is.
@@ -2759,33 +2767,45 @@ impl TextService_Impl {
             self.queue_key(ctx, Queued::Lock);
             return;
         }
-        self.refresh_word(ctx);
-        lock_shown_word(&mut self.inner.borrow_mut());
+        if !self.refresh_word(ctx) {
+            // The field could not be read now: lock once it can, before the
+            // keys that follow.
+            self.queue_key(ctx, Queued::Lock);
+            return;
+        }
+        let composed = self.uses_composition(ctx);
+        let mut inner = self.inner.borrow_mut();
+        if lock_shown_word(&mut inner) && composed {
+            // A composition started by the next letter would take the word
+            // before the caret up again.
+            inner.after_commit = true;
+        }
     }
 
     /// Brings the word in step with the field before a tap of the lock key:
     /// on the window, console and as-keys routes a letter the app typed
-    /// itself reaches the word only at the next key.
-    fn refresh_word(&self, ctx: &ITfContext) {
+    /// itself reaches the word only at the next key. False when the field
+    /// could not be read now.
+    fn refresh_word(&self, ctx: &ITfContext) -> bool {
         if self.console_on() {
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
             inner.word.sync(inner.tail.word());
-            return;
+            return true;
         }
         if self.inner.borrow().as_keys {
             if let Some(w) = self.own_word(ctx) {
                 self.inner.borrow_mut().word.sync(&w);
             }
-            return;
+            return true;
         }
         if self.wants_window(ctx)
             && let Some(feed) = imm::focus().and_then(imm::document_feed)
         {
             sync_word(&mut self.inner.borrow_mut(), &feed.before());
-            return;
+            return true;
         }
-        self.sync_now(ctx);
+        self.sync_now(ctx)
     }
 
     /// Commits an open composition as it stands. When the app is busy the
