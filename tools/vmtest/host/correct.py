@@ -79,6 +79,9 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
+    if a.cases == 'caret' and len(set(a.apps.split(','))) != len(a.apps.split(',')):
+        # Rows are paired with their control by app and case.
+        ap.error('--cases caret runs each app once')
     if a.cases == 'caret':
         # Values left by an earlier run would change the route as well.
         # The installer writes these ($TestSettings in installer/common.ps1);
@@ -153,10 +156,15 @@ def main():
                 ok = same_text(got, want)
                 oks.append(ok)
                 # A click case counts only next to its control, the case
-                # before it, having restored.
-                control = i - 1 if a.cases == 'caret' and 'CLICK' in parts else None
-                unproven = control is not None and not oks[control]
+                # before it, having restored; a case with neither (issue!)
+                # needs words to restore here at all: case 0 restored.
                 is_control = a.cases == 'caret' and i + 1 < len(cases) and 'CLICK' in cases[i + 1][0]
+                control = None
+                if a.cases == 'caret' and 'CLICK' in parts:
+                    control = i - 1
+                elif a.cases == 'caret' and not is_control and i > 0:
+                    control = 0
+                unproven = control is not None and not oks[control]
                 if unproven:
                     ok = False
                 if is_control and not ok:
