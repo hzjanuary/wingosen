@@ -61,6 +61,13 @@ pub struct Word {
     /// The keys typed into the engine since it was last reset, when they are
     /// all it was given (not rebuilt from text): Backspace replays them.
     keys: Option<Vec<Key>>,
+    /// Space may drop keys typed after a word or split a kept word: only
+    /// where the host can rewrite the word, and bring it back on Backspace.
+    drop_tail: bool,
+    /// What the last word end dropped and what it left in the field, as
+    /// `(keys as typed, text left)`, until the next key. Kept here: the host
+    /// syncs with the field after the word end, which resets the engine.
+    back: Option<(String, String)>,
 }
 
 /// Steps kept through Backspace before the word is rebuilt instead.
@@ -84,6 +91,8 @@ impl Word {
             steps: 0,
             lead: String::new(),
             keys: Some(Vec::new()),
+            drop_tail: false,
+            back: None,
         }
     }
 
@@ -121,6 +130,7 @@ impl Word {
 
     /// The caret moved: the word it lands on was not typed with these keys.
     pub fn moved(&mut self) {
+        self.back = None;
         self.reset();
         self.lead.clear();
     }
@@ -152,6 +162,7 @@ impl Word {
     /// When false the key can go to the app untouched. Leaves the engine as
     /// it was.
     pub fn would_change(&mut self, ch: char) -> bool {
+        self.back = None;
         if self.literal {
             return false;
         }
@@ -163,14 +174,61 @@ impl Word {
         !is_append(&self.shown, &new, ch)
     }
 
+    /// Lets Space drop the keys typed after a word ("đượcd" -> "được ") or
+    /// split a kept word ("côngty" -> "công ty "). Turn it on only where the
+    /// host rewrites the word at its end and calls `take_back` on the
+    /// Backspace right after.
+    pub fn set_drop_tail(&mut self, on: bool) {
+        self.drop_tail = on;
+    }
+
+    /// Tells the engine whether the word end `end` about to be peeked or
+    /// typed may drop keys.
+    fn arm_end(&mut self, end: char) {
+        let on = self.drop_tail;
+        self.typing().set_drop_kept_tail(on && end == ' ');
+    }
+
+    /// For Backspace right after the Space that dropped keys or split a
+    /// word, with `before` the text before the caret: brings the keys back as
+    /// the word being typed and returns the edit that shows them, as the
+    /// characters to delete before the caret and the text to put there.
+    /// None when there is nothing to take back or the field no longer ends
+    /// with what that Space left: the Backspace then goes on as usual.
+    pub fn take_back(&mut self, before: &str) -> Option<(usize, String)> {
+        let (dropped, shown) = self.back.take()?;
+        if !before.ends_with(&shown) {
+            return None;
+        }
+        let t = self.typing();
+        t.reset();
+        t.reopen_committed(&dropped);
+        let word = t.preedit().to_owned();
+        if word.is_empty() {
+            return None;
+        }
+        let (delete, insert) = suffix_edit(&shown, &word);
+        let insert = insert.to_owned();
+        // The engine holds the word again as typed, from its keys.
+        self.committed.clear();
+        self.literal = false;
+        self.rebuilt = false;
+        self.keys = None;
+        self.steps = 1;
+        self.shown = word;
+        Some((delete, insert))
+    }
+
     /// What the word becomes when `end` (Space, punctuation) ends it, `end`
     /// included: an English word the engine gave marks to comes back
     /// ("isue" -> "issue "). Leaves the engine as it was.
     pub fn end_word(&mut self, end: char) -> String {
+        self.back = None;
         let plain = format!("{}{end}", self.shown);
         if self.literal || self.rebuilt || self.shown.is_empty() || !self.is_word_end(end) {
             return plain;
         }
+        self.arm_end(end);
         let peek = self.typing().peek(Key::Char(end));
         if !peek.took {
             return plain;
@@ -331,13 +389,24 @@ impl Word {
     /// new word that should replace `before`.
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.sync(before);
+        self.back = None;
         self.out.clear();
         if !self.literal {
             self.steps += 1;
+            if self.is_word_end(ch) {
+                self.arm_end(ch);
+            }
             let t = self.typing();
             let took = t.key(Key::Char(ch));
             let commit = t.take_commit();
             let preedit = t.preedit().to_owned();
+            let left = t.take_back_shown().map(str::to_owned);
+            let dropped = t.take_dropped_word();
+            if let Some(left) = left
+                && !dropped.is_empty()
+            {
+                self.back = Some((dropped, left));
+            }
             if took {
                 if let Some(keys) = &mut self.keys {
                     keys.push(Key::Char(ch));
@@ -846,6 +915,49 @@ mod tests {
         assert_eq!(type_with_backspaces("isS<h"), "ih ");
         // A tone typed and taken back before a deleted final consonant.
         assert_eq!(type_with_backspaces("testjs<h"), "tesh ");
+    }
+
+    #[test]
+    fn space_drops_extra_keys_only_when_allowed() {
+        let mut w = Word::new();
+        assert_eq!(type_text(&mut w, "", "dduowjcd "), "đượcd ");
+        let mut w = Word::new();
+        w.set_drop_tail(true);
+        assert_eq!(type_text(&mut w, "", "dduowjcd "), "được ");
+        let mut w = Word::new();
+        w.set_drop_tail(true);
+        assert_eq!(type_text(&mut w, "", "coongty "), "công ty ");
+    }
+
+    #[test]
+    fn backspace_after_the_space_takes_the_keys_back() {
+        let mut w = Word::new();
+        w.set_drop_tail(true);
+        let doc = type_text(&mut w, "ok ", "dduowjcd ");
+        assert_eq!(doc, "ok được ");
+        assert_eq!(w.take_back(&doc), Some((1, "d".to_string())));
+        assert_eq!(w.shown(), "đượcd");
+        // Typing on goes on from the keys brought back.
+        assert_eq!(type_text(&mut w, "ok đượcd", "a"), "ok đượcda");
+
+        let mut w = Word::new();
+        w.set_drop_tail(true);
+        let doc = type_text(&mut w, "", "coongty ");
+        assert_eq!(w.take_back(&doc), Some((4, "ty".to_string())));
+    }
+
+    #[test]
+    fn take_back_needs_the_field_to_end_with_the_word() {
+        let mut w = Word::new();
+        w.set_drop_tail(true);
+        type_text(&mut w, "", "dduowjcd ");
+        assert_eq!(w.take_back("được x"), None);
+        // Nothing was dropped: Backspace is left to the app.
+        let mut w = Word::new();
+        w.set_drop_tail(true);
+        let doc = type_text(&mut w, "", "issue ");
+        assert_eq!(doc, "issue ");
+        assert_eq!(w.take_back(&doc), None);
     }
 
     #[test]
