@@ -106,6 +106,7 @@ const SCI_GETCURRENTPOS: u32 = 2008;
 const SCI_LINEFROMPOSITION: u32 = 2166;
 const SCI_GETSTYLEINDEXAT: u32 = 2038;
 const SCI_STYLEGETCHANGEABLE: u32 = 2492;
+const SCI_STYLEGETVISIBLE: u32 = 2491;
 const SCI_POSITIONBEFORE: u32 = 2417;
 const SCI_GETREADONLY: u32 = 2140;
 const SC_CP_UTF8: isize = 65001;
@@ -165,7 +166,8 @@ pub fn scintilla_replace_before(hwnd: HWND, chars: usize, text: &str) {
 }
 
 /// Whether the `chars` characters before a Scintilla editor's caret can be
-/// deleted: the document is writable and none is styled as not changeable.
+/// deleted: the document is writable and none is styled as not changeable
+/// or invisible (deletion skips both).
 pub fn scintilla_changeable(hwnd: HWND, chars: usize) -> bool {
     let send = |msg: u32, w: usize| unsafe { SendMessageW(hwnd, msg, Some(WPARAM(w)), None) }.0;
     if send(SCI_GETREADONLY, 0) != 0 {
@@ -176,7 +178,10 @@ pub fn scintilla_changeable(hwnd: HWND, chars: usize) -> bool {
     for _ in 0..chars {
         start = send(SCI_POSITIONBEFORE, start).max(0) as usize;
     }
-    (start..end).all(|pos| send(SCI_STYLEGETCHANGEABLE, send(SCI_GETSTYLEINDEXAT, pos).max(0) as usize) != 0)
+    (start..end).all(|pos| {
+        let style = send(SCI_GETSTYLEINDEXAT, pos).max(0) as usize;
+        send(SCI_STYLEGETCHANGEABLE, style) != 0 && send(SCI_STYLEGETVISIBLE, style) != 0
+    })
 }
 
 /// Groups a Scintilla editor's edits into one undo step.

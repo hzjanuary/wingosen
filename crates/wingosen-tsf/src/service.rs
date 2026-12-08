@@ -1038,7 +1038,10 @@ impl TextService_Impl {
                 let grows = |new: &str| new.encode_utf16().count().saturating_sub(word.encode_utf16().count());
                 let fits = |new: &str| {
                     if feed.is_edit_control() {
-                        imm::edit_has_room(hwnd, feed, grows(new))
+                        // Only letters go past the control's key filter: a
+                        // VIQR "?" restored into the word would not.
+                        let body = new.strip_suffix(ch).unwrap_or(new);
+                        body.chars().all(char::is_alphabetic) && imm::edit_has_room(hwnd, feed, grows(new))
                     } else if imm::is_scintilla(hwnd) {
                         // Text styled as not changeable refuses deletion.
                         imm::scintilla_changeable(hwnd, suffix_edit(word, new).0)
@@ -1046,9 +1049,15 @@ impl TextService_Impl {
                         true
                     }
                 };
-                if safe && inner.word.end_changes(ch) && fits(&inner.word.end_word(ch)) {
+                let preview = inner.word.end_word(ch);
+                if safe && inner.word.end_changes(ch) && fits(&preview) {
                     rewrite = true;
-                    inner.word.type_key(ch, word).to_owned()
+                    if feed.is_edit_control() {
+                        // Taken by the word once the control took the separator.
+                        preview
+                    } else {
+                        inner.word.type_key(ch, word).to_owned()
+                    }
                 } else {
                     format!("{word}{ch}")
                 }
@@ -1062,9 +1071,6 @@ impl TextService_Impl {
         let variant = self.inner.borrow().transitory;
         let done = match variant {
             Transitory::Off => false,
-            // A read-only control would ignore the key; EM_REPLACESEL would not.
-            // The separator as a typed character: the control (or its
-            // subclass) may filter it, as a file name field filters "/".
             // The separator as a typed character, first: the control (or its
             // subclass) may filter it, as a file name field filters "/". The
             // word changes only once the separator landed.
@@ -1076,8 +1082,12 @@ impl TextService_Impl {
                 if landed && (delete > 0 || !body.is_empty()) {
                     imm::replace_before_tail(hwnd, &feed, delete, body, tail.encode_utf16().count());
                 }
+                if landed && rewrite {
+                    self.inner.borrow_mut().word.type_key(ch, word);
+                }
                 true
             }
+            // A read-only control would ignore the key; EM_REPLACESEL would not.
             _ if feed.is_edit_control() => imm::edit_read_only(hwnd) || imm::replace_in_edit(hwnd, &feed, delete, insert),
             Transitory::Reconvert => {
                 imm::select_before(hwnd, &feed, delete) && self.commit_text(ctx, insert)
