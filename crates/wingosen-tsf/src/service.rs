@@ -689,8 +689,16 @@ impl TextService_Impl {
     fn recall_plan(&self, ctx: &ITfContext, vk: usize, letter: Option<char>) -> Option<Plan> {
         let id = ctx_id(ctx);
         let mut inner = self.inner.borrow_mut();
-        if clickwatch::take() && inner.recall.take().is_some() {
-            config::detail("recall: word forgotten after a click");
+        if clickwatch::take() {
+            // The caret may be on another word: a lock or a word just
+            // committed no longer applies there (as in `type_in_composition`,
+            // which no longer sees this click).
+            inner.after_commit = false;
+            inner.lock_boundary = false;
+            inner.seed_next = None;
+            if inner.recall.take().is_some() {
+                config::detail("recall: word forgotten after a click");
+            }
         }
         let r = inner.recall.as_mut()?;
         if r.ctx != id {
@@ -2818,9 +2826,16 @@ impl TextService_Impl {
             return true;
         }
         if self.wants_window(ctx)
-            && let Some(feed) = imm::focus().and_then(imm::document_feed)
+            && let Some(hwnd) = imm::focus()
+            && let Some(feed) = imm::document_feed(hwnd)
         {
-            sync_word(&mut self.inner.borrow_mut(), &feed.before());
+            let mut inner = self.inner.borrow_mut();
+            // As the next key will check it: a lock on a line or document not
+            // seen yet would be forgotten there.
+            if imm::is_scintilla(hwnd) {
+                check_document(&mut inner, hwnd);
+            }
+            sync_word(&mut inner, &feed.before());
             return true;
         }
         self.sync_now(ctx)
