@@ -24,8 +24,9 @@ tools/package.sh                               # DLL + scripts in dist/wingosen-
 ## Install a test build
 
 Copy the `dist/wingosen-…` folder to Windows and run `install.cmd`. It asks for
-administrator rights, registers the DLL and adds wingosen to the Vietnamese
-input methods of the current user. Switch with Win+Space. `uninstall.cmd` removes it.
+administrator rights, registers the DLL and adds it to the Vietnamese
+input methods of the current user. Windows lists it as "Ngó Sen": wingosen is only the
+repository name. Switch with Win+Space. `uninstall.cmd` removes it.
 
 Settings for testing live in `HKCU\Software\wingosen`:
 

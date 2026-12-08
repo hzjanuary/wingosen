@@ -18,6 +18,8 @@ public static extern bool SystemParametersInfo(uint action, uint param, IntPtr p
 # The ways of typing that are still behind switches in the service, turned on
 # for test installs. Measured 6/6 in Notepad, Notepad++, VS Code, Edge,
 # Obsidian, MarkText, Electron, Windows Terminal and Alacritty.
+# The name users see. Built from a code point: these scripts must stay ASCII.
+$AppName = "Ng$([char]0xF3) Sen"
 $SettingsKey = 'HKCU:\Software\wingosen'
 $TestSettings = [ordered]@{
     Transitory       = 'messagechars'

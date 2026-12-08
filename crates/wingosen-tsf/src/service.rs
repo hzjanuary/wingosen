@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
@@ -17,6 +17,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::TextServices::{
     GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, IEnumTfDisplayAttributeInfo,
     ITfCompartment, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfDisplayAttributeInfo,
+    ITfLangBarItemButton, ITfLangBarItemMgr,
     ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl,
     ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext,
     ITfContextComposition, ITfDocumentMgr, ITfEditRecord, ITfKeyEventSink, ITfKeyEventSink_Impl,
@@ -32,6 +33,7 @@ use wingosen_typing::{
 };
 
 use crate::attr;
+use crate::langbar::ModeButton;
 use crate::clickwatch;
 use crate::config::{self, EditMode, Route, Transitory};
 use crate::edit::{self, EditSession};
@@ -182,6 +184,8 @@ struct Inner {
     english: bool,
     /// The mode shared by every process, and the cookie of our sink on it.
     shared: Option<(ITfCompartment, u32)>,
+    /// The V/E button in the taskbar.
+    button: Option<windows_core::ComObject<ModeButton>>,
     /// Keys and length of a word whose composition a new context cut short,
     /// and when.
     carry: Option<(String, usize, std::time::Instant)>,
@@ -273,6 +277,7 @@ impl TextService {
                 tap_clicks: 0,
                 english: false,
                 shared: None,
+                button: None,
                 carry: None,
                 adopt: None,
                 reseed: None,
@@ -1767,6 +1772,8 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 
     fn Deactivate(&self) -> Result<()> {
         guard("Deactivate", || {
+            // Needs the thread manager, which is let go further down.
+            self.remove_button();
             self.attach_edit_sink(None);
             repost::close();
             clickwatch::stop();
@@ -1825,6 +1832,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
             self.watch_mode(&tm);
+            self.add_button(&tm);
             let focus = unsafe { tm.GetFocus() }.ok();
             self.focus_changed(focus.as_ref());
             let (mode, transitory) = {
@@ -1991,6 +1999,7 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
             drop(inner);
             self.end_any_composition(None);
             forget_for_mode(&mut self.inner.borrow_mut());
+            self.show_mode();
             // The app that switched may not be able to save it.
             config::save_vietnamese(vietnamese);
             config::log(&format!("mode: {} (switched in another window)", mode_name(vietnamese)));
@@ -2023,6 +2032,13 @@ fn forget_for_mode(inner: &mut Inner) {
 
 fn other_modifier_down() -> bool {
     [VK_MENU, VK_LWIN, VK_RWIN].iter().any(|k| key_down(k.0))
+}
+
+/// The window of the field that has the focus, as TSF knows it.
+fn focused_window(tm: &ITfThreadMgr) -> Option<HWND> {
+    let view = unsafe { tm.GetFocus().ok()?.GetTop().ok()?.GetActiveView().ok()? };
+    let hwnd = unsafe { view.GetWnd() }.ok()?;
+    (!hwnd.0.is_null()).then_some(hwnd)
 }
 
 fn mode_name(vietnamese: bool) -> &'static str {
@@ -2078,6 +2094,57 @@ impl TextService_Impl {
         config::log(&format!("mode: {}", mode_name(vietnamese)));
     }
 
+    /// Puts the V/E button in the taskbar's input indicator.
+    fn add_button(&self, tm: &ITfThreadMgr) {
+        let english = self.inner.borrow().english;
+        let this = self.to_object();
+        let tm2 = tm.clone();
+        let button = windows_core::ComObject::new(ModeButton::new(
+            english,
+            Box::new(move |english| {
+                if this.inner.borrow().english != english {
+                    this.switch_mode(None, "taskbar");
+                }
+            }),
+            Box::new(move || focused_window(&tm2)),
+        ));
+        let item: ITfLangBarItemButton = button.to_interface();
+        match tm.cast::<ITfLangBarItemMgr>().and_then(|mgr| unsafe { mgr.AddItem(&item) }) {
+            Ok(()) => {
+                config::detail("mode button added");
+                self.inner.borrow_mut().button = Some(button);
+            }
+            Err(e) => {
+                button.detach();
+                config::log(&format!("mode button not added: {e:?}"));
+            }
+        }
+    }
+
+    fn remove_button(&self) {
+        let Some(button) = self.inner.borrow_mut().button.take() else { return };
+        button.detach();
+        let tm = self.inner.borrow().thread_mgr.clone();
+        let item: ITfLangBarItemButton = button.to_interface();
+        let removed = tm
+            .ok_or_else(|| windows_core::Error::from(windows::Win32::Foundation::E_UNEXPECTED))
+            .and_then(|tm| tm.cast::<ITfLangBarItemMgr>())
+            .and_then(|mgr| unsafe { mgr.RemoveItem(&item) });
+        if let Err(e) = removed {
+            config::log(&format!("mode button not removed: {e:?}"));
+        }
+    }
+
+    fn show_mode(&self) {
+        let (button, english) = {
+            let inner = self.inner.borrow();
+            (inner.button.clone(), inner.english)
+        };
+        if let Some(button) = button {
+            button.set_english(english);
+        }
+    }
+
     fn shared_mode(&self) -> Option<bool> {
         let inner = self.inner.borrow();
         let comp = &inner.shared.as_ref()?.0;
@@ -2127,7 +2194,7 @@ impl TextService_Impl {
                 && (inner.tap_clicks == u32::MAX || inner.tap_clicks == clickwatch::count())
         };
         if tapped {
-            self.switch_mode(ctx);
+            self.switch_mode(ctx, "Ctrl+Shift");
         }
     }
 
@@ -2182,15 +2249,16 @@ impl TextService_Impl {
         }
     }
 
-    fn switch_mode(&self, ctx: Option<&ITfContext>) {
+    fn switch_mode(&self, ctx: Option<&ITfContext>, how: &str) {
         let vietnamese = self.inner.borrow().english;
         // The word typed so far stays as it is.
         self.end_any_composition(ctx);
         self.inner.borrow_mut().english = !vietnamese;
         forget_for_mode(&mut self.inner.borrow_mut());
+        self.show_mode();
         self.set_shared_mode(vietnamese);
         config::save_vietnamese(vietnamese);
-        config::log(&format!("mode: {} (Ctrl+Shift)", mode_name(vietnamese)));
+        config::log(&format!("mode: {} ({how})", mode_name(vietnamese)));
     }
 }
 

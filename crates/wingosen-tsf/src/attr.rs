@@ -67,7 +67,7 @@ impl ITfDisplayAttributeInfo_Impl for PlainInfo_Impl {
     }
 
     fn GetDescription(&self) -> Result<BSTR> {
-        guard("GetDescription", || Ok(BSTR::from("wingosen word being typed")))
+        guard("GetDescription", || Ok(BSTR::from("Ngó Sen word being typed")))
     }
 
     fn GetAttributeInfo(&self, pda: *mut TF_DISPLAYATTRIBUTE) -> Result<()> {

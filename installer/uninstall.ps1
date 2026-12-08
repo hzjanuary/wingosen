@@ -18,7 +18,7 @@ try {
     if ($later -gt 0) {
         Write-Host "$later file(s) are still loaded by running apps; Windows deletes them at the next restart."
     }
-    Write-Host 'wingosen removed.'
+    Write-Host "$AppName removed."
 } catch {
     Write-Host "Uninstall failed: $_" -ForegroundColor Red
 }
