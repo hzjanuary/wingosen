@@ -208,6 +208,9 @@ struct Inner {
     dropped_at: Option<std::time::Instant>,
     /// A key replayed through SendInput, to be eaten when it arrives here.
     swallow: Option<usize>,
+    /// The context whose last Space dropped keys, for Backspace there alone
+    /// to bring them back.
+    back_ctx: Option<usize>,
     /// A Backspace went to a window-route app: what it did is read at the
     /// next key, once the app has handled it.
     window_back: bool,
@@ -306,6 +309,7 @@ impl TextService {
                 reseed: None,
                 dropped_at: None,
                 swallow: None,
+                back_ctx: None,
                 window_back: false,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
@@ -641,7 +645,7 @@ impl TextService_Impl {
             if inner.as_keys || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace) {
                 return Plan::Pass;
             }
-            if !inner.verified.contains(&ctx_id(ctx)) || !check_clicks(&mut inner) || !inner.word.can_take_back() {
+            if inner.back_ctx != Some(ctx_id(ctx)) || !check_clicks(&mut inner) || !inner.word.can_take_back() {
                 return Plan::Pass;
             }
         }
@@ -1397,6 +1401,10 @@ impl TextService_Impl {
                 }
             }
             let new = this.inner.borrow_mut().word.type_key(ch, before).to_owned();
+            {
+                let mut inner = this.inner.borrow_mut();
+                inner.back_ctx = inner.word.can_take_back().then(|| ctx_id(&ctx2));
+            }
             let (del_chars, insert) = suffix_edit(before, &new);
             let delete = utf16_len_of_last_chars(before, del_chars);
             if let Err(e) = edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION) {
@@ -2076,6 +2084,8 @@ impl TextService_Impl {
                     inner.carry = Some((keys, chars, std::time::Instant::now()));
                 }
             }
+            inner.word.forget_take_back();
+            inner.back_ctx = None;
             inner.word.reset();
             inner.composition = None;
             inner.adopt = None;

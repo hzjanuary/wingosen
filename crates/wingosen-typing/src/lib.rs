@@ -209,6 +209,12 @@ impl Word {
         }
         let (delete, insert) = suffix_edit(&shown, &word);
         let insert = insert.to_owned();
+        // The text before the word as the field will read after the edit, so
+        // the next sync takes it for this word, not another.
+        let keep = &before[..before.len() - shown.len()];
+        let field = format!("{keep}{word}");
+        let rest = trailing_word(&field).unwrap_or("");
+        self.lead = field[..field.len() - rest.len()].chars().rev().take(LEAD_CHARS).collect();
         // The engine holds the word again as typed, from its keys.
         self.committed.clear();
         self.literal = false;
@@ -217,6 +223,12 @@ impl Word {
         self.steps = 1;
         self.shown = word;
         Some((delete, insert))
+    }
+
+    /// Forgets what the last word end dropped: Backspace no longer brings it
+    /// back (focus moved to another field).
+    pub fn forget_take_back(&mut self) {
+        self.back = None;
     }
 
     /// Whether `take_back` may have something to bring back: the last key
@@ -950,6 +962,26 @@ mod tests {
         w.set_drop_tail(true);
         let doc = type_text(&mut w, "", "coongty ");
         assert_eq!(w.take_back(&doc), Some((4, "ty".to_string())));
+    }
+
+    #[test]
+    fn a_word_taken_back_survives_the_sync_with_the_field() {
+        for keys in ["dduowjcd ", "coongty "] {
+            let mut synced = Word::new();
+            synced.set_drop_tail(true);
+            let doc = type_text(&mut synced, "ok ", keys);
+            let (delete, insert) = synced.take_back(&doc).unwrap();
+            let cut = doc.char_indices().rev().nth(delete - 1).map_or(0, |(i, _)| i);
+            let back = format!("{}{insert}", &doc[..cut]);
+            // The host reads the field again before the next key.
+            synced.sync_text(&back);
+            let mut unsynced = Word::new();
+            unsynced.set_drop_tail(true);
+            let doc = type_text(&mut unsynced, "ok ", keys);
+            unsynced.take_back(&doc).unwrap();
+            assert_eq!(synced.end_word(' '), unsynced.end_word(' '), "{keys}");
+            assert_eq!(synced.end_word('y'), unsynced.end_word('y'), "{keys}");
+        }
     }
 
     #[test]
