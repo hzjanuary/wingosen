@@ -11,6 +11,8 @@ $Regsvr32x86 = "$env:SystemRoot\SysWOW64\regsvr32.exe"
 Add-Type -Namespace Wingosen -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
 public static extern bool MoveFileEx(string existing, string target, int flags);
+[DllImport("user32.dll", SetLastError = true)]
+public static extern bool SystemParametersInfo(uint action, uint param, IntPtr pv, uint winIni);
 '@
 
 # The ways of typing that are still behind switches in the service, turned on
@@ -135,4 +137,91 @@ function Remove-OldFiles {
             Where-Object { $current -notcontains $_.FullName } |
             ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
     }
+}
+
+# Windows switches keyboards on Ctrl+Shift by default ("Layout Hotkey", or
+# "Language Hotkey" when set to Ctrl+Shift), before the input method sees
+# Shift; wingosen uses that tap to switch Vietnamese and English. Values:
+# 1 Left Alt+Shift, 2 Ctrl+Shift, 3 none. Win+Space still switches keyboards.
+$ToggleKey = 'HKCU:\Keyboard Layout\Toggle'
+$SavedHotkeysKey = 'HKCU:\Software\wingosen\WindowsHotkeys'
+
+function Get-HotkeyValue([string]$name) {
+    $item = Get-ItemProperty $ToggleKey -ErrorAction SilentlyContinue
+    if ($item -and $item.PSObject.Properties[$name]) { return [string]$item.$name }
+    return $null
+}
+
+# What a hotkey does when it is unset: Layout Hotkey defaults to Ctrl+Shift;
+# Language Hotkey falls back to the older Hotkey value, then Left Alt+Shift.
+function Get-EffectiveHotkey([string]$name) {
+    $value = Get-HotkeyValue $name
+    if ($null -ne $value) { return $value }
+    switch ($name) {
+        'Layout Hotkey' { return '2' }
+        'Language Hotkey' { $old = Get-HotkeyValue 'Hotkey'; if ($null -ne $old) { return $old } else { return '1' } }
+    }
+    return $null
+}
+
+# The toggle values as they are now, to put back exactly if a step fails.
+function Get-HotkeyValues {
+    $values = @{}
+    foreach ($name in 'Language Hotkey', 'Hotkey', 'Layout Hotkey') { $values[$name] = Get-HotkeyValue $name }
+    $values
+}
+
+function Set-HotkeyValues([hashtable]$values) {
+    foreach ($name in $values.Keys) {
+        if ($null -eq $values[$name]) { Remove-ItemProperty $ToggleKey $name -ErrorAction SilentlyContinue }
+        else { Set-ItemProperty $ToggleKey $name $values[$name] -Type String }
+    }
+    Update-WindowsHotkeys
+}
+
+function Update-WindowsHotkeys {
+    # SPI_SETLANGTOGGLE: Windows reads the toggle values again now.
+    [void][Wingosen.Native]::SystemParametersInfo(0x5B, 0, [IntPtr]::Zero, 0)
+}
+
+function Disable-WindowsCtrlShift {
+    if (-not (Test-Path $ToggleKey)) { New-Item $ToggleKey -Force | Out-Null }
+    if (-not (Test-Path $SavedHotkeysKey)) { New-Item $SavedHotkeysKey -Force | Out-Null }
+    $saved = Get-ItemProperty $SavedHotkeysKey
+    foreach ($name in 'Language Hotkey', 'Hotkey', 'Layout Hotkey') {
+        if ((Get-EffectiveHotkey $name) -ne '2') { continue }
+        # A reinstall keeps the value saved by the first install, not our own 3.
+        if (-not $saved.PSObject.Properties[$name]) {
+            $old = Get-HotkeyValue $name
+            $keep = if ($null -eq $old) { '' } else { $old }
+            Set-ItemProperty $SavedHotkeysKey $name $keep -Type String
+        }
+        Set-ItemProperty $ToggleKey $name '3' -Type String
+    }
+    Update-WindowsHotkeys
+}
+
+function Restore-WindowsCtrlShift {
+    if (-not (Test-Path $SavedHotkeysKey)) { return }
+    $saved = Get-ItemProperty $SavedHotkeysKey
+    foreach ($p in $saved.PSObject.Properties) {
+        if ($p.Name -like 'PS*') { continue }
+        # A value the user changed since the install stays as they set it.
+        if ((Get-HotkeyValue $p.Name) -ne '3') { continue }
+        if ($p.Value -eq '') { Remove-ItemProperty $ToggleKey $p.Name -ErrorAction SilentlyContinue }
+        else { Set-ItemProperty $ToggleKey $p.Name $p.Value -Type String }
+    }
+    Remove-Item $SavedHotkeysKey -Recurse -Force
+    Update-WindowsHotkeys
+}
+
+# The service remembers Vietnamese or English in this file. It must exist
+# before any app runs: Windows 11 Notepad and other packaged apps may change
+# an existing file in AppData, but a file they create is private to them.
+$ModeFile = Join-Path $env:LOCALAPPDATA 'wingosen\mode'
+
+function New-ModeFile {
+    if (Test-Path $ModeFile) { return }
+    New-Item -ItemType Directory -Force (Split-Path $ModeFile) | Out-Null
+    [IO.File]::WriteAllText($ModeFile, 'vietnamese')
 }

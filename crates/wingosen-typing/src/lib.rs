@@ -5,6 +5,9 @@
 
 use ngosen_bamboo::bamboo_core::{Engine, InputMethod, Mode};
 
+mod tap;
+pub use tap::{MAX_TAP_MS, ModifierTap, TapKey};
+
 /// Longest word the engine can hold (its transformation buffer).
 pub const MAX_WORD_CHARS: usize = 32;
 

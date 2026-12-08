@@ -4,6 +4,8 @@
 use std::io::Write;
 
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
+use windows::Win32::Foundation::WIN32_ERROR;
+use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
@@ -158,6 +160,42 @@ pub fn listed_console() -> bool {
     listed(&w!("ConsoleProcs"), "")
 }
 
+/// Where the mode is remembered across sign-ins: a file, not the registry.
+/// A packaged app (Windows 11 Notepad) writes HKCU into a private copy only
+/// it reads, but changes to a file that already exists in AppData reach the
+/// real file. The installer creates it; a packaged app never creates it, as
+/// a new file would also be private.
+fn mode_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| std::path::Path::new(&d).join("wingosen").join("mode"))
+}
+
+/// Whether typing starts in Vietnamese after sign-in. No file (a new
+/// install) means Vietnamese.
+pub fn saved_vietnamese() -> bool {
+    let text = mode_file().and_then(|f| std::fs::read_to_string(f).ok());
+    text.as_deref().map(str::trim) != Some("english")
+}
+
+/// Remembers the mode for the next sign-in. Sandboxed apps (Start search)
+/// cannot write; every app that hears of a switch also saves it.
+pub fn save_vietnamese(on: bool) {
+    if saved_vietnamese() == on {
+        return;
+    }
+    let Some(file) = mode_file() else { return };
+    if !packaged()
+        && let Some(dir) = file.parent()
+    {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let text = if on { "vietnamese" } else { "english" };
+    let opened = std::fs::OpenOptions::new().write(true).truncate(true).create(!packaged()).open(&file);
+    let written = opened.and_then(|mut f| f.write_all(text.as_bytes()));
+    if let Err(e) = written {
+        log(&format!("mode: not saved ({e})"));
+    }
+}
+
 fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
     let mut value = 0u32;
     let mut size = 4u32;
@@ -217,4 +255,18 @@ fn write_line(msg: &str) {
             let _ = f.write_all(line.as_bytes());
         }
     }
+}
+
+/// Whether this process runs from an MSIX package, whose new files in
+/// AppData and writes to HKCU are kept apart from everyone else's.
+fn packaged() -> bool {
+    thread_local! {
+        static PACKAGED: bool = {
+            let mut len = 0u32;
+            // APPMODEL_ERROR_NO_PACKAGE (15700) when the process has no package.
+            let rc = unsafe { GetCurrentPackageFullName(&mut len, None) };
+            rc != WIN32_ERROR(15700)
+        };
+    }
+    PACKAGED.with(|p| *p)
 }
