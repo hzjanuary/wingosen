@@ -98,6 +98,7 @@ const SCI_GETCODEPAGE: u32 = 2137;
 const SCI_REPLACESEL: u32 = 2170;
 const SCI_DELETEBACKNOTLINE: u32 = 2344;
 const SCI_GETDOCPOINTER: u32 = 2357;
+const SCI_GETSELECTIONNCARETVIRTUALSPACE: u32 = 2581;
 const SC_CP_UTF8: isize = 65001;
 
 /// Whether the window is a Scintilla editor (Notepad++ and others).
@@ -107,8 +108,10 @@ pub fn is_scintilla(hwnd: HWND) -> bool {
     String::from_utf16_lossy(&class[..n]) == "Scintilla"
 }
 
-/// For a Scintilla editor: one caret, nothing selected, not overtyping, no
-/// completion list open (the separator may pick from it), a UTF-8 document. Its document feed shows none of these; characters sent
+/// For a Scintilla editor: one caret, nothing selected, not in virtual
+/// space (past the line end, where deleting eats spaces, not letters), not
+/// overtyping, no completion list open (the separator may pick from it), a
+/// UTF-8 document. Its document feed shows none of these; characters sent
 /// otherwise would go to every caret or overwrite text on the right, and
 /// `scintilla_replace_before` sends UTF-8.
 pub fn scintilla_plain_caret(hwnd: HWND) -> bool {
@@ -119,6 +122,7 @@ pub fn scintilla_plain_caret(hwnd: HWND) -> bool {
         && ask(SCI_GETOVERTYPE) == 0
         && ask(SCI_GETSELECTIONS) == 1
         && ask(SCI_GETSELECTIONEMPTY) != 0
+        && unsafe { SendMessageW(hwnd, SCI_GETSELECTIONNCARETVIRTUALSPACE, Some(WPARAM(0)), None) }.0 == 0
 }
 
 /// The document a Scintilla editor shows: Notepad++ swaps documents in one

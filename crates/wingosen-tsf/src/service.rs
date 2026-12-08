@@ -511,6 +511,8 @@ impl TextService_Impl {
         if letter.is_none()
             && !composing
             && !pending
+            // Queued letters go first: the separator joins the queue.
+            && !self.has_queue(ctx)
             && let Some(c) = word_end_char(vk)
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm_end(ctx, c)
@@ -997,11 +999,16 @@ impl TextService_Impl {
                 check_document(&mut inner, hwnd);
                 let safe = check_clicks(&mut inner) && imm_end_safe(&inner, feed, hwnd);
                 sync_word(&mut inner, &before);
-                if safe && inner.word.end_changes(ch) {
-                    rewrite = true;
-                    inner.word.type_key(ch, word).to_owned()
-                } else {
-                    format!("{word}{ch}")
+                let restored = (safe && inner.word.end_changes(ch)).then(|| inner.word.type_key(ch, word).to_owned());
+                // An Edit control cuts text past its limit: the restored word
+                // must fit, else the separator alone (cut as typing would be).
+                let grows = |new: &str| new.encode_utf16().count().saturating_sub(word.encode_utf16().count());
+                match restored {
+                    Some(new) if !feed.is_edit_control() || imm::edit_has_room(hwnd, feed, grows(&new)) => {
+                        rewrite = true;
+                        new
+                    }
+                    _ => format!("{word}{ch}"),
                 }
             } else {
                 inner.word.type_key(ch, word).to_owned()
@@ -2082,11 +2089,9 @@ fn sync_word(inner: &mut Inner, text: &str) {
 fn imm_end_safe(inner: &Inner, feed: &imm::Feed, hwnd: HWND) -> bool {
     // Messagechars only for Scintilla, which can say there is one plain
     // caret; other windows could select, overtype or hold several carets.
-    // An Edit control: writable, with room for a restored word and its
-    // separator.
-    let edit_ok = || !imm::edit_read_only(hwnd) && imm::edit_has_room(hwnd, feed, MAX_WORD_CHARS + 1);
+    // An Edit control: writable; its room is checked on the actual rewrite.
     let atomic = if feed.is_edit_control() {
-        edit_ok()
+        !imm::edit_read_only(hwnd)
     } else {
         inner.transitory == Transitory::MessageChars && imm::scintilla_plain_caret(hwnd)
     };
