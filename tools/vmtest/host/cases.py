@@ -33,7 +33,8 @@ CARET_SENTENCES = [
     (['issue', 'CLICK', ' '], 'isue '),
     (['Gui office', 'PAUSE', ' cho banj. '], 'Gui office cho bạn. '),
     (['Gui office', 'CLICK', ' cho banj. '], 'Gui ofice cho bạn. '),
-    # Shift held for '!': the word must not be deleted by Shift+Backspace.
+    # Shift still held for '!' when the word is restored. The routes these
+    # apps use do not send Backspace keys, so this is no Shift+Backspace test.
     ('issue! ', 'issue! '),
 ]
 

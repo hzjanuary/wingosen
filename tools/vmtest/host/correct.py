@@ -137,8 +137,9 @@ def main():
                 # waits as long without clicking.
                 parts = [keys] if isinstance(keys, str) else keys
                 run_keys = []
-                for k in parts + ['END']:
-                    if k in ('CLICK', 'PAUSE', 'END'):
+                # None marks the end: it cannot be a key name ('END' is one).
+                for k in parts + [None]:
+                    if k in ('CLICK', 'PAUSE', None):
                         if run_keys:
                             type_keys(run_keys)
                             run_keys = []
