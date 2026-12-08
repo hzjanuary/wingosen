@@ -116,29 +116,40 @@ impl Word {
             self.reset();
             return;
         }
-        // Text the engine committed stays as it is; only what follows it is
-        // the engine's word.
-        let keep = if before.starts_with(self.held.as_str()) { self.held.len() } else { 0 };
-        if keep == 0 {
-            self.held.clear();
+        // Text the engine committed stays as it is; first try to rebuild only
+        // what follows it, then the whole word. A word the engine cannot hold
+        // as written ("café") is all held: keys only add to it, and nothing
+        // the field shows is ever dropped from `shown`, which a composition
+        // ends with.
+        let held = std::mem::take(&mut self.held);
+        let tries: &[usize] = if !held.is_empty() && before.starts_with(&held) { &[held.len(), 0] } else { &[0] };
+        let mut kept = None;
+        for &at in tries {
+            if self.rebuilds(&before[at..]) {
+                kept = Some(at);
+                break;
+            }
         }
-        let rest = &before[keep..];
+        let at = kept.unwrap_or_else(|| {
+            self.typing().reset();
+            before.len()
+        });
+        self.held.push_str(&before[..at]);
+        self.shown.clear();
+        self.shown.push_str(before);
+    }
+
+    /// Starts the engine's word over as `word`; false if it cannot show it
+    /// as written. Starting over matters: the core replays every step since
+    /// the word began on each peek, and edits that never empty the word
+    /// would otherwise pile up.
+    fn rebuilds(&mut self, word: &str) -> bool {
         let t = self.typing();
-        // Start the word over: the core replays every step since the word
-        // began on each peek, and edits that never empty the word would
-        // otherwise pile up.
         t.reset();
-        if !rest.is_empty() {
-            t.rebuild(rest);
+        if !word.is_empty() {
+            t.rebuild(word);
         }
-        if t.preedit() == rest {
-            self.shown.clear();
-            self.shown.push_str(before);
-        } else {
-            // The engine cannot hold this word as written (a name such as
-            // "café"); treat it as no word rather than rewrite it.
-            self.reset();
-        }
+        t.preedit() == word
     }
 
     /// Types `ch` after `before` (the word left of the caret) and returns the
@@ -146,13 +157,8 @@ impl Word {
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.sync(before);
         self.out.clear();
-        if self.shown != before {
-            // The engine could not take up `before` (see `sync`): keep it and
-            // add the key as typed.
-            self.out.push_str(before);
-            self.out.push(ch);
-            return &self.out;
-        }
+        // sync holds what the engine cannot take up, so it always agrees.
+        debug_assert_eq!(self.shown, before);
         let t = self.typing();
         let took = t.key(Key::Char(ch));
         let commit = t.take_commit();
@@ -420,6 +426,19 @@ mod tests {
     }
 
     #[test]
+    fn full_rebuild_is_tried_before_giving_up() {
+        // After Backspace, "blô" alone rebuilds as "blo"; "file[blô" whole
+        // does not need to. Either way the composition must keep its text.
+        let w = || word_with("Microsoft layout");
+        let typed = type_composed(w(), "file[bl4a");
+        let after = type_composed(w(), "file[bl4a< ");
+        let mut want = typed.clone();
+        want.pop();
+        want.push(' ');
+        assert_eq!(after, want, "typed {typed:?}");
+    }
+
+    #[test]
     fn type_key_keeps_a_word_the_engine_cannot_hold() {
         let mut w = Word::new();
         assert_eq!(w.type_key('s', "café"), "cafés");
@@ -469,9 +488,10 @@ mod tests {
     fn rebuilt_word_the_engine_cannot_hold_is_left_alone() {
         let mut w = Word::new();
         w.sync("café");
-        // No word is tracked, so the next letter only appends.
-        assert_eq!(w.shown(), "");
+        // The word is held as written, so the next letter only appends.
+        assert_eq!(w.shown(), "café");
         assert!(!w.would_change('s'));
+        assert!(!w.would_change('j'));
     }
 
     #[test]

@@ -85,6 +85,8 @@ def main():
     caret_blink(False)
     lines = []
     out = open(run / 'results.jsonl', 'w')
+    # Stays nonzero unless every app ran through.
+    status = 1
     try:
         # The input method is global: set it where it is known to work.
         ime.ensure(apps.ready('notepad'), 'wingosen')
@@ -113,6 +115,7 @@ def main():
                 print(name, i, 'OK ' if ok else 'BAD', repr(got), f'inj={injected}', flush=True)
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}')
             apps.kill_all()
+        status = 0
     finally:
         if want_method:
             # Other tools probe with Telex keys: leave the VM on Telex. A
@@ -121,10 +124,13 @@ def main():
                 ime.settings(InputMethod=None)
             except Exception as e:  # noqa: BLE001
                 print(f'could not put the VM back on Telex: {e}', file=sys.stderr)
+                lines.append(f'VM may still be on {want_method}: {e}')
+                status = status or 2
         out.close()
         summary = '\n'.join(lines) + '\n'
-        runlog.finish(run, summary)
+        runlog.finish(run, summary, status)
         print(summary)
+    return status
 
 
 if __name__ == '__main__':
