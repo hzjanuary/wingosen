@@ -211,9 +211,10 @@ impl Word {
     }
 
     /// A punctuation mark ends the literal run: what is shown stays as it is
-    /// and the next syllable starts a new engine word.
+    /// and the next syllable starts a new engine word. A key the input
+    /// method composes with (a VNI digit) is a mark, not punctuation.
     fn end_literal_at(&mut self, ch: char) {
-        if self.literal && !ch.is_alphabetic() {
+        if self.literal && !ch.is_alphabetic() && !self.composes_with(ch) {
             self.literal = false;
             self.committed.clone_from(&self.shown);
             self.typing().reset();
@@ -508,12 +509,22 @@ mod tests {
 
     #[test]
     fn literal_ends_at_punctuation() {
-        // After Backspace "file[blô" is typed literally; "[" ends that, so
-        // the next syllable composes again.
+        // After Backspace "file[blô" is typed literally; "-" ends that, so
+        // the next syllable composes again. "[" would not: in Microsoft
+        // layout it types ư, a key the input method composes with.
         let w = || word_with("Microsoft layout");
+        let after_dash = type_composed(w(), "file[bl4a<-");
+        assert_eq!(type_composed(w(), "file[bl4a<-ba8 "), format!("{after_dash}bá "));
         let after_bracket = type_composed(w(), "file[bl4a<[");
-        let full = type_composed(w(), "file[bl4a<[ba8 ");
-        assert_eq!(full, format!("{after_bracket}bá "));
+        assert_eq!(type_composed(w(), "file[bl4a<[ba8 "), format!("{after_bracket}ba8 "));
+    }
+
+    #[test]
+    fn composing_digit_stays_literal() {
+        // In VNI a digit is a mark, not punctuation: it does not end the run.
+        let w = || word_with("VNI");
+        let after_back = type_composed(w(), "blo6a<");
+        assert_eq!(type_composed(w(), "blo6a<2ba1 "), format!("{after_back}2ba1 "));
     }
 
     #[test]
