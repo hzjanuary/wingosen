@@ -205,9 +205,6 @@ struct Inner {
     dropped_at: Option<std::time::Instant>,
     /// A key replayed through SendInput, to be eaten when it arrives here.
     swallow: Option<usize>,
-    /// Backspaces a SendInput rewrite sent that have not come back yet: not
-    /// the user's, so not followed on the window route.
-    own_backs: usize,
     /// Contexts where an in-place edit was read back correctly.
     verified: HashSet<usize>,
     /// Contexts whose window reported its text: words there are rewritten
@@ -303,7 +300,6 @@ impl TextService {
                 reseed: None,
                 dropped_at: None,
                 swallow: None,
-                own_backs: 0,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
                 imm_checked: HashSet::new(),
@@ -467,15 +463,7 @@ impl TextService_Impl {
         // only, so those paths see a composing digit as punctuation.
         let plain_letter = letter_for(vk);
         let letter = plain_letter.or_else(|| self.composing_key(vk));
-        // A SendInput rewrite's Backspaces come back as keys, ahead of any
-        // other: those are not the user's.
-        let own_back = {
-            let mut inner = self.inner.borrow_mut();
-            let own = vk == 0x08 && inner.own_backs > 0;
-            inner.own_backs = if own { inner.own_backs - 1 } else { 0 };
-            own
-        };
-        if vk == 0x08 && !own_back && !composing && self.wants_window(ctx) {
+        if vk == 0x08 && !composing && self.wants_window(ctx) {
             self.follow_window_backspace();
         }
         if self.console_on() {
@@ -935,6 +923,12 @@ impl TextService_Impl {
     fn follow_window_backspace(&self) {
         let Some(hwnd) = imm::focus() else { return };
         let Some(feed) = imm::document_feed(hwnd) else { return };
+        // A SendInput rewrite's Backspaces come back as keys, and nothing
+        // tells them from the user's (another key may arrive first). Edit
+        // controls rewrite without keys, so theirs are the user's.
+        if self.inner.borrow().transitory == Transitory::SendInput && !feed.is_edit_control() {
+            return;
+        }
         let mut before = feed.before();
         // At a line start the line changes, which `check_document` sees.
         if before.pop().is_none() {
@@ -1034,7 +1028,16 @@ impl TextService_Impl {
                 // must fit, else the separator alone (cut as typing would be).
                 // Previewed first, so a word that does not fit keeps its keys.
                 let grows = |new: &str| new.encode_utf16().count().saturating_sub(word.encode_utf16().count());
-                let fits = |new: &str| !feed.is_edit_control() || imm::edit_has_room(hwnd, feed, grows(new));
+                let fits = |new: &str| {
+                    if feed.is_edit_control() {
+                        imm::edit_has_room(hwnd, feed, grows(new))
+                    } else if imm::is_scintilla(hwnd) {
+                        // Text styled as not changeable refuses deletion.
+                        imm::scintilla_changeable(hwnd, suffix_edit(word, new).0)
+                    } else {
+                        true
+                    }
+                };
                 if safe && inner.word.end_changes(ch) && fits(&inner.word.end_word(ch)) {
                     rewrite = true;
                     inner.word.type_key(ch, word).to_owned()
@@ -1052,6 +1055,15 @@ impl TextService_Impl {
         let done = match variant {
             Transitory::Off => false,
             // A read-only control would ignore the key; EM_REPLACESEL would not.
+            // The separator as a typed character: the control (or its
+            // subclass) may filter it, as a file name field filters "/".
+            _ if feed.is_edit_control() && separator => {
+                let body = insert.strip_suffix(ch).unwrap_or(insert);
+                let done = imm::edit_read_only(hwnd)
+                    || ((delete == 0 && body.is_empty()) || imm::replace_in_edit(hwnd, &feed, delete, body));
+                imm::send_chars(hwnd, &insert[body.len()..]);
+                done
+            }
             _ if feed.is_edit_control() => imm::edit_read_only(hwnd) || imm::replace_in_edit(hwnd, &feed, delete, insert),
             Transitory::Reconvert => {
                 imm::select_before(hwnd, &feed, delete) && self.commit_text(ctx, insert)
@@ -1075,13 +1087,7 @@ impl TextService_Impl {
                 imm::send_chars(hwnd, insert);
                 true
             }
-            Transitory::SendInput => {
-                let sent = imm::send_input(delete, insert);
-                if sent {
-                    self.inner.borrow_mut().own_backs = delete;
-                }
-                sent
-            }
+            Transitory::SendInput => imm::send_input(delete, insert),
         };
         // Counts and times only: never the text.
         config::detail(&format!(
