@@ -172,6 +172,8 @@ struct Inner {
     /// The word a separator just ended, for a Backspace over that separator.
     own_prev: Option<String>,
     own_watch: bool,
+    /// Clicks seen when the kept word was last checked.
+    own_clicks: u32,
     /// When `as_keys` last sent keys.
     own_sent: Option<std::time::Instant>,
     /// Diagnostic: the word before the caret as the keys should have left it.
@@ -273,6 +275,7 @@ impl TextService {
                 own: None,
                 own_seen: std::collections::VecDeque::new(),
                 own_prev: None,
+                own_clicks: 0,
                 own_watch: false,
                 own_sent: None,
                 expect: None,
@@ -911,12 +914,34 @@ impl TextService_Impl {
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
     }
 
+    /// Sends one character the way `type_imm` sends text, where that needs
+    /// no document feed.
+    fn send_plain_imm(&self, ctx: &ITfContext, hwnd: HWND, ch: char) -> bool {
+        let text = ch.to_string();
+        let variant = self.inner.borrow().transitory;
+        config::detail(&format!("imm {variant:?}: word unreadable, separator sent as it is"));
+        match variant {
+            Transitory::Message => self.commit_text(ctx, &text),
+            Transitory::MessageChars => {
+                imm::send_chars(hwnd, &text);
+                true
+            }
+            Transitory::SendInput => imm::send_input(0, &text),
+            _ => false,
+        }
+    }
+
     fn type_imm(&self, ctx: &ITfContext, ch: char) -> bool {
         let start = std::time::Instant::now();
         let Some(hwnd) = imm::focus() else { return false };
-        let Some(feed) = imm::document_feed(hwnd) else { return false };
-        let before = feed.before();
-        let Some(word) = trailing_word(&before) else { return false };
+        let separator = self.inner.borrow_mut().word.is_word_end(ch);
+        let feed = imm::document_feed(hwnd);
+        let before = feed.as_ref().map(|f| f.before()).unwrap_or_default();
+        let (Some(feed), Some(word)) = (feed.as_ref(), trailing_word(&before)) else {
+            // Claimed, a separator must still arrive: IMM32 apps may not
+            // get the key back. Sent as it is, without the word.
+            return separator && self.send_plain_imm(ctx, hwnd, ch);
+        };
         let new = {
             let mut inner = self.inner.borrow_mut();
             if inner.word.is_word_end(ch) {
@@ -1080,9 +1105,10 @@ impl TextService_Impl {
             Queued::Letter(ch) => {
                 let ignore_after = self.inner.borrow().ignore_after_caret;
                 let mid_word = !ignore_after && edit::char_after(&sel, ec)?.is_some_and(is_word_char);
-                let text = if empty && !mid_word { edit::text_before(&sel, ec, READ_BACK)? } else { String::new() };
+                let text = if empty && !mid_word { edit::text_before(&sel, ec, LEAD_READ)? } else { String::new() };
                 match trailing_word(&text) {
                     Some(before) => {
+                        sync_word(&mut self.inner.borrow_mut(), &text);
                         let new = self.inner.borrow_mut().word.type_key(ch, before).to_owned();
                         let (del_chars, insert) = suffix_edit(before, &new);
                         (utf16_len_of_last_chars(before, del_chars), insert.to_owned())
@@ -1146,6 +1172,10 @@ impl TextService_Impl {
                 this.refuse_in_place(&ctx2);
                 return Ok(());
             };
+            if !edit::is_empty(&sel, ec)? && this.inner.borrow_mut().word.is_word_end(ch) {
+                // Space or punctuation replaces a selection: the app's job.
+                return Ok(());
+            }
             if !edit::is_empty(&sel, ec)? {
                 // A selection running to the end of the text is an inline
                 // suggestion (address bars). It is dropped in an edit of its
@@ -1380,9 +1410,12 @@ impl TextService_Impl {
             let watched = clickwatch::start();
             self.inner.borrow_mut().own_watch = watched;
         }
-        if clickwatch::take() {
+        // The flag can be taken by another reader (recall); the count cannot.
+        let clicks = clickwatch::count();
+        if clickwatch::take() || clicks != self.inner.borrow().own_clicks {
             own_forget(&mut self.inner.borrow_mut());
         }
+        self.inner.borrow_mut().own_clicks = clicks;
         let ctx2 = ctx.clone();
         let read: Rc<std::cell::RefCell<Option<String>>> = Rc::default();
         let read2 = read.clone();
