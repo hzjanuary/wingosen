@@ -192,6 +192,9 @@ struct Inner {
     /// A composition was open when the lock key went down: it ends at the
     /// press (a modifier), so its release cannot see the word any more.
     lock_had_comp: bool,
+    /// The word being composed started right after a locked word: emptied
+    /// with Backspace, the next letter must not compose over that word.
+    lock_boundary: bool,
     /// Clicks seen when the chord began: a click while it is held makes it
     /// a Ctrl+Shift+click, not a switch.
     tap_clicks: u32,
@@ -304,6 +307,7 @@ impl TextService {
                 tap: ModifierTap::new(),
                 lock_key: Some(TapKey::Ctrl),
                 lock_had_comp: false,
+                lock_boundary: false,
                 tap_clicks: 0,
                 english: false,
                 shared: None,
@@ -1222,6 +1226,7 @@ impl TextService_Impl {
                 sync_word(&mut inner, &text);
                 if lock_shown_word(&mut inner) && composed {
                     inner.after_commit = true;
+                    inner.lock_boundary = true;
                 }
             }
             return Ok(());
@@ -1498,6 +1503,7 @@ impl TextService_Impl {
         if plan == Plan::Pass && !is_toggle_or_shift(vk) {
             let mut inner = self.inner.borrow_mut();
             inner.after_commit = false;
+            inner.lock_boundary = false;
             inner.seed_next = None;
             if letter_for(vk).is_none() {
                 let sep = is_printable(vk) && typed_char(vk).is_some_and(|c| !is_word_char(c)) && !modifier_down();
@@ -1761,6 +1767,7 @@ impl TextService_Impl {
             // A click may have put the caret back on a word.
             let mut inner = self.inner.borrow_mut();
             inner.after_commit = false;
+            inner.lock_boundary = false;
             inner.seed_next = None;
         }
         let ran = self.edit(ctx, true, move |ec| {
@@ -1935,6 +1942,11 @@ impl TextService_Impl {
             set_composition_text(&ctx2, ec, &comp, &typed)?;
             if typed.is_empty() {
                 this.finish_composition(ec);
+                // Back to the locked word: the next letter starts anew.
+                let mut inner = this.inner.borrow_mut();
+                if inner.lock_boundary {
+                    inner.after_commit = true;
+                }
             }
             Ok(())
         })
@@ -1973,6 +1985,7 @@ impl TextService_Impl {
                 let recall = keys.and_then(|keys| remembered(&ctx2, &this.inner.borrow(), keys, chars, 1));
                 this.inner.borrow_mut().recall = recall;
             }
+            this.inner.borrow_mut().lock_boundary = false;
             this.finish_composition(ec);
             this.inner.borrow_mut().after_commit = true;
             Ok(())
@@ -2739,6 +2752,9 @@ impl TextService_Impl {
             if inner.english {
                 return;
             }
+            // A click before the tap moved the caret then, not after the lock.
+            check_clicks(&mut inner);
+            clickwatch::take();
             // A word just rewritten outside its composition, for the next
             // letter to compose over (`seed_next`), or one Excel moved into a
             // new context, for the next letter to carry on (`carry`).
@@ -2755,6 +2771,7 @@ impl TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             // The next letter must not compose over the word again.
             inner.after_commit = true;
+            inner.lock_boundary = true;
             inner.seed_next = None;
             inner.recall = None;
             inner.word.reset();
@@ -2779,6 +2796,7 @@ impl TextService_Impl {
             // A composition started by the next letter would take the word
             // before the caret up again.
             inner.after_commit = true;
+            inner.lock_boundary = true;
         }
     }
 

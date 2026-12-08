@@ -59,6 +59,8 @@ LOCK_SENTENCES = [
     (['issue', 'CTRL', ' '], 'isue '),
     (['d', 'CTRL', 'd', ' '], 'dd '),
     (['tieng', 'CTRL', 'as', ' '], 'tiengá '),
+    # A letter typed and deleted after the tap leaves the lock in place.
+    (['d', 'CTRL', 'x', 'BS', 'd', ' '], 'dd '),
 ]
 
 # The same kinds of sentence typed with VNI (InputMethod=VNI): digits compose.
