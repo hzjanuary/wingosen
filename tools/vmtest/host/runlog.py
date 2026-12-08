@@ -27,7 +27,7 @@ APP_VERSIONS = r'''@{
  electron=(Get-Item 'C:\t\electron\electron.exe' -ea 0).VersionInfo.ProductVersion;
  windows=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild;
  wingosen_dll=(Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\CLSID\{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}\InprocServer32' -ea 0).'(default)';
- wingosen_settings=((Get-ItemProperty HKCU:\Software\wingosen -ea 0 | Select Mode,Log,Transitory,Route,IgnoreAfterCaret | ConvertTo-Json -Compress))
+ wingosen_settings=((Get-ItemProperty HKCU:\Software\wingosen -ea 0 | Select Mode,Log,Transitory,Route,IgnoreAfterCaret,IgnoreAfterCaretProcs | ConvertTo-Json -Compress))
 } | ConvertTo-Json -Compress'''
 
 
