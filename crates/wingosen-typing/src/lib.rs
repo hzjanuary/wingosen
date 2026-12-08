@@ -11,7 +11,7 @@ mod lists;
 mod tap;
 pub use lists::{lists, preload_lists};
 pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
-pub use tap::{MAX_TAP_MS, ModifierTap, TapKey};
+pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey};
 
 static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);
 
@@ -161,6 +161,20 @@ impl Word {
         }
         let new = format!("{}{}{}", self.committed, peek.commit, peek.preedit);
         !is_append(&self.shown, &new, ch)
+    }
+
+    /// Keeps the word as it is shown (the lock key, a tap of Ctrl): ending it
+    /// changes nothing, and the next key starts a new engine word after it.
+    pub fn lock(&mut self) {
+        if self.shown.is_empty() {
+            return;
+        }
+        self.committed.clone_from(&self.shown);
+        self.typing().reset();
+        self.literal = false;
+        self.rebuilt = false;
+        self.steps = 0;
+        self.keys = Some(Vec::new());
     }
 
     /// What the word becomes when `end` (Space, punctuation) ends it, `end`
@@ -846,6 +860,33 @@ mod tests {
         assert_eq!(type_with_backspaces("isS<h"), "ih ");
         // A tone typed and taken back before a deleted final consonant.
         assert_eq!(type_with_backspaces("testjs<h"), "tesh ");
+    }
+
+    #[test]
+    fn a_locked_word_stays_as_shown() {
+        // "issue" shows "isue" until Space brings the English word back.
+        let mut w = Word::new();
+        assert_eq!(type_text(&mut w, "", "issue"), "isue");
+        w.lock();
+        assert_eq!(w.end_word(' '), "isue ");
+        assert!(!w.end_changes(' '));
+        // The next key starts a new word: "d" after a locked "d" is no "đ".
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "d");
+        w.lock();
+        assert_eq!(type_text(&mut w, &doc, "d"), "dd");
+        // Marks land on the new word only.
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "tieng");
+        w.lock();
+        assert_eq!(type_text(&mut w, &doc, "as"), "tiengá");
+    }
+
+    #[test]
+    fn locking_nothing_changes_nothing() {
+        let mut w = Word::new();
+        w.lock();
+        assert_eq!(type_text(&mut w, "", "dd"), "đ");
     }
 
     #[test]

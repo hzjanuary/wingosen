@@ -29,7 +29,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{LEAD_CHARS, 
-    ConsoleTail, MAX_WORD_CHARS, ModifierTap, TapKey, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
+    ConsoleTail, MAX_WORD_CHARS, ModifierTap, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
 };
 
 use crate::attr;
@@ -184,6 +184,14 @@ struct Inner {
     comp_started: Option<std::time::Instant>,
     /// Ctrl+Shift tapped on their own switches Vietnamese and English.
     tap: ModifierTap,
+    /// The key whose tap alone keeps the word as shown, see
+    /// `config::lock_word_key`.
+    lock_key: Option<TapKey>,
+    /// A word was being typed when the lock key went down: a composition
+    /// ends at the press, so its release cannot see the word any more.
+    lock_had_word: bool,
+    /// That word was in a composition.
+    lock_had_comp: bool,
     /// Clicks seen when the chord began: a click while it is held makes it
     /// a Ctrl+Shift+click, not a switch.
     tap_clicks: u32,
@@ -294,6 +302,9 @@ impl TextService {
                 types_all: config::listed_types_all(),
                 comp_started: None,
                 tap: ModifierTap::new(),
+                lock_key: Some(TapKey::Ctrl),
+                lock_had_word: false,
+                lock_had_comp: false,
                 tap_clicks: 0,
                 english: false,
                 shared: None,
@@ -2306,6 +2317,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 inner.ignore_after_caret = config::ignore_after_caret();
                 inner.console_del = config::console_del();
                 inner.force_console = config::listed_console();
+                inner.lock_key = config::lock_word_key();
                 wingosen_typing::set_settings(config::typing_settings());
                 wingosen_typing::preload_lists();
                 inner.word.reload();
@@ -2668,6 +2680,9 @@ impl TextService_Impl {
         let starts = key != TapKey::Other && !inner.tap.held();
         if starts {
             inner.tap_clicks = if clickwatch::start() { clickwatch::count() } else { u32::MAX };
+            let in_word = inner.word.shown().chars().last().is_some_and(is_word_char);
+            inner.lock_had_comp = inner.composition.is_some();
+            inner.lock_had_word = inner.lock_had_comp || in_word;
         }
         inner.tap.down(key, now_ms());
         // Alt or Win held from before: Ctrl+Shift+Alt is a shortcut too, and
@@ -2678,17 +2693,37 @@ impl TextService_Impl {
     }
 
     fn tap_up(&self, ctx: Option<&ITfContext>, vk: usize) {
-        let tapped = {
+        let (tap, lock_key) = {
             let mut inner = self.inner.borrow_mut();
-            let tapped = inner.tap.up(tap_key(vk), now_ms());
-            // u32::MAX: clicks could not be watched; switch anyway.
-            tapped
-                && !other_modifier_down()
-                && (inner.tap_clicks == u32::MAX || inner.tap_clicks == clickwatch::count())
+            let tap = inner.tap.up(tap_key(vk), now_ms());
+            // u32::MAX: clicks could not be watched; take the tap anyway.
+            let clean = !other_modifier_down()
+                && (inner.tap_clicks == u32::MAX || inner.tap_clicks == clickwatch::count());
+            (if clean { tap } else { Tap::None }, inner.lock_key)
         };
-        if tapped {
-            self.switch_mode(ctx, "Ctrl+Shift");
+        match tap {
+            Tap::CtrlShift => self.switch_mode(ctx, "Ctrl+Shift"),
+            Tap::Single(key) if Some(key) == lock_key => self.lock_word(),
+            _ => {}
         }
+    }
+
+    /// The lock key was tapped: the word stays as shown (no English word
+    /// back, no keys dropped at its end) and the next key starts a new word,
+    /// as on Linux. A tap between words changes nothing.
+    fn lock_word(&self) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.english || !std::mem::take(&mut inner.lock_had_word) {
+            return;
+        }
+        inner.word.lock();
+        if std::mem::take(&mut inner.lock_had_comp) {
+            // The composition ended at the press: the next letter must not
+            // compose over the word before the caret again.
+            inner.after_commit = true;
+            inner.seed_next = None;
+        }
+        config::detail("lock key: word kept as shown");
     }
 
     /// Commits an open composition as it stands. When the app is busy the
