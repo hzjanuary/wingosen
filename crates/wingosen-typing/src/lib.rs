@@ -36,6 +36,10 @@ pub struct Word {
     shown: String,
     /// What `type_key` last returned.
     out: String,
+    /// Text the engine committed while the word in the field goes on (an
+    /// input method that gives up on a word mid-way, "file[" in Microsoft
+    /// layout): it stays at the start of `shown`.
+    held: String,
 }
 
 impl Default for Word {
@@ -46,7 +50,7 @@ impl Default for Word {
 
 impl Word {
     pub fn new() -> Self {
-        Self { typing: None, shown: String::new(), out: String::new() }
+        Self { typing: None, shown: String::new(), out: String::new(), held: String::new() }
     }
 
     fn typing(&mut self) -> &mut Typing {
@@ -57,6 +61,7 @@ impl Word {
     pub fn reload(&mut self) {
         self.typing = None;
         self.shown.clear();
+        self.held.clear();
     }
 
     /// Whether the input method builds words with `ch` though it is not a
@@ -76,6 +81,7 @@ impl Word {
             t.reset();
         }
         self.shown.clear();
+        self.held.clear();
     }
 
     /// Whether typing `ch` would change the word beyond appending `ch`.
@@ -86,7 +92,7 @@ impl Word {
         if !peek.took {
             return false;
         }
-        let new = format!("{}{}", peek.commit, peek.preedit);
+        let new = format!("{}{}{}", self.held, peek.commit, peek.preedit);
         !is_append(&self.shown, &new, ch)
     }
 
@@ -97,7 +103,11 @@ impl Word {
         }
         if let Some(ch) = single_appended(&self.shown, before) {
             let t = self.typing();
-            if t.key(Key::Char(ch)) && t.take_commit().is_empty() && t.preedit() == before {
+            let took = t.key(Key::Char(ch));
+            let commit = t.take_commit();
+            let preedit = t.preedit().to_owned();
+            self.held.push_str(&commit);
+            if took && format!("{}{preedit}", self.held) == before {
                 self.shown.push(ch);
                 return;
             }
@@ -112,7 +122,9 @@ impl Word {
         // otherwise pile up.
         t.reset();
         t.rebuild(before);
-        if t.preedit() == before {
+        let held = t.preedit() == before;
+        self.held.clear();
+        if held {
             self.shown.clear();
             self.shown.push_str(before);
         } else {
@@ -139,11 +151,13 @@ impl Word {
         let commit = t.take_commit();
         let preedit = t.preedit().to_owned();
         if took {
+            self.out.push_str(&self.held);
             self.out.push_str(&commit);
+            self.held.push_str(&commit);
             self.out.push_str(&preedit);
             // The engine's word, digits included: in a composition it is
             // what the next key's `before` will be.
-            self.shown = preedit;
+            self.shown = format!("{}{preedit}", self.held);
         } else {
             // Left to the caller: the key is typed as it is.
             self.out.push_str(before);
@@ -347,7 +361,9 @@ mod tests {
         let mut comp = String::new();
         for ch in keys.chars() {
             if ch == ' ' {
-                done.push_str(&comp);
+                // Space ends the composition with the tracker's word, as
+                // commit_with does.
+                done.push_str(w.shown());
                 done.push(' ');
                 comp.clear();
                 w.reset();
@@ -364,6 +380,15 @@ mod tests {
         assert_eq!(type_composed(word_with("VNI"), "12 "), "12 ");
         assert_eq!(type_composed(word_with("VNI"), "Vie65t 2026"), "Việt 2026");
         assert_eq!(type_composed(word_with("Telex"), "vieetj"), "việt");
+    }
+
+    #[test]
+    fn engine_commit_inside_a_composition_is_kept() {
+        // "fileư" is no word, so the engine commits "file[" with no preedit;
+        // the composition still holds it when Space ends it.
+        assert_eq!(type_composed(word_with("Microsoft layout"), "file[ "), "file[ ");
+        // Typing on after the commit keeps it too.
+        assert!(type_composed(word_with("Microsoft layout"), "file[ab ").starts_with("file["));
     }
 
     #[test]

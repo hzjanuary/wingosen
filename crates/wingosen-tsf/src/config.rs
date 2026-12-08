@@ -186,6 +186,9 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     // string_value lowercases; the core wants the name as it lists it.
     if let Some(name) = string_value(&w!("InputMethod")) {
         match wingosen_typing::INPUT_METHODS.iter().find(|m| m.eq_ignore_ascii_case(&name)) {
+            // The French preset composes with é, è, ç, à, which the US layout
+            // the profile keeps (for the number row) never types.
+            Some(m) if m.starts_with("VNI B") => log("InputMethod needs a French layout, typing Telex"),
             Some(m) => settings.input_method = (*m).to_string(),
             None => log("InputMethod not known, typing Telex"),
         }

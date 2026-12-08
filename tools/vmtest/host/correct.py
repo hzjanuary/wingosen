@@ -114,6 +114,9 @@ def main():
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}')
             apps.kill_all()
     finally:
+        if want_method:
+            # Other tools probe with Telex keys: leave the VM on Telex.
+            ime.settings(InputMethod=None)
         out.close()
         summary = '\n'.join(lines) + '\n'
         runlog.finish(run, summary)
