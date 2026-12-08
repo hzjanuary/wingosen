@@ -45,6 +45,10 @@ pub struct Word {
     /// input method that gives up on a word mid-way, "file[" in Microsoft
     /// layout). It stays as it is; the engine holds only what follows.
     committed: String,
+    /// `committed` was fixed with the engine reset after it (a lock, the end
+    /// of a literal run): `keys` hold only what follows it, so Backspace
+    /// within that part replays them.
+    fixed_start: bool,
     /// The word cannot be rebuilt as written (a pasted "café"): its keys are
     /// typed as they are until the word ends.
     literal: bool,
@@ -79,6 +83,7 @@ impl Word {
             shown: String::new(),
             out: String::new(),
             committed: String::new(),
+            fixed_start: false,
             literal: false,
             rebuilt: false,
             steps: 0,
@@ -142,6 +147,7 @@ impl Word {
         }
         self.shown.clear();
         self.committed.clear();
+        self.fixed_start = false;
         self.literal = false;
         self.rebuilt = false;
         self.steps = 0;
@@ -170,6 +176,7 @@ impl Word {
             return;
         }
         self.committed.clone_from(&self.shown);
+        self.fixed_start = true;
         self.typing().reset();
         self.literal = false;
         self.rebuilt = false;
@@ -219,9 +226,11 @@ impl Word {
         }
         // One character taken off the end (Backspace): the engine takes it
         // back with the keys it had, so an English word still comes back.
+        let own_part = self.committed.is_empty()
+            || (self.fixed_start && before.len() > self.committed.len() && before.starts_with(&self.committed));
         if !self.literal
             && self.steps < MAX_STEPS
-            && self.committed.is_empty()
+            && own_part
             && self.shown.strip_prefix(before).is_some_and(|gone| gone.chars().count() == 1)
             && self.back(before)
         {
@@ -239,12 +248,13 @@ impl Word {
     /// does not show `before` either. A word rebuilt from text has no keys:
     /// the engine's Backspace alone, which keeps the marks of what is left.
     fn back(&mut self, before: &str) -> bool {
+        let part = before[self.committed.len()..].to_owned();
         let Some(mut keys) = self.keys.take() else {
             self.steps += 2;
             let t = self.typing();
             t.key(Key::Backspace);
             let commit = t.take_commit();
-            if !commit.is_empty() || t.preedit() != before {
+            if !commit.is_empty() || t.preedit() != part {
                 return false;
             }
             self.shown.clear();
@@ -259,7 +269,7 @@ impl Word {
                 t.key(k);
                 commit.push_str(&t.take_commit());
             }
-            commit.is_empty() && t.preedit() == before
+            commit.is_empty() && t.preedit() == part
         };
         let found = (0..keys.len()).rev().find(|&n| replay(&keys[..n]));
         match found {
@@ -292,6 +302,9 @@ impl Word {
         if let Some(keys) = &mut self.keys {
             keys.push(Key::Char(ch));
         }
+        if !commit.is_empty() {
+            self.fixed_start = false;
+        }
         self.committed.push_str(&commit);
         self.shown.clear();
         self.shown.push_str(before);
@@ -302,13 +315,16 @@ impl Word {
     /// the whole word, else the word is typed literally from here on.
     fn resync(&mut self, before: &str) {
         let committed = std::mem::take(&mut self.committed);
+        self.fixed_start = false;
         self.literal = false;
         self.rebuilt = true;
         self.shown.clear();
         self.shown.push_str(before);
         if !committed.is_empty() && before.starts_with(&committed) {
             if self.rebuilds(&before[committed.len()..]) {
+                // The engine holds only what follows it.
                 self.committed = committed;
+                self.fixed_start = true;
             } else {
                 // Rebuilding it whole would put the committed text back into
                 // the engine, which then rewrites it on the next key.
@@ -322,6 +338,7 @@ impl Word {
     fn go_literal(&mut self) {
         self.typing().reset();
         self.committed.clear();
+        self.fixed_start = false;
         self.literal = true;
         self.keys = None;
     }
@@ -359,6 +376,9 @@ impl Word {
                 self.out.push_str(&self.committed);
                 self.out.push_str(&commit);
                 self.out.push_str(&preedit);
+                if !commit.is_empty() {
+                    self.fixed_start = false;
+                }
                 self.committed.push_str(&commit);
                 // The engine's word, digits included: in a composition it is
                 // what the next key's `before` will be.
@@ -382,6 +402,7 @@ impl Word {
         if self.literal && !ch.is_alphabetic() && !self.composes_with(ch) {
             self.literal = false;
             self.committed.clone_from(&self.shown);
+            self.fixed_start = true;
             self.typing().reset();
             self.keys = Some(Vec::new());
         }
@@ -880,6 +901,18 @@ mod tests {
         let doc = type_text(&mut w, "", "tieng");
         w.lock();
         assert_eq!(type_text(&mut w, &doc, "as"), "tiengá");
+    }
+
+    #[test]
+    fn backspace_after_a_lock_keeps_the_keys_of_the_new_word() {
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "d");
+        w.lock();
+        let mut doc = type_text(&mut w, &doc, "issuet");
+        assert_eq!(doc, "disuet");
+        doc.pop();
+        w.sync(&doc);
+        assert_eq!(w.end_word(' '), "dissue ");
     }
 
     #[test]

@@ -90,9 +90,10 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases == 'lines' and a.roll:
-        # Rolled keys cannot send the arrows its cases use.
-        ap.error('--cases lines does not take --roll')
+    if a.cases in ('lines', 'lock') and a.roll:
+        # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
+        # down into the next key (Ctrl+D) where lock taps it alone.
+        ap.error(f'--cases {a.cases} does not take --roll')
     if a.cases == 'lines' and not set(a.apps.split(',')) <= LINE_APPS:
         # Its cases cross lines with Enter: a shell would run the line, a
         # single-line field (swingfield, an address bar) would drop it.

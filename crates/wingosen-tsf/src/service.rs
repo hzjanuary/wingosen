@@ -107,6 +107,8 @@ enum Queued {
     /// Space, a digit or punctuation.
     Text(char),
     Back,
+    /// A tap of the lock key, kept in order with the letters around it.
+    Lock,
 }
 
 /// What became of a request for an edit session.
@@ -187,10 +189,8 @@ struct Inner {
     /// The key whose tap alone keeps the word as shown, see
     /// `config::lock_word_key`.
     lock_key: Option<TapKey>,
-    /// A word was being typed when the lock key went down: a composition
-    /// ends at the press, so its release cannot see the word any more.
-    lock_had_word: bool,
-    /// That word was in a composition.
+    /// A composition was open when the lock key went down: it ends at the
+    /// press (a modifier), so its release cannot see the word any more.
     lock_had_comp: bool,
     /// Clicks seen when the chord began: a click while it is held makes it
     /// a Ctrl+Shift+click, not a switch.
@@ -303,7 +303,6 @@ impl TextService {
                 comp_started: None,
                 tap: ModifierTap::new(),
                 lock_key: Some(TapKey::Ctrl),
-                lock_had_word: false,
                 lock_had_comp: false,
                 tap_clicks: 0,
                 english: false,
@@ -405,6 +404,14 @@ fn is_imm_emulated(ctx: &ITfContext) -> bool {
     let Ok(doc) = (unsafe { ctx.GetDocumentMgr() }) else { return false };
     let Ok(mgr) = doc.cast::<ITfCompartmentMgr>() else { return false };
     compartment(&mgr, &GUID_EMULATED_DOCUMENT_MGR).is_some_and(|v| v & 1 != 0)
+}
+
+/// Keeps the word before the caret as shown, if one is being typed.
+fn lock_shown_word(inner: &mut Inner) {
+    if inner.word.shown().chars().last().is_some_and(is_word_char) {
+        inner.word.lock();
+        config::detail("lock key: word kept as shown");
+    }
 }
 
 fn sync_flags(read_write: bool) -> TF_CONTEXT_EDIT_CONTEXT_FLAGS {
@@ -1203,6 +1210,16 @@ impl TextService_Impl {
             config::log("queued key dropped: no selection");
             return Ok(());
         };
+        if matches!(key, Queued::Lock) {
+            if edit::is_empty(&sel, ec)?
+                && let Ok(text) = edit::text_before(&sel, ec, LEAD_READ)
+            {
+                let mut inner = self.inner.borrow_mut();
+                sync_word(&mut inner, &text);
+                lock_shown_word(&mut inner);
+            }
+            return Ok(());
+        }
         let empty = edit::is_empty(&sel, ec)?;
         if !empty {
             edit::clear(&sel, ec)?;
@@ -1212,7 +1229,7 @@ impl TextService_Impl {
                 let before = edit::text_before(&sel, ec, 2)?;
                 (before.chars().last().map_or(0, char::len_utf16), String::new())
             }
-            Queued::Back => (0, String::new()),
+            Queued::Back | Queued::Lock => (0, String::new()),
             Queued::Text(c) => match self.queued_word_end(ctx, ec, &sel, empty, c)? {
                 Some(edit) => edit,
                 None => (0, c.to_string()),
@@ -2680,9 +2697,7 @@ impl TextService_Impl {
         let starts = key != TapKey::Other && !inner.tap.held();
         if starts {
             inner.tap_clicks = if clickwatch::start() { clickwatch::count() } else { u32::MAX };
-            let in_word = inner.word.shown().chars().last().is_some_and(is_word_char);
             inner.lock_had_comp = inner.composition.is_some();
-            inner.lock_had_word = inner.lock_had_comp || in_word;
         }
         inner.tap.down(key, now_ms());
         // Alt or Win held from before: Ctrl+Shift+Alt is a shortcut too, and
@@ -2703,7 +2718,7 @@ impl TextService_Impl {
         };
         match tap {
             Tap::CtrlShift => self.switch_mode(ctx, "Ctrl+Shift"),
-            Tap::Single(key) if Some(key) == lock_key => self.lock_word(),
+            Tap::Single(key) if Some(key) == lock_key => self.lock_word(ctx),
             _ => {}
         }
     }
@@ -2711,19 +2726,66 @@ impl TextService_Impl {
     /// The lock key was tapped: the word stays as shown (no English word
     /// back, no keys dropped at its end) and the next key starts a new word,
     /// as on Linux. A tap between words changes nothing.
-    fn lock_word(&self) {
-        let mut inner = self.inner.borrow_mut();
-        if inner.english || !std::mem::take(&mut inner.lock_had_word) {
-            return;
+    fn lock_word(&self, ctx: Option<&ITfContext>) {
+        let (had_comp, seeded) = {
+            let mut inner = self.inner.borrow_mut();
+            let had_comp = std::mem::take(&mut inner.lock_had_comp);
+            if inner.english {
+                return;
+            }
+            // A word just rewritten outside its composition, for the next
+            // letter to compose over (`seed_next`).
+            (had_comp, inner.seed_next.take().is_some())
+        };
+        // A composition still open (Shift taps pass to the app) is committed
+        // as shown; one that ended at the press already is.
+        let open = self.inner.borrow().composition.is_some();
+        if open {
+            self.end_any_composition(ctx);
         }
-        inner.word.lock();
-        if std::mem::take(&mut inner.lock_had_comp) {
-            // The composition ended at the press: the next letter must not
-            // compose over the word before the caret again.
+        if open || had_comp || seeded {
+            let mut inner = self.inner.borrow_mut();
+            // The next letter must not compose over the word again.
             inner.after_commit = true;
             inner.seed_next = None;
+            inner.recall = None;
+            inner.word.reset();
+            config::detail("lock key: composed word kept as shown");
+            return;
         }
-        config::detail("lock key: word kept as shown");
+        let Some(ctx) = ctx else { return };
+        if self.has_queue(ctx) {
+            // Letters typed before the tap have not reached the word yet.
+            self.queue_key(ctx, Queued::Lock);
+            return;
+        }
+        self.refresh_word(ctx);
+        lock_shown_word(&mut self.inner.borrow_mut());
+    }
+
+    /// Brings the word in step with the field before a tap of the lock key:
+    /// on the window, console and as-keys routes a letter the app typed
+    /// itself reaches the word only at the next key.
+    fn refresh_word(&self, ctx: &ITfContext) {
+        if self.console_on() {
+            let mut inner = self.inner.borrow_mut();
+            let inner = &mut *inner;
+            inner.word.sync(inner.tail.word());
+            return;
+        }
+        if self.inner.borrow().as_keys {
+            if let Some(w) = self.own_word(ctx) {
+                self.inner.borrow_mut().word.sync(&w);
+            }
+            return;
+        }
+        if self.wants_window(ctx)
+            && let Some(feed) = imm::focus().and_then(imm::document_feed)
+        {
+            sync_word(&mut self.inner.borrow_mut(), &feed.before());
+            return;
+        }
+        self.sync_now(ctx);
     }
 
     /// Commits an open composition as it stands. When the app is busy the
