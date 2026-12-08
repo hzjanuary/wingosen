@@ -26,8 +26,12 @@ ENGLISH_SENTENCES = [
 # onto an identical word elsewhere. 'CLICK' clicks the app's field below the
 # text, which puts the caret at its end.
 CARET_SENTENCES = [
-    ('issue ', 'issue '),
+    # Each click case follows its control: the same keys with a pause as
+    # long as the click where the click goes. It must restore, or the click
+    # case proves nothing.
+    (['issue', 'PAUSE', ' '], 'issue '),
     (['issue', 'CLICK', ' '], 'isue '),
+    (['Gui office', 'PAUSE', ' cho banj. '], 'Gui office cho bạn. '),
     (['Gui office', 'CLICK', ' cho banj. '], 'Gui ofice cho bạn. '),
     # Shift held for '!': the word must not be deleted by Shift+Backspace.
     ('issue! ', 'issue! '),

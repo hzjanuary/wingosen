@@ -23,6 +23,10 @@ from cases import CARET_SENTENCES, ENGLISH_SENTENCES, SENTENCES, VNI_SENTENCES, 
 from vm import caret_blink, click, press, read_all, roll, shot
 
 
+# How long `vm.click` takes: a caret control pauses as long.
+CLICK_SECONDS = 0.15 + 0.06 + 0.3
+
+
 def same_text(got, want):
     # Some apps end the copied text with a line break; the typed text never does.
     return got.rstrip('\r\n') == want
@@ -34,13 +38,13 @@ def rescore(run):
     run = Path(run)
     rows = [json.loads(line) for line in (run / 'results.jsonl').read_text().splitlines()]
     caret = json.loads((run / 'meta.json').read_text()).get('cases') == 'caret'
-    controls = {r['app']: same_text(r['got'], r['want']) for r in rows if r['sentence'] == 0}
+    texts = {(r['app'], r['sentence']): same_text(r['got'], r['want']) for r in rows}
     totals = {}
     for r in rows:
         r['ok'] = same_text(r['got'], r['want'])
-        if caret:
-            # As at run time: a click case counts only next to a passing control.
-            r['inconclusive'] = r['sentence'] > 0 and not controls.get(r['app'], False)
+        if caret and r.get('control') is not None:
+            # As at run time: a click case counts only next to its passing control.
+            r['inconclusive'] = not texts.get((r['app'], r['control']), False)
             r['ok'] = r['ok'] and not r['inconclusive']
         good, n = totals.get(r['app'], (0, 0))
         totals[r['app']] = (good + r['ok'], n + 1)
@@ -121,20 +125,25 @@ def main():
             print(name, 'probe typed', repr(probe_text), flush=True)
             probe.cmd('band 0 0 1 1')
             good = 0
+            oks = []
+            controls_failed = False
             for i, (keys, want) in enumerate(cases):
                 apps.clear(app)
                 probe.cmd('start')
-                # 'CLICK' clicks the app's field between runs of keys.
+                # 'CLICK' clicks the app's field between runs of keys; 'PAUSE'
+                # waits as long without clicking.
                 parts = [keys] if isinstance(keys, str) else keys
                 run_keys = []
-                for k in parts + ['CLICK-END']:
-                    if k in ('CLICK', 'CLICK-END'):
+                for k in parts + ['END']:
+                    if k in ('CLICK', 'PAUSE', 'END'):
                         if run_keys:
                             type_keys(run_keys)
                             run_keys = []
                         if k == 'CLICK':
                             time.sleep(0.3)
                             click(*app.field)
+                        elif k == 'PAUSE':
+                            time.sleep(0.3 + CLICK_SECONDS)
                     else:
                         run_keys.append(k)
                 time.sleep(0.5)
@@ -142,26 +151,31 @@ def main():
                 injected = sum(1 for e in events if e[1] == 'key' and e[4] == 'inj')
                 got = read_all()
                 ok = same_text(got, want)
-                if i == 0:
-                    first_ok = ok
-                # A click case passes only next to a control that restored.
-                unproven = a.cases == 'caret' and i > 0 and not first_ok
+                oks.append(ok)
+                # A click case counts only next to its control, the case
+                # before it, having restored.
+                control = i - 1 if a.cases == 'caret' and 'CLICK' in parts else None
+                unproven = control is not None and not oks[control]
+                is_control = a.cases == 'caret' and i + 1 < len(cases) and 'CLICK' in cases[i + 1][0]
                 if unproven:
                     ok = False
+                if is_control and not ok:
+                    controls_failed = True
                 good += ok
-                caret_failed |= a.cases == 'caret' and not ok and not unproven
+                # A failed control is inconclusive (3), not a regression (4).
+                caret_failed |= a.cases == 'caret' and not ok and not unproven and not is_control
                 if not ok:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
-                       'probe_text': probe_text, 'inconclusive': unproven if a.cases == 'caret' else False}
+                       'probe_text': probe_text, 'inconclusive': unproven, 'control': control}
                 out.write(json.dumps(row, ensure_ascii=False) + '\n')
                 out.flush()
-                verdict = 'N/A' if a.cases == 'caret' and unproven else ('OK ' if ok else 'BAD')
+                verdict = 'N/A' if unproven else ('OK ' if ok else 'BAD')
                 print(name, i, verdict, repr(got), f'inj={injected}', flush=True)
             note = ''
-            if a.cases == 'caret' and not first_ok:
+            if controls_failed:
                 # Without a word end that restores, a click has nothing to stop.
-                note = ' (control s0 failed: click cases inconclusive)'
+                note = ' (a control failed: its click case is inconclusive)'
                 inconclusive.append(name)
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
             apps.kill_all()
