@@ -193,8 +193,7 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
             None => log("InputMethod not known, typing Telex"),
         }
     }
-    // The core calls the "hoà" place old_tone_place.
-    settings.old_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
+    settings.modern_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
     settings
 }
 
