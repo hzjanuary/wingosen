@@ -208,9 +208,10 @@ struct Inner {
     dropped_at: Option<std::time::Instant>,
     /// A key replayed through SendInput, to be eaten when it arrives here.
     swallow: Option<usize>,
-    /// The context whose last Space dropped keys, for Backspace there alone
-    /// to bring them back.
-    back_ctx: Option<usize>,
+    /// The context whose last Space dropped keys and the text it left before
+    /// the caret: Backspace brings the keys back only there, with the caret
+    /// where the Space left it.
+    back_at: Option<(usize, String)>,
     /// A Backspace went to a window-route app: what it did is read at the
     /// next key, once the app has handled it.
     window_back: bool,
@@ -309,7 +310,7 @@ impl TextService {
                 reseed: None,
                 dropped_at: None,
                 swallow: None,
-                back_ctx: None,
+                back_at: None,
                 window_back: false,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
@@ -645,7 +646,8 @@ impl TextService_Impl {
             if inner.as_keys || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace) {
                 return Plan::Pass;
             }
-            if inner.back_ctx != Some(ctx_id(ctx)) || !check_clicks(&mut inner) || !inner.word.can_take_back() {
+            let here = inner.back_at.as_ref().is_some_and(|(id, _)| *id == ctx_id(ctx));
+            if !here || !check_clicks(&mut inner) || !inner.word.can_take_back() {
                 return Plan::Pass;
             }
         }
@@ -668,6 +670,13 @@ impl TextService_Impl {
                 return Ok(());
             }
             let Ok(text) = edit::text_before(&sel, ec, LEAD_READ) else { return Ok(()) };
+            let left = this.inner.borrow_mut().back_at.take().map(|(_, left)| left);
+            if left.as_deref() != Some(text.as_str()) {
+                // The caret moved or the text changed since the Space.
+                config::detail("take back: caret not where the Space left it");
+                this.inner.borrow_mut().word.forget_take_back();
+                return Ok(());
+            }
             let Some((del_chars, insert)) = this.inner.borrow_mut().word.take_back(&text) else {
                 config::detail("take back: field changed, left to the app");
                 return Ok(());
@@ -1401,10 +1410,7 @@ impl TextService_Impl {
                 }
             }
             let new = this.inner.borrow_mut().word.type_key(ch, before).to_owned();
-            {
-                let mut inner = this.inner.borrow_mut();
-                inner.back_ctx = inner.word.can_take_back().then(|| ctx_id(&ctx2));
-            }
+            this.inner.borrow_mut().back_at = None;
             let (del_chars, insert) = suffix_edit(before, &new);
             let delete = utf16_len_of_last_chars(before, del_chars);
             if let Err(e) = edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION) {
@@ -1421,6 +1427,13 @@ impl TextService_Impl {
             };
             if back.ends_with(&new) {
                 config::detail("in-place: written and read back");
+                let can_take_back = this.inner.borrow().word.can_take_back();
+                if can_take_back
+                    && let Some(sel) = edit::selection(&ctx2, ec)?
+                    && let Ok(left) = edit::text_before(&sel, ec, LEAD_READ)
+                {
+                    this.inner.borrow_mut().back_at = Some((ctx_id(&ctx2), left));
+                }
                 this.inner.borrow_mut().expect = Some(new.clone());
                 this.inner.borrow_mut().verified.insert(ctx_id(&ctx2));
             } else {
@@ -2085,7 +2098,7 @@ impl TextService_Impl {
                 }
             }
             inner.word.forget_take_back();
-            inner.back_ctx = None;
+            inner.back_at = None;
             inner.word.reset();
             inner.composition = None;
             inner.adopt = None;
