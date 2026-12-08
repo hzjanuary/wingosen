@@ -921,7 +921,7 @@ impl TextService_Impl {
         let variant = self.inner.borrow().transitory;
         config::detail(&format!("imm {variant:?}: word unreadable, separator sent as it is"));
         match variant {
-            Transitory::Message => self.commit_text(ctx, &text),
+            Transitory::Message | Transitory::Reconvert => self.commit_text(ctx, &text),
             Transitory::MessageChars => {
                 imm::send_chars(hwnd, &text);
                 true
@@ -1388,7 +1388,9 @@ impl TextService_Impl {
             return Plan::Pass;
         }
         let Some(w) = self.own_word(ctx) else { return Plan::Pass };
-        if w.is_empty() {
+        if w.is_empty() || !self.selection_empty(ctx) {
+            // A selection (an inline completion) is the app's to replace:
+            // keys sent for the word would delete it first.
             return Plan::Pass;
         }
         let mut inner = self.inner.borrow_mut();
@@ -1399,6 +1401,21 @@ impl TextService_Impl {
         } else {
             Plan::Pass
         }
+    }
+
+    /// Whether the context shows a caret with nothing selected; false when
+    /// it cannot be read.
+    fn selection_empty(&self, ctx: &ITfContext) -> bool {
+        let ctx2 = ctx.clone();
+        let empty = Rc::new(Cell::new(false));
+        let empty2 = empty.clone();
+        self.edit(ctx, false, move |ec| {
+            if let Some(sel) = edit::selection(&ctx2, ec)? {
+                empty2.set(edit::is_empty(&sel, ec)?);
+            }
+            Ok(())
+        });
+        empty.get()
     }
 
     /// The word before the caret: the one kept from the keys while the text
