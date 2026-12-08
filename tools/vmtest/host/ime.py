@@ -61,6 +61,11 @@ def settings(**values):
     return u('; '.join(lines))
 
 
+def input_method():
+    """The InputMethod value on the VM: '' when unset, TIMEOUT if the agent did not answer."""
+    return u('(Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).InputMethod')
+
+
 def parse_settings(pairs):
     """['Transitory=message', 'Log=2'] -> {'Transitory': 'message', 'Log': 2}."""
     out = {}

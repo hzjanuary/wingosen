@@ -32,14 +32,18 @@ pub struct Word {
     /// Ngo Sen's typing engine, made at first use so the word lists can be
     /// built on another thread meanwhile.
     typing: Option<Typing>,
-    /// Text of the current word as it stands before the caret.
+    /// Text of the current word as it stands before the caret. Never drops
+    /// text the field shows: a composition ends with it.
     shown: String,
     /// What `type_key` last returned.
     out: String,
-    /// Text the engine committed while the word in the field goes on (an
+    /// Start of `shown` the engine committed while the word goes on (an
     /// input method that gives up on a word mid-way, "file[" in Microsoft
-    /// layout): it stays at the start of `shown`.
-    held: String,
+    /// layout). It stays as it is; the engine holds only what follows.
+    committed: String,
+    /// The word cannot be rebuilt as written (a pasted "café"): its keys are
+    /// typed as they are until the word ends.
+    literal: bool,
 }
 
 impl Default for Word {
@@ -50,7 +54,7 @@ impl Default for Word {
 
 impl Word {
     pub fn new() -> Self {
-        Self { typing: None, shown: String::new(), out: String::new(), held: String::new() }
+        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false }
     }
 
     fn typing(&mut self) -> &mut Typing {
@@ -59,9 +63,8 @@ impl Word {
 
     /// Takes up the settings last given to `set_settings`, forgetting the word.
     pub fn reload(&mut self) {
+        self.reset();
         self.typing = None;
-        self.shown.clear();
-        self.held.clear();
     }
 
     /// Whether the input method builds words with `ch` though it is not a
@@ -81,18 +84,22 @@ impl Word {
             t.reset();
         }
         self.shown.clear();
-        self.held.clear();
+        self.committed.clear();
+        self.literal = false;
     }
 
     /// Whether typing `ch` would change the word beyond appending `ch`.
     /// When false the key can go to the app untouched. Leaves the engine as
     /// it was.
     pub fn would_change(&mut self, ch: char) -> bool {
+        if self.literal {
+            return false;
+        }
         let peek = self.typing().peek(Key::Char(ch));
         if !peek.took {
             return false;
         }
-        let new = format!("{}{}{}", self.held, peek.commit, peek.preedit);
+        let new = format!("{}{}{}", self.committed, peek.commit, peek.preedit);
         !is_append(&self.shown, &new, ch)
     }
 
@@ -101,42 +108,62 @@ impl Word {
         if before == self.shown {
             return;
         }
-        if let Some(ch) = single_appended(&self.shown, before) {
-            let t = self.typing();
-            let took = t.key(Key::Char(ch));
-            let commit = t.take_commit();
-            let preedit = t.preedit().to_owned();
-            self.held.push_str(&commit);
-            if took && format!("{}{preedit}", self.held) == before {
-                self.shown.push(ch);
-                return;
-            }
-        }
         if before.is_empty() {
             self.reset();
             return;
         }
-        // Text the engine committed stays as it is; first try to rebuild only
-        // what follows it, then the whole word. A word the engine cannot hold
-        // as written ("café") is all held: keys only add to it, and nothing
-        // the field shows is ever dropped from `shown`, which a composition
-        // ends with.
-        let held = std::mem::take(&mut self.held);
-        let tries: &[usize] = if !held.is_empty() && before.starts_with(&held) { &[held.len(), 0] } else { &[0] };
-        let mut kept = None;
-        for &at in tries {
-            if self.rebuilds(&before[at..]) {
-                kept = Some(at);
-                break;
+        if let Some(ch) = single_appended(&self.shown, before) {
+            if self.literal {
+                self.shown.push(ch);
+                return;
+            }
+            if self.step(ch, before) {
+                return;
             }
         }
-        let at = kept.unwrap_or_else(|| {
-            self.typing().reset();
-            before.len()
-        });
-        self.held.push_str(&before[..at]);
+        self.resync(before);
+    }
+
+    /// Types the one key that took the word to `before`; false if the engine
+    /// shows something else.
+    fn step(&mut self, ch: char, before: &str) -> bool {
+        let t = self.typing();
+        let took = t.key(Key::Char(ch));
+        let commit = t.take_commit();
+        let preedit = t.preedit().to_owned();
+        if !took || before != format!("{}{commit}{preedit}", self.committed) {
+            return false;
+        }
+        self.committed.push_str(&commit);
         self.shown.clear();
         self.shown.push_str(before);
+        true
+    }
+
+    /// Takes up `before` from scratch: what follows the committed start, else
+    /// the whole word, else the word is typed literally from here on.
+    fn resync(&mut self, before: &str) {
+        let committed = std::mem::take(&mut self.committed);
+        self.literal = false;
+        self.shown.clear();
+        self.shown.push_str(before);
+        if !committed.is_empty() && before.starts_with(&committed) {
+            if self.rebuilds(&before[committed.len()..]) {
+                self.committed = committed;
+            } else {
+                // Rebuilding it whole would put the committed text back into
+                // the engine, which then rewrites it on the next key.
+                self.go_literal();
+            }
+        } else if !self.rebuilds(before) {
+            self.go_literal();
+        }
+    }
+
+    fn go_literal(&mut self) {
+        self.typing().reset();
+        self.committed.clear();
+        self.literal = true;
     }
 
     /// Starts the engine's word over as `word`; false if it cannot show it
@@ -157,26 +184,27 @@ impl Word {
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.sync(before);
         self.out.clear();
-        // sync holds what the engine cannot take up, so it always agrees.
-        debug_assert_eq!(self.shown, before);
-        let t = self.typing();
-        let took = t.key(Key::Char(ch));
-        let commit = t.take_commit();
-        let preedit = t.preedit().to_owned();
-        if took {
-            self.out.push_str(&self.held);
-            self.out.push_str(&commit);
-            self.held.push_str(&commit);
-            self.out.push_str(&preedit);
-            // The engine's word, digits included: in a composition it is
-            // what the next key's `before` will be.
-            self.shown = format!("{}{preedit}", self.held);
-        } else {
-            // Left to the caller: the key is typed as it is.
-            self.out.push_str(before);
-            self.out.push(ch);
-            self.reset();
+        if !self.literal {
+            let t = self.typing();
+            let took = t.key(Key::Char(ch));
+            let commit = t.take_commit();
+            let preedit = t.preedit().to_owned();
+            if took {
+                self.out.push_str(&self.committed);
+                self.out.push_str(&commit);
+                self.out.push_str(&preedit);
+                self.committed.push_str(&commit);
+                // The engine's word, digits included: in a composition it is
+                // what the next key's `before` will be.
+                self.shown.clone_from(&self.out);
+                return &self.out;
+            }
+            // Left to the caller: from here the word is typed as it is.
+            self.go_literal();
         }
+        self.out.push_str(before);
+        self.out.push(ch);
+        self.shown.clone_from(&self.out);
         &self.out
     }
 }
@@ -303,8 +331,16 @@ mod tests {
         w
     }
 
-    fn type_into(mut w: Word, keys: &str) -> String {
-        let mut doc = String::new();
+    fn type_into(w: Word, keys: &str) -> String {
+        type_after(w, "", keys)
+    }
+
+    /// Types `keys` the host's way into a field that already holds `doc`.
+    fn type_after(mut w: Word, doc: &str, keys: &str) -> String {
+        let mut doc = doc.to_string();
+        if let Some(word) = trailing_word(&doc) {
+            w.sync(word);
+        }
         for ch in keys.chars() {
             if ch == ' ' {
                 doc.push(' ');
@@ -436,6 +472,26 @@ mod tests {
         want.pop();
         want.push(' ');
         assert_eq!(after, want, "typed {typed:?}");
+    }
+
+    #[test]
+    fn cafe_then_bar_stays_literal() {
+        // No word boundary after a word the engine cannot hold: the rest of
+        // it is typed as it is, not as a new syllable ("cafébả").
+        assert_eq!(type_after(Word::new(), "café", "bar"), "cafébar");
+        assert_eq!(type_after(Word::new(), "café", "bar vieetj"), "cafébar việt");
+    }
+
+    #[test]
+    fn retyped_key_after_backspace_keeps_marks() {
+        // "blô" after the committed "file[" cannot be rebuilt alone; putting
+        // "file[" back into the engine would strip the circumflex.
+        let w = || word_with("Microsoft layout");
+        let typed = type_composed(w(), "file[bl4a");
+        let mut want = typed.clone();
+        want.pop();
+        want.push_str("a ");
+        assert_eq!(type_composed(w(), "file[bl4a<a "), want, "typed {typed:?}");
     }
 
     #[test]

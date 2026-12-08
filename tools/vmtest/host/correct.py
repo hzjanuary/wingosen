@@ -82,12 +82,13 @@ def main():
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
     print(run, flush=True)
-    caret_blink(False)
     lines = []
-    out = open(run / 'results.jsonl', 'w')
+    out = None
     # Stays nonzero unless every app ran through.
     status = 1
     try:
+        caret_blink(False)
+        out = open(run / 'results.jsonl', 'w')
         # The input method is global: set it where it is known to work.
         ime.ensure(apps.ready('notepad'), 'wingosen')
         for name in a.apps.split(','):
@@ -122,11 +123,16 @@ def main():
             # failure here must not keep the run from being recorded.
             try:
                 ime.settings(InputMethod=None)
+                # The agent answers TIMEOUT rather than raising: read it back.
+                left = ime.input_method()
+                if left:
+                    raise RuntimeError(f'InputMethod reads {left!r}')
             except Exception as e:  # noqa: BLE001
                 print(f'could not put the VM back on Telex: {e}', file=sys.stderr)
                 lines.append(f'VM may still be on {want_method}: {e}')
                 status = status or 2
-        out.close()
+        if out:
+            out.close()
         summary = '\n'.join(lines) + '\n'
         runlog.finish(run, summary, status)
         print(summary)
