@@ -42,13 +42,18 @@ def key(*names, hold=15):
     dom.sendKey(libvirt.VIR_KEYCODE_SET_LINUX, hold, [K[n] for n in names], len(names), 0)
 
 
+# Characters typed with Shift on a US layout, and the key under them.
+SHIFTED = {':': ';', '!': '1', '?': '/'}
+
+
 def type_(text, gap=0.06):
     for ch in text:
         if ch.isupper():
             key('SHIFT', ch.lower(), hold=40)
             time.sleep(0.06)
-        elif ch == ':':
-            key('SHIFT', ';')
+        elif ch in SHIFTED:
+            key('SHIFT', SHIFTED[ch], hold=40)
+            time.sleep(0.06)
         else:
             key(ch)
         time.sleep(gap)
@@ -76,11 +81,12 @@ def roll_events(keys, flight, dwell):
     names = [k for part in keys for k in ([part] if len(part) > 1 and part in K else part)]
     downs = []
     for i, name in enumerate(names):
-        code = K[name.lower()] if len(name) == 1 else K[name]
+        base = SHIFTED.get(name, name.lower())
+        code = K[base] if len(name) == 1 else K[name]
         # QEMU's key numbers match Linux key codes only below the extended keys.
         if code > 83:
             raise ValueError(f'roll cannot send {name!r}')
-        downs.append((i * flight, code, len(name) == 1 and name.isupper()))
+        downs.append((i * flight, code, len(name) == 1 and (name.isupper() or name in SHIFTED)))
     events = []
     for i, (t, code, shift) in enumerate(downs):
         up = t + dwell

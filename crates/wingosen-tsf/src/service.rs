@@ -219,6 +219,9 @@ struct Inner {
     console_del: bool,
     /// Clicks seen when the console tail was last trusted.
     console_clicks: u32,
+    /// Mouse presses seen when the word's keys were last trusted, see
+    /// `check_clicks`.
+    word_presses: u32,
     /// This process is listed in ConsoleProcs.
     force_console: bool,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
@@ -300,6 +303,7 @@ impl TextService {
                 key_seen: false,
                 console_del: false,
                 console_clicks: 0,
+                word_presses: 0,
                 force_console: false,
                 console: false,
                 tail: ConsoleTail::default(),
@@ -461,6 +465,7 @@ impl TextService_Impl {
             // kept from the keys no longer ends the line. Without the click
             // watch word ends are left alone.
             let watched = clickwatch::start();
+            // Wheel turns too: a terminal app (Vim) may move its cursor on them.
             let clicks = clickwatch::count();
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
@@ -478,6 +483,10 @@ impl TextService_Impl {
             inner.word.sync(inner.tail.word());
             let changes = if letter.is_some() { inner.word.would_change(ch) } else { inner.word.end_changes(ch) };
             return if changes { Plan::Console(ch) } else { Plan::Pass };
+        }
+        if letter.is_some() && self.inner.borrow().composition.is_none() {
+            // A click before this letter: the word typed from here is new.
+            check_clicks(&mut self.inner.borrow_mut());
         }
         if letter.is_some() {
             self.check_hidden_text(ctx);
@@ -593,7 +602,7 @@ impl TextService_Impl {
                 return Plan::Pass;
             }
         }
-        if read_only(ctx) {
+        if read_only(ctx) || !check_clicks(&mut self.inner.borrow_mut()) {
             return Plan::Pass;
         }
         if !self.sync_now(ctx) {
@@ -1112,8 +1121,9 @@ impl TextService_Impl {
         let Ok(text) = edit::text_before(sel, ec, LEAD_READ) else { return Ok(None) };
         let Some(before) = trailing_word(&text) else { return Ok(None) };
         let mut inner = self.inner.borrow_mut();
+        let watched = check_clicks(&mut inner);
         sync_word(&mut inner, &text);
-        if !inner.word.end_changes(c) {
+        if !watched || !inner.word.end_changes(c) {
             return Ok(None);
         }
         let new = inner.word.type_key(c, before).to_owned();
@@ -1186,8 +1196,9 @@ impl TextService_Impl {
                 // Planned on an earlier read: the word here must still be
                 // one ending changes, else the key goes to the app.
                 let mut inner = this.inner.borrow_mut();
+                let watched = check_clicks(&mut inner);
                 sync_word(&mut inner, &text);
-                if !inner.word.end_changes(ch) {
+                if !watched || !inner.word.end_changes(ch) {
                     config::detail("word end: no change here, left to the app");
                     return Ok(());
                 }
@@ -1304,10 +1315,13 @@ impl TextService_Impl {
     /// A key left to the app (Backspace, arrows, Home/End) may move the
     /// caret back onto a word.
     fn note_caret_key(&self, vk: usize, plan: Plan) {
-        if (0x21..=0x28).contains(&vk) && self.inner.borrow().composition.is_none() {
-            // Page, Home, End and arrows move the caret: the word it lands
-            // on was not typed with the keys kept so far. A composition's
-            // word is kept for recall first (`remember_for_left`).
+        // VK_PROCESSKEY and VK_PACKET carry text, ours included (SendInput).
+        let types_text = is_printable(vk) || letter_for(vk).is_some() || matches!(vk, 0x08 | 0xE5 | 0xE7);
+        if !types_text && !is_toggle_or_shift(vk) && self.inner.borrow().composition.is_none() {
+            // Keys that type no text (arrows, Home, Tab, Enter, F3 to find
+            // next) may move the caret or select: the word it lands on was
+            // not typed with the keys kept so far. A composition's word is
+            // kept for recall first (`remember_for_left`).
             self.inner.borrow_mut().word.moved();
         }
         if plan == Plan::Pass && !is_toggle_or_shift(vk) {
@@ -1321,9 +1335,17 @@ impl TextService_Impl {
         }
         if plan == Plan::Pass && letter_for(vk).is_none() && self.inner.borrow().as_keys {
             self.own_key(vk);
-        } else if self.inner.borrow().as_keys && modifier_down() && !is_toggle_or_shift(vk) {
-            // A shortcut (Ctrl+A, Ctrl+V) may change the field unseen.
-            own_forget(&mut self.inner.borrow_mut());
+        } else if modifier_down() && !is_toggle_or_shift(vk) {
+            // A shortcut (Ctrl+A, Ctrl+V, Ctrl+Left) may change the field or
+            // move the caret unseen. A live composition keeps its word until
+            // it is committed.
+            let mut inner = self.inner.borrow_mut();
+            if inner.composition.is_none() {
+                inner.word.moved();
+            }
+            if inner.as_keys {
+                own_forget(&mut inner);
+            }
         }
     }
 
@@ -1364,6 +1386,9 @@ impl TextService_Impl {
             return Plan::Pass;
         }
         let mut inner = self.inner.borrow_mut();
+        if !check_clicks(&mut inner) {
+            return Plan::Pass;
+        }
         inner.word.sync(&w);
         if inner.word.end_changes(c) {
             config::detail("as keys: word end changes the word");
@@ -1957,6 +1982,23 @@ fn sync_word(inner: &mut Inner, text: &str) {
     inner.word.sync_text(text);
 }
 
+/// Forgets the word's keys when a mouse button went down since the last
+/// look: a click can move the caret to an identical word, select or paste,
+/// and the text may read the same. Arrows and shortcuts do the same in
+/// `note_caret_key`. False when clicks cannot be seen: a word end then
+/// leaves the word alone.
+fn check_clicks(inner: &mut Inner) -> bool {
+    if !clickwatch::start() {
+        return false;
+    }
+    let presses = clickwatch::presses();
+    if presses != inner.word_presses {
+        inner.word_presses = presses;
+        inner.word.moved();
+    }
+    true
+}
+
 fn own_set(inner: &mut Inner, w: String) {
     inner.own_seen.push_back((w.clone(), std::time::Instant::now()));
     while inner.own_seen.len() > 64 {
@@ -2295,7 +2337,8 @@ const MODE_COMPARTMENT: GUID = GUID::from_u128(0x5e0f1c2a_8b7d_4e63_a1f4_3c9d2b6
 /// In English keys pass without the checks that would clear them when the
 /// caret moves, so after a switch the caret may be anywhere.
 fn forget_for_mode(inner: &mut Inner) {
-    inner.word.reset();
+    // Keys typed in the other mode were not seen: the caret may be anywhere.
+    inner.word.moved();
     inner.tail.reset();
     inner.recall = None;
     inner.replay = None;

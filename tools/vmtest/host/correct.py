@@ -19,8 +19,8 @@ import apps
 import ime
 import probe
 import runlog
-from cases import ENGLISH_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS
-from vm import caret_blink, press, read_all, roll, shot
+from cases import CARET_SENTENCES, ENGLISH_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS
+from vm import caret_blink, click, press, read_all, roll, shot
 
 
 def same_text(got, want):
@@ -55,13 +55,16 @@ def main():
     ap.add_argument('--apps', required=True)
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
-    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english'], default='sentences')
+    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret'], default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
     ap.add_argument('--set', action='append', metavar='NAME=VALUE',
                     help='wingosen setting written before the apps open (empty value removes it)')
     a = ap.parse_args()
 
+    if a.cases == 'caret' and any(apps.APPS[n].addr for n in a.apps.split(',')):
+        # CLICK clicks the app's field, not an address bar.
+        ap.error('--cases caret needs apps typed into their field, not an address bar')
     settings = ime.parse_settings(a.set)
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.
@@ -78,7 +81,7 @@ def main():
     else:
         pace = f'{int(a.gap * 1000)} ms/key'
         type_keys = lambda keys: press(keys, a.gap)  # noqa: E731
-    cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES}.get(a.cases, SENTENCES)
+    cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
     print(run, flush=True)
@@ -100,7 +103,19 @@ def main():
             for i, (keys, want) in enumerate(cases):
                 apps.clear(app)
                 probe.cmd('start')
-                type_keys(keys)
+                # 'CLICK' clicks the app's field between runs of keys.
+                parts = [keys] if isinstance(keys, str) else keys
+                run_keys = []
+                for k in parts + ['CLICK-END']:
+                    if k in ('CLICK', 'CLICK-END'):
+                        if run_keys:
+                            type_keys(run_keys)
+                            run_keys = []
+                        if k == 'CLICK':
+                            time.sleep(0.3)
+                            click(*app.field)
+                    else:
+                        run_keys.append(k)
                 time.sleep(0.5)
                 events = probe.fetch(f'{name}-s{i}', run / 'keys', images=False)
                 injected = sum(1 for e in events if e[1] == 'key' and e[4] == 'inj')

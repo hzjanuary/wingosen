@@ -13,6 +13,7 @@ thread_local! {
     static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
     static CLICKED: Cell<bool> = const { Cell::new(false) };
     static COUNT: Cell<u32> = const { Cell::new(0) };
+    static PRESSES: Cell<u32> = const { Cell::new(0) };
 }
 
 unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -24,6 +25,7 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     {
         CLICKED.set(true);
         COUNT.set(COUNT.get().wrapping_add(1));
+        PRESSES.set(PRESSES.get().wrapping_add(1));
     }
     // Ctrl+Shift+wheel is a shortcut (zoom) but does not move the caret.
     if code >= 0 && matches!(wp.0 as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
@@ -62,6 +64,12 @@ pub fn stop() {
 /// Whether a click came since the last call.
 pub fn take() -> bool {
     CLICKED.replace(false)
+}
+
+/// Mouse buttons pressed so far, wheel turns left out: a press can move the
+/// caret, select or paste; a wheel turn only scrolls.
+pub fn presses() -> u32 {
+    PRESSES.get()
 }
 
 /// Clicks and wheel turns seen so far; compared before and after, it does
