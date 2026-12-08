@@ -60,7 +60,7 @@ pub struct Word {
     lead: String,
     /// The keys typed into the engine since it was last reset, when they are
     /// all it was given (not rebuilt from text): Backspace replays them.
-    keys: Option<Vec<char>>,
+    keys: Option<Vec<Key>>,
 }
 
 /// Steps kept through Backspace before the word is rebuilt instead.
@@ -219,27 +219,37 @@ impl Word {
     /// Backspace: the engine is given the keys typed so far less the ones
     /// that made the deleted character, the longest run of them that shows
     /// `before`. A Backspace key would leave a key behind where two made one
-    /// character ("ss" makes "s" in "isue"); "i" + "h" must give "ih".
-    /// False if no run shows `before`.
+    /// character ("ss" makes "s" in "isue"); "i" + "h" must give "ih". Where
+    /// no run shows `before` ("basx" less "x" is "bas", which "bas" types as
+    /// "bá"), the engine's own Backspace after all the keys. False if that
+    /// does not show `before` either.
     fn back(&mut self, before: &str) -> bool {
-        let Some(keys) = self.keys.take() else { return false };
+        let Some(mut keys) = self.keys.take() else { return false };
         let t = self.typing();
-        for n in (0..keys.len()).rev() {
+        let mut replay = |keys: &[Key]| {
             t.reset();
-            let mut shows = String::new();
-            for &k in &keys[..n] {
-                t.key(Key::Char(k));
-                shows.push_str(&t.take_commit());
+            let mut commit = String::new();
+            for &k in keys {
+                t.key(k);
+                commit.push_str(&t.take_commit());
             }
-            if shows.is_empty() && t.preedit() == before {
-                self.steps = n;
-                self.keys = Some(keys[..n].to_vec());
-                self.shown.clear();
-                self.shown.push_str(before);
-                return true;
+            commit.is_empty() && t.preedit() == before
+        };
+        let found = (0..keys.len()).rev().find(|&n| replay(&keys[..n]));
+        match found {
+            Some(n) => keys.truncate(n),
+            None => {
+                keys.push(Key::Backspace);
+                if !replay(&keys) {
+                    return false;
+                }
             }
         }
-        false
+        self.steps = keys.len();
+        self.keys = Some(keys);
+        self.shown.clear();
+        self.shown.push_str(before);
+        true
     }
 
     /// Types the one key that took the word to `before`; false if the engine
@@ -254,7 +264,7 @@ impl Word {
             return false;
         }
         if let Some(keys) = &mut self.keys {
-            keys.push(ch);
+            keys.push(Key::Char(ch));
         }
         self.committed.push_str(&commit);
         self.shown.clear();
@@ -318,7 +328,7 @@ impl Word {
             let preedit = t.preedit().to_owned();
             if took {
                 if let Some(keys) = &mut self.keys {
-                    keys.push(ch);
+                    keys.push(Key::Char(ch));
                 }
                 self.out.push_str(&self.committed);
                 self.out.push_str(&commit);
@@ -746,6 +756,33 @@ mod tests {
         w.sync(&doc);
         assert_eq!(doc, "isue");
         assert_eq!(w.end_word(' '), "issue ");
+    }
+
+    #[test]
+    fn backspace_where_no_key_run_shows_the_word() {
+        // "bassx" less "x" reads "bass", which no run of its keys types
+        // ("bass" types "bass", "bas" types "bá"): the engine's own Backspace
+        // still keeps the word for its end.
+        let mut w = Word::new();
+        let mut doc = String::new();
+        for c in "bassx".chars() {
+            if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+            w.sync(&doc);
+        }
+        let typed = doc.clone();
+        doc.pop();
+        w.sync(&doc);
+        let mut fresh = Word::new();
+        let mut plain = String::new();
+        for c in "bassx".chars() {
+            plain = fresh.type_key(c, &plain).to_string();
+        }
+        assert_eq!(typed, plain);
+        assert_eq!(w.end_word(' '), "bass ", "typed {typed:?}, left {doc:?}");
     }
 
     #[test]

@@ -46,9 +46,12 @@ def rescore(run):
     totals = {}
     for r in rows:
         r['ok'] = same_text(r['got'], r['want'])
-        if caret and r.get('control') is not None:
-            # As at run time: a click case counts only next to its passing control.
-            r['inconclusive'] = not texts.get((r['app'], r['control']), False)
+        if caret:
+            # As at run time: nothing counts where the probe saw no IME, and a
+            # case with a control only next to that control passing.
+            control = r.get('control')
+            r['inconclusive'] = r.get('ime_on') is False or (
+                control is not None and not texts.get((r['app'], control), False))
             r['ok'] = r['ok'] and not r['inconclusive']
         good, n = totals.get(r['app'], (0, 0))
         totals[r['app']] = (good + r['ok'], n + 1)
@@ -136,6 +139,10 @@ def main():
             app = apps.ready(name)
             probe_text = ime.probe_text(app)
             print(name, 'probe typed', repr(probe_text), flush=True)
+            # Gated suites are Telex: the probe "aa1" types "â1" through the
+            # IME. Raw keys type "issue " too, so a control proves nothing
+            # without it.
+            ime_on = a.cases not in GATED or 'â' in probe_text
             probe.cmd('band 0 0 1 1')
             good = 0
             oks = []
@@ -176,7 +183,7 @@ def main():
                     control = i - 1
                 elif a.cases in GATED and not is_control and i > 0:
                     control = 0
-                unproven = control is not None and not oks[control]
+                unproven = not ime_on or (control is not None and not oks[control])
                 if unproven:
                     ok = False
                 if is_control and not ok:
@@ -187,7 +194,8 @@ def main():
                 if not ok:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
-                       'probe_text': probe_text, 'inconclusive': unproven, 'control': control}
+                       'probe_text': probe_text, 'inconclusive': unproven, 'control': control,
+                       'ime_on': ime_on}
                 out.write(json.dumps(row, ensure_ascii=False) + '\n')
                 out.flush()
                 verdict = 'N/A' if unproven else ('OK ' if ok else 'BAD')
