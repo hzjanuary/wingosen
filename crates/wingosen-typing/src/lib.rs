@@ -821,6 +821,33 @@ mod tests {
         assert!(got.starts_with("viê"), "left {doc:?}, got {got:?}, fresh {want:?}");
     }
 
+    /// Types `keys` (`<` for Backspace) as the host does, syncing after each.
+    fn type_with_backspaces(keys: &str) -> String {
+        let mut w = Word::new();
+        let mut doc = String::new();
+        for c in keys.chars() {
+            if c == '<' {
+                doc.pop();
+            } else if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+            w.sync(&doc);
+        }
+        w.end_word(' ')
+    }
+
+    #[test]
+    fn backspace_keeps_the_keys_of_what_is_left() {
+        // Seven Backspaces in a row keep the keys "issue" needs at its end.
+        assert_eq!(type_with_backspaces("issuetracker<<<<<<<"), "issue ");
+        // The two keys behind a letter that took a mark off, in either case.
+        assert_eq!(type_with_backspaces("isS<h"), "ih ");
+        // A tone typed and taken back before a deleted final consonant.
+        assert_eq!(type_with_backspaces("testjs<h"), "tesh ");
+    }
+
     #[test]
     fn backspaces_do_not_bring_letters_back() {
         // "issue" shows "isue"; three Backspaces leave "i", and "h" makes "ih".
