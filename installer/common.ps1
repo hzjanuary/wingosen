@@ -164,6 +164,21 @@ function Get-EffectiveHotkey([string]$name) {
     return $null
 }
 
+# The toggle values as they are now, to put back exactly if a step fails.
+function Get-HotkeyValues {
+    $values = @{}
+    foreach ($name in 'Language Hotkey', 'Hotkey', 'Layout Hotkey') { $values[$name] = Get-HotkeyValue $name }
+    $values
+}
+
+function Set-HotkeyValues([hashtable]$values) {
+    foreach ($name in $values.Keys) {
+        if ($null -eq $values[$name]) { Remove-ItemProperty $ToggleKey $name -ErrorAction SilentlyContinue }
+        else { Set-ItemProperty $ToggleKey $name $values[$name] -Type String }
+    }
+    Update-WindowsHotkeys
+}
+
 function Update-WindowsHotkeys {
     # SPI_SETLANGTOGGLE: Windows reads the toggle values again now.
     [void][Wingosen.Native]::SystemParametersInfo(0x5B, 0, [IntPtr]::Zero, 0)

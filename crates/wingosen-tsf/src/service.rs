@@ -2154,12 +2154,17 @@ impl TextService_Impl {
         let granted = match ctx {
             Some(ctx) => match self.request(&ctx, sync_flags(true), body) {
                 Granted::Busy => {
-                    let this = self.to_object();
+                    // Detached now: a key typed before the queued edit runs
+                    // must start a new composition, not write into this one.
+                    {
+                        let mut inner = self.inner.borrow_mut();
+                        inner.composition = None;
+                        inner.comp_keys = None;
+                        inner.prefix.clear();
+                    }
                     let ended = comp.clone();
                     let body = move |ec| {
-                        if this.inner.borrow().composition.as_ref() == Some(&ended) {
-                            this.finish_composition(ec);
-                        }
+                        let _ = unsafe { ended.EndComposition(ec) };
                         Ok(())
                     };
                     self.request(&ctx, TF_ES_ASYNC | TF_ES_READWRITE, body)
