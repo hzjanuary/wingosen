@@ -58,6 +58,9 @@ pub struct Word {
     steps: usize,
     /// The last `LEAD_CHARS` before the word, reversed, see `sync_text`.
     lead: String,
+    /// The keys typed into the engine since it was last reset, when they are
+    /// all it was given (not rebuilt from text): Backspace replays them.
+    keys: Option<Vec<Key>>,
 }
 
 /// Steps kept through Backspace before the word is rebuilt instead.
@@ -71,7 +74,17 @@ impl Default for Word {
 
 impl Word {
     pub fn new() -> Self {
-        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false, rebuilt: false, steps: 0, lead: String::new() }
+        Self {
+            typing: None,
+            shown: String::new(),
+            out: String::new(),
+            committed: String::new(),
+            literal: false,
+            rebuilt: false,
+            steps: 0,
+            lead: String::new(),
+            keys: Some(Vec::new()),
+        }
     }
 
     fn typing(&mut self) -> &mut Typing {
@@ -132,6 +145,7 @@ impl Word {
         self.literal = false;
         self.rebuilt = false;
         self.steps = 0;
+        self.keys = Some(Vec::new());
     }
 
     /// Whether typing `ch` would change the word beyond appending `ch`.
@@ -202,16 +216,49 @@ impl Word {
         self.resync(before);
     }
 
-    /// Backspace in the engine; false if it shows something other than
-    /// `before`.
+    /// Backspace: the engine is given the keys typed so far less the ones
+    /// that made the deleted character, the longest run of them that shows
+    /// `before`. A Backspace key would leave a key behind where two made one
+    /// character ("ss" makes "s" in "isue"); "i" + "h" must give "ih". Where
+    /// no run shows `before` ("basx" less "x" is "bas", which "bas" types as
+    /// "bá"), the engine's own Backspace after all the keys. False if that
+    /// does not show `before` either. A word rebuilt from text has no keys:
+    /// the engine's Backspace alone, which keeps the marks of what is left.
     fn back(&mut self, before: &str) -> bool {
-        self.steps += 2;
+        let Some(mut keys) = self.keys.take() else {
+            self.steps += 2;
+            let t = self.typing();
+            t.key(Key::Backspace);
+            let commit = t.take_commit();
+            if !commit.is_empty() || t.preedit() != before {
+                return false;
+            }
+            self.shown.clear();
+            self.shown.push_str(before);
+            return true;
+        };
         let t = self.typing();
-        t.key(Key::Backspace);
-        let commit = t.take_commit();
-        if !commit.is_empty() || t.preedit() != before {
-            return false;
+        let mut replay = |keys: &[Key]| {
+            t.reset();
+            let mut commit = String::new();
+            for &k in keys {
+                t.key(k);
+                commit.push_str(&t.take_commit());
+            }
+            commit.is_empty() && t.preedit() == before
+        };
+        let found = (0..keys.len()).rev().find(|&n| replay(&keys[..n]));
+        match found {
+            Some(n) => keys.truncate(n),
+            None => {
+                keys.push(Key::Backspace);
+                if !replay(&keys) {
+                    return false;
+                }
+            }
         }
+        self.steps = keys.len();
+        self.keys = Some(keys);
         self.shown.clear();
         self.shown.push_str(before);
         true
@@ -227,6 +274,9 @@ impl Word {
         let preedit = t.preedit().to_owned();
         if !took || before != format!("{}{commit}{preedit}", self.committed) {
             return false;
+        }
+        if let Some(keys) = &mut self.keys {
+            keys.push(Key::Char(ch));
         }
         self.committed.push_str(&commit);
         self.shown.clear();
@@ -259,6 +309,7 @@ impl Word {
         self.typing().reset();
         self.committed.clear();
         self.literal = true;
+        self.keys = None;
     }
 
     /// Starts the engine's word over as `word`; false if it cannot show it
@@ -267,6 +318,7 @@ impl Word {
     /// would otherwise pile up.
     fn rebuilds(&mut self, word: &str) -> bool {
         self.steps = 1;
+        self.keys = None;
         let t = self.typing();
         t.reset();
         if !word.is_empty() {
@@ -287,6 +339,9 @@ impl Word {
             let commit = t.take_commit();
             let preedit = t.preedit().to_owned();
             if took {
+                if let Some(keys) = &mut self.keys {
+                    keys.push(Key::Char(ch));
+                }
                 self.out.push_str(&self.committed);
                 self.out.push_str(&commit);
                 self.out.push_str(&preedit);
@@ -314,6 +369,7 @@ impl Word {
             self.literal = false;
             self.committed.clone_from(&self.shown);
             self.typing().reset();
+            self.keys = Some(Vec::new());
         }
     }
 }
@@ -712,6 +768,83 @@ mod tests {
         w.sync(&doc);
         assert_eq!(doc, "isue");
         assert_eq!(w.end_word(' '), "issue ");
+    }
+
+    #[test]
+    fn backspace_where_no_key_run_shows_the_word() {
+        // "bassx" less "x" reads "bass", which no run of its keys types
+        // ("bass" types "bass", "bas" types "bá"): the engine's own Backspace
+        // still keeps the word for its end.
+        let mut w = Word::new();
+        let mut doc = String::new();
+        for c in "bassx".chars() {
+            if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+            w.sync(&doc);
+        }
+        let typed = doc.clone();
+        doc.pop();
+        w.sync(&doc);
+        let mut fresh = Word::new();
+        let mut plain = String::new();
+        for c in "bassx".chars() {
+            plain = fresh.type_key(c, &plain).to_string();
+        }
+        assert_eq!(typed, plain);
+        assert_eq!(w.end_word(' '), "bass ", "typed {typed:?}, left {doc:?}");
+    }
+
+    #[test]
+    fn backspace_in_a_rebuilt_word_uses_the_engine() {
+        // A word taken up from the page has no keys to replay: Backspace goes
+        // to the engine, which keeps the marks of the letters left.
+        let mut w = Word::new();
+        let mut doc = String::from("việt");
+        w.sync(&doc);
+        for c in "j".chars() {
+            if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+            w.sync(&doc);
+        }
+        doc.pop();
+        w.sync(&doc);
+        let mut fresh = Word::new();
+        fresh.sync(&doc);
+        let want = if fresh.would_change('a') { fresh.type_key('a', &doc).to_string() } else { format!("{doc}a") };
+        let got = if w.would_change('a') { w.type_key('a', &doc).to_string() } else { format!("{doc}a") };
+        assert!(got.starts_with("viê"), "left {doc:?}, got {got:?}, fresh {want:?}");
+    }
+
+    #[test]
+    fn backspaces_do_not_bring_letters_back() {
+        // "issue" shows "isue"; three Backspaces leave "i", and "h" makes "ih".
+        let mut w = Word::new();
+        let mut doc = String::new();
+        for c in "issue".chars() {
+            if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+            w.sync(&doc);
+        }
+        for _ in 0..3 {
+            doc.pop();
+            w.sync(&doc);
+        }
+        assert_eq!(doc, "i");
+        if w.would_change('h') {
+            doc = w.type_key('h', &doc).to_string();
+        } else {
+            doc.push('h');
+        }
+        assert_eq!(doc, "ih");
     }
 
     #[test]

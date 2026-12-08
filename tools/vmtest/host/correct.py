@@ -19,9 +19,15 @@ import apps
 import ime
 import probe
 import runlog
-from cases import CARET_SENTENCES, ENGLISH_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS
+from cases import CARET_SENTENCES, ENGLISH_SENTENCES, LINE_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS
 from vm import caret_blink, click, press, read_all, roll, shot
 
+
+# Suites whose cases count only next to a control that restored (case 0, or
+# the case before a click case).
+GATED = ('caret', 'lines')
+# Multiline editors the lines suite was checked in.
+LINE_APPS = {'notepad', 'npp', 'vscode'}
 
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
@@ -37,14 +43,19 @@ def rescore(run):
     from pathlib import Path
     run = Path(run)
     rows = [json.loads(line) for line in (run / 'results.jsonl').read_text().splitlines()]
-    caret = json.loads((run / 'meta.json').read_text()).get('cases') == 'caret'
+    caret = json.loads((run / 'meta.json').read_text()).get('cases') in GATED
     texts = {(r['app'], r['sentence']): same_text(r['got'], r['want']) for r in rows}
     totals = {}
     for r in rows:
         r['ok'] = same_text(r['got'], r['want'])
-        if caret and r.get('control') is not None:
-            # As at run time: a click case counts only next to its passing control.
-            r['inconclusive'] = not texts.get((r['app'], r['control']), False)
+        if caret:
+            # As at run time: nothing counts where the probe saw no IME, and a
+            # case with a control only next to that control passing.
+            control = r.get('control')
+            # Runs older than the ime_on field kept the probe's text.
+            ime_on = r.get('ime_on', 'â' in r.get('probe_text', 'â'))
+            r['inconclusive'] = ime_on is False or (
+                control is not None and not texts.get((r['app'], control), False))
             r['ok'] = r['ok'] and not r['inconclusive']
         good, n = totals.get(r['app'], (0, 0))
         totals[r['app']] = (good + r['ok'], n + 1)
@@ -65,24 +76,31 @@ def main():
     ap.add_argument('--apps', required=True)
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
-    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret'], default='sentences')
+    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret', 'lines'], default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
     ap.add_argument('--set', action='append', metavar='NAME=VALUE',
                     help='wingosen setting written before the apps open (empty value removes it)')
     a = ap.parse_args()
 
-    if a.cases == 'caret' and any(apps.APPS[n].addr for n in a.apps.split(',')):
+    if a.cases in GATED and any(apps.APPS[n].addr for n in a.apps.split(',')):
         # CLICK clicks the app's field, not an address bar.
         ap.error('--cases caret needs apps typed into their field, not an address bar')
-    if a.cases == 'caret' and any(v.split('=')[0].lower() != 'log' for v in a.set or []):
+    if a.cases in GATED and any(v.split('=')[0].lower() != 'log' for v in a.set or []):
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases == 'caret' and len(set(a.apps.split(','))) != len(a.apps.split(',')):
+    if a.cases == 'lines' and a.roll:
+        # Rolled keys cannot send the arrows its cases use.
+        ap.error('--cases lines does not take --roll')
+    if a.cases == 'lines' and not set(a.apps.split(',')) <= LINE_APPS:
+        # Its cases cross lines with Enter: a shell would run the line, a
+        # single-line field (swingfield, an address bar) would drop it.
+        ap.error(f'--cases lines takes multiline editors only: {",".join(sorted(LINE_APPS))}')
+    if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
         # Rows are paired with their control by app and case.
         ap.error('--cases caret runs each app once')
-    if a.cases == 'caret':
+    if a.cases in GATED:
         # Values left by an earlier run would change the route as well.
         # The installer writes these ($TestSettings in installer/common.ps1);
         # anything else, per-app lists included, is a different route.
@@ -105,7 +123,7 @@ def main():
     else:
         pace = f'{int(a.gap * 1000)} ms/key'
         type_keys = lambda keys: press(keys, a.gap)  # noqa: E731
-    cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES}.get(a.cases, SENTENCES)
+    cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES, 'lines': LINE_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
     print(run, flush=True)
@@ -126,6 +144,10 @@ def main():
             app = apps.ready(name)
             probe_text = ime.probe_text(app)
             print(name, 'probe typed', repr(probe_text), flush=True)
+            # Gated suites are Telex: the probe "aa1" types "â1" through the
+            # IME. Raw keys type "issue " too, so a control proves nothing
+            # without it.
+            ime_on = a.cases not in GATED or 'â' in probe_text
             probe.cmd('band 0 0 1 1')
             good = 0
             oks = []
@@ -159,24 +181,26 @@ def main():
                 # A click case counts only next to its control, the case
                 # before it, having restored; a case with neither (issue!)
                 # needs words to restore here at all: case 0 restored.
-                is_control = a.cases == 'caret' and i + 1 < len(cases) and 'CLICK' in cases[i + 1][0]
+                # Case 0, and each case before a click case, is a control.
+                is_control = a.cases in GATED and (i == 0 or (i + 1 < len(cases) and 'CLICK' in cases[i + 1][0]))
                 control = None
-                if a.cases == 'caret' and 'CLICK' in parts:
+                if a.cases in GATED and 'CLICK' in parts:
                     control = i - 1
-                elif a.cases == 'caret' and not is_control and i > 0:
+                elif a.cases in GATED and not is_control and i > 0:
                     control = 0
-                unproven = control is not None and not oks[control]
+                unproven = not ime_on or (control is not None and not oks[control])
                 if unproven:
                     ok = False
                 if is_control and not ok:
                     controls_failed = True
                 good += ok
                 # A failed control is inconclusive (3), not a regression (4).
-                caret_failed |= a.cases == 'caret' and not ok and not unproven and not is_control
+                caret_failed |= a.cases in GATED and not ok and not unproven and not is_control
                 if not ok:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
-                       'probe_text': probe_text, 'inconclusive': unproven, 'control': control}
+                       'probe_text': probe_text, 'inconclusive': unproven, 'control': control,
+                       'ime_on': ime_on}
                 out.write(json.dumps(row, ensure_ascii=False) + '\n')
                 out.flush()
                 verdict = 'N/A' if unproven else ('OK ' if ok else 'BAD')
