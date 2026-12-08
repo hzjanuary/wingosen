@@ -259,7 +259,8 @@ pub fn edit_has_room(hwnd: HWND, feed: &Feed, units: usize) -> bool {
     if !scrolls {
         return false;
     }
-    let limit = unsafe { SendMessageW(hwnd, EM_GETLIMITTEXT, None, None) }.0.max(0) as usize;
+    // Unsigned: an unlimited field reports 0xFFFFFFFF, -1 in a 32-bit LRESULT.
+    let limit = unsafe { SendMessageW(hwnd, EM_GETLIMITTEXT, None, None) }.0 as u32 as usize;
     feed.text.len() + units <= limit
 }
 

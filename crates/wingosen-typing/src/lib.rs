@@ -58,6 +58,9 @@ pub struct Word {
     steps: usize,
     /// The last `LEAD_CHARS` before the word, reversed, see `sync_text`.
     lead: String,
+    /// The keys typed into the engine since it was last reset, when they are
+    /// all it was given (not rebuilt from text): Backspace replays them.
+    keys: Option<Vec<char>>,
 }
 
 /// Steps kept through Backspace before the word is rebuilt instead.
@@ -71,7 +74,17 @@ impl Default for Word {
 
 impl Word {
     pub fn new() -> Self {
-        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false, rebuilt: false, steps: 0, lead: String::new() }
+        Self {
+            typing: None,
+            shown: String::new(),
+            out: String::new(),
+            committed: String::new(),
+            literal: false,
+            rebuilt: false,
+            steps: 0,
+            lead: String::new(),
+            keys: Some(Vec::new()),
+        }
     }
 
     fn typing(&mut self) -> &mut Typing {
@@ -132,6 +145,7 @@ impl Word {
         self.literal = false;
         self.rebuilt = false;
         self.steps = 0;
+        self.keys = Some(Vec::new());
     }
 
     /// Whether typing `ch` would change the word beyond appending `ch`.
@@ -202,19 +216,30 @@ impl Word {
         self.resync(before);
     }
 
-    /// Backspace in the engine; false if it shows something other than
-    /// `before`.
+    /// Backspace: the engine is given the keys typed so far less the ones
+    /// that made the deleted character, the longest run of them that shows
+    /// `before`. A Backspace key would leave a key behind where two made one
+    /// character ("ss" makes "s" in "isue"); "i" + "h" must give "ih".
+    /// False if no run shows `before`.
     fn back(&mut self, before: &str) -> bool {
-        self.steps += 2;
+        let Some(keys) = self.keys.take() else { return false };
         let t = self.typing();
-        t.key(Key::Backspace);
-        let commit = t.take_commit();
-        if !commit.is_empty() || t.preedit() != before {
-            return false;
+        for n in (0..keys.len()).rev() {
+            t.reset();
+            let mut shows = String::new();
+            for &k in &keys[..n] {
+                t.key(Key::Char(k));
+                shows.push_str(&t.take_commit());
+            }
+            if shows.is_empty() && t.preedit() == before {
+                self.steps = n;
+                self.keys = Some(keys[..n].to_vec());
+                self.shown.clear();
+                self.shown.push_str(before);
+                return true;
+            }
         }
-        self.shown.clear();
-        self.shown.push_str(before);
-        true
+        false
     }
 
     /// Types the one key that took the word to `before`; false if the engine
@@ -227,6 +252,9 @@ impl Word {
         let preedit = t.preedit().to_owned();
         if !took || before != format!("{}{commit}{preedit}", self.committed) {
             return false;
+        }
+        if let Some(keys) = &mut self.keys {
+            keys.push(ch);
         }
         self.committed.push_str(&commit);
         self.shown.clear();
@@ -259,6 +287,7 @@ impl Word {
         self.typing().reset();
         self.committed.clear();
         self.literal = true;
+        self.keys = None;
     }
 
     /// Starts the engine's word over as `word`; false if it cannot show it
@@ -267,6 +296,7 @@ impl Word {
     /// would otherwise pile up.
     fn rebuilds(&mut self, word: &str) -> bool {
         self.steps = 1;
+        self.keys = None;
         let t = self.typing();
         t.reset();
         if !word.is_empty() {
@@ -287,6 +317,9 @@ impl Word {
             let commit = t.take_commit();
             let preedit = t.preedit().to_owned();
             if took {
+                if let Some(keys) = &mut self.keys {
+                    keys.push(ch);
+                }
                 self.out.push_str(&self.committed);
                 self.out.push_str(&commit);
                 self.out.push_str(&preedit);
@@ -314,6 +347,7 @@ impl Word {
             self.literal = false;
             self.committed.clone_from(&self.shown);
             self.typing().reset();
+            self.keys = Some(Vec::new());
         }
     }
 }
@@ -712,6 +746,32 @@ mod tests {
         w.sync(&doc);
         assert_eq!(doc, "isue");
         assert_eq!(w.end_word(' '), "issue ");
+    }
+
+    #[test]
+    fn backspaces_do_not_bring_letters_back() {
+        // "issue" shows "isue"; three Backspaces leave "i", and "h" makes "ih".
+        let mut w = Word::new();
+        let mut doc = String::new();
+        for c in "issue".chars() {
+            if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+            w.sync(&doc);
+        }
+        for _ in 0..3 {
+            doc.pop();
+            w.sync(&doc);
+        }
+        assert_eq!(doc, "i");
+        if w.would_change('h') {
+            doc = w.type_key('h', &doc).to_string();
+        } else {
+            doc.push('h');
+        }
+        assert_eq!(doc, "ih");
     }
 
     #[test]

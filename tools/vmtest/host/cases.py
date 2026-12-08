@@ -48,6 +48,8 @@ LINE_SENTENCES = [
     # Backspace over a word and the spaces before it, onto an identical word
     # with the same 32 characters before it (arrows keep the first as typed).
     ([' ' * 32 + 'issue', 'LEFT', 'RIGHT', ' ' * 32 + 'issue'] + ['BS'] * 36 + [' '], ' ' * 32 + 'isue '),
+    # Backspace over a letter two keys made ("ss" in "isue") drops both keys.
+    (['issue', 'BS', 'BS', 'BS', 'h', ' '], 'ih '),
 ]
 
 # The same kinds of sentence typed with VNI (InputMethod=VNI): digits compose.

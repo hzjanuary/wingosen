@@ -1023,16 +1023,16 @@ impl TextService_Impl {
                 check_document(&mut inner, hwnd);
                 let safe = check_clicks(&mut inner) && imm_end_safe(&inner, feed, hwnd);
                 sync_word(&mut inner, &before);
-                let restored = (safe && inner.word.end_changes(ch)).then(|| inner.word.type_key(ch, word).to_owned());
                 // An Edit control cuts text past its limit: the restored word
                 // must fit, else the separator alone (cut as typing would be).
+                // Previewed first, so a word that does not fit keeps its keys.
                 let grows = |new: &str| new.encode_utf16().count().saturating_sub(word.encode_utf16().count());
-                match restored {
-                    Some(new) if !feed.is_edit_control() || imm::edit_has_room(hwnd, feed, grows(&new)) => {
-                        rewrite = true;
-                        new
-                    }
-                    _ => format!("{word}{ch}"),
+                let fits = |new: &str| !feed.is_edit_control() || imm::edit_has_room(hwnd, feed, grows(new));
+                if safe && inner.word.end_changes(ch) && fits(&inner.word.end_word(ch)) {
+                    rewrite = true;
+                    inner.word.type_key(ch, word).to_owned()
+                } else {
+                    format!("{word}{ch}")
                 }
             } else {
                 inner.word.type_key(ch, word).to_owned()
