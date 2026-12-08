@@ -115,8 +115,12 @@ def main():
             apps.kill_all()
     finally:
         if want_method:
-            # Other tools probe with Telex keys: leave the VM on Telex.
-            ime.settings(InputMethod=None)
+            # Other tools probe with Telex keys: leave the VM on Telex. A
+            # failure here must not keep the run from being recorded.
+            try:
+                ime.settings(InputMethod=None)
+            except Exception as e:  # noqa: BLE001
+                print(f'could not put the VM back on Telex: {e}', file=sys.stderr)
         out.close()
         summary = '\n'.join(lines) + '\n'
         runlog.finish(run, summary)

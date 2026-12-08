@@ -116,15 +116,22 @@ impl Word {
             self.reset();
             return;
         }
+        // Text the engine committed stays as it is; only what follows it is
+        // the engine's word.
+        let keep = if before.starts_with(self.held.as_str()) { self.held.len() } else { 0 };
+        if keep == 0 {
+            self.held.clear();
+        }
+        let rest = &before[keep..];
         let t = self.typing();
         // Start the word over: the core replays every step since the word
         // began on each peek, and edits that never empty the word would
         // otherwise pile up.
         t.reset();
-        t.rebuild(before);
-        let held = t.preedit() == before;
-        self.held.clear();
-        if held {
+        if !rest.is_empty() {
+            t.rebuild(rest);
+        }
+        if t.preedit() == rest {
             self.shown.clear();
             self.shown.push_str(before);
         } else {
@@ -369,6 +376,14 @@ mod tests {
                 w.reset();
                 continue;
             }
+            if ch == '<' {
+                // Backspace, as composition_backspace does it.
+                let mut shorter = w.shown().to_owned();
+                shorter.pop();
+                w.sync(&shorter);
+                comp = shorter;
+                continue;
+            }
             let before = w.shown().to_owned();
             comp = w.type_key(ch, &before).to_string();
         }
@@ -389,6 +404,19 @@ mod tests {
         assert_eq!(type_composed(word_with("Microsoft layout"), "file[ "), "file[ ");
         // Typing on after the commit keeps it too.
         assert!(type_composed(word_with("Microsoft layout"), "file[ab ").starts_with("file["));
+    }
+
+    #[test]
+    fn held_prefix_survives_backspace() {
+        // '<' is Backspace. The engine commits "file[", then the word goes on.
+        let w = || word_with("Microsoft layout");
+        let typed = type_composed(w(), "file[ba8bb");
+        let after = type_composed(w(), "file[ba8bb< ");
+        let mut want = typed.clone();
+        want.pop();
+        want.push(' ');
+        assert_eq!(after, want, "typed {typed:?}");
+        assert!(after.starts_with("file["));
     }
 
     #[test]
