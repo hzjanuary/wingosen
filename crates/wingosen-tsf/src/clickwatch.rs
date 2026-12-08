@@ -14,6 +14,7 @@ thread_local! {
     static CLICKED: Cell<bool> = const { Cell::new(false) };
     static COUNT: Cell<u32> = const { Cell::new(0) };
     static PRESSES: Cell<u32> = const { Cell::new(0) };
+    static STARTS: Cell<u32> = const { Cell::new(0) };
 }
 
 unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -34,9 +35,10 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }
 
-/// Whether this thread's mouse messages are being watched.
-pub fn running() -> bool {
-    HOOK.get().is_some()
+/// How many times the watch has started on this thread: clicks between
+/// two starts were not seen.
+pub fn starts() -> u32 {
+    STARTS.get()
 }
 
 /// Starts watching this thread's mouse messages. Returns false when the hook
@@ -52,6 +54,7 @@ pub fn start() -> bool {
     match hook {
         Ok(h) => {
             HOOK.set(Some(h));
+            STARTS.set(STARTS.get().wrapping_add(1));
             true
         }
         Err(e) => {

@@ -222,6 +222,8 @@ struct Inner {
     /// Mouse presses seen when the word's keys were last trusted, see
     /// `check_clicks`.
     word_presses: u32,
+    /// The click watch's start count when the word's keys were last trusted.
+    word_watch: u32,
     /// This process is listed in ConsoleProcs.
     force_console: bool,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
@@ -304,6 +306,7 @@ impl TextService {
                 console_del: false,
                 console_clicks: 0,
                 word_presses: 0,
+                word_watch: 0,
                 force_console: false,
                 console: false,
                 tail: ConsoleTail::default(),
@@ -1990,12 +1993,13 @@ fn sync_word(inner: &mut Inner, text: &str) {
 /// `note_caret_key`. False when clicks cannot be seen: a word end then
 /// leaves the word alone.
 fn check_clicks(inner: &mut Inner) -> bool {
-    let was_running = clickwatch::running();
     if !clickwatch::start() {
         return false;
     }
-    if !was_running {
-        // Clicks before the watch began were not seen.
+    if clickwatch::starts() != inner.word_watch {
+        // Started since the last look, by any caller: clicks before that
+        // were not seen.
+        inner.word_watch = clickwatch::starts();
         inner.word_presses = clickwatch::presses();
         inner.word.moved();
         return true;

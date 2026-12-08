@@ -67,10 +67,12 @@ def input_method():
 
 
 def route_settings():
-    """Mode, Route and Transitory values set on the VM, as 'Name=value' text;
-    '' when none is set."""
-    return u("$k = Get-ItemProperty HKCU:\\Software\\wingosen -ea 0; "
-             "@('Mode','Route','Transitory') | ForEach-Object { if ($null -ne $k.$_) { \"$_=$($k.$_)\" } }").strip()
+    """The values on the VM that choose how text reaches an app (Mode, Route,
+    Transitory, Console and every per-app *Procs list), as 'Name=value'
+    lines; '' when none is set."""
+    return u("$k = Get-Item HKCU:\\Software\\wingosen -ea 0; if ($k) { $k.GetValueNames() | "
+             "Where-Object { $_ -in 'Mode','Route','Transitory','Console' -or $_ -like '*Procs' } | "
+             "ForEach-Object { \"$_=$($k.GetValue($_))\" } }").strip()
 
 
 def clear_input_method():

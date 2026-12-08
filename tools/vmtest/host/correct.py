@@ -33,9 +33,15 @@ def rescore(run):
     from pathlib import Path
     run = Path(run)
     rows = [json.loads(line) for line in (run / 'results.jsonl').read_text().splitlines()]
+    caret = json.loads((run / 'meta.json').read_text()).get('cases') == 'caret'
+    controls = {r['app']: same_text(r['got'], r['want']) for r in rows if r['sentence'] == 0}
     totals = {}
     for r in rows:
         r['ok'] = same_text(r['got'], r['want'])
+        if caret:
+            # As at run time: a click case counts only next to a passing control.
+            r['inconclusive'] = r['sentence'] > 0 and not controls.get(r['app'], False)
+            r['ok'] = r['ok'] and not r['inconclusive']
         good, n = totals.get(r['app'], (0, 0))
         totals[r['app']] = (good + r['ok'], n + 1)
     (run / 'results.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows))
@@ -71,10 +77,10 @@ def main():
         ap.error('--cases caret takes no --set but Log')
     if a.cases == 'caret':
         # Values left by an earlier run would change the route as well.
-        # The installer writes Route=emulated and Transitory=messagechars
-        # (installer/common.ps1); anything else is a different route.
+        # The installer writes these ($TestSettings in installer/common.ps1);
+        # anything else, per-app lists included, is a different route.
         left = sorted(ime.route_settings().split())
-        if left != ['Route=emulated', 'Transitory=messagechars']:
+        if left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
             ap.error(f'--cases caret runs on the installed routes only; the VM has {left}')
     settings = ime.parse_settings(a.set)
     # Each suite is written for one input method; a value left on the VM by an
@@ -100,6 +106,8 @@ def main():
     out = None
     # Caret apps whose no-click control failed: their click cases prove nothing.
     inconclusive = []
+    # Caret cases that failed next to a passing control: a regression.
+    caret_failed = False
     # Stays nonzero unless every app ran through.
     status = 1
     try:
@@ -141,6 +149,7 @@ def main():
                 if unproven:
                     ok = False
                 good += ok
+                caret_failed |= a.cases == 'caret' and not ok and not unproven
                 if not ok:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
@@ -156,8 +165,9 @@ def main():
                 inconclusive.append(name)
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
             apps.kill_all()
-        # A failed control is not a pass.
-        status = 3 if inconclusive else 0
+        # Caret runs gate on their result: a failure exits 4, a failed
+        # control (nothing proven) exits 3.
+        status = 4 if caret_failed else 3 if inconclusive else 0
     finally:
         if want_method:
             # Other tools probe with Telex keys: leave the VM on Telex. A
