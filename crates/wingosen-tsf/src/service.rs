@@ -429,7 +429,10 @@ impl TextService_Impl {
             self.inner.borrow_mut().recall = None;
             return if composing { Plan::EndComposition } else { Plan::Pass };
         }
-        let letter = letter_for(vk);
+        // Replaying a remembered word (carry, recall) sends letter keys
+        // only, so those paths see a composing digit as punctuation.
+        let plain_letter = letter_for(vk);
+        let letter = plain_letter.or_else(|| self.composing_key(vk));
         if self.console_on() {
             let Some(ch) = letter else { return Plan::Pass };
             let mut inner = self.inner.borrow_mut();
@@ -446,10 +449,10 @@ impl TextService_Impl {
         {
             return plan;
         }
-        if let Some(plan) = self.carry_plan(ctx, vk, letter) {
+        if let Some(plan) = self.carry_plan(ctx, vk, plain_letter) {
             return plan;
         }
-        if !composing && let Some(plan) = self.recall_plan(ctx, vk, letter) {
+        if !composing && let Some(plan) = self.recall_plan(ctx, vk, plain_letter) {
             return plan;
         }
         if self.uses_composition(ctx) {
@@ -709,6 +712,16 @@ impl TextService_Impl {
             this.inner.borrow_mut().recall = recall;
             Ok(())
         });
+    }
+
+    /// A key that is not a letter but builds words in the chosen input method,
+    /// as digits do in VNI: it is handled like a letter.
+    fn composing_key(&self, vk: usize) -> Option<char> {
+        if !is_printable(vk) {
+            return None;
+        }
+        let c = typed_char(vk)?;
+        self.inner.borrow_mut().word.composes_with(c).then_some(c)
     }
 
     /// Consoles hand finished text to the shell and drop it from the context,
@@ -1865,6 +1878,9 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 inner.ignore_after_caret = config::ignore_after_caret();
                 inner.console_del = config::console_del();
                 inner.force_console = config::listed_console();
+                wingosen_typing::set_settings(config::typing_settings());
+                wingosen_typing::preload_lists();
+                inner.word.reload();
             }
             if self.inner.borrow().mode == EditMode::Composition {
                 start_composition_mode();

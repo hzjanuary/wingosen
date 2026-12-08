@@ -5,14 +5,26 @@ import time
 
 from vm import key, read_all, type_, u
 
-# What "aa1" becomes under each state.
+# What the probe keys become under each state.
 PROBE = {'wingosen': 'â1', 'plain': 'aa1'}
+PROBE_KEYS = 'aa1'
+# Under VNI "aa1" stays as typed, which cannot tell wingosen from the plain keyboard.
+VNI_PROBE = ('a61', {'wingosen': 'ấ', 'plain': 'a61'})
+
+
+def use_method(name):
+    """Probe with keys the input method `name` composes (InputMethod setting)."""
+    global PROBE, PROBE_KEYS
+    if name == 'VNI':
+        PROBE_KEYS, PROBE = VNI_PROBE
+    else:
+        PROBE_KEYS, PROBE = 'aa1', {'wingosen': 'â1', 'plain': 'aa1'}
 
 
 def probe_text(app):
     from apps import clear
     clear(app)
-    type_('aa1', 0.08)
+    type_(PROBE_KEYS, 0.08)
     time.sleep(0.4)
     got = read_all().strip()
     clear(app)
@@ -36,6 +48,8 @@ def settings(**values):
     """HKCU\\Software\\wingosen values, read when the service activates in an app:
     set them before opening the app. Strings are REG_SZ, ints DWORD."""
     # New-Item -Force on an existing key would wipe the other values.
+    if 'InputMethod' in values:
+        use_method(values['InputMethod'])
     lines = ['if (-not (Test-Path HKCU:\\Software\\wingosen)) { New-Item HKCU:\\Software\\wingosen | Out-Null }']
     for name, value in values.items():
         if value is None:
@@ -45,6 +59,21 @@ def settings(**values):
         else:
             lines.append(f"Set-ItemProperty HKCU:\\Software\\wingosen {name} '{value}' -Type String")
     return u('; '.join(lines))
+
+
+def input_method():
+    """The InputMethod value on the VM: '' when unset, TIMEOUT if the agent did not answer."""
+    return u('(Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).InputMethod')
+
+
+def clear_input_method():
+    """Removes InputMethod and reads it back in the same request: a second
+    request would replace this one if the agent were still busy. Returns
+    True once it reads as unset; TIMEOUT or a value means unverified."""
+    use_method(None)
+    left = u('Remove-ItemProperty HKCU:\\Software\\wingosen InputMethod -ea 0; '
+             '"[" + (Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).InputMethod + "]"')
+    return left == '[]'
 
 
 def parse_settings(pairs):

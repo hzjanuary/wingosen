@@ -8,7 +8,16 @@ SENTENCES = [
     ('Tooi ddang gox tieengs Vieetj treen mays tinhs cuar minhf ', 'Tôi đang gõ tiếng Việt trên máy tính của mình '),
     ('nguwowif nhuwngx dduwowngf truwowngf thuowngf ', 'người những đường trường thường '),
     ('Xin chaof 123 cacs banj. ', 'Xin chào 123 các bạn. '),
-    ('hoaf binhf, khoong sao ', 'hòa bình, không sao '),
+    # Ngo Sen's default tone place (ModernStyle=1), as on Linux.
+    ('hoaf binhf, khoong sao ', 'hoà bình, không sao '),
+]
+
+# The same kinds of sentence typed with VNI (InputMethod=VNI): digits compose.
+VNI_SENTENCES = [
+    ('Vie65t Nam ', 'Việt Nam '),
+    ('To6i d9ang go4 tie61ng Vie65t ', 'Tôi đang gõ tiếng Việt '),
+    ('nguo7i2 d9u7o7ng2 ', 'người đường '),
+    ('Xin cha2o 123 ca1c ba5n. ', 'Xin chào 123 các bạn. '),
 ]
 
 # Words with two marks, typed in the orders people use (tone or mark last, w
@@ -16,7 +25,7 @@ SENTENCES = [
 WORDS = [
     ('nguoiwf ', 'người '), ('nguowif ', 'người '), ('nguwowif ', 'người '), ('nguoifw ', 'người '),
     ('duongwf ', 'dường '), ('dduowngf ', 'đường '), ('dduocwj ', 'được '),
-    ('aas ', 'ấ '), ('asa ', 'ấ '), ('laaus ', 'lấu '), ('lauas ', 'lấu '), ('ddaauf ', 'đầu '),
+    ('aas ', 'ấ '), ('asa ', 'ấ '), ('laauj ', 'lậu '), ('lauaj ', 'lậu '), ('ddaauf ', 'đầu '),
     ('ddauaf ', 'đầu '), ('tieengs ', 'tiếng '), ('tiengse ', 'tiếng '), ('vieejt ', 'việt '),
     ('vietje ', 'việt '), ('nuwowcs ', 'nước '), ('nuocws ', 'nước '), ('thuowngf ', 'thường '),
     ('thuongwf ', 'thường '), ('hoiwr ', 'hởi '), ('khoongr ', 'khổng '), ('khongor ', 'khổng '),

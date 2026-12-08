@@ -178,6 +178,26 @@ pub fn listed_console() -> bool {
     listed(&w!("ConsoleProcs"), "")
 }
 
+/// InputMethod is one of the names Ngo Sen lists on Linux ("Telex", "VNI",
+/// "VIQR"...), Telex when unset. ModernStyle keeps the Linux option's name and
+/// default: 1 types "hoà", "thuý"; 0 types "hòa", "thúy".
+pub fn typing_settings() -> wingosen_typing::TypingSettings {
+    let mut settings = wingosen_typing::TypingSettings::default();
+    // string_value lowercases; the core wants the name as it lists it.
+    if let Some(name) = string_value(&w!("InputMethod")) {
+        match wingosen_typing::INPUT_METHODS.iter().find(|m| m.eq_ignore_ascii_case(&name)) {
+            // The French preset composes with é, è, ç, à, which the US layout
+            // the profile keeps (for the number row) never types.
+            Some(m) if m.starts_with("VNI B") => log("InputMethod needs a French layout, typing Telex"),
+            Some(m) => settings.input_method = (*m).to_string(),
+            None => log("InputMethod not known, typing Telex"),
+        }
+    }
+    // The core calls the "hoà" place old_tone_place.
+    settings.old_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
+    settings
+}
+
 /// TrayIcon=letters shows plain V / E in the taskbar instead of the colour
 /// logos; for the settings window.
 pub fn tray_letters() -> bool {

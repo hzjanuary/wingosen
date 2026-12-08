@@ -19,7 +19,7 @@ import apps
 import ime
 import probe
 import runlog
-from cases import SENTENCES, WORDS
+from cases import SENTENCES, VNI_SENTENCES, WORDS
 from vm import caret_blink, press, read_all, roll, shot
 
 
@@ -55,7 +55,7 @@ def main():
     ap.add_argument('--apps', required=True)
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
-    ap.add_argument('--cases', choices=['sentences', 'words'], default='sentences')
+    ap.add_argument('--cases', choices=['sentences', 'words', 'vni'], default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
     ap.add_argument('--set', action='append', metavar='NAME=VALUE',
@@ -63,6 +63,12 @@ def main():
     a = ap.parse_args()
 
     settings = ime.parse_settings(a.set)
+    # Each suite is written for one input method; a value left on the VM by an
+    # earlier run would score it against the wrong keys.
+    want_method = 'VNI' if a.cases == 'vni' else None
+    if settings.get('InputMethod', want_method) != want_method:
+        ap.error(f'--cases {a.cases} needs InputMethod={want_method or "(unset)"}')
+    settings['InputMethod'] = want_method
     if settings:
         ime.settings(**settings)
     if a.roll:
@@ -72,14 +78,17 @@ def main():
     else:
         pace = f'{int(a.gap * 1000)} ms/key'
         type_keys = lambda keys: press(keys, a.gap)  # noqa: E731
-    cases = WORDS if a.cases == 'words' else SENTENCES
+    cases = {'words': WORDS, 'vni': VNI_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
     print(run, flush=True)
-    caret_blink(False)
     lines = []
-    out = open(run / 'results.jsonl', 'w')
+    out = None
+    # Stays nonzero unless every app ran through.
+    status = 1
     try:
+        caret_blink(False)
+        out = open(run / 'results.jsonl', 'w')
         # The input method is global: set it where it is known to work.
         ime.ensure(apps.ready('notepad'), 'wingosen')
         for name in a.apps.split(','):
@@ -107,11 +116,25 @@ def main():
                 print(name, i, 'OK ' if ok else 'BAD', repr(got), f'inj={injected}', flush=True)
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}')
             apps.kill_all()
+        status = 0
     finally:
-        out.close()
+        if want_method:
+            # Other tools probe with Telex keys: leave the VM on Telex. A
+            # failure here must not keep the run from being recorded.
+            try:
+                # The agent answers TIMEOUT rather than raising: confirm it.
+                if not ime.clear_input_method():
+                    raise RuntimeError('InputMethod removal not confirmed')
+            except Exception as e:  # noqa: BLE001
+                print(f'could not put the VM back on Telex: {e}', file=sys.stderr)
+                lines.append(f'VM may still be on {want_method}: {e}')
+                status = status or 2
+        if out:
+            out.close()
         summary = '\n'.join(lines) + '\n'
-        runlog.finish(run, summary)
+        runlog.finish(run, summary, status)
         print(summary)
+    return status
 
 
 if __name__ == '__main__':

@@ -3,18 +3,47 @@
 //! the word before the caret after every edit (`sync`), and this type keeps the
 //! engine in step with it.
 
-use ngosen_bamboo::bamboo_core::{Engine, InputMethod, Mode};
+use std::sync::{Mutex, PoisonError};
 
+use ngosen_bamboo::typing::{Key, Typing};
+
+mod lists;
 mod tap;
+pub use lists::{lists, preload_lists};
+pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
 pub use tap::{MAX_TAP_MS, ModifierTap, TapKey};
+
+static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);
+
+/// The input method and tone place new words are typed with. A `Word` picks
+/// them up at its next `reload`.
+pub fn set_settings(settings: TypingSettings) {
+    *SETTINGS.lock().unwrap_or_else(PoisonError::into_inner) = Some(settings);
+}
+
+fn settings() -> TypingSettings {
+    SETTINGS.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
+}
 
 /// Longest word the engine can hold (its transformation buffer).
 pub const MAX_WORD_CHARS: usize = 32;
 
 pub struct Word {
-    engine: Engine,
-    /// Text of the current word as it stands before the caret.
+    /// Ngo Sen's typing engine, made at first use so the word lists can be
+    /// built on another thread meanwhile.
+    typing: Option<Typing>,
+    /// Text of the current word as it stands before the caret. Never drops
+    /// text the field shows: a composition ends with it.
     shown: String,
+    /// What `type_key` last returned.
+    out: String,
+    /// Start of `shown` the engine committed while the word goes on (an
+    /// input method that gives up on a word mid-way, "file[" in Microsoft
+    /// layout). It stays as it is; the engine holds only what follows.
+    committed: String,
+    /// The word cannot be rebuilt as written (a pasted "café"): its keys are
+    /// typed as they are until the word ends.
+    literal: bool,
 }
 
 impl Default for Word {
@@ -25,7 +54,24 @@ impl Default for Word {
 
 impl Word {
     pub fn new() -> Self {
-        Self { engine: Engine::new(InputMethod::telex()), shown: String::new() }
+        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false }
+    }
+
+    fn typing(&mut self) -> &mut Typing {
+        self.typing.get_or_insert_with(|| Typing::new(&settings(), lists()))
+    }
+
+    /// Takes up the settings last given to `set_settings`, forgetting the word.
+    pub fn reload(&mut self) {
+        self.reset();
+        self.typing = None;
+    }
+
+    /// Whether the input method builds words with `ch` though it is not a
+    /// letter, as VNI does with digits: such a key goes through `would_change`
+    /// like a letter.
+    pub fn composes_with(&mut self, ch: char) -> bool {
+        !ch.is_alphabetic() && self.typing().composes_with(Key::Char(ch))
     }
 
     /// The word the tracker believes is before the caret.
@@ -34,17 +80,27 @@ impl Word {
     }
 
     pub fn reset(&mut self) {
-        self.engine.reset();
+        if let Some(t) = &mut self.typing {
+            t.reset();
+        }
         self.shown.clear();
+        self.committed.clear();
+        self.literal = false;
     }
 
     /// Whether typing `ch` would change the word beyond appending `ch`.
-    /// When false the key can go to the app untouched.
+    /// When false the key can go to the app untouched. Leaves the engine as
+    /// it was.
     pub fn would_change(&mut self, ch: char) -> bool {
-        self.engine.process_key(ch, Mode::Vietnamese);
-        let changed = !is_append(&self.shown, self.engine.output_str(), ch);
-        self.engine.undo_last_key();
-        changed
+        if self.literal {
+            return false;
+        }
+        let peek = self.typing().peek(Key::Char(ch));
+        if !peek.took {
+            return false;
+        }
+        let new = format!("{}{}{}", self.committed, peek.commit, peek.preedit);
+        !is_append(&self.shown, &new, ch)
     }
 
     /// Brings the engine in step with `before`, the word now left of the caret.
@@ -52,30 +108,117 @@ impl Word {
         if before == self.shown {
             return;
         }
+        if before.is_empty() {
+            self.reset();
+            return;
+        }
         if let Some(ch) = single_appended(&self.shown, before) {
-            self.engine.process_key(ch, Mode::Vietnamese);
-            if self.engine.output_str() == before {
+            if self.literal {
                 self.shown.push(ch);
+                self.end_literal_at(ch);
+                return;
+            }
+            if self.step(ch, before) {
                 return;
             }
         }
-        if before.is_empty() {
-            self.reset();
-        } else {
-            self.engine.rebuild_from_text(before);
-            self.shown.clear();
-            self.shown.push_str(before);
+        self.resync(before);
+    }
+
+    /// Types the one key that took the word to `before`; false if the engine
+    /// shows something else.
+    fn step(&mut self, ch: char, before: &str) -> bool {
+        let t = self.typing();
+        let took = t.key(Key::Char(ch));
+        let commit = t.take_commit();
+        let preedit = t.preedit().to_owned();
+        if !took || before != format!("{}{commit}{preedit}", self.committed) {
+            return false;
         }
+        self.committed.push_str(&commit);
+        self.shown.clear();
+        self.shown.push_str(before);
+        true
+    }
+
+    /// Takes up `before` from scratch: what follows the committed start, else
+    /// the whole word, else the word is typed literally from here on.
+    fn resync(&mut self, before: &str) {
+        let committed = std::mem::take(&mut self.committed);
+        self.literal = false;
+        self.shown.clear();
+        self.shown.push_str(before);
+        if !committed.is_empty() && before.starts_with(&committed) {
+            if self.rebuilds(&before[committed.len()..]) {
+                self.committed = committed;
+            } else {
+                // Rebuilding it whole would put the committed text back into
+                // the engine, which then rewrites it on the next key.
+                self.go_literal();
+            }
+        } else if !self.rebuilds(before) {
+            self.go_literal();
+        }
+    }
+
+    fn go_literal(&mut self) {
+        self.typing().reset();
+        self.committed.clear();
+        self.literal = true;
+    }
+
+    /// Starts the engine's word over as `word`; false if it cannot show it
+    /// as written. Starting over matters: the core replays every step since
+    /// the word began on each peek, and edits that never empty the word
+    /// would otherwise pile up.
+    fn rebuilds(&mut self, word: &str) -> bool {
+        let t = self.typing();
+        t.reset();
+        if !word.is_empty() {
+            t.rebuild(word);
+        }
+        t.preedit() == word
     }
 
     /// Types `ch` after `before` (the word left of the caret) and returns the
     /// new word that should replace `before`.
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.sync(before);
-        self.engine.process_key(ch, Mode::Vietnamese);
-        self.shown.clear();
-        self.shown.push_str(self.engine.output_str());
-        &self.shown
+        self.out.clear();
+        if !self.literal {
+            let t = self.typing();
+            let took = t.key(Key::Char(ch));
+            let commit = t.take_commit();
+            let preedit = t.preedit().to_owned();
+            if took {
+                self.out.push_str(&self.committed);
+                self.out.push_str(&commit);
+                self.out.push_str(&preedit);
+                self.committed.push_str(&commit);
+                // The engine's word, digits included: in a composition it is
+                // what the next key's `before` will be.
+                self.shown.clone_from(&self.out);
+                return &self.out;
+            }
+            // Left to the caller: from here the word is typed as it is.
+            self.go_literal();
+        }
+        self.out.push_str(before);
+        self.out.push(ch);
+        self.shown.clone_from(&self.out);
+        self.end_literal_at(ch);
+        &self.out
+    }
+
+    /// A punctuation mark ends the literal run: what is shown stays as it is
+    /// and the next syllable starts a new engine word. A key the input
+    /// method composes with (a VNI digit) is a mark, not punctuation.
+    fn end_literal_at(&mut self, ch: char) {
+        if self.literal && !ch.is_alphabetic() && !self.composes_with(ch) {
+            self.literal = false;
+            self.committed.clone_from(&self.shown);
+            self.typing().reset();
+        }
     }
 }
 
@@ -189,8 +332,28 @@ mod tests {
     /// Types `keys` the way the host does: plain keys reach the document and
     /// are picked up by `sync`, changing keys go through `type_key`.
     fn type_through_host(keys: &str) -> String {
+        type_into(Word::new(), keys)
+    }
+
+    /// A word typed with `input_method`, without touching the shared settings
+    /// other tests run under.
+    fn word_with(input_method: &str) -> Word {
+        let settings = TypingSettings { input_method: input_method.into(), ..TypingSettings::default() };
         let mut w = Word::new();
-        let mut doc = String::new();
+        w.typing = Some(Typing::new(&settings, lists()));
+        w
+    }
+
+    fn type_into(w: Word, keys: &str) -> String {
+        type_after(w, "", keys)
+    }
+
+    /// Types `keys` the host's way into a field that already holds `doc`.
+    fn type_after(mut w: Word, doc: &str, keys: &str) -> String {
+        let mut doc = doc.to_string();
+        if let Some(word) = trailing_word(&doc) {
+            w.sync(word);
+        }
         for ch in keys.chars() {
             if ch == ' ' {
                 doc.push(' ');
@@ -210,32 +373,214 @@ mod tests {
         doc
     }
 
+    /// Ngo Sen's engine typed directly, one word at a time: the text it
+    /// shows before each Space (the host leaves Space to the app).
     fn type_with_engine(keys: &str) -> String {
-        let mut e = Engine::new(InputMethod::telex());
         let mut out = String::new();
         for word in keys.split(' ') {
-            e.reset();
+            let mut t = Typing::new(&settings(), lists());
             for ch in word.chars() {
-                e.process_key(ch, Mode::Vietnamese);
+                t.key(Key::Char(ch));
+                out.push_str(&t.take_commit());
             }
-            if !out.is_empty() || keys.starts_with(' ') {
-                out.push(' ');
-            }
-            out.push_str(e.output_str());
+            out.push_str(t.preedit());
+            out.push(' ');
         }
+        out.pop();
         out
     }
 
+    const HOST_CASES: [&str; 32] = [
+        "vieetj", "tieesng", "dduowcj", "nguowif", "khoong", "chuaw", "thuwr", "hoaf",
+        "quas", "giaf", "mootj", "truwowngf", "xin chaof caacs banj", "test", "office",
+        "aaa", "ass", "dd", "ddd", "uow", "thuow", "ruowifo", "Vieetj Nam", "DDUWOWNGF",
+        "thiss", "issue", "google", "windows", "hoaf binhf", "thuyr", "status", "facebook",
+    ];
+
     #[test]
     fn host_flow_matches_plain_engine() {
-        let cases = [
-            "vieetj", "tieesng", "dduowcj", "nguowif", "khoong", "chuaw", "thuwr", "hoaf",
-            "quas", "giaf", "mootj", "truwowngf", "xin chaof caacs banj", "test", "office",
-            "aaa", "ass", "dd", "ddd", "uow", "thuow", "ruowifo", "Vieetj Nam", "DDUWOWNGF",
-        ];
-        for keys in cases {
+        for keys in HOST_CASES {
             assert_eq!(type_through_host(keys), type_with_engine(keys), "keys: {keys}");
         }
+    }
+
+    #[test]
+    fn ngosen_rules_reach_the_host() {
+        // English kept, the old tone place, as Ngo Sen types on Linux.
+        assert_eq!(type_through_host("thiss"), "this");
+        // Some English words only come back at Space ("isue" until then),
+        // which the host still leaves to the app.
+        assert_eq!(type_through_host("issue"), "isue");
+        assert_eq!(type_through_host("hoaf"), "hoà");
+        assert_eq!(type_through_host("vieetj nam"), "việt nam");
+    }
+
+    /// Types `keys` the way a composition does: every key goes through
+    /// `type_key` with the tracker's own word as `before`, as the service's
+    /// composition path passes it.
+    fn type_composed(mut w: Word, keys: &str) -> String {
+        let mut done = String::new();
+        let mut comp = String::new();
+        for ch in keys.chars() {
+            if ch == ' ' {
+                // Space ends the composition with the tracker's word, as
+                // commit_with does.
+                done.push_str(w.shown());
+                done.push(' ');
+                comp.clear();
+                w.reset();
+                continue;
+            }
+            if ch == '<' {
+                // Backspace, as composition_backspace does it.
+                let mut shorter = w.shown().to_owned();
+                shorter.pop();
+                w.sync(&shorter);
+                comp = shorter;
+                continue;
+            }
+            let before = w.shown().to_owned();
+            comp = w.type_key(ch, &before).to_string();
+        }
+        done + &comp
+    }
+
+    #[test]
+    fn digits_stay_in_a_vni_composition() {
+        assert_eq!(type_composed(word_with("VNI"), "12 "), "12 ");
+        assert_eq!(type_composed(word_with("VNI"), "Vie65t 2026"), "Việt 2026");
+        assert_eq!(type_composed(word_with("Telex"), "vieetj"), "việt");
+    }
+
+    #[test]
+    fn engine_commit_inside_a_composition_is_kept() {
+        // "fileư" is no word, so the engine commits "file[" with no preedit;
+        // the composition still holds it when Space ends it.
+        assert_eq!(type_composed(word_with("Microsoft layout"), "file[ "), "file[ ");
+        // Typing on after the commit keeps it too.
+        assert!(type_composed(word_with("Microsoft layout"), "file[ab ").starts_with("file["));
+    }
+
+    #[test]
+    fn held_prefix_survives_backspace() {
+        // '<' is Backspace. The engine commits "file[", then the word goes on.
+        let w = || word_with("Microsoft layout");
+        let typed = type_composed(w(), "file[ba8bb");
+        let after = type_composed(w(), "file[ba8bb< ");
+        let mut want = typed.clone();
+        want.pop();
+        want.push(' ');
+        assert_eq!(after, want, "typed {typed:?}");
+        assert!(after.starts_with("file["));
+    }
+
+    #[test]
+    fn full_rebuild_is_tried_before_giving_up() {
+        // After Backspace, "blô" alone rebuilds as "blo"; "file[blô" whole
+        // does not need to. Either way the composition must keep its text.
+        let w = || word_with("Microsoft layout");
+        let typed = type_composed(w(), "file[bl4a");
+        let after = type_composed(w(), "file[bl4a< ");
+        let mut want = typed.clone();
+        want.pop();
+        want.push(' ');
+        assert_eq!(after, want, "typed {typed:?}");
+    }
+
+    #[test]
+    fn cafe_then_bar_stays_literal() {
+        // No word boundary after a word the engine cannot hold: the rest of
+        // it is typed as it is, not as a new syllable ("cafébả").
+        assert_eq!(type_after(Word::new(), "café", "bar"), "cafébar");
+        assert_eq!(type_after(Word::new(), "café", "bar vieetj"), "cafébar việt");
+    }
+
+    #[test]
+    fn retyped_key_after_backspace_keeps_marks() {
+        // "blô" after the committed "file[" cannot be rebuilt alone; putting
+        // "file[" back into the engine would strip the circumflex.
+        let w = || word_with("Microsoft layout");
+        let typed = type_composed(w(), "file[bl4a");
+        let mut want = typed.clone();
+        want.pop();
+        want.push_str("a ");
+        assert_eq!(type_composed(w(), "file[bl4a<a "), want, "typed {typed:?}");
+    }
+
+    #[test]
+    fn literal_ends_at_punctuation() {
+        // After Backspace "file[blô" is typed literally; "-" ends that, so
+        // the next syllable composes again. "[" would not: in Microsoft
+        // layout it types ư, a key the input method composes with.
+        let w = || word_with("Microsoft layout");
+        let after_dash = type_composed(w(), "file[bl4a<-");
+        assert_eq!(type_composed(w(), "file[bl4a<-ba8 "), format!("{after_dash}bá "));
+        let after_bracket = type_composed(w(), "file[bl4a<[");
+        assert_eq!(type_composed(w(), "file[bl4a<[ba8 "), format!("{after_bracket}ba8 "));
+    }
+
+    #[test]
+    fn composing_digit_stays_literal() {
+        // In VNI a digit is a mark, not punctuation: it does not end the run.
+        let w = || word_with("VNI");
+        let after_back = type_composed(w(), "blo6a<");
+        assert_eq!(type_composed(w(), "blo6a<2ba1 "), format!("{after_back}2ba1 "));
+    }
+
+    #[test]
+    fn type_key_keeps_a_word_the_engine_cannot_hold() {
+        let mut w = Word::new();
+        assert_eq!(w.type_key('s', "café"), "cafés");
+        // The tracker forgot it, so the next key starts afresh.
+        assert_eq!(w.type_key('a', ""), "a");
+    }
+
+    #[test]
+    fn edits_that_keep_the_word_do_not_pile_up() {
+        // Backspace back and forth: each resync starts the word over, so
+        // peeks stay as cheap as for a fresh two-letter word.
+        let mut w = Word::new();
+        for _ in 0..2000 {
+            w.sync("ba");
+            w.sync("b");
+        }
+        w.sync("ba");
+        let t = std::time::Instant::now();
+        for _ in 0..100 {
+            w.would_change('s');
+        }
+        assert!(t.elapsed().as_millis() < 200, "100 peeks took {:?}", t.elapsed());
+        assert_eq!(w.type_key('s', "ba"), "bá");
+    }
+
+    #[test]
+    fn vni_digits_compose() {
+        let mut w = word_with("VNI");
+        assert!(w.composes_with('6'));
+        assert!(!w.composes_with('a'));
+        assert!(!word_with("Telex").composes_with('6'));
+        for (keys, want) in [
+            ("Vie65t Nam", "Việt Nam"),
+            ("d9u7o7ng2", "đường"),
+            ("to6i", "tôi"),
+            ("nguo7i2", "người"),
+            ("hoa2", "hoà"),
+            ("a61", "ấ"),
+            // Not a syllable: the keys come back as typed.
+            ("aa1", "aa1"),
+        ] {
+            assert_eq!(type_into(word_with("VNI"), keys), want, "keys: {keys}");
+        }
+    }
+
+    #[test]
+    fn rebuilt_word_the_engine_cannot_hold_is_left_alone() {
+        let mut w = Word::new();
+        w.sync("café");
+        // The word is held as written, so the next letter only appends.
+        assert_eq!(w.shown(), "café");
+        assert!(!w.would_change('s'));
+        assert!(!w.would_change('j'));
     }
 
     #[test]
