@@ -526,6 +526,10 @@ impl TextService_Impl {
             && let Some(c) = word_end_char(vk)
             // Shift+Space may be an editor command, which WM_CHAR would skip.
             && !(c == ' ' && key_down(VK_SHIFT.0))
+            // Only Scintilla on messagechars restores here: other windows
+            // end words as before, without a read of their whole text.
+            && self.inner.borrow().transitory == Transitory::MessageChars
+            && imm::focus().is_some_and(imm::is_scintilla)
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm_end(ctx, c)
         {
