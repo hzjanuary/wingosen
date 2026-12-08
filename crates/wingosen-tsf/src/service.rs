@@ -23,7 +23,7 @@ use windows::Win32::UI::TextServices::{
     ITfContextComposition, ITfDocumentMgr, ITfEditRecord, ITfKeyEventSink, ITfKeyEventSink_Impl,
     ITfKeystrokeMgr, ITfRange, ITfSource, ITfTextEditSink, ITfTextEditSink_Impl, ITfTextInputProcessor,
     ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
-    ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfThreadMgrEx, TF_ANCHOR_END,
+    ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfThreadMgrEx, TF_ANCHOR_END, TF_ANCHOR_START,
     TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_E_SYNCHRONOUS, TF_ES_ASYNC, TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC,
     TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
@@ -208,10 +208,10 @@ struct Inner {
     dropped_at: Option<std::time::Instant>,
     /// A key replayed through SendInput, to be eaten when it arrives here.
     swallow: Option<usize>,
-    /// The context whose last Space dropped keys and the text it left before
-    /// the caret: Backspace brings the keys back only there, with the caret
-    /// where the Space left it.
-    back_at: Option<(usize, String)>,
+    /// The context whose last Space dropped keys, the text it left before the
+    /// caret and the caret itself: Backspace brings the keys back only there,
+    /// with the caret where the Space left it.
+    back_at: Option<(usize, String, ITfRange)>,
     /// A Backspace went to a window-route app: what it did is read at the
     /// next key, once the app has handled it.
     window_back: bool,
@@ -465,9 +465,18 @@ impl TextService_Impl {
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
         self.compose_in_chromium();
-        // Only the in-place route takes dropped keys back: elsewhere Space
-        // drops none.
-        self.inner.borrow_mut().word.set_drop_tail(false);
+        {
+            let mut inner = self.inner.borrow_mut();
+            // Only the in-place route takes dropped keys back: elsewhere Space
+            // drops none.
+            inner.word.set_drop_tail(false);
+            // Only the key right after the Space takes them back, even one
+            // the field then ignores.
+            if vk != VK_BACK.0 as usize {
+                inner.word.forget_take_back();
+                inner.back_at = None;
+            }
+        }
         let composing = self.inner.borrow().composition.is_some();
         if modifier_down() {
             // A shortcut (Ctrl+Z, Ctrl+V) may change the text out of sight.
@@ -646,7 +655,7 @@ impl TextService_Impl {
             if inner.as_keys || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace) {
                 return Plan::Pass;
             }
-            let here = inner.back_at.as_ref().is_some_and(|(id, _)| *id == ctx_id(ctx));
+            let here = inner.back_at.as_ref().is_some_and(|(id, ..)| *id == ctx_id(ctx));
             if !here || !check_clicks(&mut inner) || !inner.word.can_take_back() {
                 return Plan::Pass;
             }
@@ -670,8 +679,11 @@ impl TextService_Impl {
                 return Ok(());
             }
             let Ok(text) = edit::text_before(&sel, ec, LEAD_READ) else { return Ok(()) };
-            let left = this.inner.borrow_mut().back_at.take().map(|(_, left)| left);
-            if left.as_deref() != Some(text.as_str()) {
+            let at = this.inner.borrow_mut().back_at.take();
+            let same_caret = at.as_ref().is_some_and(|(_, left, caret)| {
+                left == &text && unsafe { sel.IsEqualStart(ec, caret, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
+            });
+            if !same_caret {
                 // The caret moved or the text changed since the Space.
                 config::detail("take back: caret not where the Space left it");
                 this.inner.borrow_mut().word.forget_take_back();
@@ -1431,8 +1443,10 @@ impl TextService_Impl {
                 if can_take_back
                     && let Some(sel) = edit::selection(&ctx2, ec)?
                     && let Ok(left) = edit::text_before(&sel, ec, LEAD_READ)
+                    && let Ok(caret) = unsafe { sel.Clone() }
+                    && unsafe { caret.Collapse(ec, TF_ANCHOR_START) }.is_ok()
                 {
-                    this.inner.borrow_mut().back_at = Some((ctx_id(&ctx2), left));
+                    this.inner.borrow_mut().back_at = Some((ctx_id(&ctx2), left, caret));
                 }
                 this.inner.borrow_mut().expect = Some(new.clone());
                 this.inner.borrow_mut().verified.insert(ctx_id(&ctx2));
