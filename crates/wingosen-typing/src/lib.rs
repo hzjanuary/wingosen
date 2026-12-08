@@ -3,21 +3,39 @@
 //! the word before the caret after every edit (`sync`), and this type keeps the
 //! engine in step with it.
 
-use ngosen_bamboo::bamboo_core::{Engine, InputMethod, Mode};
+use std::sync::{Mutex, PoisonError};
+
+use ngosen_bamboo::typing::{Key, Typing};
 
 mod lists;
 mod tap;
 pub use lists::{lists, preload_lists};
-pub use ngosen_bamboo::typing::Settings as TypingSettings;
+pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
 pub use tap::{MAX_TAP_MS, ModifierTap, TapKey};
+
+static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);
+
+/// The input method and tone place new words are typed with. A `Word` picks
+/// them up at its next `reload`.
+pub fn set_settings(settings: TypingSettings) {
+    *SETTINGS.lock().unwrap_or_else(PoisonError::into_inner) = Some(settings);
+}
+
+fn settings() -> TypingSettings {
+    SETTINGS.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
+}
 
 /// Longest word the engine can hold (its transformation buffer).
 pub const MAX_WORD_CHARS: usize = 32;
 
 pub struct Word {
-    engine: Engine,
+    /// Ngo Sen's typing engine, made at first use so the word lists can be
+    /// built on another thread meanwhile.
+    typing: Option<Typing>,
     /// Text of the current word as it stands before the caret.
     shown: String,
+    /// What `type_key` last returned.
+    out: String,
 }
 
 impl Default for Word {
@@ -28,7 +46,24 @@ impl Default for Word {
 
 impl Word {
     pub fn new() -> Self {
-        Self { engine: Engine::new(InputMethod::telex()), shown: String::new() }
+        Self { typing: None, shown: String::new(), out: String::new() }
+    }
+
+    fn typing(&mut self) -> &mut Typing {
+        self.typing.get_or_insert_with(|| Typing::new(&settings(), lists()))
+    }
+
+    /// Takes up the settings last given to `set_settings`, forgetting the word.
+    pub fn reload(&mut self) {
+        self.typing = None;
+        self.shown.clear();
+    }
+
+    /// Whether the input method builds words with `ch` though it is not a
+    /// letter, as VNI does with digits: such a key goes through `would_change`
+    /// like a letter.
+    pub fn composes_with(&mut self, ch: char) -> bool {
+        !ch.is_alphabetic() && self.typing().composes_with(Key::Char(ch))
     }
 
     /// The word the tracker believes is before the caret.
@@ -37,17 +72,22 @@ impl Word {
     }
 
     pub fn reset(&mut self) {
-        self.engine.reset();
+        if let Some(t) = &mut self.typing {
+            t.reset();
+        }
         self.shown.clear();
     }
 
     /// Whether typing `ch` would change the word beyond appending `ch`.
-    /// When false the key can go to the app untouched.
+    /// When false the key can go to the app untouched. Leaves the engine as
+    /// it was.
     pub fn would_change(&mut self, ch: char) -> bool {
-        self.engine.process_key(ch, Mode::Vietnamese);
-        let changed = !is_append(&self.shown, self.engine.output_str(), ch);
-        self.engine.undo_last_key();
-        changed
+        let peek = self.typing().peek(Key::Char(ch));
+        if !peek.took {
+            return false;
+        }
+        let new = format!("{}{}", peek.commit, peek.preedit);
+        !is_append(&self.shown, &new, ch)
     }
 
     /// Brings the engine in step with `before`, the word now left of the caret.
@@ -56,18 +96,25 @@ impl Word {
             return;
         }
         if let Some(ch) = single_appended(&self.shown, before) {
-            self.engine.process_key(ch, Mode::Vietnamese);
-            if self.engine.output_str() == before {
+            let t = self.typing();
+            if t.key(Key::Char(ch)) && t.take_commit().is_empty() && t.preedit() == before {
                 self.shown.push(ch);
                 return;
             }
         }
         if before.is_empty() {
             self.reset();
-        } else {
-            self.engine.rebuild_from_text(before);
+            return;
+        }
+        let t = self.typing();
+        t.rebuild(before);
+        if t.preedit() == before {
             self.shown.clear();
             self.shown.push_str(before);
+        } else {
+            // The engine cannot hold this word as written (a name such as
+            // "café"); treat it as no word rather than rewrite it.
+            self.reset();
         }
     }
 
@@ -75,10 +122,25 @@ impl Word {
     /// new word that should replace `before`.
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.sync(before);
-        self.engine.process_key(ch, Mode::Vietnamese);
+        let t = self.typing();
+        let took = t.key(Key::Char(ch));
+        let commit = t.take_commit();
+        let preedit = t.preedit().to_owned();
+        self.out.clear();
+        if took {
+            self.out.push_str(&commit);
+            self.out.push_str(&preedit);
+        } else {
+            // Left to the caller: the key is typed as it is.
+            self.out.push_str(before);
+            self.out.push(ch);
+        }
         self.shown.clear();
-        self.shown.push_str(self.engine.output_str());
-        &self.shown
+        self.shown.push_str(trailing_word(&self.out).unwrap_or(""));
+        if self.shown != preedit {
+            self.reset();
+        }
+        &self.out
     }
 }
 
@@ -213,32 +275,55 @@ mod tests {
         doc
     }
 
+    /// Ngo Sen's engine typed directly, one word at a time: the text it
+    /// shows before each Space (the host leaves Space to the app).
     fn type_with_engine(keys: &str) -> String {
-        let mut e = Engine::new(InputMethod::telex());
         let mut out = String::new();
         for word in keys.split(' ') {
-            e.reset();
+            let mut t = Typing::new(&settings(), lists());
             for ch in word.chars() {
-                e.process_key(ch, Mode::Vietnamese);
+                t.key(Key::Char(ch));
+                out.push_str(&t.take_commit());
             }
-            if !out.is_empty() || keys.starts_with(' ') {
-                out.push(' ');
-            }
-            out.push_str(e.output_str());
+            out.push_str(t.preedit());
+            out.push(' ');
         }
+        out.pop();
         out
     }
 
+    const HOST_CASES: [&str; 32] = [
+        "vieetj", "tieesng", "dduowcj", "nguowif", "khoong", "chuaw", "thuwr", "hoaf",
+        "quas", "giaf", "mootj", "truwowngf", "xin chaof caacs banj", "test", "office",
+        "aaa", "ass", "dd", "ddd", "uow", "thuow", "ruowifo", "Vieetj Nam", "DDUWOWNGF",
+        "thiss", "issue", "google", "windows", "hoaf binhf", "thuyr", "status", "facebook",
+    ];
+
     #[test]
     fn host_flow_matches_plain_engine() {
-        let cases = [
-            "vieetj", "tieesng", "dduowcj", "nguowif", "khoong", "chuaw", "thuwr", "hoaf",
-            "quas", "giaf", "mootj", "truwowngf", "xin chaof caacs banj", "test", "office",
-            "aaa", "ass", "dd", "ddd", "uow", "thuow", "ruowifo", "Vieetj Nam", "DDUWOWNGF",
-        ];
-        for keys in cases {
+        for keys in HOST_CASES {
             assert_eq!(type_through_host(keys), type_with_engine(keys), "keys: {keys}");
         }
+    }
+
+    #[test]
+    fn ngosen_rules_reach_the_host() {
+        // English kept, the old tone place, as Ngo Sen types on Linux.
+        assert_eq!(type_through_host("thiss"), "this");
+        // Some English words only come back at Space ("isue" until then),
+        // which the host still leaves to the app.
+        assert_eq!(type_through_host("issue"), "isue");
+        assert_eq!(type_through_host("hoaf"), "hoà");
+        assert_eq!(type_through_host("vieetj nam"), "việt nam");
+    }
+
+    #[test]
+    fn rebuilt_word_the_engine_cannot_hold_is_left_alone() {
+        let mut w = Word::new();
+        w.sync("café");
+        // No word is tracked, so the next letter only appends.
+        assert_eq!(w.shown(), "");
+        assert!(!w.would_change('s'));
     }
 
     #[test]
