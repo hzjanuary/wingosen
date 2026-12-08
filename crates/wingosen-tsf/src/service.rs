@@ -28,7 +28,7 @@ use windows::Win32::UI::TextServices::{
     TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{
+use wingosen_typing::{LEAD_CHARS, 
     ConsoleTail, MAX_WORD_CHARS, ModifierTap, TapKey, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
 };
 
@@ -46,9 +46,6 @@ use crate::sta::Sta;
 /// the longest word so an over-long run of letters can be recognised.
 const READ_BACK: usize = MAX_WORD_CHARS + 1;
 
-/// Characters before the word that tell one word from another that reads
-/// the same, see `sync_word`.
-const LEAD_CHARS: usize = 32;
 
 /// UTF-16 units read to see the word and its lead whole, each character up
 /// to two units.
@@ -175,9 +172,6 @@ struct Inner {
     /// The word a separator just ended, for a Backspace over that separator.
     own_prev: Option<String>,
     own_watch: bool,
-    /// The last characters before the word the tracker follows, see
-    /// `sync_word`.
-    word_lead: String,
     /// When `as_keys` last sent keys.
     own_sent: Option<std::time::Instant>,
     /// Diagnostic: the word before the caret as the keys should have left it.
@@ -279,7 +273,6 @@ impl TextService {
                 own: None,
                 own_seen: std::collections::VecDeque::new(),
                 own_prev: None,
-                word_lead: String::new(),
                 own_watch: false,
                 own_sent: None,
                 expect: None,
@@ -897,8 +890,10 @@ impl TextService_Impl {
         let before = feed.before();
         let mut inner = self.inner.borrow_mut();
         inner.via_window.insert(ctx_id(ctx));
-        let Some(word) = trailing_word(&before) else { return Some(Plan::Pass) };
-        inner.word.sync(word);
+        if trailing_word(&before).is_none() {
+            return Some(Plan::Pass);
+        }
+        sync_word(&mut inner, &before);
         Some(if inner.word.would_change(ch) { Plan::Imm(ch) } else { Plan::Pass })
     }
 
@@ -1237,6 +1232,8 @@ impl TextService_Impl {
         }
         match granted {
             Granted::Ran => eaten.get(),
+            // Queued, a separator could land after a caret move.
+            Granted::Busy if self.inner.borrow_mut().word.is_word_end(ch) => false,
             Granted::Busy => self.queue_key(ctx, Queued::Letter(ch)),
             Granted::Refused => false,
         }
@@ -1315,9 +1312,7 @@ impl TextService_Impl {
             // Page, Home, End and arrows move the caret: the word it lands
             // on was not typed with the keys kept so far. A composition's
             // word is kept for recall first (`remember_for_left`).
-            let mut inner = self.inner.borrow_mut();
-            inner.word.reset();
-            inner.word_lead.clear();
+            self.inner.borrow_mut().word.moved();
         }
         if plan == Plan::Pass && !is_toggle_or_shift(vk) {
             let mut inner = self.inner.borrow_mut();
@@ -1471,10 +1466,10 @@ impl TextService_Impl {
             step.push(c);
             own_set(&mut inner, step.iter().collect::<String>() + &end);
         }
-        if new.chars().last().is_some_and(|c| !is_word_char(c)) {
-            // The word ended (not a VIQR mark that composed): as after a
-            // separator left to the app.
-            let ended = new.trim_end_matches(ch).to_owned();
+        let ends = inner.word.is_word_end(ch);
+        if let Some(ended) = new.strip_suffix(ch).filter(|_| ends) {
+            // The word ended: as after a separator left to the app.
+            let ended = ended.to_owned();
             own_set(&mut inner, String::new());
             inner.own_prev = Some(ended).filter(|w| !w.is_empty());
         } else {
@@ -1935,22 +1930,9 @@ fn take_over_composition(cc: &ITfContextComposition, ec: u32, sink: &ITfComposit
     }
 }
 
-/// Brings the word in step with `text`, the text before the caret. A word
-/// with other text before it than last time is another word even when it
-/// reads the same (the caret moved to an identical word): the keys typed
-/// for one are not the other's.
+/// See `Word::sync_text`.
 fn sync_word(inner: &mut Inner, text: &str) {
-    let word = trailing_word(text).unwrap_or("");
-    let lead: String = text[..text.len() - word.len()].chars().rev().take(LEAD_CHARS).collect();
-    if lead != inner.word_lead {
-        inner.word.reset();
-        inner.word_lead = lead;
-    }
-    if word.is_empty() {
-        inner.word.reset();
-    } else {
-        inner.word.sync(word);
-    }
+    inner.word.sync_text(text);
 }
 
 fn own_set(inner: &mut Inner, w: String) {

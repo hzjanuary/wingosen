@@ -28,6 +28,10 @@ fn settings() -> TypingSettings {
 /// Longest word the engine can hold (its transformation buffer).
 pub const MAX_WORD_CHARS: usize = 32;
 
+/// Characters before the word that tell one word from another that reads
+/// the same, see `Word::sync_text`.
+pub const LEAD_CHARS: usize = 32;
+
 pub struct Word {
     /// Ngo Sen's typing engine, made at first use so the word lists can be
     /// built on another thread meanwhile.
@@ -52,6 +56,8 @@ pub struct Word {
     /// replays them all on each peek, so Backspace keeps them only up to
     /// `MAX_STEPS`.
     steps: usize,
+    /// The last `LEAD_CHARS` before the word, reversed, see `sync_text`.
+    lead: String,
 }
 
 /// Steps kept through Backspace before the word is rebuilt instead.
@@ -65,7 +71,7 @@ impl Default for Word {
 
 impl Word {
     pub fn new() -> Self {
-        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false, rebuilt: false, steps: 0 }
+        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false, rebuilt: false, steps: 0, lead: String::new() }
     }
 
     fn typing(&mut self) -> &mut Typing {
@@ -83,6 +89,27 @@ impl Word {
     /// like a letter.
     pub fn composes_with(&mut self, ch: char) -> bool {
         !ch.is_alphabetic() && self.typing().composes_with(Key::Char(ch))
+    }
+
+    /// Brings the word in step with `text`, the text before the caret with
+    /// at least `LEAD_CHARS` before the word when there are. A word with
+    /// other text before it than last time is another word even when it
+    /// reads the same (the caret moved to an identical word): the keys typed
+    /// for one are not the other's.
+    pub fn sync_text(&mut self, text: &str) {
+        let word = trailing_word(text).unwrap_or("");
+        let lead: String = text[..text.len() - word.len()].chars().rev().take(LEAD_CHARS).collect();
+        if lead != self.lead {
+            self.reset();
+            self.lead = lead;
+        }
+        self.sync(word);
+    }
+
+    /// The caret moved: the word it lands on was not typed with these keys.
+    pub fn moved(&mut self) {
+        self.reset();
+        self.lead.clear();
     }
 
     /// Whether `ch` ends the word with this input method: Space or
@@ -629,6 +656,44 @@ mod tests {
         assert!(!w.end_changes(' '));
         // In a composition too.
         assert_eq!(type_composed(Word::new(), "issue "), "issue ");
+    }
+
+    /// Types `keys` after `doc` the way the host does, syncing with the
+    /// whole text before the caret.
+    fn type_text(w: &mut Word, doc: &str, keys: &str) -> String {
+        let mut doc = doc.to_string();
+        for c in keys.chars() {
+            w.sync_text(&doc);
+            let changes = if w.is_word_end(c) { w.end_changes(c) } else { w.would_change(c) };
+            if changes {
+                let before = trailing_word(&doc).unwrap_or("").to_string();
+                let new = w.type_key(c, &before).to_string();
+                doc.truncate(doc.len() - before.len());
+                doc.push_str(&new);
+            } else {
+                doc.push(c);
+            }
+        }
+        w.sync_text(&doc);
+        doc
+    }
+
+    #[test]
+    fn words_are_told_apart_by_the_text_before_them() {
+        let mut w = Word::new();
+        assert_eq!(type_text(&mut w, "", "issue office "), "issue office ");
+        assert_eq!(type_text(&mut w, "Gui ", "office cho banj. "), "Gui office cho bạn. ");
+        // Typed "issue", then the caret on a pasted "isue" elsewhere.
+        let mut w = Word::new();
+        assert_eq!(type_text(&mut w, "Subject: isue\nSubject: ", "issue"), "Subject: isue\nSubject: isue");
+        w.sync_text("Subject: isue");
+        assert_eq!(w.end_word(' '), "isue ");
+        // Arrows that come back to the word: its keys are gone too.
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "issue");
+        w.moved();
+        w.sync_text(&doc);
+        assert_eq!(w.end_word(' '), "isue ");
     }
 
     #[test]
