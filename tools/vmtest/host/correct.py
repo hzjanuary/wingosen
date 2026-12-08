@@ -19,7 +19,7 @@ import apps
 import ime
 import probe
 import runlog
-from cases import SENTENCES, VNI_SENTENCES, WORDS
+from cases import ENGLISH_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS
 from vm import caret_blink, press, read_all, roll, shot
 
 
@@ -55,7 +55,7 @@ def main():
     ap.add_argument('--apps', required=True)
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
-    ap.add_argument('--cases', choices=['sentences', 'words', 'vni'], default='sentences')
+    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english'], default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
     ap.add_argument('--set', action='append', metavar='NAME=VALUE',
@@ -78,7 +78,7 @@ def main():
     else:
         pace = f'{int(a.gap * 1000)} ms/key'
         type_keys = lambda keys: press(keys, a.gap)  # noqa: E731
-    cases = {'words': WORDS, 'vni': VNI_SENTENCES}.get(a.cases, SENTENCES)
+    cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
     print(run, flush=True)

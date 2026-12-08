@@ -28,6 +28,10 @@ fn settings() -> TypingSettings {
 /// Longest word the engine can hold (its transformation buffer).
 pub const MAX_WORD_CHARS: usize = 32;
 
+/// Characters before the word that tell one word from another that reads
+/// the same, see `Word::sync_text`.
+pub const LEAD_CHARS: usize = 32;
+
 pub struct Word {
     /// Ngo Sen's typing engine, made at first use so the word lists can be
     /// built on another thread meanwhile.
@@ -44,7 +48,20 @@ pub struct Word {
     /// The word cannot be rebuilt as written (a pasted "café"): its keys are
     /// typed as they are until the word ends.
     literal: bool,
+    /// The engine's word was rebuilt from the field's text rather than typed
+    /// (pasted, or come back to with Backspace): ending it leaves it as it
+    /// is, so a pasted "Tuán" does not lose its mark.
+    rebuilt: bool,
+    /// Keys the engine replays since the word started over: the core
+    /// replays them all on each peek, so Backspace keeps them only up to
+    /// `MAX_STEPS`.
+    steps: usize,
+    /// The last `LEAD_CHARS` before the word, reversed, see `sync_text`.
+    lead: String,
 }
+
+/// Steps kept through Backspace before the word is rebuilt instead.
+const MAX_STEPS: usize = 24;
 
 impl Default for Word {
     fn default() -> Self {
@@ -54,7 +71,7 @@ impl Default for Word {
 
 impl Word {
     pub fn new() -> Self {
-        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false }
+        Self { typing: None, shown: String::new(), out: String::new(), committed: String::new(), literal: false, rebuilt: false, steps: 0, lead: String::new() }
     }
 
     fn typing(&mut self) -> &mut Typing {
@@ -74,6 +91,33 @@ impl Word {
         !ch.is_alphabetic() && self.typing().composes_with(Key::Char(ch))
     }
 
+    /// Brings the word in step with `text`, the text before the caret with
+    /// at least `LEAD_CHARS` before the word when there are. A word with
+    /// other text before it than last time is another word even when it
+    /// reads the same (the caret moved to an identical word): the keys typed
+    /// for one are not the other's.
+    pub fn sync_text(&mut self, text: &str) {
+        let word = trailing_word(text).unwrap_or("");
+        let lead: String = text[..text.len() - word.len()].chars().rev().take(LEAD_CHARS).collect();
+        if lead != self.lead {
+            self.reset();
+            self.lead = lead;
+        }
+        self.sync(word);
+    }
+
+    /// The caret moved: the word it lands on was not typed with these keys.
+    pub fn moved(&mut self) {
+        self.reset();
+        self.lead.clear();
+    }
+
+    /// Whether `ch` ends the word with this input method: Space or
+    /// punctuation that does not compose (VIQR's marks, VNI's digits do).
+    pub fn is_word_end(&mut self, ch: char) -> bool {
+        ends_word(ch) && !self.composes_with(ch)
+    }
+
     /// The word the tracker believes is before the caret.
     pub fn shown(&self) -> &str {
         &self.shown
@@ -86,6 +130,8 @@ impl Word {
         self.shown.clear();
         self.committed.clear();
         self.literal = false;
+        self.rebuilt = false;
+        self.steps = 0;
     }
 
     /// Whether typing `ch` would change the word beyond appending `ch`.
@@ -101,6 +147,27 @@ impl Word {
         }
         let new = format!("{}{}{}", self.committed, peek.commit, peek.preedit);
         !is_append(&self.shown, &new, ch)
+    }
+
+    /// What the word becomes when `end` (Space, punctuation) ends it, `end`
+    /// included: an English word the engine gave marks to comes back
+    /// ("isue" -> "issue "). Leaves the engine as it was.
+    pub fn end_word(&mut self, end: char) -> String {
+        let plain = format!("{}{end}", self.shown);
+        if self.literal || self.rebuilt || self.shown.is_empty() || !self.is_word_end(end) {
+            return plain;
+        }
+        let peek = self.typing().peek(Key::Char(end));
+        if !peek.took {
+            return plain;
+        }
+        format!("{}{}{}", self.committed, peek.commit, peek.preedit)
+    }
+
+    /// Whether ending the word with `end` changes it beyond adding `end`.
+    pub fn end_changes(&mut self, end: char) -> bool {
+        let plain = format!("{}{end}", self.shown);
+        self.end_word(end) != plain
     }
 
     /// Brings the engine in step with `before`, the word now left of the caret.
@@ -122,12 +189,38 @@ impl Word {
                 return;
             }
         }
+        // One character taken off the end (Backspace): the engine takes it
+        // back with the keys it had, so an English word still comes back.
+        if !self.literal
+            && self.steps < MAX_STEPS
+            && self.committed.is_empty()
+            && self.shown.strip_prefix(before).is_some_and(|gone| gone.chars().count() == 1)
+            && self.back(before)
+        {
+            return;
+        }
         self.resync(before);
+    }
+
+    /// Backspace in the engine; false if it shows something other than
+    /// `before`.
+    fn back(&mut self, before: &str) -> bool {
+        self.steps += 2;
+        let t = self.typing();
+        t.key(Key::Backspace);
+        let commit = t.take_commit();
+        if !commit.is_empty() || t.preedit() != before {
+            return false;
+        }
+        self.shown.clear();
+        self.shown.push_str(before);
+        true
     }
 
     /// Types the one key that took the word to `before`; false if the engine
     /// shows something else.
     fn step(&mut self, ch: char, before: &str) -> bool {
+        self.steps += 1;
         let t = self.typing();
         let took = t.key(Key::Char(ch));
         let commit = t.take_commit();
@@ -146,6 +239,7 @@ impl Word {
     fn resync(&mut self, before: &str) {
         let committed = std::mem::take(&mut self.committed);
         self.literal = false;
+        self.rebuilt = true;
         self.shown.clear();
         self.shown.push_str(before);
         if !committed.is_empty() && before.starts_with(&committed) {
@@ -172,6 +266,7 @@ impl Word {
     /// the word began on each peek, and edits that never empty the word
     /// would otherwise pile up.
     fn rebuilds(&mut self, word: &str) -> bool {
+        self.steps = 1;
         let t = self.typing();
         t.reset();
         if !word.is_empty() {
@@ -186,6 +281,7 @@ impl Word {
         self.sync(before);
         self.out.clear();
         if !self.literal {
+            self.steps += 1;
             let t = self.typing();
             let took = t.key(Key::Char(ch));
             let commit = t.take_commit();
@@ -287,6 +383,12 @@ fn single_appended(shown: &str, before: &str) -> Option<char> {
     it.next().is_none().then_some(ch)
 }
 
+/// Keys whose end of a word may bring an English word back: Space and
+/// punctuation. Digits are not (they may compose, or just follow a word).
+pub fn ends_word(c: char) -> bool {
+    c == ' ' || c.is_ascii_punctuation()
+}
+
 /// Letters the tracker treats as part of a word.
 pub fn is_word_char(c: char) -> bool {
     c.is_alphabetic()
@@ -355,8 +457,17 @@ mod tests {
             w.sync(word);
         }
         for ch in keys.chars() {
-            if ch == ' ' {
-                doc.push(' ');
+            if ch == ' ' || ch == '.' {
+                // Ends the word: rewritten when that changes it (English
+                // restored), else left to the app.
+                let before = trailing_word(&doc).unwrap().to_string();
+                if w.end_changes(ch) {
+                    let new = w.type_key(ch, &before).to_string();
+                    doc.truncate(doc.len() - before.len());
+                    doc.push_str(&new);
+                } else {
+                    doc.push(ch);
+                }
                 w.sync(trailing_word(&doc).unwrap());
                 continue;
             }
@@ -373,20 +484,24 @@ mod tests {
         doc
     }
 
-    /// Ngo Sen's engine typed directly, one word at a time: the text it
-    /// shows before each Space (the host leaves Space to the app).
+    /// Ngo Sen's engine typed directly, one word at a time: each Space goes
+    /// to the engine too; the last word shows as it stands.
     fn type_with_engine(keys: &str) -> String {
         let mut out = String::new();
-        for word in keys.split(' ') {
+        let words: Vec<&str> = keys.split(' ').collect();
+        for (i, word) in words.iter().enumerate() {
             let mut t = Typing::new(&settings(), lists());
             for ch in word.chars() {
                 t.key(Key::Char(ch));
                 out.push_str(&t.take_commit());
             }
-            out.push_str(t.preedit());
-            out.push(' ');
+            if i + 1 < words.len() {
+                t.key(Key::Char(' '));
+                out.push_str(&t.take_commit());
+            } else {
+                out.push_str(t.preedit());
+            }
         }
-        out.pop();
         out
     }
 
@@ -423,10 +538,9 @@ mod tests {
         let mut comp = String::new();
         for ch in keys.chars() {
             if ch == ' ' {
-                // Space ends the composition with the tracker's word, as
+                // Space ends the composition with the word it ends, as
                 // commit_with does.
-                done.push_str(w.shown());
-                done.push(' ');
+                done.push_str(&w.end_word(' '));
                 comp.clear();
                 w.reset();
                 continue;
@@ -525,6 +639,111 @@ mod tests {
         let w = || word_with("VNI");
         let after_back = type_composed(w(), "blo6a<");
         assert_eq!(type_composed(w(), "blo6a<2ba1 "), format!("{after_back}2ba1 "));
+    }
+
+    #[test]
+    fn english_comes_back_at_the_word_end() {
+        assert_eq!(type_through_host("issue "), "issue ");
+        assert_eq!(type_through_host("office."), "office.");
+        assert_eq!(type_through_host("xin issue vieetj "), "xin issue việt ");
+        // The VM's english suite (tools/vmtest/host/cases.py).
+        assert_eq!(type_through_host("issue office "), "issue office ");
+        assert_eq!(type_through_host("Mowr issue nayf. "), "Mở issue này. ");
+        assert_eq!(type_through_host("Gui office cho banj. "), "Gui office cho bạn. ");
+        // Words that only gain the key are left to the app.
+        let mut w = Word::new();
+        w.sync("việt");
+        assert!(!w.end_changes(' '));
+        // In a composition too.
+        assert_eq!(type_composed(Word::new(), "issue "), "issue ");
+    }
+
+    /// Types `keys` after `doc` the way the host does, syncing with the
+    /// whole text before the caret.
+    fn type_text(w: &mut Word, doc: &str, keys: &str) -> String {
+        let mut doc = doc.to_string();
+        for c in keys.chars() {
+            w.sync_text(&doc);
+            let changes = if w.is_word_end(c) { w.end_changes(c) } else { w.would_change(c) };
+            if changes {
+                let before = trailing_word(&doc).unwrap_or("").to_string();
+                let new = w.type_key(c, &before).to_string();
+                doc.truncate(doc.len() - before.len());
+                doc.push_str(&new);
+            } else {
+                doc.push(c);
+            }
+        }
+        w.sync_text(&doc);
+        doc
+    }
+
+    #[test]
+    fn words_are_told_apart_by_the_text_before_them() {
+        let mut w = Word::new();
+        assert_eq!(type_text(&mut w, "", "issue office "), "issue office ");
+        assert_eq!(type_text(&mut w, "Gui ", "office cho banj. "), "Gui office cho bạn. ");
+        // Typed "issue", then the caret on a pasted "isue" elsewhere.
+        let mut w = Word::new();
+        assert_eq!(type_text(&mut w, "Subject: isue\nSubject: ", "issue"), "Subject: isue\nSubject: isue");
+        w.sync_text("Subject: isue");
+        assert_eq!(w.end_word(' '), "isue ");
+        // Arrows that come back to the word: its keys are gone too.
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "issue");
+        w.moved();
+        w.sync_text(&doc);
+        assert_eq!(w.end_word(' '), "isue ");
+    }
+
+    #[test]
+    fn backspace_in_a_typed_word_keeps_its_keys() {
+        let mut w = Word::new();
+        let mut doc = String::new();
+        for c in "issuek".chars() {
+            if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+            w.sync(&doc);
+        }
+        doc.pop();
+        w.sync(&doc);
+        assert_eq!(doc, "isue");
+        assert_eq!(w.end_word(' '), "issue ");
+    }
+
+    #[test]
+    fn end_word_only_for_space_and_punctuation() {
+        // A digit is no word end in Telex: "tuán1", not "tuans1".
+        let mut w = Word::new();
+        w.sync("tuán");
+        assert_eq!(w.end_word('1'), "tuán1");
+        assert!(ends_word(' ') && ends_word('.') && !ends_word('1') && !ends_word('a'));
+        // VIQR's marks are punctuation that composes: no word end there.
+        let mut q = word_with("VIQR");
+        assert!(!q.is_word_end('\'') && !q.is_word_end('^') && q.is_word_end(' '));
+        assert!(w.is_word_end('\''));
+    }
+
+    #[test]
+    fn word_end_does_not_touch_held_or_literal_text() {
+        let mut w = Word::new();
+        w.sync("café");
+        assert!(!w.end_changes(' '));
+        assert_eq!(w.end_word('.'), "café.");
+        // Text the engine did not see typed keeps its marks.
+        let mut p = Word::new();
+        p.sync("Tuán");
+        assert_eq!(p.end_word(' '), "Tuán ");
+        assert_eq!(type_after(Word::new(), "Tuán", " "), "Tuán ");
+        // A word come back to with Backspace is not ended twice.
+        assert_eq!(type_after(Word::new(), "hoa", "f "), "hoà ");
+        // A VNI digit composes, it does not end the word.
+        let mut v = word_with("VNI");
+        v.sync("viet");
+        assert!(!v.end_changes('6'));
     }
 
     #[test]

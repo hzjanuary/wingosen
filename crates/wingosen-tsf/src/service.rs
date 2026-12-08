@@ -28,7 +28,7 @@ use windows::Win32::UI::TextServices::{
     TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{
+use wingosen_typing::{LEAD_CHARS, 
     ConsoleTail, MAX_WORD_CHARS, ModifierTap, TapKey, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
 };
 
@@ -45,6 +45,11 @@ use crate::sta::Sta;
 /// How far back to read for the current word, in UTF-16 units: one more than
 /// the longest word so an over-long run of letters can be recognised.
 const READ_BACK: usize = MAX_WORD_CHARS + 1;
+
+
+/// UTF-16 units read to see the word and its lead whole, each character up
+/// to two units.
+const LEAD_READ: usize = (READ_BACK + LEAD_CHARS) * 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Plan {
@@ -167,6 +172,8 @@ struct Inner {
     /// The word a separator just ended, for a Backspace over that separator.
     own_prev: Option<String>,
     own_watch: bool,
+    /// Clicks seen when the kept word was last checked.
+    own_clicks: u32,
     /// When `as_keys` last sent keys.
     own_sent: Option<std::time::Instant>,
     /// Diagnostic: the word before the caret as the keys should have left it.
@@ -210,6 +217,8 @@ struct Inner {
     key_seen: bool,
     /// Experimental switch for the console path.
     console_del: bool,
+    /// Clicks seen when the console tail was last trusted.
+    console_clicks: u32,
     /// This process is listed in ConsoleProcs.
     force_console: bool,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
@@ -268,6 +277,7 @@ impl TextService {
                 own: None,
                 own_seen: std::collections::VecDeque::new(),
                 own_prev: None,
+                own_clicks: 0,
                 own_watch: false,
                 own_sent: None,
                 expect: None,
@@ -289,6 +299,7 @@ impl TextService {
                 composition: None,
                 key_seen: false,
                 console_del: false,
+                console_clicks: 0,
                 force_console: false,
                 console: false,
                 tail: ConsoleTail::default(),
@@ -325,6 +336,15 @@ fn is_toggle_or_shift(vk: usize) -> bool {
 
 /// The character a key types with the current keyboard state, for keys
 /// that type one character.
+/// The character a key that ends a word types: Space or punctuation, not a
+/// letter or digit (digits may compose, see `composing_key`).
+fn word_end_char(vk: usize) -> Option<char> {
+    if !is_printable(vk) {
+        return None;
+    }
+    typed_char(vk).filter(|c| wingosen_typing::ends_word(*c))
+}
+
 fn typed_char(vk: usize) -> Option<char> {
     let mut state = [0u8; 256];
     unsafe { GetKeyboardState(&mut state) }.ok()?;
@@ -434,11 +454,30 @@ impl TextService_Impl {
         let plain_letter = letter_for(vk);
         let letter = plain_letter.or_else(|| self.composing_key(vk));
         if self.console_on() {
-            let Some(ch) = letter else { return Plan::Pass };
+            // Only keys that consult the engine sync it: syncing on Backspace
+            // after a Space would drop the keys of the word it brings back.
+            let Some(ch) = letter.or_else(|| word_end_char(vk)) else { return Plan::Pass };
+            // A click can paste (right click) or move the caret: the tail
+            // kept from the keys no longer ends the line. Without the click
+            // watch word ends are left alone.
+            let watched = clickwatch::start();
+            let clicks = clickwatch::count();
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
+            if !watched && letter.is_none() {
+                return Plan::Pass;
+            }
+            if clicks != inner.console_clicks {
+                inner.console_clicks = clicks;
+                inner.tail.reset();
+                inner.word.moved();
+            }
+            if letter.is_none() && inner.tail.word().is_empty() {
+                return Plan::Pass;
+            }
             inner.word.sync(inner.tail.word());
-            return if inner.word.would_change(ch) { Plan::Console(ch) } else { Plan::Pass };
+            let changes = if letter.is_some() { inner.word.would_change(ch) } else { inner.word.end_changes(ch) };
+            return if changes { Plan::Console(ch) } else { Plan::Pass };
         }
         if letter.is_some() {
             self.check_hidden_text(ctx);
@@ -491,6 +530,7 @@ impl TextService_Impl {
                 Plan::Pass
             }
             Some(ch) if self.inner.borrow().as_keys => self.plan_as_keys(ctx, ch),
+            None if self.inner.borrow().as_keys => self.plan_as_keys_end(ctx, vk),
             // The first letter in a new context is typed by us as a probe:
             // its read-back shows whether the app exposes its text at all.
             Some(ch) if !self.inner.borrow().verified.contains(&ctx_id(ctx)) => {
@@ -535,7 +575,38 @@ impl TextService_Impl {
                     Plan::Pass
                 }
             }
-            None => Plan::Pass,
+            None => self.plan_word_end(ctx, vk),
+        }
+    }
+
+    /// Space or punctuation in a context that takes in-place edits: rewritten
+    /// when ending the word changes it (an English word comes back),
+    /// otherwise left to the app as before.
+    fn plan_word_end(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        let Some(c) = word_end_char(vk) else { return Plan::Pass };
+        {
+            let inner = self.inner.borrow();
+            if inner.as_keys || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace) {
+                return Plan::Pass;
+            }
+            if !inner.verified.contains(&ctx_id(ctx)) || self.has_queue(ctx) {
+                return Plan::Pass;
+            }
+        }
+        if read_only(ctx) {
+            return Plan::Pass;
+        }
+        if !self.sync_now(ctx) {
+            // A queued key could land after a caret move: left to the app.
+            return Plan::Pass;
+        }
+        // Claimed, the key must be written: IMM32 hosts may drop a key given
+        // back. So the caret is checked here too, not only at the edit.
+        if self.inner.borrow_mut().word.end_changes(c) && self.caret_ends_word(ctx) {
+            config::detail("word end: changes the word");
+            Plan::Letter(c)
+        } else {
+            Plan::Pass
         }
     }
 
@@ -783,14 +854,10 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         self.edit(ctx, false, move |ec| {
             let before = match edit::selection(&ctx2, ec)? {
-                Some(sel) if at_word_end(&sel, ec)? => edit::text_before(&sel, ec, READ_BACK)?,
+                Some(sel) if at_word_end(&sel, ec)? => edit::text_before(&sel, ec, LEAD_READ)?,
                 _ => return Ok(()),
             };
-            let mut inner = this.inner.borrow_mut();
-            match trailing_word(&before) {
-                Some(w) => inner.word.sync(w),
-                None => inner.word.reset(),
-            }
+            sync_word(&mut this.inner.borrow_mut(), &before);
             Ok(())
         })
     }
@@ -837,8 +904,10 @@ impl TextService_Impl {
         let before = feed.before();
         let mut inner = self.inner.borrow_mut();
         inner.via_window.insert(ctx_id(ctx));
-        let Some(word) = trailing_word(&before) else { return Some(Plan::Pass) };
-        inner.word.sync(word);
+        if trailing_word(&before).is_none() {
+            return Some(Plan::Pass);
+        }
+        sync_word(&mut inner, &before);
         Some(if inner.word.would_change(ch) { Plan::Imm(ch) } else { Plan::Pass })
     }
 
@@ -989,13 +1058,21 @@ impl TextService_Impl {
                 (before.chars().last().map_or(0, char::len_utf16), String::new())
             }
             Queued::Back => (0, String::new()),
-            Queued::Text(c) => (0, c.to_string()),
+            Queued::Text(c) => match self.queued_word_end(ctx, ec, &sel, empty, c)? {
+                Some(edit) => edit,
+                None => (0, c.to_string()),
+            },
+            Queued::Letter(ch) if self.inner.borrow_mut().word.is_word_end(ch) => match self.queued_word_end(ctx, ec, &sel, empty, ch)? {
+                Some(edit) => edit,
+                None => (0, ch.to_string()),
+            },
             Queued::Letter(ch) => {
                 let ignore_after = self.inner.borrow().ignore_after_caret;
                 let mid_word = !ignore_after && edit::char_after(&sel, ec)?.is_some_and(is_word_char);
-                let text = if empty && !mid_word { edit::text_before(&sel, ec, READ_BACK)? } else { String::new() };
+                let text = if empty && !mid_word { edit::text_before(&sel, ec, LEAD_READ)? } else { String::new() };
                 match trailing_word(&text) {
                     Some(before) => {
+                        sync_word(&mut self.inner.borrow_mut(), &text);
                         let new = self.inner.borrow_mut().word.type_key(ch, before).to_owned();
                         let (del_chars, insert) = suffix_edit(before, &new);
                         (utf16_len_of_last_chars(before, del_chars), insert.to_owned())
@@ -1010,6 +1087,39 @@ impl TextService_Impl {
             insert.encode_utf16().count()
         ));
         edit::replace_before(ctx, ec, &sel, delete, &insert, TF_ST_CORRECTION)
+    }
+
+    /// A queued Space or punctuation, run once the edits before it landed:
+    /// the delete and insert that end the word when that changes it.
+    fn queued_word_end(&self, ctx: &ITfContext, ec: u32, sel: &ITfRange, empty: bool, c: char) -> Result<Option<(usize, String)>> {
+        {
+            let inner = self.inner.borrow();
+            if !empty
+                || inner.as_keys
+                || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace)
+                || !inner.verified.contains(&ctx_id(ctx))
+            {
+                return Ok(None);
+            }
+        }
+        // Mid-word, as for a letter: the text after the caret goes on.
+        let ignore_after = self.inner.borrow().ignore_after_caret;
+        match edit::char_after(sel, ec) {
+            Ok(after) if ignore_after || !after.is_some_and(is_word_char) => {}
+            // Mid-word, or the caret cannot be shown to end the word.
+            _ => return Ok(None),
+        }
+        let Ok(text) = edit::text_before(sel, ec, LEAD_READ) else { return Ok(None) };
+        let Some(before) = trailing_word(&text) else { return Ok(None) };
+        let mut inner = self.inner.borrow_mut();
+        sync_word(&mut inner, &text);
+        if !inner.word.end_changes(c) {
+            return Ok(None);
+        }
+        let new = inner.word.type_key(c, before).to_owned();
+        let (del_chars, insert) = suffix_edit(before, &new);
+        config::detail("queued word end: changes the word");
+        Ok(Some((utf16_len_of_last_chars(before, del_chars), insert.to_owned())))
     }
 
     fn type_in_place(&self, ctx: &ITfContext, ch: char) -> bool {
@@ -1028,6 +1138,10 @@ impl TextService_Impl {
                 this.refuse_in_place(&ctx2);
                 return Ok(());
             };
+            if !edit::is_empty(&sel, ec)? && this.inner.borrow_mut().word.is_word_end(ch) {
+                // Space or punctuation replaces a selection: the app's job.
+                return Ok(());
+            }
             if !edit::is_empty(&sel, ec)? {
                 // A selection running to the end of the text is an inline
                 // suggestion (address bars). It is dropped in an edit of its
@@ -1049,7 +1163,7 @@ impl TextService_Impl {
                 config::detail("in-place: letter after the caret, left to the app");
                 return Ok(());
             }
-            let text = match edit::text_before(&sel, ec, READ_BACK) {
+            let text = match edit::text_before(&sel, ec, LEAD_READ) {
                 Ok(t) => t,
                 Err(e) => {
                     config::log(&format!("in-place: cannot read text: {e:?}"));
@@ -1068,6 +1182,16 @@ impl TextService_Impl {
                 }
             };
 
+            if this.inner.borrow_mut().word.is_word_end(ch) {
+                // Planned on an earlier read: the word here must still be
+                // one ending changes, else the key goes to the app.
+                let mut inner = this.inner.borrow_mut();
+                sync_word(&mut inner, &text);
+                if !inner.word.end_changes(ch) {
+                    config::detail("word end: no change here, left to the app");
+                    return Ok(());
+                }
+            }
             let new = this.inner.borrow_mut().word.type_key(ch, before).to_owned();
             let (del_chars, insert) = suffix_edit(before, &new);
             let delete = utf16_len_of_last_chars(before, del_chars);
@@ -1104,6 +1228,8 @@ impl TextService_Impl {
         }
         match granted {
             Granted::Ran => eaten.get(),
+            // Queued, a separator could land after a caret move.
+            Granted::Busy if self.inner.borrow_mut().word.is_word_end(ch) => false,
             Granted::Busy => self.queue_key(ctx, Queued::Letter(ch)),
             Granted::Refused => false,
         }
@@ -1178,6 +1304,12 @@ impl TextService_Impl {
     /// A key left to the app (Backspace, arrows, Home/End) may move the
     /// caret back onto a word.
     fn note_caret_key(&self, vk: usize, plan: Plan) {
+        if (0x21..=0x28).contains(&vk) && self.inner.borrow().composition.is_none() {
+            // Page, Home, End and arrows move the caret: the word it lands
+            // on was not typed with the keys kept so far. A composition's
+            // word is kept for recall first (`remember_for_left`).
+            self.inner.borrow_mut().word.moved();
+        }
         if plan == Plan::Pass && !is_toggle_or_shift(vk) {
             let mut inner = self.inner.borrow_mut();
             inner.after_commit = false;
@@ -1189,6 +1321,9 @@ impl TextService_Impl {
         }
         if plan == Plan::Pass && letter_for(vk).is_none() && self.inner.borrow().as_keys {
             self.own_key(vk);
+        } else if self.inner.borrow().as_keys && modifier_down() && !is_toggle_or_shift(vk) {
+            // A shortcut (Ctrl+A, Ctrl+V) may change the field unseen.
+            own_forget(&mut self.inner.borrow_mut());
         }
     }
 
@@ -1214,6 +1349,47 @@ impl TextService_Impl {
         }
     }
 
+    /// `as_keys`: Space or punctuation is sent with the word when ending the
+    /// word changes it, else left to the app (`own_key` follows it).
+    fn plan_as_keys_end(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        let Some(c) = word_end_char(vk) else { return Plan::Pass };
+        if read_only(ctx) {
+            return Plan::Pass;
+        }
+        let Some(w) = self.own_word(ctx) else { return Plan::Pass };
+        if w.is_empty() || !self.caret_ends_word(ctx) {
+            // A selection (an inline completion) is the app's to replace:
+            // keys sent for the word would delete it first. Mid-word, the
+            // word goes on after the caret.
+            return Plan::Pass;
+        }
+        let mut inner = self.inner.borrow_mut();
+        inner.word.sync(&w);
+        if inner.word.end_changes(c) {
+            config::detail("as keys: word end changes the word");
+            Plan::Letter(c)
+        } else {
+            Plan::Pass
+        }
+    }
+
+    /// Whether the context shows a caret with nothing selected and no
+    /// letter of the word after it; false when it cannot be read.
+    fn caret_ends_word(&self, ctx: &ITfContext) -> bool {
+        let ctx2 = ctx.clone();
+        let ignore_after = self.inner.borrow().ignore_after_caret;
+        let ends = Rc::new(Cell::new(false));
+        let ends2 = ends.clone();
+        self.edit(ctx, false, move |ec| {
+            if let Some(sel) = edit::selection(&ctx2, ec)? {
+                let after = edit::char_after(&sel, ec)?;
+                ends2.set(edit::is_empty(&sel, ec)? && (ignore_after || !after.is_some_and(is_word_char)));
+            }
+            Ok(())
+        });
+        ends.get()
+    }
+
     /// The word before the caret: the one kept from the keys while the text
     /// shows it or one of its recent states, else the text's. None mid-word
     /// or when the text cannot be read.
@@ -1223,9 +1399,12 @@ impl TextService_Impl {
             let watched = clickwatch::start();
             self.inner.borrow_mut().own_watch = watched;
         }
-        if clickwatch::take() {
+        // The flag can be taken by another reader (recall); the count cannot.
+        let clicks = clickwatch::count();
+        if clickwatch::take() || clicks != self.inner.borrow().own_clicks {
             own_forget(&mut self.inner.borrow_mut());
         }
+        self.inner.borrow_mut().own_clicks = clicks;
         let ctx2 = ctx.clone();
         let read: Rc<std::cell::RefCell<Option<String>>> = Rc::default();
         let read2 = read.clone();
@@ -1309,7 +1488,15 @@ impl TextService_Impl {
             step.push(c);
             own_set(&mut inner, step.iter().collect::<String>() + &end);
         }
-        own_set(&mut inner, new);
+        let ends = inner.word.is_word_end(ch);
+        if let Some(ended) = new.strip_suffix(ch).filter(|_| ends) {
+            // The word ended: as after a separator left to the app.
+            let ended = ended.to_owned();
+            own_set(&mut inner, String::new());
+            inner.own_prev = Some(ended).filter(|w| !w.is_empty());
+        } else {
+            own_set(&mut inner, new);
+        }
         inner.own_sent = Some(std::time::Instant::now());
         true
     }
@@ -1317,6 +1504,11 @@ impl TextService_Impl {
     /// A key other than a letter, left to the app.
     fn own_key(&self, vk: usize) {
         if is_toggle_or_shift(vk) {
+            return;
+        }
+        // A composing key (VNI digit, VIQR mark) was planned as a letter,
+        // which kept it already.
+        if self.composing_key(vk).is_some() {
             return;
         }
         let mut inner = self.inner.borrow_mut();
@@ -1557,16 +1749,31 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
-            let mut text = {
-                let inner = this.inner.borrow();
-                let shown = inner.word.shown();
-                shown.strip_prefix(inner.prefix.as_str()).unwrap_or(shown).to_owned()
+            let (text, chars, changed) = {
+                let mut inner = this.inner.borrow_mut();
+                // The word as ending it leaves it: an English word comes back.
+                // Only the composition's range is rewritten, so a change to
+                // the text before it (the prefix) is not made.
+                let ended = inner.word.end_word(c);
+                let text = match ended.strip_prefix(inner.prefix.as_str()) {
+                    Some(rest) => rest.to_owned(),
+                    None => {
+                        let shown = inner.word.shown();
+                        let mut t = shown.strip_prefix(inner.prefix.as_str()).unwrap_or(shown).to_owned();
+                        t.push(c);
+                        t
+                    }
+                };
+                // Letters the composition commits, for recall: the key is
+                // counted on its own.
+                let chars = text.chars().count() - 1;
+                let changed = ended != format!("{}{c}", inner.word.shown());
+                (text, chars, changed)
             };
-            let chars = text.chars().count();
-            text.push(c);
             set_composition_text(&ctx2, ec, &comp, &text)?;
             {
-                let keys = this.inner.borrow_mut().comp_keys.take().filter(|k| !k.is_empty());
+                // A word the ending changed is not what its keys type again.
+                let keys = this.inner.borrow_mut().comp_keys.take().filter(|k| !k.is_empty() && !changed);
                 let recall = keys.and_then(|keys| remembered(&ctx2, &this.inner.borrow(), keys, chars, 1));
                 this.inner.borrow_mut().recall = recall;
             }
@@ -1745,6 +1952,11 @@ fn take_over_composition(cc: &ITfContextComposition, ec: u32, sink: &ITfComposit
     }
 }
 
+/// See `Word::sync_text`.
+fn sync_word(inner: &mut Inner, text: &str) {
+    inner.word.sync_text(text);
+}
+
 fn own_set(inner: &mut Inner, w: String) {
     inner.own_seen.push_back((w.clone(), std::time::Instant::now()));
     while inner.own_seen.len() > 64 {
@@ -1755,6 +1967,8 @@ fn own_set(inner: &mut Inner, w: String) {
 }
 
 fn own_forget(inner: &mut Inner) {
+    // The caret may be on another word now: its keys are not these.
+    inner.word.reset();
     inner.own = None;
     inner.own_prev = None;
     inner.own_seen.clear();
@@ -2366,7 +2580,7 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             }
             let sel = edit::selection(ctx, ec)?;
             let before = match &sel {
-                Some(sel) if at_word_end(sel, ec)? => edit::text_before(sel, ec, READ_BACK)?,
+                Some(sel) if at_word_end(sel, ec)? => edit::text_before(sel, ec, LEAD_READ)?,
                 _ => String::new(),
             };
             let id = ctx_id(ctx);
@@ -2385,14 +2599,13 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 }
             }
             match trailing_word(&before) {
-                Some(w) => {
-                    config::detail(&format!("end edit: word of {} chars before the caret", w.chars().count()));
-                    inner.word.sync(w)
-                }
-                None => {
-                    config::detail("end edit: no word before the caret");
-                    inner.word.reset()
-                }
+                Some(w) => config::detail(&format!("end edit: word of {} chars before the caret", w.chars().count())),
+                None => config::detail("end edit: no word before the caret"),
+            }
+            // Keys sent as keys report each step of the rewrite; the word
+            // is kept from the keys instead (`own_word`), with their history.
+            if !inner.as_keys {
+                sync_word(&mut inner, &before);
             }
             Ok(())
         })
