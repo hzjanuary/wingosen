@@ -224,6 +224,8 @@ struct Inner {
     word_presses: u32,
     /// The click watch's start count when the word's keys were last trusted.
     word_watch: u32,
+    /// The Scintilla document the word's keys were typed in.
+    word_document: Option<isize>,
     /// This process is listed in ConsoleProcs.
     force_console: bool,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
@@ -307,6 +309,7 @@ impl TextService {
                 console_clicks: 0,
                 word_presses: 0,
                 word_watch: 0,
+                word_document: None,
                 force_console: false,
                 console: false,
                 tail: ConsoleTail::default(),
@@ -497,6 +500,20 @@ impl TextService_Impl {
         if let Some(ch) = letter
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm(ctx, ch)
+        {
+            return plan;
+        }
+        // A carry or recall left by a composition handles separators itself.
+        let pending = {
+            let inner = self.inner.borrow();
+            inner.carry.is_some() || inner.recall.is_some()
+        };
+        if letter.is_none()
+            && !composing
+            && !pending
+            && let Some(c) = word_end_char(vk)
+            && self.wants_window(ctx)
+            && let Some(plan) = self.plan_imm_end(ctx, c)
         {
             return plan;
         }
@@ -907,7 +924,8 @@ impl TextService_Impl {
     /// Plans a letter through the app's window. None when the window does
     /// not report its text (Edge): the context then takes the TSF path.
     fn plan_imm(&self, ctx: &ITfContext, ch: char) -> Option<Plan> {
-        let Some(feed) = imm::focus().and_then(imm::document_feed) else {
+        let hwnd = imm::focus()?;
+        let Some(feed) = imm::document_feed(hwnd) else {
             config::detail("imm: no document feed, TSF path");
             return None;
         };
@@ -916,6 +934,7 @@ impl TextService_Impl {
         let before = feed.before();
         let mut inner = self.inner.borrow_mut();
         inner.via_window.insert(ctx_id(ctx));
+        check_document(&mut inner, hwnd);
         if trailing_word(&before).is_none() {
             return Some(Plan::Pass);
         }
@@ -923,26 +942,95 @@ impl TextService_Impl {
         Some(if inner.word.would_change(ch) { Plan::Imm(ch) } else { Plan::Pass })
     }
 
+    /// Plans Space or punctuation through the app's window: sent with the
+    /// word when ending it changes it. None as in `plan_imm`.
+    fn plan_imm_end(&self, ctx: &ITfContext, c: char) -> Option<Plan> {
+        let hwnd = imm::focus()?;
+        let feed = imm::document_feed(hwnd)?;
+        let before = feed.before();
+        let mut inner = self.inner.borrow_mut();
+        inner.via_window.insert(ctx_id(ctx));
+        check_document(&mut inner, hwnd);
+        if trailing_word(&before).is_none() || !check_clicks(&mut inner) || !imm_end_safe(&inner, &feed, hwnd) {
+            return Some(Plan::Pass);
+        }
+        sync_word(&mut inner, &before);
+        Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
+    }
+
+    /// Sends one character the way `type_imm` sends text, where that needs
+    /// no document feed.
+    fn send_plain_imm(&self, ctx: &ITfContext, hwnd: HWND, ch: char) -> bool {
+        let text = ch.to_string();
+        let variant = self.inner.borrow().transitory;
+        config::detail(&format!("imm {variant:?}: word unreadable, separator sent as it is"));
+        match variant {
+            Transitory::Message | Transitory::Reconvert => self.commit_text(ctx, &text),
+            Transitory::MessageChars => {
+                imm::send_chars(hwnd, &text);
+                true
+            }
+            Transitory::SendInput => imm::send_input(0, &text),
+            _ => false,
+        }
+    }
+
     fn type_imm(&self, ctx: &ITfContext, ch: char) -> bool {
         let start = std::time::Instant::now();
         let Some(hwnd) = imm::focus() else { return false };
-        let Some(feed) = imm::document_feed(hwnd) else { return false };
-        let before = feed.before();
-        let Some(word) = trailing_word(&before) else { return false };
-        let new = self.inner.borrow_mut().word.type_key(ch, word).to_owned();
+        let separator = self.inner.borrow_mut().word.is_word_end(ch);
+        let feed = imm::document_feed(hwnd);
+        let before = feed.as_ref().map(|f| f.before()).unwrap_or_default();
+        let (Some(feed), Some(word)) = (feed.as_ref(), trailing_word(&before)) else {
+            // Claimed, a separator must still arrive: IMM32 apps may not
+            // get the key back. Sent as it is, without the word.
+            return separator && self.send_plain_imm(ctx, hwnd, ch);
+        };
+        // Set when a word end rewrites the word, not just types the separator.
+        let mut rewrite = false;
+        let new = {
+            let mut inner = self.inner.borrow_mut();
+            if inner.word.is_word_end(ch) {
+                // Planned on an earlier feed: the word here must still be one
+                // ending changes. Else the key is sent as it is: once claimed,
+                // IMM32 apps may not get it back.
+                check_document(&mut inner, hwnd);
+                let safe = check_clicks(&mut inner) && imm_end_safe(&inner, feed, hwnd);
+                sync_word(&mut inner, &before);
+                if safe && inner.word.end_changes(ch) {
+                    rewrite = true;
+                    inner.word.type_key(ch, word).to_owned()
+                } else {
+                    format!("{word}{ch}")
+                }
+            } else {
+                inner.word.type_key(ch, word).to_owned()
+            }
+        };
         let (del_chars, insert) = suffix_edit(word, &new);
         let delete = utf16_len_of_last_chars(word, del_chars);
         let read_us = start.elapsed().as_micros();
         let variant = self.inner.borrow().transitory;
         let done = match variant {
             Transitory::Off => false,
-            _ if feed.is_edit_control() => imm::replace_in_edit(hwnd, &feed, delete, insert),
+            // A read-only control would ignore the key; EM_REPLACESEL would not.
+            _ if feed.is_edit_control() => imm::edit_read_only(hwnd) || imm::replace_in_edit(hwnd, &feed, delete, insert),
             Transitory::Reconvert => {
                 imm::select_before(hwnd, &feed, delete) && self.commit_text(ctx, insert)
             }
             Transitory::Message => {
                 imm::send_backspaces(hwnd, delete);
                 self.commit_text(ctx, insert)
+            }
+            Transitory::MessageChars if rewrite && imm::is_scintilla(hwnd) => {
+                // The word by editor commands, the separator as typed (it
+                // may trigger auto-close or completion), in one undo step.
+                let body = insert.strip_suffix(ch).unwrap_or(insert);
+                imm::scintilla_undo_group(hwnd, true);
+                imm::scintilla_replace_before(hwnd, del_chars, body);
+                imm::send_chars(hwnd, &insert[body.len()..]);
+                imm::scintilla_undo_group(hwnd, false);
+                true
             }
             Transitory::MessageChars => {
                 imm::send_backspaces(hwnd, delete);
@@ -1987,6 +2075,24 @@ fn sync_word(inner: &mut Inner, text: &str) {
     inner.word.sync_text(text);
 }
 
+/// Whether a word end may be rewritten through the window: only where the
+/// delete and insert go to the window together, in order, before any later
+/// key (an Edit control, or Backspaces and characters sent straight to the
+/// window), and at the end of a word.
+fn imm_end_safe(inner: &Inner, feed: &imm::Feed, hwnd: HWND) -> bool {
+    // Messagechars only for Scintilla, which can say there is one plain
+    // caret; other windows could select, overtype or hold several carets.
+    // An Edit control: writable, with room for a restored word and its
+    // separator.
+    let edit_ok = || !imm::edit_read_only(hwnd) && imm::edit_has_room(hwnd, feed, MAX_WORD_CHARS + 1);
+    let atomic = if feed.is_edit_control() {
+        edit_ok()
+    } else {
+        inner.transitory == Transitory::MessageChars && imm::scintilla_plain_caret(hwnd)
+    };
+    atomic && !feed.char_after().is_some_and(is_word_char)
+}
+
 /// Forgets the word's keys when a mouse button went down since the last
 /// look: a click can move the caret to an identical word, select or paste,
 /// and the text may read the same. Arrows and shortcuts do the same in
@@ -2010,6 +2116,17 @@ fn check_clicks(inner: &mut Inner) -> bool {
         inner.word.moved();
     }
     true
+}
+
+/// Forgets the word's keys when a Scintilla editor shows another document:
+/// a tab change (Ctrl+wheel over the tabs) keeps the same window and line
+/// text may read the same.
+fn check_document(inner: &mut Inner, hwnd: HWND) {
+    let document = imm::scintilla_document(hwnd);
+    if document != inner.word_document {
+        inner.word_document = document;
+        inner.word.moved();
+    }
 }
 
 fn own_set(inner: &mut Inner, w: String) {

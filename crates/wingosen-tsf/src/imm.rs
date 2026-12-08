@@ -22,6 +22,8 @@ const EM_GETSEL: u32 = 0x00B0;
 const EM_SETSEL: u32 = 0x00B1;
 const EM_REPLACESEL: u32 = 0x00C2;
 const ES_PASSWORD: i32 = 0x0020;
+const ES_READONLY: i32 = 0x0800;
+const EM_GETLIMITTEXT: u32 = 0x00D5;
 
 /// RECONVERTSTRING from imm.h. Offsets of the composition and target are in
 /// bytes from the start of the string; lengths are in UTF-16 units.
@@ -56,6 +58,12 @@ impl Feed {
     pub fn is_edit_control(&self) -> bool {
         self.edit_control
     }
+
+    /// The character after the caret. Some feeds keep stale text there
+    /// (VS Code), so it is only good for leaving a word alone.
+    pub fn char_after(&self) -> Option<char> {
+        char::decode_utf16(self.text[self.caret..].iter().copied()).next()?.ok()
+    }
 }
 
 /// The window with the keyboard focus on this (the app's UI) thread.
@@ -78,6 +86,66 @@ pub fn is_chromium(hwnd: HWND) -> bool {
     let mut class = [0u16; 32];
     let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
     String::from_utf16_lossy(&class[..n]).starts_with("Chrome_")
+}
+
+const SCI_BEGINUNDOACTION: u32 = 2078;
+const SCI_ENDUNDOACTION: u32 = 2079;
+const SCI_GETOVERTYPE: u32 = 2187;
+const SCI_GETSELECTIONS: u32 = 2570;
+const SCI_GETSELECTIONEMPTY: u32 = 2650;
+const SCI_AUTOCACTIVE: u32 = 2102;
+const SCI_GETCODEPAGE: u32 = 2137;
+const SCI_REPLACESEL: u32 = 2170;
+const SCI_DELETEBACKNOTLINE: u32 = 2344;
+const SCI_GETDOCPOINTER: u32 = 2357;
+const SC_CP_UTF8: isize = 65001;
+
+/// Whether the window is a Scintilla editor (Notepad++ and others).
+pub fn is_scintilla(hwnd: HWND) -> bool {
+    let mut class = [0u16; 16];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    String::from_utf16_lossy(&class[..n]) == "Scintilla"
+}
+
+/// For a Scintilla editor: one caret, nothing selected, not overtyping, no
+/// completion list open (the separator may pick from it), a UTF-8 document. Its document feed shows none of these; characters sent
+/// otherwise would go to every caret or overwrite text on the right, and
+/// `scintilla_replace_before` sends UTF-8.
+pub fn scintilla_plain_caret(hwnd: HWND) -> bool {
+    let ask = |msg: u32| unsafe { SendMessageW(hwnd, msg, None, None) }.0;
+    is_scintilla(hwnd)
+        && ask(SCI_GETCODEPAGE) == SC_CP_UTF8
+        && ask(SCI_AUTOCACTIVE) == 0
+        && ask(SCI_GETOVERTYPE) == 0
+        && ask(SCI_GETSELECTIONS) == 1
+        && ask(SCI_GETSELECTIONEMPTY) != 0
+}
+
+/// The document a Scintilla editor shows: Notepad++ swaps documents in one
+/// window when its tab changes. None for other windows.
+pub fn scintilla_document(hwnd: HWND) -> Option<isize> {
+    is_scintilla(hwnd).then(|| unsafe { SendMessageW(hwnd, SCI_GETDOCPOINTER, None, None) }.0)
+}
+
+/// Deletes `chars` characters before a Scintilla editor's caret and inserts
+/// `text` there, as editor commands rather than keys: Backspace runs
+/// whatever the editor binds to it (Shift+Backspace), and both commands are
+/// recorded into a macro relative to the caret.
+pub fn scintilla_replace_before(hwnd: HWND, chars: usize, text: &str) {
+    let mut utf8 = text.as_bytes().to_vec();
+    utf8.push(0);
+    unsafe {
+        for _ in 0..chars {
+            SendMessageW(hwnd, SCI_DELETEBACKNOTLINE, None, None);
+        }
+        SendMessageW(hwnd, SCI_REPLACESEL, None, Some(LPARAM(utf8.as_ptr() as isize)));
+    }
+}
+
+/// Groups a Scintilla editor's edits into one undo step.
+pub fn scintilla_undo_group(hwnd: HWND, begin: bool) {
+    let msg = if begin { SCI_BEGINUNDOACTION } else { SCI_ENDUNDOACTION };
+    unsafe { SendMessageW(hwnd, msg, None, None) };
 }
 
 /// Whether the window answers a document feed request at all.
@@ -156,6 +224,19 @@ fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
     }
     crate::config::detail(&format!("feed: edit control, {} units, caret at {end}", text.len()));
     Some(Feed { text, caret: end as usize, edit_control: true })
+}
+
+/// Whether an Edit control is read-only: it ignores typing, but not
+/// EM_REPLACESEL.
+pub fn edit_read_only(hwnd: HWND) -> bool {
+    (unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & ES_READONLY) != 0
+}
+
+/// Whether an Edit control can take `units` more UTF-16 units: past its
+/// limit, EM_REPLACESEL cuts the text short.
+pub fn edit_has_room(hwnd: HWND, feed: &Feed, units: usize) -> bool {
+    let limit = unsafe { SendMessageW(hwnd, EM_GETLIMITTEXT, None, None) }.0.max(0) as usize;
+    feed.text.len() + units <= limit
 }
 
 /// Replaces the `units` UTF-16 units before an Edit control's caret with
