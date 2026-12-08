@@ -479,19 +479,22 @@ impl TextService_Impl {
     }
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
-        self.compose_in_chromium();
-        {
+        // Only the in-place route takes dropped keys back: elsewhere Space
+        // drops none.
+        self.inner.borrow_mut().word.set_drop_tail(false);
+        let plan = self.plan_key(ctx, vk);
+        if plan != Plan::TakeBack {
+            // Only a Backspace right after the Space takes the keys back:
+            // any other key ends it, even one the field then ignores.
             let mut inner = self.inner.borrow_mut();
-            // Only the in-place route takes dropped keys back: elsewhere Space
-            // drops none.
-            inner.word.set_drop_tail(false);
-            // Only the key right after the Space takes them back, even one
-            // the field then ignores.
-            if vk != VK_BACK.0 as usize {
-                inner.word.forget_take_back();
-                inner.back_at = None;
-            }
+            inner.word.forget_take_back();
+            inner.back_at = None;
         }
+        plan
+    }
+
+    fn plan_key(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        self.compose_in_chromium();
         let composing = self.inner.borrow().composition.is_some();
         if modifier_down() {
             // A shortcut (Ctrl+Z, Ctrl+V) may change the text out of sight.
@@ -753,8 +756,10 @@ impl TextService_Impl {
             // A queued key could land after a caret move: left to the app.
             return Plan::Pass;
         }
-        // Here Backspace can take dropped keys back (`plan_take_back`).
-        self.inner.borrow_mut().word.set_drop_tail(true);
+        // Here Backspace can take dropped keys back (`plan_take_back`). Not
+        // at Shift+Space, which may be an editor command.
+        let shifted = key_down(VK_SHIFT.0);
+        self.inner.borrow_mut().word.set_drop_tail(!shifted);
         // Claimed, the key must be written: IMM32 hosts may drop a key given
         // back. So the caret is checked here too, not only at the edit.
         if self.inner.borrow_mut().word.end_changes(c) && self.caret_ends_word(ctx) {
@@ -1441,7 +1446,7 @@ impl TextService_Impl {
                 let mut inner = this.inner.borrow_mut();
                 let watched = check_clicks(&mut inner);
                 sync_word(&mut inner, &text);
-                inner.word.set_drop_tail(true);
+                inner.word.set_drop_tail(!key_down(VK_SHIFT.0));
                 if !watched || !inner.word.end_changes(ch) {
                     config::detail("word end: no change here, left to the app");
                     return Ok(());
@@ -2462,6 +2467,13 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnSetFocus(&self, foreground: BOOL) -> Result<()> {
         guard("OnSetFocus", || {
             self.inner.borrow_mut().tap.reset();
+            {
+                // Back from another window, the caret may be where it was:
+                // Backspace there deletes.
+                let mut inner = self.inner.borrow_mut();
+                inner.word.forget_take_back();
+                inner.back_at = None;
+            }
             if foreground.as_bool() {
                 let mut inner = self.inner.borrow_mut();
                 inner.word.reset();
