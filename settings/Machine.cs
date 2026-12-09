@@ -37,7 +37,8 @@ namespace NgoSen.Settings
 
         public static string LogFolder =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wingosen");
-        public static string LogFile => Path.Combine(LogFolder, "tsf.log");
+        // Not tsf.log: the first test builds wrote words into that one.
+        public static string LogFile => Path.Combine(LogFolder, "ime.log");
 
         static string RegisteredDll(RegistryView view)
         {
@@ -242,16 +243,15 @@ namespace NgoSen.Settings
                 var packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
                 if (Directory.Exists(packages))
                     foreach (var dir in Directory.GetDirectories(packages))
-                        foreach (var sub in new[] { @"LocalCache\Local\wingosen\tsf.log", @"LocalState\wingosen\tsf.log" })
+                        foreach (var sub in new[] { @"LocalCache\Local\wingosen\ime.log", @"LocalState\wingosen\ime.log" })
                             if (File.Exists(Path.Combine(dir, sub))) files.Add(Path.Combine(dir, sub));
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
             return files;
         }
 
-        /// Starts logging from an empty shared file. The first test builds
-        /// wrote words into the log; what is left is only what this build
-        /// writes. Made before an app writes, so a Store app joins it.
+        /// Starts logging from an empty shared file, made before an app
+        /// writes so a Store app joins it.
         public static void FreshLog()
         {
             foreach (var file in PrivateLogs().Prepend(LogFile))
@@ -342,7 +342,12 @@ namespace NgoSen.Settings
             foreach (var c in Checks()) s.AppendLine($"  {(c.Ok ? "ok" : "FAIL")}: {c.Report}");
             s.AppendLine("[Settings]");
             foreach (var name in Store.Names()) s.AppendLine($"  {name}: {Store.Get(name)}");
-            s.AppendLine($"  Macro lines: {Store.GetMacroLines().Length}");
+            string count;
+            // The macro key may be unreadable (a profile restored under another
+            // account); the rest of the report still helps.
+            try { count = Store.GetMacroLines().Length.ToString(CultureInfo.InvariantCulture); }
+            catch (Exception e) when (Store.IsWriteError(e)) { count = "unreadable"; }
+            s.AppendLine($"  Macro lines: {count}");
             s.AppendLine("[Apps, from the log]");
             var apps = AppLines();
             if (apps == null) s.AppendLine("  (no log)");

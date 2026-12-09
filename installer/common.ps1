@@ -227,6 +227,25 @@ function Restore-WindowsCtrlShift {
 # an existing file in AppData, but a file they create is private to them.
 $ModeFile = Join-Path $env:LOCALAPPDATA 'wingosen\mode'
 
+# The first test builds wrote words into tsf.log; the input method now
+# writes ime.log, so the old file only ever holds what those builds wrote.
+function Remove-LegacyLogs {
+    $paths = @(Join-Path $env:LOCALAPPDATA 'wingosen\tsf.log')
+    $packages = Join-Path $env:LOCALAPPDATA 'Packages'
+    if (Test-Path $packages) {
+        foreach ($dir in Get-ChildItem $packages -Directory -ErrorAction SilentlyContinue) {
+            $paths += Join-Path $dir.FullName 'LocalCache\Local\wingosen\tsf.log'
+            $paths += Join-Path $dir.FullName 'LocalState\wingosen\tsf.log'
+        }
+    }
+    foreach ($p in $paths) {
+        if (Test-Path -LiteralPath $p) {
+            try { Remove-Item -LiteralPath $p -Force -ErrorAction Stop }
+            catch { Write-Host "Could not delete the old log $p; delete it by hand." -ForegroundColor Yellow }
+        }
+    }
+}
+
 function New-ModeFile {
     if (Test-Path $ModeFile) { return }
     New-Item -ItemType Directory -Force (Split-Path $ModeFile) | Out-Null

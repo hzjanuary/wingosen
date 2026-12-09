@@ -363,7 +363,8 @@ pub fn detail(msg: &str) {
 }
 
 /// Writes to the debugger and, when HKCU\Software\wingosen\Log >= 1, to
-/// %LOCALAPPDATA%\wingosen\tsf.log. Sandboxed apps cannot write there; the
+/// %LOCALAPPDATA%\wingosen\ime.log (tsf.log until the first test builds,
+/// which wrote words into it; the installer deletes that one). Sandboxed apps cannot write there; the
 /// failure is ignored.
 pub fn log(msg: &str) {
     if log_level() >= 1 {
@@ -383,7 +384,7 @@ fn write_line(msg: &str) {
         let dir = std::path::Path::new(&dir).join("wingosen");
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) =
-            std::fs::OpenOptions::new().create(true).append(true).open(dir.join("tsf.log"))
+            std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ime.log"))
         {
             let _ = f.write_all(line.as_bytes());
         }

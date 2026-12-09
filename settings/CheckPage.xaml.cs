@@ -88,7 +88,9 @@ namespace NgoSen.Settings
         {
             if (loading) return;
             var on = Log.IsChecked == true;
-            if (on) Machine.FreshLog();
+            // Only when the switch really turns logging on: a page left open
+            // after logging started elsewhere keeps that log.
+            if (on && Store.Get("Log") == "0") Machine.FreshLog();
             Pages.Save(this, "Log", on ? "2" : "0", "Ghi nhật ký");
             Reload();
         }

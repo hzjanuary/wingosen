@@ -31,7 +31,7 @@ repository name. Switch with Win+Space. `uninstall.cmd` removes it.
 Settings for testing live in `HKCU\Software\wingosen`:
 
 - `Mode` (string): `auto` (default), `inplace` or `composition`.
-- `Log` (DWORD): `1` writes events to `%LOCALAPPDATA%\wingosen\tsf.log`; `2` adds one line
+- `Log` (DWORD): `1` writes events to `%LOCALAPPDATA%\wingosen\ime.log`; `2` adds one line
   per key decision. Typed text is not logged except the word involved when an in-place edit
   cannot be read back.
 
