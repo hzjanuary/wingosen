@@ -2373,6 +2373,8 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
     fn ActivateEx(&self, ptim: Ref<ITfThreadMgr>, tid: u32, flags: u32) -> Result<()> {
         guard("ActivateEx", || {
             let tm = ptim.ok()?.clone();
+            // Before the settings are read: a save in between still rings.
+            self.watch_settings(&tm);
             {
                 let mut inner = self.inner.borrow_mut();
                 inner.thread_mgr = Some(tm.clone());
@@ -2403,7 +2405,6 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
             self.watch_mode(&tm);
-            self.watch_settings(&tm);
             self.add_button(&tm);
             let focus = unsafe { tm.GetFocus() }.ok();
             self.focus_changed(focus.as_ref());
@@ -2665,9 +2666,10 @@ impl TextService_Impl {
         self.end_any_composition(None);
         let mode = config::edit_mode();
         let changed = self.inner.borrow().set_mode != mode;
+        // Keys kept to replay a word were typed for the old settings.
+        forget_for_mode(&mut self.inner.borrow_mut());
         if changed {
             let mut inner = self.inner.borrow_mut();
-            forget_for_mode(&mut inner);
             inner.set_mode = mode;
             inner.mode = mode;
         }

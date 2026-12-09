@@ -20,6 +20,7 @@ namespace NgoSen.Settings
     {
         public string Name;
         public object Before;
+        public RegistryValueKind Kind;
     }
 
     /// Reads and writes HKCU\Software\wingosen. Every write tells the running
@@ -63,7 +64,16 @@ namespace NgoSen.Settings
         static object Raw(string name)
         {
             using (var k = Registry.CurrentUser.OpenSubKey(KeyPath))
-                return k?.GetValue(name);
+                return k?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        }
+
+        static RegistryValueKind Kind(string name)
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(KeyPath))
+            {
+                if (k == null || k.GetValue(name) == null) return RegistryValueKind.Unknown;
+                return k.GetValueKind(name);
+            }
         }
 
         /// Saves one of the setting's values and returns what Undo needs.
@@ -72,7 +82,7 @@ namespace NgoSen.Settings
             var spec = keys[name];
             if (!spec.Values.Contains(value))
                 throw new ArgumentException($"{name}: {value} is not one of its values");
-            var saved = new Saved { Name = name, Before = Raw(name) };
+            var saved = new Saved { Name = name, Before = Raw(name), Kind = Kind(name) };
             using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
             {
                 if (spec.Dword) k.SetValue(name, int.Parse(value), RegistryValueKind.DWord);
@@ -88,8 +98,7 @@ namespace NgoSen.Settings
             using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
             {
                 if (saved.Before == null) k.DeleteValue(saved.Name, false);
-                else if (saved.Before is int i) k.SetValue(saved.Name, i, RegistryValueKind.DWord);
-                else k.SetValue(saved.Name, Convert.ToString(saved.Before), RegistryValueKind.String);
+                else k.SetValue(saved.Name, saved.Before, saved.Kind);
             }
             Tsf.NotifySettingsChanged();
         }

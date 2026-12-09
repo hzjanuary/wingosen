@@ -47,6 +47,9 @@ namespace NgoSen.Settings
             undo = saved;
             SavedText.Text = $"Đã lưu “{label}”.";
             SavedBar.Visibility = Visibility.Visible;
+            // A live setting alone announces nothing; the event makes it speak.
+            System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(SavedText)
+                ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
             hide.Stop();
             hide.Start();
         }

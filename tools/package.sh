@@ -5,6 +5,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 "$root/tools/build/build.sh" all >/dev/null
+"$root/tools/build/settings.sh" >/dev/null
 stamp=$(date -u +%Y%m%d%H%M)
 ver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/crates/wingosen-tsf/Cargo.toml" | head -1)
 out="$root/dist/wingosen-$ver-$stamp"
@@ -12,7 +13,6 @@ mkdir -p "$out"
 cp "$root/dist/wingosen-x86_64-pc-windows-gnullvm.dll" "$out/wingosen-tsf-$ver-$stamp.dll"
 cp "$root/dist/wingosen-i686-pc-windows-gnullvm.dll" "$out/wingosen-tsf32-$ver-$stamp.dll"
 cp "$root"/installer/*.cmd "$root"/installer/*.ps1 "$out/"
-"$root/tools/build/settings.sh" >/dev/null
 # A rebuild in the same minute reuses $out: replace the folder, not nest in it.
 rm -rf "$out/settings"
 cp -r "$root/dist/settings" "$out/settings"

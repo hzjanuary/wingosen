@@ -5,6 +5,8 @@ try {
     $src32 = Get-ChildItem $PSScriptRoot -Filter 'wingosen-tsf32-*.dll' | Select-Object -First 1
 
     Test-SettingsWindowReady (Join-Path $PSScriptRoot 'settings')
+    New-Item -ItemType Directory -Force $Dest | Out-Null
+    Install-SettingsWindow (Join-Path $PSScriptRoot 'settings')
     Unregister-All
 
     if ($src32 -and (Test-Path $Regsvr32x86)) {
@@ -18,7 +20,6 @@ try {
     $dll = Get-FreeDllPath $Dest $src.Name
     Copy-Item $src.FullName $dll -Force
     Invoke-Regsvr32 $dll
-    Install-SettingsWindow (Join-Path $PSScriptRoot 'settings')
     Set-TestSettings
     Grant-AppPackagesRead
     New-ModeFile
