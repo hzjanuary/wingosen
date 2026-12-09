@@ -66,6 +66,8 @@ DROP_SENTENCES = [
     # A word taken back keeps its keys on the next Space.
     (['thaaysy ', 'thaaysy ', 'BS', ' '], 'thấy y thấyy '),
     (['gieefgs ', 'gieefgs ', 'BS', ' '], 'giếng giềgs '),
+    # A locked start stays locked when the rest is taken back and deleted.
+    (['d', 'CTRL', 'coongty ', 'BS', 'BS', 'BS', 'BS', 'BS', 'BS', 'BS', 'd', ' '], 'dd '),
 ]
 
 # A tap of Ctrl keeps the word as shown and starts a new one. Case 0 is the
