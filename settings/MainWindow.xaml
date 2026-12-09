@@ -22,7 +22,7 @@
                        IsBackButtonVisible="Collapsed" IsPaneToggleVisible="False">
       <ui:NavigationView.PaneHeader>
         <!-- The wordmark: fixed size, with its diacritics, never bold. -->
-        <TextBlock Text="Ngó Sen" FontSize="26" FontWeight="Normal" Margin="16,4,16,16"
+        <TextBlock x:Name="Wordmark" Text="Ngó Sen" FontSize="26" FontWeight="Normal" Margin="16,4,16,16"
                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" AutomationProperties.Name="Ngó Sen" />
       </ui:NavigationView.PaneHeader>
       <ui:NavigationView.MenuItems>

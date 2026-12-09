@@ -48,6 +48,7 @@ namespace NgoSen.Settings
         {
             bool narrow = ActualWidth < Narrow;
             if (Nav.IsPaneOpen == narrow) Nav.IsPaneOpen = !narrow;
+            Wordmark.Visibility = narrow ? Visibility.Hidden : Visibility.Visible;
             SavedBar.Margin = new Thickness(narrow ? 72 : 320, 0, narrow ? 16 : 40, 24);
             TypingPage.Current?.SetNarrow(narrow);
         }

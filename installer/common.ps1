@@ -285,10 +285,15 @@ function Install-SettingsWindow([string]$from) {
         foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
         throw
     }
-    foreach ($name in $SettingsFiles) {
-        $target = Join-Path $Dest $name
-        if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, $null) }
-        else { [IO.File]::Move("$target.new", $target) }
+    try {
+        foreach ($name in $SettingsFiles) {
+            $target = Join-Path $Dest $name
+            # $null would reach .NET as "", which Replace rejects as a path.
+            if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, [NullString]::Value) }
+            else { [IO.File]::Move("$target.new", $target) }
+        }
+    } finally {
+        foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
     }
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut($Shortcut)

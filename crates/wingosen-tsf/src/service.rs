@@ -456,7 +456,15 @@ fn utf16_len_of_last_chars(s: &str, chars: usize) -> usize {
 /// rest of the text, and a click is noticed so the word under it can be
 /// picked up.
 fn start_composition_mode() {
-    attr::set_current(if config::plain_composition() { attr::atom() } else { None });
+    let atom = if config::composition_chosen() {
+        // Gạch chân promises the underline, also in apps that draw none.
+        attr::underline_atom()
+    } else if config::plain_composition() {
+        attr::atom()
+    } else {
+        None
+    };
+    attr::set_current(atom);
     clickwatch::start();
 }
 
