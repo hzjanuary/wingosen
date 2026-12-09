@@ -2,6 +2,7 @@
 //! activates and again when the settings window saves.
 
 use std::io::Write;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
@@ -323,12 +324,26 @@ fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
     rc.is_ok().then_some(value)
 }
 
-thread_local! {
-    static LOG_LEVEL: u32 = dword_value(&w!("Log")).unwrap_or(0);
+/// The Log setting; UNREAD until first used. Read again with the other
+/// settings, so the window's switch reaches apps already open.
+static LOG_LEVEL: AtomicU32 = AtomicU32::new(UNREAD);
+const UNREAD: u32 = u32::MAX;
+
+fn log_level() -> u32 {
+    match LOG_LEVEL.load(Ordering::Relaxed) {
+        UNREAD => reload_log_level(),
+        level => level,
+    }
+}
+
+pub fn reload_log_level() -> u32 {
+    let level = dword_value(&w!("Log")).unwrap_or(0).min(UNREAD - 1);
+    LOG_LEVEL.store(level, Ordering::Relaxed);
+    level
 }
 
 pub fn detail_on() -> bool {
-    LOG_LEVEL.with(|l| *l) >= 2
+    log_level() >= 2
 }
 
 /// Like `log`, but only when Log >= 2: one line per key decision. Never
@@ -343,7 +358,7 @@ pub fn detail(msg: &str) {
 /// %LOCALAPPDATA%\wingosen\tsf.log. Sandboxed apps cannot write there; the
 /// failure is ignored.
 pub fn log(msg: &str) {
-    if LOG_LEVEL.with(|l| *l) >= 1 {
+    if log_level() >= 1 {
         write_line(msg);
     }
 }

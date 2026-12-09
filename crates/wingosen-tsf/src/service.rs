@@ -2566,6 +2566,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.console_del = config::console_del();
                     inner.force_console = config::listed_console();
                     inner.lock_key = config::lock_word_key();
+                    config::reload_log_level();
                     wingosen_typing::set_settings(config::typing_settings());
                     config::load_macros();
                     wingosen_typing::preload_lists();
@@ -2875,6 +2876,7 @@ impl TextService_Impl {
     /// for testing (Mode, Route, Transitory, the per-app lists) still apply
     /// when an app starts using the input method.
     fn reload_settings(&self) {
+        config::reload_log_level();
         let typing = config::typing_settings();
         // A save that leaves typing as it was (the taskbar icon, the lock
         // key) keeps the word being typed. Compared with this thread's word:
