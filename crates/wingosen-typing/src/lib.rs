@@ -107,6 +107,9 @@ struct TakeBack {
     /// `keys` before the word end: Backspace after the take-back replays
     /// them as it would have before the word end.
     keys: Option<Vec<Key>>,
+    /// `found_start` before the word end: a word started from the field's
+    /// text still may not expand as an abbreviation.
+    found_start: bool,
 }
 
 /// Steps kept through Backspace before the word is rebuilt instead.
@@ -290,16 +293,10 @@ impl Word {
     /// None when there is nothing to take back or the field no longer ends
     /// with what that Space left: the Backspace then goes on as usual.
     pub fn take_back(&mut self, before: &str) -> Option<(usize, String)> {
-        let TakeBack { dropped, left, start, fixed_start, keys } = self.back.take()?;
+        let TakeBack { dropped, left, start, fixed_start, keys, found_start } = self.back.take()?;
         if dropped.is_empty() || !before.ends_with(&format!("{start}{left}")) {
             return None;
         }
-        let t = self.typing();
-        t.reset();
-        t.reopen_committed(&dropped);
-        // The engine may reopen the word in another form ("vàpb" as "vapb"):
-        // Backspace still brings back what was shown, then typed as it is.
-        let as_shown = t.preedit() != dropped;
         let (delete, insert) = suffix_edit(&left, &dropped);
         let insert = insert.to_owned();
         // The text before the word as the field will read after the edit, so
@@ -309,14 +306,23 @@ impl Word {
         let rest = trailing_word(&field).unwrap_or("");
         self.lead = field[..field.len() - rest.len()].chars().rev().take(LEAD_CHARS).collect();
         // The engine holds the word again as typed, from its keys, after the
-        // start it had before the word end.
+        // start it had before the word end. Set before the engine is used:
+        // a change to what decides the macros afterwards would give them
+        // again and lose the word reopened.
         self.shown = format!("{start}{dropped}");
         self.committed = start;
         self.fixed_start = fixed_start;
+        self.found_start = found_start;
         self.literal = false;
         self.rebuilt = false;
         self.steps = keys.as_ref().map_or(1, Vec::len);
         self.keys = keys;
+        let t = self.typing();
+        t.reset();
+        t.reopen_committed(&dropped);
+        // The engine may reopen the word in another form ("vàpb" as "vapb"):
+        // Backspace still brings back what was shown, then typed as it is.
+        let as_shown = t.preedit() != dropped;
         if as_shown {
             // Typed on as it is, after the start kept as it was.
             self.typing().reset();
@@ -547,6 +553,7 @@ impl Word {
         self.back = None;
         self.out.clear();
         let (start, fixed_start, keys_before) = (self.committed.clone(), self.fixed_start, self.keys.clone());
+        let found_start = self.found_start;
         if !self.literal {
             self.steps += 1;
             if self.is_word_end(ch) {
@@ -561,7 +568,7 @@ impl Word {
             if let Some(left) = left
                 && !dropped.is_empty()
             {
-                self.back = Some(TakeBack { dropped, left, start, fixed_start, keys: keys_before });
+                self.back = Some(TakeBack { dropped, left, start, fixed_start, keys: keys_before, found_start });
             }
             if took {
                 if let Some(keys) = &mut self.keys {

@@ -237,6 +237,9 @@ struct Inner {
     /// A lock held the word a composition's Space dropped keys from: it
     /// holds it again when Backspace brings them back.
     back_lock: bool,
+    /// The start of that word left outside its composition (text that was
+    /// in the field before it): it stays outside when the keys come back.
+    back_prefix: String,
     /// A Backspace went to a window-route app: what it did is read at the
     /// next key, once the app has handled it.
     window_back: bool,
@@ -352,6 +355,7 @@ impl TextService {
                 back_at: None,
                 window_back_at: None,
                 back_lock: false,
+                back_prefix: String::new(),
                 window_back: false,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
@@ -2293,11 +2297,15 @@ impl TextService_Impl {
                 let recall = keys.and_then(|keys| remembered(&ctx2, &this.inner.borrow(), keys, chars, 1));
                 this.inner.borrow_mut().recall = recall;
             }
-            let locked = this.inner.borrow().lock_boundary;
+            let (locked, outside) = {
+                let inner = this.inner.borrow();
+                (inner.lock_boundary, inner.prefix.clone())
+            };
             this.inner.borrow_mut().set_lock_boundary(false);
             this.finish_composition(ec);
             this.inner.borrow_mut().after_commit = true;
             this.inner.borrow_mut().back_lock = locked;
+            this.inner.borrow_mut().back_prefix = outside;
             // Where the Space dropped keys, the Backspace right after brings
             // them back while the caret and the text before it are as left.
             let can_take_back = this.inner.borrow().word.can_take_back();
@@ -2309,7 +2317,12 @@ impl TextService_Impl {
                 && let Ok(caret) = unsafe { sel.Clone() }
                 && unsafe { caret.Collapse(ec, TF_ANCHOR_START) }.is_ok()
             {
-                this.inner.borrow_mut().back_at = Some((ctx_id(&ctx2), left, caret));
+                let mut inner = this.inner.borrow_mut();
+                inner.back_at = Some((ctx_id(&ctx2), left, caret));
+                // Only clicks after this Space keep Backspace from bringing
+                // the keys back.
+                inner.word_watch = clickwatch::starts();
+                inner.word_presses = clickwatch::presses();
                 config::detail("composition: Space dropped keys, Backspace may bring them back");
             } else {
                 this.inner.borrow_mut().word.forget_take_back();
@@ -2363,7 +2376,15 @@ impl TextService_Impl {
             // word as typed, a locked start with them.
             let (shown, start) = {
                 let inner = this.inner.borrow();
-                (inner.word.shown().to_owned(), inner.word.committed().to_owned())
+                // Whichever start is longer stays outside: the engine's
+                // committed start, or text the field had before the word.
+                let committed = inner.word.committed();
+                let start = if inner.back_prefix.len() > committed.len() && inner.back_prefix.starts_with(committed) {
+                    &inner.back_prefix
+                } else {
+                    committed
+                };
+                (inner.word.shown().to_owned(), start.to_owned())
             };
             let word = shown.strip_prefix(start.as_str()).filter(|w| w.ends_with(&insert)).unwrap_or("").to_owned();
             let range = match (!word.is_empty()).then_some(word.as_str()) {
@@ -2402,9 +2423,19 @@ impl TextService_Impl {
                     inner.set_lock_boundary(true);
                 }
             }
-            let range = unsafe { comp.GetRange()? };
             let wide: Vec<u16> = word.encode_utf16().collect();
-            unsafe { range.SetText(ec, 0, &wide)? };
+            let written = unsafe { comp.GetRange() }.and_then(|range| unsafe { range.SetText(ec, 0, &wide) }.map(|()| range));
+            let range = match written {
+                Ok(range) => range,
+                Err(e) => {
+                    // Nothing came back: close the composition and forget
+                    // the word, and the Backspace goes to the app.
+                    config::log(&format!("take back failed: {e:?}"));
+                    this.finish_composition(ec);
+                    this.inner.borrow_mut().word.moved();
+                    return Ok(());
+                }
+            };
             // The word is back: the Backspace is spent even if the caret
             // cannot be placed, or it would delete what came back.
             eaten2.set(true);
