@@ -55,6 +55,7 @@ namespace NgoSen.Settings
         {
             var spec = keys[name];
             var raw = Raw(name);
+            if (spec.Dword ? !(raw is int) : !(raw is string)) raw = null;
             var text = raw == null ? null : Convert.ToString(raw);
             return spec.Values.FirstOrDefault(v => string.Equals(v, text, StringComparison.OrdinalIgnoreCase)) ?? spec.Default;
         }

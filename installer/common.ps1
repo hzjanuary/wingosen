@@ -256,12 +256,25 @@ function Stop-SettingsWindow {
     }
 }
 
-function Install-SettingsWindow([string]$from) {
-    Stop-SettingsWindow
+# Run before anything is changed: a failure here leaves the installed
+# version working.
+function Test-SettingsWindowReady([string]$from) {
     foreach ($name in $SettingsFiles) {
-        $src = Join-Path $from $name
-        if (-not (Test-Path $src)) { throw "$name not found in $from" }
-        Copy-Item $src (Join-Path $Dest $name) -Force
+        if (-not (Test-Path (Join-Path $from $name))) { throw "$name not found in $from" }
+    }
+    # A file queued for deletion at restart would take the new copy with it.
+    $pending = Get-PendingRestartPaths
+    foreach ($name in $SettingsFiles) {
+        if ($pending -contains (Join-Path $Dest $name)) {
+            throw "$name is waiting for a restart to be deleted; restart Windows, then install again"
+        }
+    }
+    Stop-SettingsWindow
+}
+
+function Install-SettingsWindow([string]$from) {
+    foreach ($name in $SettingsFiles) {
+        Copy-Item (Join-Path $from $name) (Join-Path $Dest $name) -Force
     }
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut($Shortcut)
@@ -289,26 +302,28 @@ function Get-AppPackagesRule {
 # stays at uninstall.
 $GrantMark = 'InstallerGrantedAppPackages'
 
-function Test-AppPackagesRead {
+# The rights ALL APPLICATION PACKAGES already has on the key, explicitly.
+function Get-AppPackagesRights {
     $sid = New-Object Security.Principal.SecurityIdentifier $AppPackagesSid
-    $rules = (Get-Acl $SettingsKey).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])
-    foreach ($r in $rules) {
-        if ($r.IdentityReference -eq $sid -and $r.AccessControlType -eq 'Allow' -and
-            ($r.RegistryRights -band [Security.AccessControl.RegistryRights]::ReadKey) -eq [Security.AccessControl.RegistryRights]::ReadKey) {
-            return $true
-        }
+    $rights = 0
+    foreach ($r in (Get-Acl $SettingsKey).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])) {
+        if ($r.IdentityReference -eq $sid -and $r.AccessControlType -eq 'Allow') { $rights = $rights -bor [int]$r.RegistryRights }
     }
-    return $false
+    $rights
 }
 
 function Grant-AppPackagesRead {
     # New-Item -Force on an existing key would wipe the user's other values.
     if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey | Out-Null }
-    if (Test-AppPackagesRead) { return }
+    $read = [int][Security.AccessControl.RegistryRights]::ReadKey
+    $had = Get-AppPackagesRights
+    if (($had -band $read) -eq $read) { return }
     $acl = Get-Acl $SettingsKey
     $acl.AddAccessRule((Get-AppPackagesRule))
     Set-Acl $SettingsKey $acl
-    Set-ItemProperty $SettingsKey $GrantMark 1 -Type DWord
+    # A partial grant from someone else merges into ours; removing ReadKey at
+    # uninstall would take theirs too, so only a grant made from nothing is ours.
+    if ($had -eq 0) { Set-ItemProperty $SettingsKey $GrantMark 1 -Type DWord }
 }
 
 function Revoke-AppPackagesRead {

@@ -539,7 +539,9 @@ impl TextService_Impl {
         if letter.is_some() {
             self.check_hidden_text(ctx);
         }
+        let composition_chosen = self.inner.borrow().mode == EditMode::Composition;
         if let Some(ch) = letter
+            && !composition_chosen
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm(ctx, ch)
         {
@@ -562,6 +564,7 @@ impl TextService_Impl {
             // end words as before, without a read of their whole text.
             && self.inner.borrow().transitory == Transitory::MessageChars
             && imm::focus().is_some_and(imm::is_scintilla)
+            && !composition_chosen
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm_end(ctx, c)
         {
@@ -2667,10 +2670,11 @@ impl TextService_Impl {
             forget_for_mode(&mut inner);
             inner.set_mode = mode;
             inner.mode = mode;
-            drop(inner);
-            if mode == EditMode::Composition {
-                start_composition_mode();
-            }
+        }
+        if self.inner.borrow().mode == EditMode::Composition {
+            // Also when the mode stays: Word composes under Tự chọn and
+            // Gạch chân alike, and only the underline differs.
+            start_composition_mode();
         }
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();

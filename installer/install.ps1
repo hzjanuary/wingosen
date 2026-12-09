@@ -4,6 +4,7 @@ try {
     if (-not $src) { throw 'wingosen-tsf-*.dll not found next to install.ps1' }
     $src32 = Get-ChildItem $PSScriptRoot -Filter 'wingosen-tsf32-*.dll' | Select-Object -First 1
 
+    Test-SettingsWindowReady (Join-Path $PSScriptRoot 'settings')
     Unregister-All
 
     if ($src32 -and (Test-Path $Regsvr32x86)) {

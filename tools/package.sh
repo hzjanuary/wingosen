@@ -13,6 +13,8 @@ cp "$root/dist/wingosen-x86_64-pc-windows-gnullvm.dll" "$out/wingosen-tsf-$ver-$
 cp "$root/dist/wingosen-i686-pc-windows-gnullvm.dll" "$out/wingosen-tsf32-$ver-$stamp.dll"
 cp "$root"/installer/*.cmd "$root"/installer/*.ps1 "$out/"
 "$root/tools/build/settings.sh" >/dev/null
+# A rebuild in the same minute reuses $out: replace the folder, not nest in it.
+rm -rf "$out/settings"
 cp -r "$root/dist/settings" "$out/settings"
 # The DLLs embed these word lists; their notices must travel with them.
 cp "$root"/crates/wingosen-typing/data/*.license "$out/"
