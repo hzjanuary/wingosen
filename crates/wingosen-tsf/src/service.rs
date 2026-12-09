@@ -132,6 +132,9 @@ struct Inner {
     /// The mode the settings ask for; `mode` may differ (Chromium windows
     /// switch to a composition).
     set_mode: EditMode,
+    /// "Gạch chân" chosen, which skips the window route; a composition by
+    /// default for this app keeps it.
+    composition_chosen: bool,
     transitory: Transitory,
     route: Route,
     ignore_after_caret: bool,
@@ -286,6 +289,7 @@ impl TextService {
                 word: Word::new(),
                 mode: EditMode::Auto,
                 set_mode: EditMode::Auto,
+                composition_chosen: false,
                 transitory: Transitory::Off,
                 route: Route::Transitory,
                 ignore_after_caret: false,
@@ -539,7 +543,7 @@ impl TextService_Impl {
         if letter.is_some() {
             self.check_hidden_text(ctx);
         }
-        let composition_chosen = self.inner.borrow().set_mode == EditMode::Composition;
+        let composition_chosen = self.inner.borrow().composition_chosen;
         if let Some(ch) = letter
             && !composition_chosen
             && self.wants_window(ctx)
@@ -2382,6 +2386,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.tid = tid;
                     inner.mode = config::edit_mode();
                     inner.set_mode = inner.mode;
+                    inner.composition_chosen = config::composition_chosen();
                     inner.transitory = config::transitory();
                     inner.route = config::route();
                     inner.ignore_after_caret = config::ignore_after_caret();
@@ -2617,6 +2622,9 @@ fn forget_for_mode(inner: &mut Inner) {
     inner.adopt = None;
     inner.reseed = None;
     inner.expect = None;
+    inner.vanished = None;
+    inner.vanished_word = None;
+    inner.watch_raw.clear();
     own_forget(inner);
 }
 
@@ -2695,6 +2703,7 @@ impl TextService_Impl {
             start_composition_mode();
         }
         let mut inner = self.inner.borrow_mut();
+        inner.composition_chosen = config::composition_chosen();
         inner.lock_key = config::lock_word_key();
         wingosen_typing::set_settings(config::typing_settings());
         inner.word.reload();

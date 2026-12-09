@@ -246,7 +246,9 @@ $Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk"
 $AppPackagesSid = 'S-1-15-2-1'
 
 function Stop-SettingsWindow {
-    $running = @(Get-Process ([IO.Path]::GetFileNameWithoutExtension($SettingsExe)) -ErrorAction SilentlyContinue)
+    $exe = Join-Path $Dest $SettingsExe
+    $running = @(Get-Process ([IO.Path]::GetFileNameWithoutExtension($SettingsExe)) -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $exe })
     if ($running.Count -eq 0) { return }
     $running | Stop-Process -Force -ErrorAction SilentlyContinue
     # Stop-Process returns before Windows lets go of the files.
@@ -273,8 +275,20 @@ function Test-SettingsWindowReady([string]$from) {
 }
 
 function Install-SettingsWindow([string]$from) {
+    # Every file is copied beside its target first: a copy that fails leaves
+    # the installed window whole.
+    try {
+        foreach ($name in $SettingsFiles) {
+            Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force
+        }
+    } catch {
+        foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
+        throw
+    }
     foreach ($name in $SettingsFiles) {
-        Copy-Item (Join-Path $from $name) (Join-Path $Dest $name) -Force
+        $target = Join-Path $Dest $name
+        if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, $null) }
+        else { [IO.File]::Move("$target.new", $target) }
     }
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut($Shortcut)
@@ -308,8 +322,10 @@ function Get-AppPackagesRights {
     $rights = 0
     foreach ($r in (Get-Acl $SettingsKey).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])) {
         # Only rules that reach subkeys too, like the one added here.
+        # InheritOnly rules give the key itself nothing.
         if ($r.IdentityReference -eq $sid -and $r.AccessControlType -eq 'Allow' -and
-            ($r.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ContainerInherit)) {
+            ($r.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ContainerInherit) -and
+            -not ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) {
             $rights = $rights -bor [int]$r.RegistryRights
         }
     }

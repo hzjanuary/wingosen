@@ -25,7 +25,7 @@ def put_package(folder):
         rel = os.path.relpath(top, folder)
         dest = 'C:\\t\\pkg' + ('' if rel == '.' else '\\' + rel.replace('/', '\\'))
         if rel != '.':
-            sysps('mkdir "%s" -Force | Out-Null' % dest)
+            sysps("[void][IO.Directory]::CreateDirectory('%s')" % dest.replace("'", "''"))
         for name in sorted(files):
             with open(os.path.join(top, name), 'rb') as f:
                 gput(dest + '\\' + name, f.read())

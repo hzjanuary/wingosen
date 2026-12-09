@@ -18,6 +18,7 @@ namespace NgoSen.Settings
             // At large scaling a small screen's work area is below the minimum.
             MinWidth = Math.Min(MinWidth, SystemParameters.WorkArea.Width);
             MinHeight = Math.Min(MinHeight, SystemParameters.WorkArea.Height);
+            SizeChanged += (_, _) => FitWidth();
             hide.Tick += (_, _) => HideSavedUnlessInUse();
             // Ctrl+Z undoes the last saved change even after the message is gone:
             // Tab cannot reach its button in time. The test field handles its own
@@ -37,6 +38,27 @@ namespace NgoSen.Settings
                 Nav.Navigate(typeof(TypingPage));
             };
             ApplicationThemeManager.Changed += (_, _) => PaintSavedBar();
+        }
+
+        // Below this width the pane folds to its icons and the page margins
+        // narrow, so the mode row still fits beside nothing.
+        internal const double Narrow = 900;
+
+        void FitWidth()
+        {
+            bool narrow = ActualWidth < Narrow;
+            if (Nav.IsPaneOpen == narrow) Nav.IsPaneOpen = !narrow;
+            SavedBar.Margin = new Thickness(narrow ? 72 : 320, 0, narrow ? 16 : 40, 24);
+            TypingPage.Current?.SetNarrow(narrow);
+        }
+
+        internal static void ShowError(string text)
+        {
+            if (Application.Current.MainWindow is not MainWindow w) return;
+            w.undo = null;
+            w.UndoButton.Visibility = Visibility.Collapsed;
+            w.SavedText.Text = text;
+            w.Announce();
         }
 
         /// Shows "Đã lưu “label”." with Undo for the change just saved.
@@ -76,7 +98,13 @@ namespace NgoSen.Settings
         void OnUndo(object sender, RoutedEventArgs e)
         {
             if (undo == null) return;
-            var applied = Store.Undo(undo);
+            bool applied;
+            try { applied = Store.Undo(undo); }
+            catch (Exception ex) when (Store.IsWriteError(ex))
+            {
+                ShowError("Không hoàn tác được: Windows không cho ghi cài đặt.");
+                return;
+            }
             undo = null;
             TypingPage.Current?.Reload();
             if (applied)

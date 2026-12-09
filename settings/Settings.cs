@@ -94,6 +94,9 @@ namespace NgoSen.Settings
             return saved;
         }
 
+        public static bool IsWriteError(Exception e) =>
+            e is UnauthorizedAccessException || e is System.Security.SecurityException || e is System.IO.IOException;
+
         /// Puts back exactly what was there before a change, unset included.
         public static bool Undo(Saved saved)
         {

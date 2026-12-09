@@ -167,10 +167,16 @@ pub fn compose_over_word() -> bool {
 
 /// Whether a chosen composition is drawn without an underline. Set
 /// PlainComposition to 0 to see the app's underline.
+/// Whether "Gạch chân" was chosen in the settings window, as opposed to a
+/// composition this app gets by default (CompositionProcs).
+pub fn composition_chosen() -> bool {
+    string_value(&w!("Mode")).as_deref() == Some("composition")
+}
+
 pub fn plain_composition() -> bool {
     // "Gạch chân" chosen in the settings window promises the underline, over
     // a PlainComposition left from testing.
-    if string_value(&w!("Mode")).as_deref() == Some("composition") {
+    if composition_chosen() {
         return false;
     }
     dword_value(&w!("PlainComposition")).is_none_or(|v| v != 0)

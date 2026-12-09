@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -30,6 +31,7 @@ namespace NgoSen.Settings
             Method.ItemsSource = Store.Spec("InputMethod").Values;
             Current = this;
             Unloaded += (_, _) => { if (Current == this) Current = null; };
+            Loaded += (_, _) => SetNarrow(Window.GetWindow(this)?.ActualWidth < MainWindow.Narrow);
             Reload();
         }
 
@@ -52,10 +54,21 @@ namespace NgoSen.Settings
             loading = false;
         }
 
+        internal void SetNarrow(bool narrow) =>
+            Body.Margin = narrow ? new Thickness(16, 8, 16, 104) : new Thickness(32, 8, 40, 104);
+
         void Save(string name, string value, string label)
         {
             if (loading || Store.Get(name) == value) return;
-            MainWindow.ShowSaved(label, Store.Set(name, value));
+            Saved saved;
+            try { saved = Store.Set(name, value); }
+            catch (Exception e) when (Store.IsWriteError(e))
+            {
+                Reload();
+                MainWindow.ShowError($"Không lưu được “{label}”: Windows không cho ghi cài đặt.");
+                return;
+            }
+            MainWindow.ShowSaved(label, saved);
         }
 
         void OnMode(object sender, RoutedEventArgs e)

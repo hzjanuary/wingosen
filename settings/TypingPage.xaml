@@ -40,7 +40,7 @@
   </Page.Resources>
 
   <ScrollViewer VerticalScrollBarVisibility="Auto">
-    <StackPanel Margin="32,8,40,104" MaxWidth="900" HorizontalAlignment="Stretch">
+    <StackPanel x:Name="Body" Margin="32,8,40,104" MaxWidth="900" HorizontalAlignment="Stretch">
       <TextBlock Text="Gõ chữ" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,20"
                  Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
 
