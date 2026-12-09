@@ -2301,8 +2301,9 @@ impl TextService_Impl {
             // Where the Space dropped keys, the Backspace right after brings
             // them back while the caret and the text before it are as left.
             let can_take_back = this.inner.borrow().word.can_take_back();
+            // Bookkeeping only: the Space is written whatever happens here.
             if can_take_back
-                && let Some(sel) = edit::selection(&ctx2, ec)?
+                && let Ok(Some(sel)) = edit::selection(&ctx2, ec)
                 && let Ok(left) = edit::text_before(&sel, ec, LEAD_READ)
                 && left.ends_with(&text)
                 && let Ok(caret) = unsafe { sel.Clone() }
@@ -2322,10 +2323,17 @@ impl TextService_Impl {
     /// again over the word to bring them back. Not in fields that hide
     /// their text, nor in IMM32 windows (Excel's cell editor).
     fn composition_drops_tail(&self, ctx: &ITfContext) -> bool {
+        // A word longer than the text read back at Backspace could not be
+        // found there again.
+        let short = self.inner.borrow().word.shown().chars().count() < MAX_WORD_CHARS;
         !key_down(VK_SHIFT.0)
+            && short
             && !self.inner.borrow().hidden.contains(&ctx_id(ctx))
             && is_transitory(ctx)
             && !is_imm_emulated(ctx)
+            // Without the click watch Backspace cannot tell the caret stayed:
+            // keys dropped could not come back.
+            && clickwatch::start()
     }
 
     /// Brings back the keys the last Space dropped by composing over what it
@@ -2394,9 +2402,20 @@ impl TextService_Impl {
                     inner.set_lock_boundary(true);
                 }
             }
-            set_composition_text(&ctx2, ec, &comp, &word)?;
-            config::detail("take back: keys brought back in a composition");
+            let range = unsafe { comp.GetRange()? };
+            let wide: Vec<u16> = word.encode_utf16().collect();
+            unsafe { range.SetText(ec, 0, &wide)? };
+            // The word is back: the Backspace is spent even if the caret
+            // cannot be placed, or it would delete what came back.
             eaten2.set(true);
+            config::detail("take back: keys brought back in a composition");
+            if let Some(atom) = attr::current() {
+                let _ = attr::apply(&ctx2, ec, &range, atom);
+            }
+            let caret = unsafe { range.Collapse(ec, TF_ANCHOR_END) }.and_then(|()| edit::set_caret(&ctx2, ec, &range));
+            if let Err(e) = caret {
+                config::log(&format!("take back: caret not moved: {e:?}"));
+            }
             Ok(())
         });
         // One Backspace only, taken back or not: a later one deletes.
