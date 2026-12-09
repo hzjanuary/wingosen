@@ -201,21 +201,16 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
 /// default, as on Linux), shift or off. Alt is not offered: Windows does not
 /// pass it to the input method's key sink.
 pub fn lock_word_key() -> Option<wingosen_typing::TapKey> {
-    match string_value(&w!("LockWordKey")).as_deref() {
-        Some("off") => None,
-        Some("shift") => Some(wingosen_typing::TapKey::Shift),
-        Some("ctrl") | None => Some(wingosen_typing::TapKey::Ctrl),
-        Some(_) => {
-            log("LockWordKey not known, using Ctrl");
-            Some(wingosen_typing::TapKey::Ctrl)
-        }
-    }
+    wingosen_typing::lock_word_key(string_value(&w!("LockWordKey")).as_deref()).unwrap_or_else(|| {
+        log("LockWordKey not known, using Ctrl");
+        Some(wingosen_typing::TapKey::Ctrl)
+    })
 }
 
 /// TrayIcon=letters shows plain V / E in the taskbar instead of the colour
-/// logos; for the settings window.
+/// logos.
 pub fn tray_letters() -> bool {
-    string_value(&w!("TrayIcon")).as_deref() == Some("letters")
+    wingosen_typing::tray_letters(string_value(&w!("TrayIcon")).as_deref())
 }
 
 /// Where the mode is remembered across sign-ins: a file, not the registry.

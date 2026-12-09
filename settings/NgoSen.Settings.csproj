@@ -24,5 +24,8 @@
   <ItemGroup>
     <EmbeddedResource Include="keys.tsv" LogicalName="keys.tsv" />
     <Resource Include="ngosen-256.png" />
+    <!-- The taskbar icons, for the choice on the Giao diện page. -->
+    <Resource Include="../crates/wingosen-tsf/icons/v-40.png;../crates/wingosen-tsf/icons/e-40.png;../crates/wingosen-tsf/icons/v-black-40.png;../crates/wingosen-tsf/icons/e-black-40.png;../crates/wingosen-tsf/icons/v-white-40.png;../crates/wingosen-tsf/icons/e-white-40.png"
+              LinkBase="icons" />
   </ItemGroup>
 </Project>

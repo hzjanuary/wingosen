@@ -2837,6 +2837,12 @@ impl TextService_Impl {
         inner.lock_key = config::lock_word_key();
         wingosen_typing::set_settings(config::typing_settings());
         inner.word.reload();
+        let button = inner.button.clone();
+        drop(inner);
+        // The taskbar keeps the icon it last asked for.
+        if let Some(button) = button {
+            button.redraw_icon();
+        }
         config::log("settings: read again");
     }
 

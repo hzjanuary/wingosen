@@ -11,7 +11,7 @@ mod lists;
 mod tap;
 pub use lists::{lists, preload_lists};
 pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
-pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey};
+pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_letters};
 
 static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);
 

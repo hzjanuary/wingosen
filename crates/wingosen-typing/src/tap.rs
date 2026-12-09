@@ -13,6 +13,24 @@ pub enum TapKey {
     Other,
 }
 
+/// The key the LockWordKey setting names: ctrl (also when unset), shift or
+/// off (`Some(None)`). None when the value is not one of them. Case is
+/// ignored, as the settings window ignores it.
+pub fn lock_word_key(value: Option<&str>) -> Option<Option<TapKey>> {
+    let Some(value) = value else { return Some(Some(TapKey::Ctrl)) };
+    match value.to_ascii_lowercase().as_str() {
+        "ctrl" => Some(Some(TapKey::Ctrl)),
+        "shift" => Some(Some(TapKey::Shift)),
+        "off" => Some(None),
+        _ => None,
+    }
+}
+
+/// TrayIcon=letters shows plain V / E instead of the colour logos.
+pub fn tray_letters(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.eq_ignore_ascii_case("letters"))
+}
+
 /// What a release completed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tap {

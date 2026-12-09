@@ -1,0 +1,44 @@
+<Page x:Class="NgoSen.Settings.KeysPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Phím">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel x:Name="Body" Margin="32,8,40,104" MaxWidth="900" HorizontalAlignment="Stretch">
+      <TextBlock Text="Phím" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,20"
+                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="LockLabel" Text="Phím chốt chữ" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Nhấp riêng phím này: chữ đang gõ giữ y như đang thấy, phím sau bắt đầu chữ mới."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Name="LockExample" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ComboBox x:Name="Lock" MinWidth="200" SelectionChanged="OnLock"
+                  AutomationProperties.LabeledBy="{Binding ElementName=LockLabel}">
+          <ComboBoxItem Content="Ctrl" Tag="ctrl" />
+          <ComboBoxItem Content="Shift" Tag="shift" />
+          <ComboBoxItem Content="Tắt" Tag="off" />
+        </ComboBox>
+      </ui:CardControl>
+
+      <!-- Not a setting yet: the input method has no key for it. -->
+      <ui:CardControl Focusable="False" Padding="16,12">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="SwitchLabel" Text="Phím chuyển Anh/Việt" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Nhấp Ctrl và Shift cùng lúc, không kèm phím khác. Bấm biểu tượng trên thanh tác vụ cũng chuyển."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <TextBlock Text="Ctrl+Shift" VerticalAlignment="Center" Margin="0,0,8,0"
+                   AutomationProperties.LabeledBy="{Binding ElementName=SwitchLabel}"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+      </ui:CardControl>
+    </StackPanel>
+  </ScrollViewer>
+</Page>

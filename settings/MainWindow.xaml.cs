@@ -52,7 +52,7 @@ namespace NgoSen.Settings
             if (Nav.IsPaneOpen == narrow) Nav.IsPaneOpen = !narrow;
             Wordmark.Visibility = narrow ? Visibility.Hidden : Visibility.Visible;
             SavedBar.Margin = new Thickness(narrow ? 72 : 320, 0, narrow ? 16 : 40, 24);
-            TypingPage.Current?.SetNarrow(narrow);
+            Pages.Current?.SetNarrow(narrow);
         }
 
         internal static void ShowError(string text)
@@ -108,7 +108,7 @@ namespace NgoSen.Settings
                 return;
             }
             undo = null;
-            TypingPage.Current?.Reload();
+            Pages.Current?.Reload();
             if (applied)
             {
                 hide.Stop();

@@ -61,3 +61,29 @@ fn modern_style_default_matches_the_core() {
     assert_eq!(k.default, if on { "1" } else { "0" });
 }
 
+
+#[test]
+fn lock_word_key_values_mean_what_the_window_says() {
+    use wingosen_typing::{TapKey, lock_word_key};
+    let k = key("LockWordKey");
+    assert_eq!(k.values, ["ctrl", "shift", "off"]);
+    assert_eq!(lock_word_key(Some("ctrl")), Some(Some(TapKey::Ctrl)));
+    assert_eq!(lock_word_key(Some("shift")), Some(Some(TapKey::Shift)));
+    assert_eq!(lock_word_key(Some("off")), Some(None));
+    // Unset reads as the table's default.
+    assert_eq!(lock_word_key(None), lock_word_key(Some(&k.default)));
+    // The window matches values without case; so does the input method.
+    assert_eq!(lock_word_key(Some("Shift")), Some(Some(TapKey::Shift)));
+    assert_eq!(lock_word_key(Some("alt")), None);
+}
+
+#[test]
+fn tray_icon_values_mean_what_the_window_says() {
+    use wingosen_typing::tray_letters;
+    let k = key("TrayIcon");
+    assert_eq!(k.values, ["colour", "letters"]);
+    assert!(!tray_letters(Some("colour")));
+    assert!(tray_letters(Some("letters")));
+    assert!(tray_letters(Some("Letters")));
+    assert_eq!(tray_letters(None), tray_letters(Some(&k.default)));
+}
