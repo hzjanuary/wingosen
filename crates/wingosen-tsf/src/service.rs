@@ -263,6 +263,15 @@ struct Inner {
     queued: Option<(usize, u32)>,
 }
 
+impl Inner {
+    /// The lock boundary, which the word also needs: a word composed right
+    /// after a locked one is not an abbreviation on its own.
+    fn set_lock_boundary(&mut self, on: bool) {
+        self.lock_boundary = on;
+        self.word.set_after_lock(on);
+    }
+}
+
 #[implement(
     ITfTextInputProcessorEx,
     ITfTextInputProcessor,
@@ -823,7 +832,7 @@ impl TextService_Impl {
             // committed no longer applies there (as in `type_in_composition`,
             // which no longer sees this click).
             inner.after_commit = false;
-            inner.lock_boundary = false;
+            inner.set_lock_boundary(false);
             inner.seed_next = None;
             if inner.recall.take().is_some() {
                 config::detail("recall: word forgotten after a click");
@@ -1363,7 +1372,7 @@ impl TextService_Impl {
                 sync_word(&mut inner, &text);
                 if lock_shown_word(&mut inner) && composed {
                     inner.after_commit = true;
-                    inner.lock_boundary = true;
+                    inner.set_lock_boundary(true);
                 }
             }
             return Ok(());
@@ -1514,6 +1523,10 @@ impl TextService_Impl {
                     config::detail("word end: no change here, left to the app");
                     return Ok(());
                 }
+            } else {
+                // The word must know the text before it, or the next read
+                // takes this letter for one that was there.
+                sync_word(&mut this.inner.borrow_mut(), &text);
             }
             let new = this.inner.borrow_mut().word.type_key(ch, before).to_owned();
             this.inner.borrow_mut().back_at = None;
@@ -1646,7 +1659,7 @@ impl TextService_Impl {
         if !types_text && !still && !is_toggle_or_shift(vk) {
             // A key that may move the caret ends a lock's hold on the next
             // composition, the composition it ends too.
-            self.inner.borrow_mut().lock_boundary = false;
+            self.inner.borrow_mut().set_lock_boundary(false);
         }
         if !types_text && !still && !is_toggle_or_shift(vk) && self.inner.borrow().composition.is_none() {
             // Keys that type no text (arrows, Home, Tab, Enter, F3 to find
@@ -1658,7 +1671,7 @@ impl TextService_Impl {
         if plan == Plan::Pass && !is_toggle_or_shift(vk) {
             let mut inner = self.inner.borrow_mut();
             inner.after_commit = false;
-            inner.lock_boundary = false;
+            inner.set_lock_boundary(false);
             inner.seed_next = None;
             if letter_for(vk).is_none() {
                 let sep = is_printable(vk) && typed_char(vk).is_some_and(|c| !is_word_char(c)) && !modifier_down();
@@ -1922,7 +1935,7 @@ impl TextService_Impl {
             // A click may have put the caret back on a word.
             let mut inner = self.inner.borrow_mut();
             inner.after_commit = false;
-            inner.lock_boundary = false;
+            inner.set_lock_boundary(false);
             inner.seed_next = None;
         }
         let ran = self.edit(ctx, true, move |ec| {
@@ -2140,7 +2153,7 @@ impl TextService_Impl {
                 let recall = keys.and_then(|keys| remembered(&ctx2, &this.inner.borrow(), keys, chars, 1));
                 this.inner.borrow_mut().recall = recall;
             }
-            this.inner.borrow_mut().lock_boundary = false;
+            this.inner.borrow_mut().set_lock_boundary(false);
             this.finish_composition(ec);
             this.inner.borrow_mut().after_commit = true;
             Ok(())
@@ -2522,7 +2535,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.force_console = config::listed_console();
                     inner.lock_key = config::lock_word_key();
                     wingosen_typing::set_settings(config::typing_settings());
-                    config::load_macros(false);
+                    config::load_macros();
                     wingosen_typing::preload_lists();
                     inner.word.reload();
                 }
@@ -2845,7 +2858,7 @@ impl TextService_Impl {
             inner.word.reload();
         }
         // Macros reach the word being typed without ending it.
-        config::load_macros(true);
+        config::load_macros();
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
         let button = inner.button.clone();
@@ -3028,7 +3041,7 @@ impl TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             // The next letter must not compose over the word again.
             inner.after_commit = true;
-            inner.lock_boundary = true;
+            inner.set_lock_boundary(true);
             inner.seed_next = None;
             inner.recall = None;
             inner.word.reset();
@@ -3053,7 +3066,7 @@ impl TextService_Impl {
             // A composition started by the next letter would take the word
             // before the caret up again.
             inner.after_commit = true;
-            inner.lock_boundary = true;
+            inner.set_lock_boundary(true);
         }
     }
 

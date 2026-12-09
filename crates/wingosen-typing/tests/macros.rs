@@ -106,6 +106,20 @@ fn only_a_whole_typed_word_expands() {
 }
 
 #[test]
+fn a_word_composed_after_a_locked_one_stays() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    // Composition hosts end the composition at the lock and start a new
+    // word after it; the field shows "avn".
+    let mut w = Word::new();
+    w.set_after_lock(true);
+    assert_eq!(type_keys(&mut w, "vn "), "vn ");
+    // A new word after the boundary is gone expands again.
+    w.set_after_lock(false);
+    assert_eq!(type_keys(&mut w, "vn "), "việt nam ");
+}
+
+#[test]
 fn a_one_letter_word_already_in_the_field_stays() {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_macros(true, true, table());

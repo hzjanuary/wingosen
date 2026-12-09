@@ -2,7 +2,6 @@
 //! activates and again when the settings window saves.
 
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
@@ -213,8 +212,6 @@ pub fn lock_word_key() -> Option<wingosen_typing::TapKey> {
 /// hold at their longest, with room to spare.
 const MAX_TABLE_UNITS: usize = 4 * 1024 * 1024;
 
-static MACROS_READ: AtomicBool = AtomicBool::new(false);
-
 /// Held from reading the settings to handing them on: of two threads that
 /// read them, the one that read last publishes last.
 static MACROS_LOADING: Mutex<()> = Mutex::new(());
@@ -222,12 +219,10 @@ static MACROS_LOADING: Mutex<()> = Mutex::new(());
 /// Gives the typing core the user's macros: the Macros and CapitalizeMacros
 /// switches, and the table in the subkey Macros (value Table, lines of
 /// "abbreviation<TAB>text"). The subkey is not readable from app containers
-/// (Start search), where macros then stay off. Read once per process unless
-/// `again` (the settings window saved).
-pub fn load_macros(again: bool) {
-    if MACROS_READ.swap(true, Ordering::SeqCst) && !again {
-        return;
-    }
+/// (Start search), where macros then stay off. Read on each activation and
+/// each save: a save while no service in the process was active reaches it
+/// at the next activation. Unchanged, it costs one registry read.
+pub fn load_macros() {
     let _loading = MACROS_LOADING.lock().unwrap_or_else(PoisonError::into_inner);
     let on = wingosen_typing::macros_on(dword_value(&w!("Macros")));
     let capitalize = wingosen_typing::capitalize_macros(dword_value(&w!("CapitalizeMacros")));

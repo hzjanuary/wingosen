@@ -72,6 +72,9 @@ pub struct Word {
     /// The word's first letter came from the field, not from a typed key
     /// (the caret landed after it): it may not expand as an abbreviation.
     found_start: bool,
+    /// The host composes this word right after a locked one, which the
+    /// field shows before it: set by the host, kept through `reset`.
+    after_lock: bool,
     /// Keys the engine replays since the word started over: the core
     /// replays them all on each peek, so Backspace keeps them only up to
     /// `MAX_STEPS`.
@@ -128,6 +131,7 @@ impl Word {
             rebuilt: false,
             announced: None,
             found_start: false,
+            after_lock: false,
             steps: 0,
             lead: String::new(),
             keys: Some(Vec::new()),
@@ -145,7 +149,7 @@ impl Word {
         }
         // After a lock the field shows more than the engine's word ("a" then
         // "vn" shows "avn"): an abbreviation there is not what was typed.
-        let want = (macros::generation(), self.committed.is_empty() && !self.found_start);
+        let want = (macros::generation(), self.committed.is_empty() && !self.found_start && !self.after_lock);
         let typing = self.typing.as_mut().expect("made above");
         if self.macros_given != Some(want) {
             let current = if want.1 { macros::current() } else { None };
@@ -190,6 +194,12 @@ impl Word {
             self.lead = lead;
         }
         self.sync(word);
+    }
+
+    /// Whether the word the host composes follows a locked word directly
+    /// (a composition the lock ended): the field shows "avn", not "vn".
+    pub fn set_after_lock(&mut self, on: bool) {
+        self.after_lock = on;
     }
 
     /// The caret moved: the word it lands on was not typed with these keys.

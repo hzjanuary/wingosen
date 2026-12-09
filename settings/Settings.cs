@@ -127,9 +127,18 @@ namespace NgoSen.Settings
         /// or account numbers; Start search then types without them.
         static RegistryKey OpenMacrosKey()
         {
-            Registry.CurrentUser.CreateSubKey(MacrosPath).Dispose();
-            var k = Registry.CurrentUser.OpenSubKey(MacrosPath, RegistryKeyPermissionCheck.ReadWriteSubTree,
-                RegistryRights.ReadKey | RegistryRights.WriteKey | RegistryRights.ChangePermissions);
+            const RegistryRights rights = RegistryRights.ReadKey | RegistryRights.WriteKey | RegistryRights.ChangePermissions;
+            var k = Registry.CurrentUser.OpenSubKey(MacrosPath, RegistryKeyPermissionCheck.ReadWriteSubTree, rights);
+            if (k == null)
+            {
+                // Made with its own rules: a key that inherits app containers'
+                // read for a moment can be opened by one in that moment.
+                using (var parent = Registry.CurrentUser.CreateSubKey(KeyPath))
+                    parent.CreateSubKey(MacrosPath.Substring(KeyPath.Length + 1), RegistryKeyPermissionCheck.ReadWriteSubTree,
+                        PrivateRules(parent)).Dispose();
+                k = Registry.CurrentUser.OpenSubKey(MacrosPath, RegistryKeyPermissionCheck.ReadWriteSubTree, rights);
+            }
+            // A key made otherwise (by hand, or by an earlier build) is fixed here.
             var acl = k.GetAccessControl();
             if (!acl.AreAccessRulesProtected)
             {
@@ -144,6 +153,25 @@ namespace NgoSen.Settings
                 k.SetAccessControl(acl);
             }
             return k;
+        }
+
+        /// The rules the parent passes to its subkeys, less app containers'
+        /// read, held by the key itself.
+        static RegistrySecurity PrivateRules(RegistryKey parent)
+        {
+            var own = new RegistrySecurity();
+            own.SetAccessRuleProtection(true, false);
+            var creatorOwner = new SecurityIdentifier(WellKnownSidType.CreatorOwnerSid, null);
+            foreach (RegistryAccessRule r in parent.GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            {
+                if ((r.InheritanceFlags & InheritanceFlags.ContainerInherit) == 0) continue;
+                if (r.IdentityReference.Equals(AppPackages) || r.IdentityReference.Equals(creatorOwner)) continue;
+                own.AddAccessRule(new RegistryAccessRule(r.IdentityReference, r.RegistryRights, r.InheritanceFlags,
+                    PropagationFlags.None, r.AccessControlType));
+            }
+            own.AddAccessRule(new RegistryAccessRule(WindowsIdentity.GetCurrent().User, RegistryRights.FullControl,
+                InheritanceFlags.ContainerInherit, PropagationFlags.None, AccessControlType.Allow));
+            return own;
         }
 
         public static bool IsWriteError(Exception e) =>

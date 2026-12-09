@@ -66,7 +66,11 @@ namespace NgoSen.Settings
             c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || VietnameseLetters.IndexOf(char.ToLowerInvariant(c)) >= 0;
 
         // One line: a line break would run a half-typed command in a terminal.
-        static bool ValidText(string text) => text.Length >= 1 && text.Length <= MaxText && !text.Any(char.IsControl);
+        static bool ValidText(string text) => text.Length >= 1 && CodePoints(text) <= MaxText && !text.Any(char.IsControl);
+
+        // Characters as the input method counts them: a pair of UTF-16 units
+        // (an emoji) is one.
+        static int CodePoints(string text) => text.Count(c => !char.IsLowSurrogate(c));
 
         /// The usable lines, as the input method reads them: keys match
         /// without case and the later line wins, in the earlier one's place.
@@ -106,9 +110,11 @@ namespace NgoSen.Settings
         void ShowList()
         {
             var find = Search.Text.Trim();
+            // An exact abbreviation comes first, so a long list never hides it.
             var shown = find.Length == 0 ? entries : entries.Where(e =>
                 e.Key.IndexOf(find, StringComparison.CurrentCultureIgnoreCase) >= 0 ||
-                e.Text.IndexOf(find, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
+                e.Text.IndexOf(find, StringComparison.CurrentCultureIgnoreCase) >= 0)
+                .OrderBy(e => SameKey(e.Key, find) ? 0 : 1).ToList();
             List.ItemsSource = shown.Take(MaxShown).ToList();
             Empty.Text = entries.Count == 0 ? "Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp."
                 : shown.Count == 0 ? $"Không có gõ tắt nào khớp “{find}”."
@@ -268,8 +274,9 @@ namespace NgoSen.Settings
                 // Vietnamese input methods write their tables.
                 var cut = line.IndexOf('\t');
                 if (cut < 0) cut = line.IndexOf(':');
-                var fits = next.Count < MaxEntries || (cut > 0 && next.Any(x => SameKey(x.Key, line.Substring(0, cut))));
-                if (cut > 0 && fits && Merge(next, line.Substring(0, cut).Trim(), line.Substring(cut + 1))) added++;
+                var key = cut > 0 ? line.Substring(0, cut).Trim() : "";
+                var fits = next.Count < MaxEntries || next.Any(x => SameKey(x.Key, key));
+                if (cut > 0 && fits && Merge(next, key, line.Substring(cut + 1))) added++;
                 else skipped++;
             }
             if (added == 0)
