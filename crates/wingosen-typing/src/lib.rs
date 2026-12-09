@@ -36,6 +36,8 @@ pub struct Word {
     /// Ngo Sen's typing engine, made at first use so the word lists can be
     /// built on another thread meanwhile.
     typing: Option<Typing>,
+    /// The settings `typing` was made with.
+    built_with: Option<TypingSettings>,
     /// Text of the current word as it stands before the caret. Never drops
     /// text the field shows: a composition ends with it.
     shown: String,
@@ -102,6 +104,7 @@ impl Word {
     pub fn new() -> Self {
         Self {
             typing: None,
+            built_with: None,
             shown: String::new(),
             out: String::new(),
             committed: String::new(),
@@ -117,13 +120,26 @@ impl Word {
     }
 
     fn typing(&mut self) -> &mut Typing {
-        self.typing.get_or_insert_with(|| Typing::new(&settings(), lists()))
+        if self.typing.is_none() {
+            let settings = settings();
+            self.typing = Some(Typing::new(&settings, lists()));
+            self.built_with = Some(settings);
+        }
+        self.typing.as_mut().expect("made above")
     }
 
     /// Takes up the settings last given to `set_settings`, forgetting the word.
     pub fn reload(&mut self) {
         self.reset();
         self.typing = None;
+        self.built_with = None;
+    }
+
+    /// Whether this word types with settings other than `new`. Each word
+    /// compares with its own: another input thread in the process may have
+    /// taken up `new` already. False before the first key.
+    pub fn built_for_other(&self, new: &TypingSettings) -> bool {
+        self.built_with.as_ref().is_some_and(|s| s != new)
     }
 
     /// Whether the input method builds words with `ch` though it is not a

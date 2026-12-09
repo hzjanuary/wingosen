@@ -24,12 +24,28 @@
             </Style>
           </ComboBox.ItemContainerStyle>
           <ComboBox.ItemTemplate>
+            <!-- The taskbar draws these at 16 to 24 pixels; 20 here. The
+                 one-colour letters take the label's colour, which the theme
+                 keeps readable on whatever it draws behind the item. -->
             <DataTemplate>
               <StackPanel Orientation="Horizontal">
-                <!-- The taskbar draws these at 16 to 24 pixels; 20 here. -->
-                <Image Source="{Binding V}" Width="20" Height="20" Margin="0,0,4,0" />
-                <Image Source="{Binding E}" Width="20" Height="20" Margin="0,0,10,0" />
-                <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                <Grid Width="20" Height="20" Margin="0,0,4,0">
+                  <Image Source="{Binding V}" Visibility="{Binding Picture}" />
+                  <Rectangle Fill="{Binding Foreground, ElementName=Label}" Visibility="{Binding Letter}">
+                    <Rectangle.OpacityMask>
+                      <ImageBrush ImageSource="{Binding V}" />
+                    </Rectangle.OpacityMask>
+                  </Rectangle>
+                </Grid>
+                <Grid Width="20" Height="20" Margin="0,0,10,0">
+                  <Image Source="{Binding E}" Visibility="{Binding Picture}" />
+                  <Rectangle Fill="{Binding Foreground, ElementName=Label}" Visibility="{Binding Letter}">
+                    <Rectangle.OpacityMask>
+                      <ImageBrush ImageSource="{Binding E}" />
+                    </Rectangle.OpacityMask>
+                  </Rectangle>
+                </Grid>
+                <TextBlock x:Name="Label" Text="{Binding Label}" VerticalAlignment="Center" />
               </StackPanel>
             </DataTemplate>
           </ComboBox.ItemTemplate>

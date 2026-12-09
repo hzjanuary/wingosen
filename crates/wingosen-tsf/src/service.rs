@@ -2828,15 +2828,23 @@ impl TextService_Impl {
     /// for testing (Mode, Route, Transitory, the per-app lists) still apply
     /// when an app starts using the input method.
     fn reload_settings(&self) {
-        // The word is forgotten below: a composition left open would be
-        // rewritten from nothing by the next key.
-        self.end_any_composition(None);
+        let typing = config::typing_settings();
+        // A save that leaves typing as it was (the taskbar icon, the lock
+        // key) keeps the word being typed. Compared with this thread's word:
+        // another thread of the process may have taken up the settings.
+        let changed = self.inner.borrow().word.built_for_other(&typing);
+        wingosen_typing::set_settings(typing);
+        if changed {
+            // The word is forgotten below: a composition left open would be
+            // rewritten from nothing by the next key.
+            self.end_any_composition(None);
+            let mut inner = self.inner.borrow_mut();
+            // Keys kept to replay a word were typed for the old settings.
+            forget_for_mode(&mut inner);
+            inner.word.reload();
+        }
         let mut inner = self.inner.borrow_mut();
-        // Keys kept to replay a word were typed for the old settings.
-        forget_for_mode(&mut inner);
         inner.lock_key = config::lock_word_key();
-        wingosen_typing::set_settings(config::typing_settings());
-        inner.word.reload();
         let button = inner.button.clone();
         drop(inner);
         // The taskbar keeps the icon it last asked for.

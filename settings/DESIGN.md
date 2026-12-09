@@ -60,8 +60,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 - Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ thử;
   Phím: Phím chốt chữ; Giao diện: the taskbar icon). Cards are not stops.
 - Phím chuyển Anh/Việt shows Ctrl+Shift as text: the input method has no setting for it yet.
-- The taskbar icon choice shows the icons themselves; the one-colour letters follow the page's
-  light or dark theme so they stay visible.
+- The taskbar icon choice shows the icons themselves; the one-colour letters are drawn in the
+  label's text colour, so every theme (high contrast included) keeps them visible.
 
 ## Not here
 

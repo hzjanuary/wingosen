@@ -4,7 +4,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Wpf.Ui.Appearance;
 
 namespace NgoSen.Settings
 {
@@ -15,6 +14,10 @@ namespace NgoSen.Settings
         public string Label { get; set; }
         public ImageSource V { get; set; }
         public ImageSource E { get; set; }
+        /// The letters are a shape drawn in the text colour, not a picture.
+        public bool Tinted { get; set; }
+        public Visibility Picture => Tinted ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility Letter => Tinted ? Visibility.Visible : Visibility.Collapsed;
         public override string ToString() => Label;
     }
 
@@ -26,33 +29,20 @@ namespace NgoSen.Settings
         {
             InitializeComponent();
             Pages.Attach(this);
-            // The letters are drawn in one colour that must show on the page.
-            ThemeChangedEvent repaint = (_, _) => Reload();
-            Loaded += (_, _) => ApplicationThemeManager.Changed += repaint;
-            Unloaded += (_, _) => ApplicationThemeManager.Changed -= repaint;
+            Tray.ItemsSource = new[]
+            {
+                new TrayChoice { Value = "colour", Label = "Biểu tượng màu", V = Icon("v"), E = Icon("e") },
+                new TrayChoice { Value = "letters", Label = "Chữ một màu", V = Icon("v-black"), E = Icon("e-black"), Tinted = true },
+            };
             Reload();
         }
 
         static ImageSource Icon(string name) =>
             new BitmapImage(new Uri($"pack://application:,,,/icons/{name}-40.png"));
 
-        static bool DarkPage()
-        {
-            var theme = ApplicationThemeManager.GetAppTheme();
-            if (theme != ApplicationTheme.HighContrast) return theme == ApplicationTheme.Dark;
-            var c = SystemColors.WindowColor;
-            return 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B < 128;
-        }
-
         public void Reload()
         {
             loading = true;
-            var letters = DarkPage() ? "white" : "black";
-            Tray.ItemsSource = new[]
-            {
-                new TrayChoice { Value = "colour", Label = "Biểu tượng màu", V = Icon("v"), E = Icon("e") },
-                new TrayChoice { Value = "letters", Label = "Chữ một màu", V = Icon($"v-{letters}"), E = Icon($"e-{letters}") },
-            };
             var value = Store.Get("TrayIcon");
             Tray.SelectedItem = Tray.Items.Cast<TrayChoice>().First(c => c.Value == value);
             loading = false;
