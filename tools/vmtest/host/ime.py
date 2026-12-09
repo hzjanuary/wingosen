@@ -75,6 +75,12 @@ def route_settings():
              "ForEach-Object { \"$_=$($k.GetValue($_))\" } }").strip()
 
 
+def lock_word_key():
+    """The LockWordKey value on the VM: '' when unset (Ctrl), TIMEOUT if the
+    agent did not answer."""
+    return u('(Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).LockWordKey').strip()
+
+
 def clear_input_method():
     """Removes InputMethod and reads it back in the same request: a second
     request would replace this one if the agent were still busy. Returns

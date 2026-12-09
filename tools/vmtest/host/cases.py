@@ -52,6 +52,17 @@ LINE_SENTENCES = [
     (['issue', 'BS', 'BS', 'BS', 'h', ' '], 'ih '),
 ]
 
+# A tap of Ctrl keeps the word as shown and starts a new one. Case 0 is the
+# control: Space brings an English word back here at all.
+LOCK_SENTENCES = [
+    ('issue ', 'issue '),
+    (['issue', 'CTRL', ' '], 'isue '),
+    (['d', 'CTRL', 'd', ' '], 'dd '),
+    (['tieng', 'CTRL', 'as', ' '], 'tiengá '),
+    # A letter typed and deleted after the tap leaves the lock in place.
+    (['d', 'CTRL', 'x', 'BS', 'd', ' '], 'dd '),
+]
+
 # The same kinds of sentence typed with VNI (InputMethod=VNI): digits compose.
 VNI_SENTENCES = [
     ('Vie65t Nam ', 'Việt Nam '),
