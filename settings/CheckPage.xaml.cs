@@ -1,0 +1,109 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Wpf.Ui.Controls;
+
+namespace NgoSen.Settings
+{
+    /// One check as a row: icon, words and what a screen reader says.
+    public sealed class CheckRow
+    {
+        public string Title { get; set; }
+        public string Detail { get; set; }
+        public SymbolRegular Symbol { get; set; }
+        public Brush Colour { get; set; }
+        public string Spoken => $"{Title}: {Detail}";
+    }
+
+    public partial class CheckPage : Page, ISettingsPage
+    {
+        bool loading;
+
+        public CheckPage()
+        {
+            InitializeComponent();
+            Pages.Attach(this);
+        }
+
+        public void Reload()
+        {
+            loading = true;
+            Log.IsChecked = Store.Get("Log") != "0";
+            loading = false;
+            ShowChecks();
+            ShowFolder();
+        }
+
+        public void SetNarrow(bool narrow) => Pages.Fit(Body, narrow);
+
+        void ShowChecks()
+        {
+            var checks = Machine.Checks();
+            Rows.ItemsSource = checks.Select(c => new CheckRow
+            {
+                Title = c.Title,
+                Detail = c.Detail,
+                Symbol = c.Ok ? SymbolRegular.CheckmarkCircle24 : SymbolRegular.ErrorCircle24,
+                Colour = (Brush)FindResource(c.Ok ? "SystemFillColorSuccessBrush" : "SystemFillColorCriticalBrush"),
+            }).ToList();
+            var failed = checks.Count(c => !c.Ok);
+            Summary.Text = failed == 0 ? "Mọi thứ đã sẵn sàng" : $"Có {failed} việc cần sửa";
+            SummaryHelp.Text = failed == 0
+                ? "Bộ cài đã làm đủ các việc dưới đây."
+                : "Chạy lại bộ cài Ngó Sen (install.cmd) để sửa, rồi bấm Kiểm tra lại.";
+        }
+
+        void ShowFolder()
+        {
+            var file = new FileInfo(Machine.LogFile);
+            OpenFolder.IsEnabled = Directory.Exists(Machine.LogFolder);
+            FolderHelp.Text = file.Exists
+                ? $@"%LOCALAPPDATA%\wingosen · {Size(file.Length)}"
+                : "Chưa có nhật ký: bật Ghi nhật ký rồi gõ vài chữ ở app bị lỗi.";
+        }
+
+        static string Size(long bytes) =>
+            bytes < 1024 * 1024 ? $"{Math.Max(1, bytes / 1024)} KB" : $"{bytes / (1024.0 * 1024):0.#} MB";
+
+        void OnRecheck(object sender, RoutedEventArgs e)
+        {
+            ShowChecks();
+            ShowFolder();
+        }
+
+        void OnLog(object sender, RoutedEventArgs e)
+        {
+            if (loading) return;
+            Pages.Save(this, "Log", Log.IsChecked == true ? "2" : "0", "Ghi nhật ký");
+        }
+
+        void OnOpenFolder(object sender, RoutedEventArgs e)
+        {
+            try { Process.Start("explorer.exe", $"\"{Machine.LogFolder}\""); }
+            catch (System.ComponentModel.Win32Exception) { MainWindow.ShowError("Không mở được thư mục nhật ký."); }
+        }
+
+        void OnCopy(object sender, RoutedEventArgs e) => CopyReport();
+
+        /// Puts the machine report on the clipboard and says so; shared with
+        /// the about page.
+        internal static void CopyReport()
+        {
+            try
+            {
+                Clipboard.SetText(Machine.Report());
+                MainWindow.ShowNote("Đã chép thông tin máy. Dán vào tin nhắn gửi Ngó Sen.");
+            }
+            catch (COMException)
+            {
+                // Another app holds the clipboard open.
+                MainWindow.ShowError("Không chép được: một app khác đang giữ bộ nhớ tạm. Bấm lại sau giây lát.");
+            }
+        }
+    }
+}

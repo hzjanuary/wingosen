@@ -1,0 +1,291 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+
+namespace NgoSen.Settings
+{
+    /// One thing the installer set up, as it stands now.
+    sealed class Check
+    {
+        public string Title;
+        public bool Ok;
+        // One line on what the user sees, right or wrong.
+        public string Detail;
+        // The same for the copied report, in English.
+        public string Report;
+    }
+
+    /// What the check page and the copied report say about this machine.
+    /// Nothing here reads typed text: the log lines taken are the input
+    /// method's own focus events, matched to a fixed shape.
+    static class Machine
+    {
+        // Same as $Clsid and $ProfileId in installer/common.ps1.
+        const string Clsid = "{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}";
+        const string ProfileId = "{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}";
+        const short Vietnamese = 0x042A;
+        // ALL APPLICATION PACKAGES.
+        const string AppPackagesSid = "S-1-15-2-1";
+
+        public static string LogFolder =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wingosen");
+        public static string LogFile => Path.Combine(LogFolder, "tsf.log");
+
+        static string RegisteredDll(RegistryView view)
+        {
+            try
+            {
+                using (var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                using (var k = hklm.OpenSubKey($@"SOFTWARE\Classes\CLSID\{Clsid}\InprocServer32"))
+                    return k?.GetValue(null) as string;
+            }
+            catch (Exception e) when (Store.IsWriteError(e))
+            {
+                return null;
+            }
+        }
+
+        static readonly Regex DllName = new Regex(@"wingosen-tsf-(?<version>[0-9.]+)-(?<stamp>[0-9]{12})\.dll$", RegexOptions.IgnoreCase);
+
+        /// "0.1.0" and the build stamp (UTC yyyyMMddHHmm) from the registered
+        /// DLL's name; the window's own version when none is registered.
+        public static (string Version, string Stamp) Version()
+        {
+            var m = DllName.Match(RegisteredDll(RegistryView.Registry64) ?? "");
+            if (m.Success) return (m.Groups["version"].Value, m.Groups["stamp"].Value);
+            var own = typeof(Machine).Assembly.GetName().Version;
+            return ($"{own.Major}.{own.Minor}.{own.Build}", null);
+        }
+
+        /// The build day in the user's time, for the about page.
+        public static string BuildDay(string stamp) =>
+            DateTime.TryParseExact(stamp, "yyyyMMddHHmm", CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out var t)
+                ? t.ToLocalTime().ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)
+                : null;
+
+        public static List<Check> Checks() => new List<Check>
+        {
+            Registered(),
+            InKeyboardList(),
+            CtrlShiftFree(),
+            AppContainersRead(),
+        };
+
+        static Check Registered()
+        {
+            var x64 = RegisteredDll(RegistryView.Registry64);
+            var x86 = RegisteredDll(RegistryView.Registry32);
+            bool Present(string p) => p != null && File.Exists(p);
+            var check = new Check { Title = "Bộ gõ đã cài vào Windows" };
+            if (Present(x64) && Present(x86))
+            {
+                check.Ok = true;
+                check.Detail = "Cho cả app 64-bit và app 32-bit.";
+                check.Report = "registered, 64-bit and 32-bit";
+            }
+            else if (Present(x64))
+            {
+                check.Detail = "Thiếu cho app 32-bit như WPS Office: ở đó không gõ được tiếng Việt.";
+                check.Report = x86 == null ? "32-bit not registered" : "32-bit file missing";
+            }
+            else
+            {
+                check.Detail = "Windows không tìm thấy bộ gõ: app không gõ được tiếng Việt.";
+                check.Report = x64 == null ? "64-bit not registered" : "64-bit file missing";
+            }
+            return check;
+        }
+
+        static Check InKeyboardList()
+        {
+            var check = new Check { Title = "Ngó Sen có trong danh sách bàn phím" };
+            bool? on = ProfileEnabled();
+            check.Ok = on == true;
+            check.Detail = on switch
+            {
+                true => "Chọn được bằng Win+Space hoặc ở thanh tác vụ.",
+                false => "Đã bị gỡ khỏi danh sách bàn phím của Windows, nên không chọn được.",
+                _ => "Windows không cho biết.",
+            };
+            check.Report = on switch { true => "in the keyboard list", false => "not in the keyboard list", _ => "keyboard list unknown" };
+            return check;
+        }
+
+        /// Whether the profile is on for this user; null when TSF cannot be asked.
+        static bool? ProfileEnabled()
+        {
+            try
+            {
+                var profiles = (ITfInputProcessorProfiles)Activator.CreateInstance(
+                    Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
+                try
+                {
+                    var clsid = new Guid(Clsid);
+                    var profile = new Guid(ProfileId);
+                    profiles.IsEnabledLanguageProfile(ref clsid, Vietnamese, ref profile, out var enabled);
+                    return enabled != 0;
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(profiles);
+                }
+            }
+            catch (COMException) { return null; }
+            catch (InvalidCastException) { return null; }
+        }
+
+        static Check CtrlShiftFree()
+        {
+            // As Get-EffectiveHotkey in installer/common.ps1: 2 is Ctrl+Shift.
+            string value;
+            using (var k = Registry.CurrentUser.OpenSubKey(@"Keyboard Layout\Toggle"))
+            {
+                string Get(string name) => k?.GetValue(name) as string;
+                var layout = Get("Layout Hotkey") ?? "2";
+                var language = Get("Language Hotkey") ?? Get("Hotkey") ?? "1";
+                var old = Get("Hotkey");
+                value = layout == "2" ? "Layout Hotkey" : language == "2" ? "Language Hotkey" : old == "2" ? "Hotkey" : null;
+            }
+            return new Check
+            {
+                Title = "Phím Ctrl+Shift của Windows đã tắt",
+                Ok = value == null,
+                Detail = value == null
+                    ? "Bấm Ctrl+Shift để đổi tiếng Việt và tiếng Anh."
+                    : "Windows đang dùng Ctrl+Shift để đổi bàn phím, nên phím này không đổi được tiếng Việt và tiếng Anh.",
+                Report = value == null ? "Ctrl+Shift free" : $"Ctrl+Shift taken by Windows ({value})",
+            };
+        }
+
+        static Check AppContainersRead()
+        {
+            var check = new Check { Title = "Ô tìm kiếm của Start theo cài đặt này" };
+            RegistryRights rights = 0;
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\wingosen"))
+                {
+                    var sid = new SecurityIdentifier(AppPackagesSid);
+                    var rules = k?.GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier));
+                    foreach (RegistryAccessRule r in rules ?? (System.Collections.IEnumerable)new RegistryAccessRule[0])
+                    {
+                        // Rights on the key itself, which the input method reads.
+                        if (r.IdentityReference.Equals(sid) && r.AccessControlType == AccessControlType.Allow
+                            && (r.PropagationFlags & PropagationFlags.InheritOnly) == 0)
+                            rights |= r.RegistryRights;
+                    }
+                }
+            }
+            catch (Exception e) when (Store.IsWriteError(e)) { }
+            check.Ok = (rights & RegistryRights.ReadKey) == RegistryRights.ReadKey;
+            check.Detail = check.Ok
+                ? "Cùng kiểu gõ như các app khác. Gõ tắt thì không có ở đó."
+                : "Ô tìm kiếm của Start và vài app khác đang gõ theo cài đặt mặc định.";
+            check.Report = check.Ok ? "app containers read the settings" : "app containers cannot read the settings";
+            return check;
+        }
+
+        // One focus event as the input method logs it ("[exe:pid] focus: ...").
+        // The fixed character set keeps anything else out of the report.
+        static readonly Regex FocusLine = new Regex(
+            @"^\[(?<exe>[A-Za-z0-9 ._()-]{1,80}):[0-9]{1,10}\] (?<what>focus: document (?<doc>yes|no), [A-Za-z0-9 ,:()_\[\]{}-]{1,300})$");
+        const int LogTail = 2 * 1024 * 1024;
+
+        /// Each app's last focus event with a document, from the end of the
+        /// log: how the input method sees its text field.
+        public static List<string> AppLines()
+        {
+            var lines = new List<string>();
+            string text;
+            try
+            {
+                using (var f = new FileStream(LogFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    f.Seek(Math.Max(0, f.Length - LogTail), SeekOrigin.Begin);
+                    using (var r = new StreamReader(f, new UTF8Encoding(false, false)))
+                        text = r.ReadToEnd();
+                }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                return lines;
+            }
+            var last = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var line in text.Split('\n'))
+            {
+                var m = FocusLine.Match(line.TrimEnd('\r'));
+                if (!m.Success) continue;
+                var exe = m.Groups["exe"].Value;
+                // A field beats the desktop or a window without one.
+                if (m.Groups["doc"].Value == "yes" || !last.ContainsKey(exe)) last[exe] = m.Groups["what"].Value;
+            }
+            foreach (var p in last.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+                lines.Add($"  {p.Key}: {p.Value}");
+            return lines;
+        }
+
+        static string WindowsLine()
+        {
+            using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+            {
+                var build = k?.GetValue("CurrentBuild") as string ?? "?";
+                var ubr = k?.GetValue("UBR") is int u ? $".{u}" : "";
+                var display = k?.GetValue("DisplayVersion") as string;
+                var name = int.TryParse(build, out var b) && b >= 22000 ? "Windows 11" : "Windows 10";
+                var bits = Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit";
+                return $"{name} {display} build {build}{ubr}, {bits}, {CultureInfo.CurrentUICulture.Name}".Replace("  ", " ");
+            }
+        }
+
+        /// The text "Chép thông tin máy" copies: versions, checks, settings,
+        /// counts and how each app's field is seen. Never typed text, never
+        /// the macro table's lines.
+        public static string Report()
+        {
+            var (version, stamp) = Version();
+            var s = new StringBuilder();
+            s.AppendLine($"Ngó Sen for Windows {version}" + (stamp == null ? " (no input method registered)" : $" (build {stamp})"));
+            s.AppendLine(WindowsLine());
+            s.AppendLine("[Checks]");
+            foreach (var c in Checks()) s.AppendLine($"  {(c.Ok ? "ok" : "FAIL")}: {c.Report}");
+            s.AppendLine("[Settings]");
+            foreach (var name in Store.Names()) s.AppendLine($"  {name}: {Store.Get(name)}");
+            s.AppendLine($"  Macro lines: {Store.GetMacroLines().Length}");
+            s.AppendLine("[Apps, from the log]");
+            var apps = AppLines();
+            if (apps.Count == 0) s.AppendLine("  (no log)");
+            foreach (var line in apps) s.AppendLine(line);
+            return s.ToString();
+        }
+
+        [ComImport, Guid("1F02B6C5-7842-4EE6-8A0B-9A24183A95CA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ITfInputProcessorProfiles
+        {
+            void Register(ref Guid clsid);
+            void Unregister(ref Guid clsid);
+            void AddLanguageProfile();
+            void RemoveLanguageProfile();
+            void EnumInputProcessorInfo();
+            void GetDefaultLanguageProfile();
+            void SetDefaultLanguageProfile();
+            void ActivateLanguageProfile();
+            void GetActiveLanguageProfile();
+            void GetLanguageProfileDescription();
+            void GetCurrentLanguage();
+            void ChangeCurrentLanguage();
+            void GetLanguageList();
+            void EnumLanguageProfiles();
+            void EnableLanguageProfile();
+            void IsEnabledLanguageProfile(ref Guid clsid, short langid, ref Guid profile, out int enabled);
+        }
+    }
+}

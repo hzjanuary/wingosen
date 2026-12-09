@@ -1,0 +1,68 @@
+<Page x:Class="NgoSen.Settings.AboutPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Giới thiệu">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel x:Name="Body" Margin="32,8,40,104" MaxWidth="900" HorizontalAlignment="Stretch">
+      <TextBlock Text="Giới thiệu" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,20"
+                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+
+      <!-- Icon and wordmark, as in the title bar and the navigation pane. -->
+      <Grid Margin="0,0,0,24">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Image Source="pack://application:,,,/ngosen-256.png" Width="64" Height="64" Margin="0,0,16,0"
+               VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"
+               AutomationProperties.Name="Biểu tượng Ngó Sen" />
+        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+          <TextBlock Text="Ngó Sen" FontSize="26" FontWeight="Normal" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          <TextBlock x:Name="VersionText" Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          <TextBlock Text="Bộ gõ tiếng Việt cho Windows, cùng lõi gõ với Ngó Sen trên Linux." Margin="0,4,0,0"
+                     TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+        </StackPanel>
+      </Grid>
+
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock Text="Website" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="ngosen.github.io: hướng dẫn và bản mới." FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:Button Content="Mở website" Click="OnWebsite" MinWidth="120" Icon="{ui:SymbolIcon Open24}" />
+      </ui:CardControl>
+
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,24">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock Text="Báo lỗi hoặc góp ý" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="ReportHelp" Text="Nhắn Ngó Sen qua Messenger. Chép thông tin máy rồi dán vào tin nhắn để tìm lỗi nhanh hơn."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <StackPanel Orientation="Horizontal">
+          <ui:Button Content="Chép thông tin máy" Click="OnCopy" Margin="0,0,8,0" Icon="{ui:SymbolIcon Copy24}"
+                     AutomationProperties.HelpText="{Binding Text, ElementName=ReportHelp}" />
+          <ui:Button Content="Mở Messenger" Click="OnMessenger" Icon="{ui:SymbolIcon Open24}" />
+        </StackPanel>
+      </ui:CardControl>
+
+      <TextBlock Text="Ghi công" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8"
+                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+      <ui:Card Padding="16,12" Margin="0,0,0,16">
+        <StackPanel>
+          <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                     Text="Lõi gõ ngosen-bamboo của Ngó Sen trên Linux (LGPL-2.1), dựa trên bamboo-core (MIT)." />
+          <TextBlock TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                     Text="Giao diện dùng WPF UI (MIT)." />
+        </StackPanel>
+      </ui:Card>
+      <TextBlock Text="Ngó Sen phát hành theo giấy phép GNU GPL phiên bản 3." FontSize="12" TextWrapping="Wrap"
+                 Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+    </StackPanel>
+  </ScrollViewer>
+</Page>

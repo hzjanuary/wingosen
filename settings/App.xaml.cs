@@ -39,6 +39,14 @@ namespace NgoSen.Settings
                 return;
             }
 
+            // "--report <file>" writes what "Chép thông tin máy" copies.
+            if (e.Args.Length >= 2 && e.Args[0] == "--report")
+            {
+                File.WriteAllText(e.Args[1], Machine.Report(), new System.Text.UTF8Encoding(false));
+                Shutdown(0);
+                return;
+            }
+
             var user = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
             single = new Mutex(true, @"Local\NgoSen.Settings-" + user, out var first);
             if (!first)

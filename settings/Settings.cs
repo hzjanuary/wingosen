@@ -59,6 +59,9 @@ namespace NgoSen.Settings
 
         public static KeySpec Spec(string name) => keys[name];
 
+        /// Every setting in keys.tsv, in its order.
+        public static IEnumerable<string> Names() => keys.Keys;
+
         /// The setting as one of its values; the default when unset or unknown.
         /// The input method compares names without case, so this does too.
         public static string Get(string name)

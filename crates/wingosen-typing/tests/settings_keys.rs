@@ -124,3 +124,14 @@ fn macro_switches_mean_what_the_window_says() {
         assert_eq!(read(None), read(Some(k.default.parse().unwrap())), "{name}");
     }
 }
+
+#[test]
+fn the_check_page_reads_the_focus_line_the_input_method_writes() {
+    // settings/Machine.cs takes each app's last "focus: document yes|no, ..."
+    // line from the log for the copied report.
+    let service = include_str!("../../wingosen-tsf/src/service.rs");
+    let page = include_str!("../../../settings/Machine.cs");
+    assert!(service.contains("\"focus: document {}, context {}, "), "the focus line changed");
+    assert!(page.contains("focus: document (?<doc>yes|no), "), "Machine.cs no longer matches the focus line");
+    assert!(service.contains("fn yes_no(b: bool) -> &'static str"), "yes_no writes yes|no");
+}

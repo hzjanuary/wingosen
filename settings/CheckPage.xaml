@@ -1,0 +1,94 @@
+<Page x:Class="NgoSen.Settings.CheckPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Kiểm tra máy">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel x:Name="Body" Margin="32,8,40,104" MaxWidth="900" HorizontalAlignment="Stretch">
+      <TextBlock Text="Kiểm tra máy" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,20"
+                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+
+      <!-- What the installer set up, read now. Each row says what the user
+           sees; icon shape and words carry the state, not colour alone. -->
+      <ui:Card Padding="16,12" Margin="0,0,0,24">
+        <StackPanel>
+          <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock x:Name="Summary" FontWeight="SemiBold" TextWrapping="Wrap"
+                         AutomationProperties.LiveSetting="Polite"
+                         Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+              <TextBlock x:Name="SummaryHelp" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
+                         Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <ui:Button Grid.Column="1" Content="Kiểm tra lại" Margin="16,0,0,0" Click="OnRecheck"
+                       Icon="{ui:SymbolIcon ArrowSync24}" />
+          </Grid>
+          <ItemsControl x:Name="Rows" Focusable="False">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Grid Margin="0,12,0,0" AutomationProperties.Name="{Binding Spoken}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <ui:SymbolIcon Symbol="{Binding Symbol}" Filled="True" FontSize="20" Margin="0,0,12,0"
+                                 VerticalAlignment="Top" Foreground="{Binding Colour}" />
+                  <StackPanel Grid.Column="1">
+                    <TextBlock Text="{Binding Title}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <TextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ui:Card>
+
+      <TextBlock Text="Gửi lỗi" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8"
+                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="LogLabel" Text="Ghi nhật ký" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Ghi lại việc bộ gõ làm ở từng phím để tìm lỗi, không ghi chữ đã gõ. Gửi xong thì tắt."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch x:Name="Log" Checked="OnLog" Unchecked="OnLog"
+                         AutomationProperties.LabeledBy="{Binding ElementName=LogLabel}" />
+      </ui:CardControl>
+
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="FolderLabel" Text="Thư mục nhật ký" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="FolderHelp" FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:Button x:Name="OpenFolder" Content="Mở thư mục" Click="OnOpenFolder" MinWidth="120"
+                   AutomationProperties.HelpText="{Binding Text, ElementName=FolderHelp}" />
+      </ui:CardControl>
+
+      <ui:CardControl Focusable="False" Padding="16,12">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock Text="Thông tin máy" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="CopyHelp"
+                       Text="Phiên bản Windows và Ngó Sen, các cài đặt, kết quả kiểm tra ở trên và cách bộ gõ thấy ô gõ của từng app. Không có chữ đã gõ, không có nội dung gõ tắt."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:Button Content="Chép thông tin máy" Click="OnCopy" Appearance="Primary"
+                   Icon="{ui:SymbolIcon Copy24}"
+                   AutomationProperties.HelpText="{Binding Text, ElementName=CopyHelp}" />
+      </ui:CardControl>
+    </StackPanel>
+  </ScrollViewer>
+</Page>
