@@ -1215,9 +1215,13 @@ impl TextService_Impl {
     fn take_back_in_window(&self) -> bool {
         let edit = imm::focus().and_then(|hwnd| {
             let feed = imm::document_feed(hwnd)?;
-            // Checked again: a plugin may have moved the caret since the plan.
-            if !window_back_here(&self.inner.borrow(), hwnd, &feed) {
-                return None;
+            // Checked again: a plugin may have moved the caret, or added a
+            // selection or another caret, since the plan.
+            {
+                let inner = self.inner.borrow();
+                if !window_back_here(&inner, hwnd, &feed) || !imm_end_safe(&inner, &feed, hwnd) {
+                    return None;
+                }
             }
             let before = feed.before();
             let (del_chars, insert) = self.inner.borrow_mut().word.take_back(&before)?;
@@ -1303,6 +1307,10 @@ impl TextService_Impl {
         };
         let (del_chars, insert) = suffix_edit(word, &new);
         let delete = utf16_len_of_last_chars(word, del_chars);
+        // Where the caret must be once the edit is made (Scintilla counts
+        // UTF-8 bytes), so a caret moved during it does not arm a take-back.
+        let deleted_bytes: usize = word.chars().rev().take(del_chars).map(char::len_utf8).sum();
+        let caret_after = imm::scintilla_caret(hwnd).map(|(doc, pos)| (doc, pos - deleted_bytes as isize + insert.len() as isize));
         let read_us = start.elapsed().as_micros();
         let variant = self.inner.borrow().transitory;
         let done = match variant {
@@ -1335,7 +1343,11 @@ impl TextService_Impl {
         };
         // Where the Space dropped keys, the Backspace right after brings them
         // back if the text before the caret still ends the same.
-        let tail = (done && rewrite && self.inner.borrow().word.can_take_back())
+        let tail = (done
+            && rewrite
+            && self.inner.borrow().word.can_take_back()
+            && caret_after.is_some()
+            && imm::scintilla_caret(hwnd) == caret_after)
             .then(|| imm::document_feed(hwnd))
             .flatten()
             .map(|feed| {
@@ -1343,7 +1355,7 @@ impl TextService_Impl {
                 let start = before.char_indices().rev().nth(LEAD_READ - 1).map_or(0, |(i, _)| i);
                 before[start..].to_owned()
             });
-        self.inner.borrow_mut().window_back_at = tail.map(|t| (hwnd.0 as usize, imm::scintilla_caret(hwnd), t));
+        self.inner.borrow_mut().window_back_at = tail.map(|t| (hwnd.0 as usize, caret_after, t));
         // Counts and times only: never the text.
         config::detail(&format!(
             "imm {variant:?}: delete {delete}, insert {} units, {}, read {read_us} us, total {} us",
