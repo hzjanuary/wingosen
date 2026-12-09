@@ -47,6 +47,12 @@ namespace NgoSen.Settings
             ApplicationThemeManager.ApplySystemTheme(false);
             ApplyAccent();
             ApplicationThemeManager.Changed += (_, _) => ApplyAccent();
+            SystemParameters.StaticPropertyChanged += (_, a) =>
+            {
+                if (a.PropertyName != nameof(SystemParameters.HighContrast)) return;
+                ApplicationThemeManager.ApplySystemTheme(false);
+                ApplyAccent();
+            };
             new MainWindow().Show();
         }
 
@@ -55,6 +61,12 @@ namespace NgoSen.Settings
         static void ApplyAccent()
         {
             var theme = ApplicationThemeManager.GetAppTheme();
+            if (SystemParameters.HighContrast && theme != ApplicationTheme.HighContrast)
+            {
+                // Applying it raises Changed, which comes back here.
+                ApplicationThemeManager.Apply(ApplicationTheme.HighContrast, Wpf.Ui.Controls.WindowBackdropType.None, false);
+                return;
+            }
             if (theme == ApplicationTheme.HighContrast) return;
             var c = theme == ApplicationTheme.Dark ? Color.FromRgb(0x24, 0x7b, 0x6c) : Color.FromRgb(0x1c, 0x6b, 0x5f);
             ApplicationAccentColorManager.Apply(c, c, c, c);

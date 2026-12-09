@@ -285,25 +285,33 @@ function Install-SettingsWindow([string]$from) {
         foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
         throw
     }
-    $done = @()
+    # Names touched so far, the failing one included: Replace can move the
+    # old file to .bak and still fail.
+    $touched = @()
+    $keepBackups = $false
     try {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
+            $touched += $name
             if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, "$target.bak") }
             else { [IO.File]::Move("$target.new", $target) }
-            $done += $name
         }
     } catch {
         # Put back what was replaced, so the installed window still opens.
-        foreach ($name in $done) {
+        foreach ($name in $touched) {
             $target = Join-Path $Dest $name
-            if (Test-Path "$target.bak") { Copy-Item "$target.bak" $target -Force -ErrorAction SilentlyContinue }
-            else { Remove-Item $target -Force -ErrorAction SilentlyContinue }
+            try {
+                if (Test-Path "$target.bak") { Copy-Item "$target.bak" $target -Force -ErrorAction Stop }
+                # A new file that was moved in goes; one still staged was never placed.
+                elseif (-not (Test-Path "$target.new")) { Remove-Item $target -Force -ErrorAction Stop }
+            } catch { $keepBackups = $true }
         }
         throw
     } finally {
         foreach ($name in $SettingsFiles) {
-            Remove-Item (Join-Path $Dest "$name.new"), (Join-Path $Dest "$name.bak") -Force -ErrorAction SilentlyContinue
+            Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
+            # A backup that could not be put back is the only old copy.
+            if (-not $keepBackups) { Remove-Item (Join-Path $Dest "$name.bak") -Force -ErrorAction SilentlyContinue }
         }
     }
     $shell = New-Object -ComObject WScript.Shell
@@ -340,10 +348,9 @@ function Get-AppPackagesRights {
     $sid = New-Object Security.Principal.SecurityIdentifier $AppPackagesSid
     $rights = 0
     foreach ($r in (Get-Acl $SettingsKey).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])) {
-        # Only rules that reach subkeys too, like the one added here.
-        # InheritOnly rules give the key itself nothing.
+        # Rights on the key itself, which the input method reads; InheritOnly
+        # rules give it nothing.
         if ($r.IdentityReference -eq $sid -and $r.AccessControlType -eq 'Allow' -and
-            ($r.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ContainerInherit) -and
             -not ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) {
             $rights = $rights -bor [int]$r.RegistryRights
         }

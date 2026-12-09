@@ -18,6 +18,8 @@ namespace NgoSen.Settings
             // At large scaling a small screen's work area is below the minimum.
             MinWidth = Math.Min(MinWidth, SystemParameters.WorkArea.Width);
             MinHeight = Math.Min(MinHeight, SystemParameters.WorkArea.Height);
+            Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+            Height = Math.Min(Height, SystemParameters.WorkArea.Height);
             SizeChanged += (_, _) => FitWidth();
             hide.Tick += (_, _) => HideSavedUnlessInUse();
             // Ctrl+Z undoes the last saved change even after the message is gone:
@@ -56,8 +58,7 @@ namespace NgoSen.Settings
         internal static void ShowError(string text)
         {
             if (Application.Current.MainWindow is not MainWindow w) return;
-            w.undo = null;
-            w.UndoButton.Visibility = Visibility.Collapsed;
+            w.UndoButton.Visibility = w.undo != null ? Visibility.Visible : Visibility.Collapsed;
             w.SavedText.Text = text;
             w.Announce();
         }
