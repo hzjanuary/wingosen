@@ -2889,12 +2889,12 @@ impl TextService_Impl {
         if logging && !was {
             // Logging just turned on: note the field already focused, which
             // no focus change will report.
+            // No focused document is worth a line too.
             let tm = self.inner.borrow().thread_mgr.clone();
-            if let Some(doc) = tm.and_then(|tm| unsafe { tm.GetFocus() }.ok()) {
-                let ctx = unsafe { doc.GetTop() }.ok();
-                let (line, _) = self.focus_facts(Some(&doc), ctx.as_ref());
-                config::log(&line);
-            }
+            let doc = tm.and_then(|tm| unsafe { tm.GetFocus() }.ok());
+            let ctx = doc.as_ref().and_then(|d| unsafe { d.GetTop() }.ok());
+            let (line, _) = self.focus_facts(doc.as_ref(), ctx.as_ref());
+            config::log(&line);
         }
         let typing = config::typing_settings();
         // A save that leaves typing as it was (the taskbar icon, the lock

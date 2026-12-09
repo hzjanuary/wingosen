@@ -109,7 +109,10 @@ namespace NgoSen.Settings
         static Check InKeyboardList()
         {
             var check = new Check { Title = "Ngó Sen có trong danh sách bàn phím" };
-            bool? on = ProfileEnabled();
+            // The list Settings shows, and TSF's flag for the profile: an
+            // install that failed halfway can leave one without the other.
+            bool? enabled = ProfileEnabled();
+            bool? on = !InUserList() || enabled == false ? false : enabled;
             check.Ok = on == true;
             check.Detail = on switch
             {
@@ -119,6 +122,22 @@ namespace NgoSen.Settings
             };
             check.Report = on switch { true => "in the keyboard list", false => "not in the keyboard list", _ => "keyboard list unknown" };
             return check;
+        }
+
+        /// Whether a language in the user's list (what Settings and
+        /// Get-WinUserLanguageList show) holds the tip.
+        static bool InUserList()
+        {
+            var tip = $"{Vietnamese:X4}:{Clsid}{ProfileId}";
+            using (var profile = Registry.CurrentUser.OpenSubKey(@"Control Panel\International\User Profile"))
+            {
+                if (profile == null) return false;
+                foreach (var name in profile.GetSubKeyNames())
+                    using (var lang = profile.OpenSubKey(name))
+                        if (lang?.GetValueNames().Any(v => string.Equals(v, tip, StringComparison.OrdinalIgnoreCase)) == true)
+                            return true;
+            }
+            return false;
         }
 
         /// Whether the profile is on for this user; null when TSF cannot be asked.
@@ -214,15 +233,30 @@ namespace NgoSen.Settings
         /// no log to read.
         public static List<string> AppLines()
         {
+            // A Store app that once made its own log keeps writing there.
+            var files = new List<string> { LogFile };
+            try
+            {
+                var packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+                if (Directory.Exists(packages))
+                    foreach (var dir in Directory.GetDirectories(packages))
+                        foreach (var sub in new[] { @"LocalCache\Local\wingosen\tsf.log", @"LocalState\wingosen\tsf.log" })
+                            if (File.Exists(Path.Combine(dir, sub))) files.Add(Path.Combine(dir, sub));
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
             // Key decisions can fill megabytes between two focus events: the
             // whole log is read, keeping only focus lines.
             var newest = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var read = false;
             var field = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var any = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in files)
             try
             {
-                using (var f = new FileStream(LogFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
+                    read = true;
                     f.Seek(Math.Max(0, f.Length - LogRead), SeekOrigin.Begin);
                     using (var r = new StreamReader(f, new UTF8Encoding(false, false)))
                     {
@@ -233,19 +267,18 @@ namespace NgoSen.Settings
                             var m = FocusLine.Match(line);
                             if (!m.Success) continue;
                             var exe = m.Groups["exe"].Value;
-                            // One run is one process: a restarted app starts afresh.
+                            // One run is one process; the newest is the one first seen
+                            // last, so an older one's late events do not take its place.
                             var run = exe + ":" + m.Groups["pid"].Value;
-                            newest[exe] = run;
+                            if (seen.Add(run)) newest[exe] = run;
                             any[run] = m.Groups["what"].Value;
                             if (m.Groups["doc"].Value == "yes" && m.Groups["ctx"].Value == "yes") field[run] = m.Groups["what"].Value;
                         }
                     }
                 }
             }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-            {
-                return null;
-            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            if (!read) return null;
             var lines = new List<string>();
             foreach (var exe in newest.Keys.OrderBy(e => e, StringComparer.OrdinalIgnoreCase))
             {
