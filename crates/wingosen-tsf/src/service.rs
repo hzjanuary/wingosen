@@ -268,7 +268,7 @@ impl Inner {
     /// after a locked one is not an abbreviation on its own.
     fn set_lock_boundary(&mut self, on: bool) {
         self.lock_boundary = on;
-        self.word.set_after_lock(on);
+        self.word.set_joined(on);
     }
 }
 
@@ -2126,7 +2126,13 @@ impl TextService_Impl {
         self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
             let (text, chars, changed) = {
+                // Letters around the composition that the word does not hold
+                // make it part of a longer word.
+                let prefix = this.inner.borrow().prefix.clone();
+                let joined = this.inner.borrow().lock_boundary
+                    || composition_joins_letters(ec, &comp, &prefix).unwrap_or(false);
                 let mut inner = this.inner.borrow_mut();
+                inner.word.set_joined(joined);
                 // The word as ending it leaves it: an English word comes back.
                 // Only the composition's range is rewritten, so a change to
                 // the text before it (the prefix) is not made.
@@ -2411,6 +2417,20 @@ fn yes_no(b: bool) -> &'static str {
 
 /// The word right before an empty selection, when nothing word-like follows
 /// the caret.
+/// Whether the field has a letter right before the composition's word (before
+/// `prefix`, the part of the word already in the field) or right after it.
+/// False when the text cannot be read.
+fn composition_joins_letters(ec: u32, comp: &ITfComposition, prefix: &str) -> Result<bool> {
+    let range = unsafe { comp.GetRange()? };
+    let start = unsafe { range.Clone()? };
+    unsafe { start.Collapse(ec, TF_ANCHOR_START)? };
+    let end = unsafe { range.Clone()? };
+    unsafe { end.Collapse(ec, TF_ANCHOR_END)? };
+    let before = edit::text_before(&start, ec, prefix.encode_utf16().count() + 2)?;
+    let Some(rest) = before.strip_suffix(prefix) else { return Ok(false) };
+    Ok(rest.chars().next_back().is_some_and(is_word_char) || edit::char_after(&end, ec)?.is_some_and(is_word_char))
+}
+
 fn word_to_recompose(ec: u32, sel: &ITfRange) -> Result<Option<String>> {
     if !edit::is_empty(sel, ec)? {
         config::detail("composition: selection not empty, no word picked up");

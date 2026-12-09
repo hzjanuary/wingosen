@@ -104,9 +104,10 @@ fn the_macro_page_checks_the_input_methods_limits() {
     let letters = code.find(mark).expect("VietnameseLetters missing") + mark.len();
     let letters = &code[letters..];
     assert_eq!(&letters[..letters.find('"').unwrap()], wingosen_typing::VIETNAMESE_LETTERS);
-    // The fields stop typing at the same lengths.
+    // The key field stops at the same length; the text field is checked
+    // in characters by the page, as the input method counts them.
     assert!(xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_WORD_CHARS)));
-    assert!(xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_TEXT_CHARS)));
+    assert!(!xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_TEXT_CHARS)));
 }
 
 #[test]

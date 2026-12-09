@@ -140,6 +140,7 @@ namespace NgoSen.Settings
             EditHint.Text =
                 key.Length > 0 && !key.All(TypableLetter) ? "Chữ tắt chỉ gồm chữ cái tiếng Việt hoặc tiếng Anh: số, dấu cách hay dấu câu sẽ kết thúc chữ trước khi gõ xong."
                 : text.Any(char.IsControl) ? "Chữ thay chỉ được một dòng."
+                : CodePoints(text) > MaxText ? $"Chữ thay dài {CodePoints(text)} ký tự, tối đa {MaxText}."
                 : replaces ? $"“{entries[other].Key}” đã có, thay bằng “{entries[other].Text}”. Bấm {AddButton.Content} để đổi."
                 : !room ? $"Bảng đã đủ {MaxEntries} gõ tắt."
                 : "Chữ tắt chỉ gồm chữ cái, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.";

@@ -72,9 +72,10 @@ pub struct Word {
     /// The word's first letter came from the field, not from a typed key
     /// (the caret landed after it): it may not expand as an abbreviation.
     found_start: bool,
-    /// The host composes this word right after a locked one, which the
-    /// field shows before it: set by the host, kept through `reset`.
-    after_lock: bool,
+    /// The field has letters right before or after this word that the word
+    /// does not hold (a locked word, a composition inside a word): set by
+    /// the host, kept through `reset`.
+    joined: bool,
     /// Keys the engine replays since the word started over: the core
     /// replays them all on each peek, so Backspace keeps them only up to
     /// `MAX_STEPS`.
@@ -131,7 +132,7 @@ impl Word {
             rebuilt: false,
             announced: None,
             found_start: false,
-            after_lock: false,
+            joined: false,
             steps: 0,
             lead: String::new(),
             keys: Some(Vec::new()),
@@ -148,8 +149,10 @@ impl Word {
             self.macros_given = None;
         }
         // After a lock the field shows more than the engine's word ("a" then
-        // "vn" shows "avn"): an abbreviation there is not what was typed.
-        let want = (macros::generation(), self.committed.is_empty() && !self.found_start && !self.after_lock);
+        // "vn" shows "avn"): an abbreviation there is not what was typed. A
+        // start the engine committed at a non-letter ("file[") is a boundary.
+        let whole = !self.committed.chars().next_back().is_some_and(is_word_char);
+        let want = (macros::generation(), whole && !self.found_start && !self.joined);
         let typing = self.typing.as_mut().expect("made above");
         if self.macros_given != Some(want) {
             let current = if want.1 { macros::current() } else { None };
@@ -196,10 +199,11 @@ impl Word {
         self.sync(word);
     }
 
-    /// Whether the word the host composes follows a locked word directly
-    /// (a composition the lock ended): the field shows "avn", not "vn".
-    pub fn set_after_lock(&mut self, on: bool) {
-        self.after_lock = on;
+    /// Whether the field has letters right before or after the word that it
+    /// does not hold: a composition started after a locked word ("avn") or
+    /// inside a word ("foovnbar"). Such a word is not an abbreviation.
+    pub fn set_joined(&mut self, on: bool) {
+        self.joined = on;
     }
 
     /// The caret moved: the word it lands on was not typed with these keys.
@@ -524,6 +528,8 @@ impl Word {
     /// new word that should replace `before`.
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.sync(before);
+        // The engine types this key: the field will not show it as the app's.
+        self.announced = None;
         self.back = None;
         self.out.clear();
         let (start, fixed_start, keys_before) = (self.committed.clone(), self.fixed_start, self.keys.clone());

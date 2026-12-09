@@ -4,7 +4,7 @@
 
 use std::sync::Mutex;
 
-use wingosen_typing::{Word, set_macros, trailing_word};
+use wingosen_typing::{TypingSettings, Word, set_macros, set_settings, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -112,11 +112,45 @@ fn a_word_composed_after_a_locked_one_stays() {
     // Composition hosts end the composition at the lock and start a new
     // word after it; the field shows "avn".
     let mut w = Word::new();
-    w.set_after_lock(true);
+    w.set_joined(true);
     assert_eq!(type_keys(&mut w, "vn "), "vn ");
     // A new word after the boundary is gone expands again.
-    w.set_after_lock(false);
+    w.set_joined(false);
     assert_eq!(type_keys(&mut w, "vn "), "việt nam ");
+}
+
+#[test]
+fn a_word_after_a_start_the_engine_committed_at_a_mark_expands() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    // With the Microsoft layout "fileư" is no word: the engine commits
+    // "file[" and goes on with "vn", a word of its own after the bracket.
+    set_settings(TypingSettings { input_method: "Microsoft layout".into(), ..TypingSettings::default() });
+    let mut w = Word::new();
+    for ch in "file[vn".chars() {
+        let shown = w.shown().to_owned();
+        w.type_key(ch, &shown);
+    }
+    let ended = w.end_word(' ');
+    set_settings(TypingSettings::default());
+    assert_eq!(ended, "file[việt nam ");
+}
+
+#[test]
+fn a_letter_the_engine_typed_is_not_taken_for_the_apps() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, ["d\tdòng".to_string()].to_vec());
+    // "dd" is "đ": the second d goes through the engine. Space, then
+    // Backspace takes it back to "đ"... and a plain "d" a later read shows
+    // was not typed by the user.
+    let mut w = Word::new();
+    assert!(!w.would_change('d'));
+    w.sync("d");
+    assert!(w.would_change('d'));
+    assert_eq!(w.type_key('d', "d"), "đ");
+    w.sync("");
+    w.sync("d");
+    assert!(!w.end_changes(' '));
 }
 
 #[test]

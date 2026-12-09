@@ -55,7 +55,7 @@
                         MaxLength="32" TextChanged="OnEditChanged" KeyDown="OnEditKey"
                         AutomationProperties.Name="Chữ tắt" />
             <ui:TextBox x:Name="Text" Grid.Column="2" FontSize="{StaticResource TypedFontSize}" PlaceholderText="Thay bằng, ví dụ Việt Nam"
-                        MaxLength="500" TextChanged="OnEditChanged" KeyDown="OnEditKey"
+                        TextChanged="OnEditChanged" KeyDown="OnEditKey"
                         AutomationProperties.Name="Thay bằng" />
             <StackPanel x:Name="EditButtons" Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
               <ui:Button x:Name="AddButton" Content="Thêm" Appearance="Primary" MinWidth="80" IsEnabled="False" Click="OnAdd" />

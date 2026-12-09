@@ -56,7 +56,15 @@ namespace NgoSen.Settings
         }
 
         /// A message with nothing of its own to undo (a file written).
-        internal static void ShowNote(string text) => ShowError(text);
+        /// Undo still takes back the last change with Ctrl+Z; the button
+        /// would read as undoing this.
+        internal static void ShowNote(string text)
+        {
+            if (Application.Current.MainWindow is not MainWindow w) return;
+            w.UndoButton.Visibility = Visibility.Collapsed;
+            w.SavedText.Text = text;
+            w.Announce();
+        }
 
         internal static void ShowError(string text)
         {
