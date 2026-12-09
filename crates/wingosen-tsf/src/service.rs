@@ -2651,7 +2651,13 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     })
                 }
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
-                Plan::TakeBack => self.take_back_in_place(ctx),
+                Plan::TakeBack => {
+                    // A claimed Backspace handed back is dropped by an IMM32
+                    // app: send it again, it comes back with nothing to take
+                    // back and goes through.
+                    self.take_back_in_place(ctx)
+                        || (is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)))
+                }
                 Plan::EndComposition => {
                     // Only where the Left key is sent again below and so
                     // comes back through `recall_plan` to be counted.

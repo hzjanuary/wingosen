@@ -84,6 +84,9 @@ struct TakeBack {
     /// stays as it is when the rest comes back.
     start: String,
     fixed_start: bool,
+    /// `keys` before the word end: Backspace after the take-back replays
+    /// them as it would have before the word end.
+    keys: Option<Vec<Key>>,
 }
 
 /// Steps kept through Backspace before the word is rebuilt instead.
@@ -214,7 +217,7 @@ impl Word {
     /// None when there is nothing to take back or the field no longer ends
     /// with what that Space left: the Backspace then goes on as usual.
     pub fn take_back(&mut self, before: &str) -> Option<(usize, String)> {
-        let TakeBack { dropped, left, start, fixed_start } = self.back.take()?;
+        let TakeBack { dropped, left, start, fixed_start, keys } = self.back.take()?;
         if dropped.is_empty() || !before.ends_with(&format!("{start}{left}")) {
             return None;
         }
@@ -239,12 +242,13 @@ impl Word {
         self.fixed_start = fixed_start;
         self.literal = false;
         self.rebuilt = false;
-        self.keys = None;
-        self.steps = 1;
+        self.steps = keys.as_ref().map_or(1, Vec::len);
+        self.keys = keys;
         if as_shown {
             // Typed on as it is, after the start kept as it was.
             self.typing().reset();
             self.literal = true;
+            self.keys = None;
         }
         Some((delete, insert))
     }
@@ -461,7 +465,7 @@ impl Word {
         self.sync(before);
         self.back = None;
         self.out.clear();
-        let (start, fixed_start) = (self.committed.clone(), self.fixed_start);
+        let (start, fixed_start, keys_before) = (self.committed.clone(), self.fixed_start, self.keys.clone());
         if !self.literal {
             self.steps += 1;
             if self.is_word_end(ch) {
@@ -476,7 +480,7 @@ impl Word {
             if let Some(left) = left
                 && !dropped.is_empty()
             {
-                self.back = Some(TakeBack { dropped, left, start, fixed_start });
+                self.back = Some(TakeBack { dropped, left, start, fixed_start, keys: keys_before });
             }
             if took {
                 if let Some(keys) = &mut self.keys {
@@ -1081,6 +1085,29 @@ mod tests {
                 w.sync_text(&doc);
             }
             assert_eq!(type_text(&mut w, &doc, "d"), "dd", "{keys}");
+        }
+    }
+
+    #[test]
+    fn backspace_after_a_take_back_goes_on_from_the_keys() {
+        for keys in ["gieefgs", "dduowjcd", "coongty"] {
+            // Deleting the last letter right away.
+            let mut w = Word::new();
+            w.set_drop_tail(true);
+            let mut doc = type_text(&mut w, "", keys);
+            doc.pop();
+            w.sync_text(&doc);
+            let direct = type_text(&mut w, &doc, " ");
+            // The same after Space and the Backspace that takes it back.
+            let mut w = Word::new();
+            w.set_drop_tail(true);
+            let doc = type_text(&mut w, "", &format!("{keys} "));
+            let edit = w.take_back(&doc).expect("Space dropped keys");
+            let mut doc = apply_take_back(&doc, edit);
+            doc.pop();
+            w.sync_text(&doc);
+            w.set_drop_tail(true);
+            assert_eq!(type_text(&mut w, &doc, " "), direct, "{keys}");
         }
     }
 
