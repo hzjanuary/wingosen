@@ -92,6 +92,14 @@ pub fn replace_before(
     insert: &str,
     flags: u32,
 ) -> Result<()> {
+    let r = write_before(ec, at, delete, insert, flags)?;
+    set_caret(ctx, ec, &r)
+}
+
+/// The text part of `replace_before`: returns the collapsed range after the
+/// inserted text, the caret not moved. Fails without touching the document
+/// when fewer than `delete` units precede the caret.
+pub fn write_before(ec: u32, at: &ITfRange, delete: usize, insert: &str, flags: u32) -> Result<ITfRange> {
     let r = unsafe { at.Clone()? };
     unsafe {
         r.Collapse(ec, TF_ANCHOR_START)?;
@@ -104,7 +112,7 @@ pub fn replace_before(
         r.SetText(ec, flags, &text)?;
         r.Collapse(ec, TF_ANCHOR_END)?;
     }
-    set_caret(ctx, ec, &r)
+    Ok(r)
 }
 
 pub fn set_caret(ctx: &ITfContext, ec: u32, at: &ITfRange) -> Result<()> {

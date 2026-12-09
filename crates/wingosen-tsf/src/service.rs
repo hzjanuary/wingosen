@@ -747,10 +747,19 @@ impl TextService_Impl {
                 return Ok(());
             };
             let delete = utf16_len_of_last_chars(&text, del_chars);
-            if let Err(e) = edit::replace_before(&ctx2, ec, &sel, delete, &insert, TF_ST_CORRECTION) {
-                config::log(&format!("take back failed: {e:?}"));
+            let end = match edit::write_before(ec, &sel, delete, &insert, TF_ST_CORRECTION) {
+                Ok(end) => end,
+                Err(e) => {
+                    config::log(&format!("take back failed: {e:?}"));
+                    this.inner.borrow_mut().word.moved();
+                    return Ok(());
+                }
+            };
+            // The keys are back: the Backspace is spent even if the caret
+            // stays put, or it would delete what came back.
+            if let Err(e) = edit::set_caret(&ctx2, ec, &end) {
+                config::log(&format!("take back: caret not moved: {e:?}"));
                 this.inner.borrow_mut().word.moved();
-                return Ok(());
             }
             config::detail("take back: keys brought back");
             eaten2.set(true);
