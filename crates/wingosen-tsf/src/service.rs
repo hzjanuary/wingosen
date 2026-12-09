@@ -79,6 +79,8 @@ enum Plan {
     /// Backspace right after a Space that dropped keys (`dduowjcd` gave
     /// `được `): the keys come back in place.
     TakeBack,
+    /// The same through the app's window (Notepad++).
+    WindowTakeBack,
 }
 
 /// A word composed where the text cannot be read back (a field that hides
@@ -228,6 +230,9 @@ struct Inner {
     /// caret and the caret itself: Backspace brings the keys back only there,
     /// with the caret where the Space left it.
     back_at: Option<(usize, String, ITfRange)>,
+    /// The same for a window-route app: its window and the end of the text
+    /// the Space left before the caret.
+    window_back_at: Option<(usize, String)>,
     /// A Backspace went to a window-route app: what it did is read at the
     /// next key, once the app has handled it.
     window_back: bool,
@@ -341,6 +346,7 @@ impl TextService {
                 dropped_at: None,
                 swallow: None,
                 back_at: None,
+                window_back_at: None,
                 window_back: false,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
@@ -524,12 +530,13 @@ impl TextService_Impl {
         // drops none.
         self.inner.borrow_mut().word.set_drop_tail(false);
         let plan = self.plan_key(ctx, vk);
-        if plan != Plan::TakeBack {
+        if plan != Plan::TakeBack && plan != Plan::WindowTakeBack {
             // Only a Backspace right after the Space takes the keys back:
             // any other key ends it, even one the field then ignores.
             let mut inner = self.inner.borrow_mut();
             inner.word.forget_take_back();
             inner.back_at = None;
+            inner.window_back_at = None;
         }
         plan
     }
@@ -611,6 +618,13 @@ impl TextService_Impl {
             && imm::focus().is_some_and(imm::is_scintilla)
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm_end(ctx, c)
+        {
+            return plan;
+        }
+        if vk == VK_BACK.0 as usize
+            && !composing
+            && self.inner.borrow().window_back_at.is_some()
+            && let Some(plan) = self.plan_window_take_back(ctx)
         {
             return plan;
         }
@@ -1171,7 +1185,58 @@ impl TextService_Impl {
             return Some(Plan::Pass);
         }
         sync_word(&mut inner, &before);
+        // Backspace right after can bring dropped keys back (`plan_window_take_back`).
+        inner.word.set_drop_tail(true);
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
+    }
+
+    /// Backspace in Scintilla right after a Space that dropped keys, with
+    /// the text before the caret still as that Space left it. None leaves
+    /// the key to the other routes.
+    fn plan_window_take_back(&self, ctx: &ITfContext) -> Option<Plan> {
+        let hwnd = imm::focus()?;
+        let scintilla = self.wants_window(ctx)
+            && self.inner.borrow().transitory == Transitory::MessageChars
+            && imm::is_scintilla(hwnd);
+        let feed = if scintilla { imm::document_feed(hwnd) } else { None };
+        let mut inner = self.inner.borrow_mut();
+        let here = feed.as_ref().is_some_and(|feed| {
+            inner.window_back_at.as_ref().is_some_and(|(h, tail)| {
+                *h == hwnd.0 as usize && feed.before().ends_with(tail.as_str())
+            }) && imm_end_safe(&inner, feed, hwnd)
+        });
+        if !here || !check_clicks(&mut inner) || !inner.word.can_take_back() {
+            config::detail("take back: window text not as the Space left it");
+            return None;
+        }
+        Some(Plan::WindowTakeBack)
+    }
+
+    /// Brings back the keys the last Space dropped, through the window.
+    /// False leaves the Backspace to the app.
+    fn take_back_in_window(&self) -> bool {
+        let edit = imm::focus().and_then(|hwnd| {
+            let before = imm::document_feed(hwnd)?.before();
+            let (del_chars, insert) = self.inner.borrow_mut().word.take_back(&before)?;
+            Some((hwnd, del_chars, insert))
+        });
+        let mut inner = self.inner.borrow_mut();
+        // One Backspace only, taken back or not: a later one deletes.
+        inner.word.forget_take_back();
+        inner.window_back_at = None;
+        let Some((hwnd, del_chars, insert)) = edit else {
+            config::detail("take back: field changed, left to the app");
+            return false;
+        };
+        // The word comes back as typed, so the Backspace is not the app's:
+        // nothing to follow at the next key.
+        inner.window_back = false;
+        drop(inner);
+        imm::scintilla_undo_group(hwnd, true);
+        imm::scintilla_replace_before(hwnd, del_chars, &insert);
+        imm::scintilla_undo_group(hwnd, false);
+        config::detail("take back: keys brought back through the window");
+        true
     }
 
     /// Sends one character the way `type_imm` sends text, where that needs
@@ -1258,6 +1323,17 @@ impl TextService_Impl {
             }
             Transitory::SendInput => imm::send_input(delete, insert),
         };
+        // Where the Space dropped keys, the Backspace right after brings them
+        // back if the text before the caret still ends the same.
+        let tail = (done && rewrite && self.inner.borrow().word.can_take_back())
+            .then(|| imm::document_feed(hwnd))
+            .flatten()
+            .map(|feed| {
+                let before = feed.before();
+                let start = before.char_indices().rev().nth(LEAD_READ - 1).map_or(0, |(i, _)| i);
+                before[start..].to_owned()
+            });
+        self.inner.borrow_mut().window_back_at = tail.map(|t| (hwnd.0 as usize, t));
         // Counts and times only: never the text.
         config::detail(&format!(
             "imm {variant:?}: delete {delete}, insert {} units, {}, read {read_us} us, total {} us",
@@ -2255,6 +2331,7 @@ impl TextService_Impl {
             }
             inner.word.forget_take_back();
             inner.back_at = None;
+            inner.window_back_at = None;
             inner.word.reset();
             // A lock in the document left behind does not join words here.
             inner.set_lock_boundary(false);
@@ -2623,6 +2700,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 let mut inner = self.inner.borrow_mut();
                 inner.word.forget_take_back();
                 inner.back_at = None;
+                inner.window_back_at = None;
             }
             if foreground.as_bool() {
                 let mut inner = self.inner.borrow_mut();
@@ -2725,6 +2803,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     // back and goes through.
                     self.take_back_in_place(ctx)
                         || (is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)))
+                }
+                Plan::WindowTakeBack => {
+                    self.take_back_in_window() || imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
                 }
                 Plan::EndComposition => {
                     // Only where the Left key is sent again below and so
