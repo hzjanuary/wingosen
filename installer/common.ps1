@@ -285,15 +285,26 @@ function Install-SettingsWindow([string]$from) {
         foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
         throw
     }
+    $done = @()
     try {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
-            # $null would reach .NET as "", which Replace rejects as a path.
-            if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, [NullString]::Value) }
+            if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, "$target.bak") }
             else { [IO.File]::Move("$target.new", $target) }
+            $done += $name
         }
+    } catch {
+        # Put back what was replaced, so the installed window still opens.
+        foreach ($name in $done) {
+            $target = Join-Path $Dest $name
+            if (Test-Path "$target.bak") { Copy-Item "$target.bak" $target -Force -ErrorAction SilentlyContinue }
+            else { Remove-Item $target -Force -ErrorAction SilentlyContinue }
+        }
+        throw
     } finally {
-        foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
+        foreach ($name in $SettingsFiles) {
+            Remove-Item (Join-Path $Dest "$name.new"), (Join-Path $Dest "$name.bak") -Force -ErrorAction SilentlyContinue
+        }
     }
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut($Shortcut)
@@ -306,10 +317,13 @@ function Install-SettingsWindow([string]$from) {
 function Remove-SettingsWindow {
     Stop-SettingsWindow
     Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
+    # The number left for a restart: the folder cannot go before them.
+    $left = 0
     foreach ($name in $SettingsFiles) {
         $path = Join-Path $Dest $name
-        if (Test-Path $path) { [void](Remove-FileOrLater $path) }
+        if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
     }
+    $left
 }
 
 function Get-AppPackagesRule([int]$rights) {
@@ -343,6 +357,8 @@ function Grant-AppPackagesRead {
     $read = [int][Security.AccessControl.RegistryRights]::ReadKey
     $added = $read -band (-bnot (Get-AppPackagesRights))
     if ($added -eq 0) { return }
+    # Rights an earlier install added and someone took away are still ours.
+    $added = $added -bor [int](Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).$GrantMark
     $acl = Get-Acl $SettingsKey
     $acl.AddAccessRule((Get-AppPackagesRule $added))
     Set-Acl $SettingsKey $acl

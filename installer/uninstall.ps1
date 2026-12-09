@@ -4,14 +4,14 @@ try {
     Remove-TipFromUser
     Remove-TestSettings
     Revoke-AppPackagesRead
-    Remove-SettingsWindow
+    $settingsLeft = Remove-SettingsWindow
     Restore-WindowsCtrlShift
     Remove-Item $ModeFile -Force -ErrorAction SilentlyContinue
     Unregister-All
     $later = 0
     foreach ($dir in $Dest, $Dest32) {
         if (-not (Test-Path $dir)) { continue }
-        $left = 0
+        $left = if ($dir -eq $Dest) { $settingsLeft } else { 0 }
         Get-ChildItem $dir -Filter 'wingosen-tsf*.dll' -ErrorAction SilentlyContinue |
             ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $left++ } }
         if ($left -eq 0) { Remove-Item $dir -Force -ErrorAction SilentlyContinue }

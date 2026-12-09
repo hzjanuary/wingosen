@@ -388,6 +388,31 @@ fn sandboxed() -> bool {
     ok && value != 0
 }
 
+/// The 64-bit Program Files folder, from the machine's registry: a host's
+/// environment may lack or replace ProgramW6432.
+fn program_files_64() -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW};
+    use windows_core::w;
+    let mut buf = [0u16; 512];
+    let mut size = std::mem::size_of_val(&buf) as u32;
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion"),
+            w!("ProgramFilesDir"),
+            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    if rc.is_err() {
+        return None;
+    }
+    let len = (size as usize / 2).saturating_sub(1);
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+
 /// Starts the settings window installed next to this DLL. A window already
 /// open comes to the front instead (the window sees to that).
 fn open_settings() {
@@ -402,16 +427,21 @@ fn open_settings() {
     let Some(dir) = std::path::Path::new(&dll).parent() else { return };
     let mut exe = dir.join("NgoSen.Settings.exe");
     if !exe.exists()
-        && let Some(pf64) = std::env::var_os("ProgramW6432")
+        && let Some(pf64) = program_files_64()
     {
         exe = std::path::Path::new(&pf64).join("wingosen").join("NgoSen.Settings.exe");
     }
+    if !exe.exists() {
+        crate::config::log("settings window not found");
+        return;
+    }
+    let app: Vec<u16> = exe.as_os_str().to_string_lossy().encode_utf16().chain([0]).collect();
     let mut cmd: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
     let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
     let mut pi = PROCESS_INFORMATION::default();
     let started = unsafe {
         CreateProcessW(
-            None,
+            windows_core::PCWSTR(app.as_ptr()),
             Some(windows_core::PWSTR(cmd.as_mut_ptr())),
             None,
             None,

@@ -34,7 +34,8 @@ namespace NgoSen.Settings
                 return;
             }
 
-            single = new Mutex(true, @"Local\NgoSen.Settings", out var first);
+            var user = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
+            single = new Mutex(true, @"Local\NgoSen.Settings-" + user, out var first);
             if (!first)
             {
                 BringOtherToFront();
@@ -64,7 +65,9 @@ namespace NgoSen.Settings
             var me = Process.GetCurrentProcess();
             foreach (var p in Process.GetProcessesByName(me.ProcessName))
             {
-                if (p.Id == me.Id || p.MainWindowHandle == IntPtr.Zero) continue;
+                if (p.Id == me.Id || p.MainWindowHandle == IntPtr.Zero || p.SessionId != me.SessionId) continue;
+                // Another user's copy cannot be opened for its start time.
+                try { _ = p.StartTime; } catch { continue; }
                 ShowWindow(p.MainWindowHandle, 9 /* SW_RESTORE */);
                 SetForegroundWindow(p.MainWindowHandle);
                 return;

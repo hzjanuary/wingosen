@@ -57,7 +57,9 @@ namespace NgoSen.Settings
         public static string Get(string name)
         {
             var spec = keys[name];
-            var raw = Raw(name);
+            object raw;
+            using (var k = Registry.CurrentUser.OpenSubKey(KeyPath))
+                raw = k?.GetValue(name);
             if (spec.Dword ? !(raw is int) : !(raw is string)) raw = null;
             var text = raw == null ? null : Convert.ToString(raw);
             return spec.Values.FirstOrDefault(v => string.Equals(v, text, StringComparison.OrdinalIgnoreCase)) ?? spec.Default;
