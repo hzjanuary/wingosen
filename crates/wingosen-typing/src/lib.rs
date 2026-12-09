@@ -107,9 +107,11 @@ struct TakeBack {
     /// `keys` before the word end: Backspace after the take-back replays
     /// them as it would have before the word end.
     keys: Option<Vec<Key>>,
-    /// `found_start` before the word end: a word started from the field's
-    /// text still may not expand as an abbreviation.
+    /// `found_start` and `joined` before the word end: a word started from
+    /// the field's text, or joined to letters before it, still may not
+    /// expand as an abbreviation.
     found_start: bool,
+    joined: bool,
 }
 
 /// Steps kept through Backspace before the word is rebuilt instead.
@@ -293,7 +295,7 @@ impl Word {
     /// None when there is nothing to take back or the field no longer ends
     /// with what that Space left: the Backspace then goes on as usual.
     pub fn take_back(&mut self, before: &str) -> Option<(usize, String)> {
-        let TakeBack { dropped, left, start, fixed_start, keys, found_start } = self.back.take()?;
+        let TakeBack { dropped, left, start, fixed_start, keys, found_start, joined } = self.back.take()?;
         if dropped.is_empty() || !before.ends_with(&format!("{start}{left}")) {
             return None;
         }
@@ -313,6 +315,7 @@ impl Word {
         self.committed = start;
         self.fixed_start = fixed_start;
         self.found_start = found_start;
+        self.joined = joined;
         self.literal = false;
         self.rebuilt = false;
         self.steps = keys.as_ref().map_or(1, Vec::len);
@@ -553,7 +556,7 @@ impl Word {
         self.back = None;
         self.out.clear();
         let (start, fixed_start, keys_before) = (self.committed.clone(), self.fixed_start, self.keys.clone());
-        let found_start = self.found_start;
+        let (found_start, joined) = (self.found_start, self.joined);
         if !self.literal {
             self.steps += 1;
             if self.is_word_end(ch) {
@@ -568,7 +571,7 @@ impl Word {
             if let Some(left) = left
                 && !dropped.is_empty()
             {
-                self.back = Some(TakeBack { dropped, left, start, fixed_start, keys: keys_before, found_start });
+                self.back = Some(TakeBack { dropped, left, start, fixed_start, keys: keys_before, found_start, joined });
             }
             if took {
                 if let Some(keys) = &mut self.keys {

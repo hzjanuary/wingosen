@@ -2376,15 +2376,12 @@ impl TextService_Impl {
             // word as typed, a locked start with them.
             let (shown, start) = {
                 let inner = this.inner.borrow();
-                // Whichever start is longer stays outside: the engine's
-                // committed start, or text the field had before the word.
-                let committed = inner.word.committed();
-                let start = if inner.back_prefix.len() > committed.len() && inner.back_prefix.starts_with(committed) {
-                    &inner.back_prefix
-                } else {
-                    committed
-                };
-                (inner.word.shown().to_owned(), start.to_owned())
+                // What was outside the composition before the Space stays
+                // outside: text the field had before the word. A start the
+                // engine committed inside it goes back in.
+                let shown = inner.word.shown();
+                let start = if shown.starts_with(&inner.back_prefix) { &inner.back_prefix } else { inner.word.committed() };
+                (shown.to_owned(), start.to_owned())
             };
             let word = shown.strip_prefix(start.as_str()).filter(|w| w.ends_with(&insert)).unwrap_or("").to_owned();
             let range = match (!word.is_empty()).then_some(word.as_str()) {

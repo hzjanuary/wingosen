@@ -259,3 +259,43 @@ fn a_word_taken_back_keeps_a_start_found_in_the_field() {
     let ended = if w.end_changes(' ') { w.type_key(' ', &before).to_string() } else { format!("{before} ") };
     assert_eq!(ended, "đượcd ");
 }
+
+#[test]
+fn a_word_taken_back_keeps_letters_joined_before_it() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, vec!["côngty\tX".to_string()]);
+    // Control: typed alone, the abbreviation expands.
+    assert_eq!(typed("coongty "), "x ");
+    // Joined to letters before it (a locked word), it does not, and Space
+    // splits it instead.
+    let mut w = Word::new();
+    w.set_drop_tail(true);
+    w.set_joined(true);
+    let mut doc = String::new();
+    for ch in "coongty".chars() {
+        let before = doc.clone();
+        if w.would_change(ch) {
+            doc = w.type_key(ch, &before).to_string();
+        } else {
+            doc.push(ch);
+        }
+        w.sync(&doc);
+    }
+    assert_eq!(doc, "côngty");
+    assert!(w.end_changes(' '));
+    let before = doc.clone();
+    doc = w.type_key(' ', &before).to_string();
+    assert_eq!(doc, "công ty ");
+    // The composition ends: the word is reset and the host's lock let go.
+    w.reset();
+    w.set_joined(false);
+    let (del, insert) = w.take_back(&doc).expect("take back");
+    let keep: String = doc.chars().take(doc.chars().count() - del).collect();
+    doc = format!("{keep}{insert}");
+    assert_eq!(doc, "côngty");
+    // The host holds the lock again, then Space keeps the word as typed.
+    w.set_joined(true);
+    let before = doc.clone();
+    let ended = if w.end_changes(' ') { w.type_key(' ', &before).to_string() } else { format!("{before} ") };
+    assert_eq!(ended, "côngty ");
+}
