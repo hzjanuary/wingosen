@@ -79,6 +79,9 @@ enum Plan {
     /// Backspace right after a Space that dropped keys (`dduowjcd` gave
     /// `được `): the keys come back in place.
     TakeBack,
+    /// The same through this window and editor document (Notepad++ swaps
+    /// documents in one window when its tab changes).
+    WindowTakeBack(usize, isize),
 }
 
 /// A word composed where the text cannot be read back (a field that hides
@@ -228,6 +231,9 @@ struct Inner {
     /// caret and the caret itself: Backspace brings the keys back only there,
     /// with the caret where the Space left it.
     back_at: Option<(usize, String, ITfRange)>,
+    /// The same for a window-route app: its window, the editor's document
+    /// and caret, and the end of the text the Space left before the caret.
+    window_back_at: Option<(usize, Option<(isize, isize)>, String)>,
     /// A Backspace went to a window-route app: what it did is read at the
     /// next key, once the app has handled it.
     window_back: bool,
@@ -341,6 +347,7 @@ impl TextService {
                 dropped_at: None,
                 swallow: None,
                 back_at: None,
+                window_back_at: None,
                 window_back: false,
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
@@ -524,12 +531,13 @@ impl TextService_Impl {
         // drops none.
         self.inner.borrow_mut().word.set_drop_tail(false);
         let plan = self.plan_key(ctx, vk);
-        if plan != Plan::TakeBack {
+        if plan != Plan::TakeBack && !matches!(plan, Plan::WindowTakeBack(..)) {
             // Only a Backspace right after the Space takes the keys back:
             // any other key ends it, even one the field then ignores.
             let mut inner = self.inner.borrow_mut();
             inner.word.forget_take_back();
             inner.back_at = None;
+            inner.window_back_at = None;
         }
         plan
     }
@@ -611,6 +619,13 @@ impl TextService_Impl {
             && imm::focus().is_some_and(imm::is_scintilla)
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm_end(ctx, c)
+        {
+            return plan;
+        }
+        if vk == VK_BACK.0 as usize
+            && !composing
+            && self.inner.borrow().window_back_at.is_some()
+            && let Some(plan) = self.plan_window_take_back(ctx)
         {
             return plan;
         }
@@ -1171,7 +1186,73 @@ impl TextService_Impl {
             return Some(Plan::Pass);
         }
         sync_word(&mut inner, &before);
+        // Backspace right after can bring dropped keys back (`plan_window_take_back`).
+        inner.word.set_drop_tail(true);
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
+    }
+
+    /// Backspace in Scintilla right after a Space that dropped keys, with
+    /// the text before the caret still as that Space left it. None leaves
+    /// the key to the other routes.
+    fn plan_window_take_back(&self, ctx: &ITfContext) -> Option<Plan> {
+        let hwnd = imm::focus()?;
+        let scintilla = self.wants_window(ctx)
+            && self.inner.borrow().transitory == Transitory::MessageChars
+            && imm::is_scintilla(hwnd);
+        let feed = if scintilla { imm::document_feed(hwnd) } else { None };
+        let mut inner = self.inner.borrow_mut();
+        let here = feed.as_ref().is_some_and(|feed| {
+            window_back_here(&inner, hwnd, feed) && imm_end_safe(&inner, feed, hwnd)
+        });
+        if !here || !check_clicks(&mut inner) || !inner.word.can_take_back() {
+            config::detail("take back: window text not as the Space left it");
+            return None;
+        }
+        let (document, _) = imm::scintilla_caret(hwnd)?;
+        Some(Plan::WindowTakeBack(hwnd.0 as usize, document))
+    }
+
+    /// Brings back the keys the last Space dropped, through the window.
+    /// False leaves the Backspace to the app.
+    fn take_back_in_window(&self, hwnd: HWND) -> bool {
+        let edit = Some(hwnd).and_then(|hwnd| {
+            let feed = imm::document_feed(hwnd)?;
+            // Checked again: a plugin may have moved the caret, or added a
+            // selection or another caret, since the plan.
+            {
+                let inner = self.inner.borrow();
+                if !window_back_here(&inner, hwnd, &feed) || !imm_end_safe(&inner, &feed, hwnd) {
+                    return None;
+                }
+            }
+            let before = feed.before();
+            let (del_chars, insert) = self.inner.borrow_mut().word.take_back(&before)?;
+            // A protected character would stop the deletion part way, and the
+            // keys would land after what is left.
+            if !imm::scintilla_changeable(hwnd, del_chars) {
+                // The word was reopened for an edit that is not made.
+                self.inner.borrow_mut().word.moved();
+                return None;
+            }
+            Some((hwnd, del_chars, insert))
+        });
+        let mut inner = self.inner.borrow_mut();
+        // One Backspace only, taken back or not: a later one deletes.
+        inner.word.forget_take_back();
+        inner.window_back_at = None;
+        let Some((hwnd, del_chars, insert)) = edit else {
+            config::detail("take back: field changed, left to the app");
+            return false;
+        };
+        // The word comes back as typed, so the Backspace is not the app's:
+        // nothing to follow at the next key.
+        inner.window_back = false;
+        drop(inner);
+        imm::scintilla_undo_group(hwnd, true);
+        imm::scintilla_replace_before(hwnd, del_chars, &insert);
+        imm::scintilla_undo_group(hwnd, false);
+        config::detail("take back: keys brought back through the window");
+        true
     }
 
     /// Sends one character the way `type_imm` sends text, where that needs
@@ -1228,6 +1309,10 @@ impl TextService_Impl {
         };
         let (del_chars, insert) = suffix_edit(word, &new);
         let delete = utf16_len_of_last_chars(word, del_chars);
+        // Where the caret must be once the edit is made (Scintilla counts
+        // UTF-8 bytes), so a caret moved during it does not arm a take-back.
+        let deleted_bytes: usize = word.chars().rev().take(del_chars).map(char::len_utf8).sum();
+        let caret_after = imm::scintilla_caret(hwnd).map(|(doc, pos)| (doc, pos - deleted_bytes as isize + insert.len() as isize));
         let read_us = start.elapsed().as_micros();
         let variant = self.inner.borrow().transitory;
         let done = match variant {
@@ -1258,6 +1343,21 @@ impl TextService_Impl {
             }
             Transitory::SendInput => imm::send_input(delete, insert),
         };
+        // Where the Space dropped keys, the Backspace right after brings them
+        // back if the text before the caret still ends the same.
+        let tail = (done
+            && rewrite
+            && self.inner.borrow().word.can_take_back()
+            && caret_after.is_some()
+            && imm::scintilla_caret(hwnd) == caret_after)
+            .then(|| imm::document_feed(hwnd))
+            .flatten()
+            .map(|feed| {
+                let before = feed.before();
+                let start = before.char_indices().rev().nth(LEAD_READ - 1).map_or(0, |(i, _)| i);
+                before[start..].to_owned()
+            });
+        self.inner.borrow_mut().window_back_at = tail.map(|t| (hwnd.0 as usize, caret_after, t));
         // Counts and times only: never the text.
         config::detail(&format!(
             "imm {variant:?}: delete {delete}, insert {} units, {}, read {read_us} us, total {} us",
@@ -2255,6 +2355,7 @@ impl TextService_Impl {
             }
             inner.word.forget_take_back();
             inner.back_at = None;
+            inner.window_back_at = None;
             inner.word.reset();
             // A lock in the document left behind does not join words here.
             inner.set_lock_boundary(false);
@@ -2406,6 +2507,17 @@ fn check_clicks(inner: &mut Inner) -> bool {
 /// document or on another line: a tab change (Ctrl+wheel over the tabs)
 /// keeps the same window, Backspace can join lines, and the feed shows one
 /// line, whose text may read the same.
+/// Whether the window's caret is where the last Space left it: the same
+/// editor, document and position, with the same text before it.
+fn window_back_here(inner: &Inner, hwnd: HWND, feed: &imm::Feed) -> bool {
+    inner.window_back_at.as_ref().is_some_and(|(h, caret, tail)| {
+        *h == hwnd.0 as usize
+            && caret.is_some()
+            && imm::scintilla_caret(hwnd) == *caret
+            && feed.before().ends_with(tail.as_str())
+    })
+}
+
 fn check_document(inner: &mut Inner, hwnd: HWND) {
     let document = imm::scintilla_place(hwnd);
     if document != inner.word_document {
@@ -2623,6 +2735,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 let mut inner = self.inner.borrow_mut();
                 inner.word.forget_take_back();
                 inner.back_at = None;
+                inner.window_back_at = None;
             }
             if foreground.as_bool() {
                 let mut inner = self.inner.borrow_mut();
@@ -2725,6 +2838,22 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     // back and goes through.
                     self.take_back_in_place(ctx)
                         || (is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)))
+                }
+                Plan::WindowTakeBack(planned, document) => {
+                    // Only to the window and document the plan was made for:
+                    // focus or the tab may have changed since.
+                    let same = |h: &HWND| {
+                        h.0 as usize == planned && imm::scintilla_caret(*h).is_some_and(|(d, _)| d == document)
+                    };
+                    match imm::focus().filter(same) {
+                        Some(h) => self.take_back_in_window(h) || repost::key(h, wparam, lparam),
+                        None => {
+                            let mut inner = self.inner.borrow_mut();
+                            inner.word.forget_take_back();
+                            inner.window_back_at = None;
+                            false
+                        }
+                    }
                 }
                 Plan::EndComposition => {
                     // Only where the Left key is sent again below and so

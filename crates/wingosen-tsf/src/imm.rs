@@ -150,6 +150,19 @@ pub fn scintilla_place(hwnd: HWND) -> Option<(isize, isize)> {
     }
 }
 
+/// A Scintilla editor's document and exact caret position. None for other
+/// windows.
+pub fn scintilla_caret(hwnd: HWND) -> Option<(isize, isize)> {
+    if !is_scintilla(hwnd) {
+        return None;
+    }
+    unsafe {
+        let document = SendMessageW(hwnd, SCI_GETDOCPOINTER, None, None).0;
+        let pos = SendMessageW(hwnd, SCI_GETCURRENTPOS, None, None).0;
+        Some((document, pos))
+    }
+}
+
 /// Deletes `chars` characters before a Scintilla editor's caret and inserts
 /// `text` there, as editor commands rather than keys: Backspace runs
 /// whatever the editor binds to it (Shift+Backspace), and both commands are
