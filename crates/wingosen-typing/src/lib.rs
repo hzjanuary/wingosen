@@ -265,6 +265,17 @@ impl Word {
         self.drop_tail = on;
     }
 
+    /// The start of the word the engine no longer holds (`committed`): the
+    /// rest is the part a composition shows.
+    pub fn committed(&self) -> &str {
+        &self.committed
+    }
+
+    /// Whether Space may drop keys here, see `set_drop_tail`.
+    pub fn drops_tail(&self) -> bool {
+        self.drop_tail
+    }
+
     /// Tells the engine whether the word end `end` about to be peeked or
     /// typed may drop keys.
     fn arm_end(&mut self, end: char) {
