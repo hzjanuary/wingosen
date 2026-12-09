@@ -92,9 +92,9 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases in ('lines', 'lock') and a.roll:
+    if a.cases in ('lines', 'lock', 'dropkeys') and a.roll:
         # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
-        # down into the next key (Ctrl+D) where lock taps it alone.
+        # down into the next key (Ctrl+D) where lock and dropkeys tap it alone.
         ap.error(f'--cases {a.cases} does not take --roll')
     if a.cases == 'lines' and not set(a.apps.split(',')) <= LINE_APPS:
         # Its cases cross lines with Enter: a shell would run the line, a
@@ -110,9 +110,9 @@ def main():
         left = sorted(ime.route_settings().split())
         if left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
             ap.error(f'--cases caret runs on the installed routes only; the VM has {left}')
-    if a.cases == 'lock' and ime.lock_word_key().lower() not in ('', 'ctrl'):
+    if a.cases in ('lock', 'dropkeys') and ime.lock_word_key().lower() not in ('', 'ctrl'):
         # Its cases tap Ctrl: another lock key (or none) fails a working build.
-        ap.error('--cases lock needs LockWordKey unset or ctrl on the VM')
+        ap.error(f'--cases {a.cases} needs LockWordKey unset or ctrl on the VM')
     settings = ime.parse_settings(a.set)
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.

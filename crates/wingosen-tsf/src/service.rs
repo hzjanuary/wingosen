@@ -1513,9 +1513,11 @@ impl TextService_Impl {
             }
             eaten2.set(true);
             // Read back: an app that ignores the edit or hides its text gets
-            // a composition from the next key on.
+            // a composition from the next key on. A split word can be longer
+            // than a word read before it.
+            let read = READ_BACK.max(new.encode_utf16().count());
             let back = match edit::selection(&ctx2, ec)? {
-                Some(sel) => edit::text_before(&sel, ec, READ_BACK).unwrap_or_default(),
+                Some(sel) => edit::text_before(&sel, ec, read).unwrap_or_default(),
                 None => String::new(),
             };
             if back.ends_with(&new) {

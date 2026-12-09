@@ -242,7 +242,9 @@ impl Word {
         self.keys = None;
         self.steps = 1;
         if as_shown {
-            self.go_literal();
+            // Typed on as it is, after the start kept as it was.
+            self.typing().reset();
+            self.literal = true;
         }
         Some((delete, insert))
     }
@@ -419,8 +421,11 @@ impl Word {
                 self.fixed_start = true;
             } else {
                 // Rebuilding it whole would put the committed text back into
-                // the engine, which then rewrites it on the next key.
+                // the engine, which then rewrites it on the next key: what
+                // follows it is typed as it is, the start stays fixed.
                 self.go_literal();
+                self.committed = committed;
+                self.fixed_start = true;
             }
         } else if !self.rebuilds(before) {
             self.go_literal();
@@ -1060,21 +1065,23 @@ mod tests {
 
     #[test]
     fn a_take_back_after_a_lock_keeps_the_locked_letters() {
-        let mut w = Word::new();
-        w.set_drop_tail(true);
-        let doc = type_text(&mut w, "", "d");
-        w.lock();
-        let doc = type_text(&mut w, &doc, "coongty ");
-        let edit = w.take_back(&doc).unwrap_or_else(|| panic!("nothing to take back from {doc:?}"));
-        let doc = apply_take_back(&doc, edit);
-        assert_eq!(doc, "dcôngty");
-        // Backspace one letter at a time back to the locked "d".
-        let mut doc = doc;
-        while doc != "d" {
-            doc.pop();
-            w.sync_text(&doc);
+        // "vafpb" comes back as shown, typed on as it is.
+        for (keys, back) in [("coongty ", "dcôngty"), ("vafpb ", "dvàpb")] {
+            let mut w = Word::new();
+            w.set_drop_tail(true);
+            let doc = type_text(&mut w, "", "d");
+            w.lock();
+            let doc = type_text(&mut w, &doc, keys);
+            let edit = w.take_back(&doc).unwrap_or_else(|| panic!("nothing to take back from {doc:?}"));
+            let mut doc = apply_take_back(&doc, edit);
+            assert_eq!(doc, back);
+            // Backspace one letter at a time back to the locked "d".
+            while doc != "d" {
+                doc.pop();
+                w.sync_text(&doc);
+            }
+            assert_eq!(type_text(&mut w, &doc, "d"), "dd", "{keys}");
         }
-        assert_eq!(type_text(&mut w, &doc, "d"), "dd");
     }
 
     #[test]
