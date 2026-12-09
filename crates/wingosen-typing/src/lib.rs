@@ -367,6 +367,9 @@ impl Word {
 
     /// Brings the engine in step with `before`, the word now left of the caret.
     pub fn sync(&mut self, before: &str) {
+        // Good for the next read only: a letter the app turned away must not
+        // vouch for one a later Backspace shows.
+        let announced = self.announced.take();
         if before == self.shown {
             return;
         }
@@ -374,7 +377,6 @@ impl Word {
             self.reset();
             return;
         }
-        let announced = self.announced.take();
         if let Some(ch) = single_appended(&self.shown, before) {
             if self.shown.is_empty() && announced != Some(ch) {
                 self.found_start = true;

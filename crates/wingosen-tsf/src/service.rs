@@ -1783,7 +1783,17 @@ impl TextService_Impl {
                 && at_word_end(&sel, ec)?
             {
                 let text = edit::text_before(&sel, ec, READ_BACK)?;
-                *read2.borrow_mut() = Some(trailing_word(&text).unwrap_or("").to_owned());
+                let word = trailing_word(&text).unwrap_or("");
+                // A combining mark before the word belongs to a letter before
+                // it ("a" and U+0301): the word goes on from there, which this
+                // route cannot hold. Its keys go to the app as typed.
+                let mark = text[..text.len() - word.len()]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| wingosen_typing::joins_word(c) && !is_word_char(c));
+                if !mark {
+                    *read2.borrow_mut() = Some(word.to_owned());
+                }
             }
             Ok(())
         });
@@ -2796,6 +2806,7 @@ fn forget_for_mode(inner: &mut Inner) {
     inner.replay = None;
     inner.seed_next = None;
     inner.after_commit = false;
+    inner.set_lock_boundary(false);
     inner.carry = None;
     inner.adopt = None;
     inner.reseed = None;

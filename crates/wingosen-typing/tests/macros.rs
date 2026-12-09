@@ -170,6 +170,20 @@ fn a_word_after_a_decomposed_letter_stays() {
 }
 
 #[test]
+fn a_letter_the_app_turned_away_vouches_for_nothing() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    // The field holds "k " and refuses more (at its length limit): "k" is
+    // asked about but never shown. Backspace then shows the old "k".
+    let mut w = Word::new();
+    w.sync("");
+    assert!(!w.would_change('k'));
+    w.sync("");
+    w.sync("k");
+    assert!(!w.end_changes(' '));
+}
+
+#[test]
 fn a_one_letter_word_already_in_the_field_stays() {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_macros(true, true, table());

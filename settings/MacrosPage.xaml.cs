@@ -28,6 +28,9 @@ namespace NgoSen.Settings
         const int MaxEntries = 2000;
         // Letters other than a to z that Vietnamese typing makes.
         const string VietnameseLetters = "àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ";
+        // A full table at its longest lines, with room: a larger file is
+        // not a macro table.
+        const int MaxImportBytes = 4 * 1024 * 1024;
         // Rows built at once; search reaches the others.
         const int MaxShown = 200;
 
@@ -269,8 +272,20 @@ namespace NgoSen.Settings
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
             string[] lines;
             // Strict: a file in an older Vietnamese encoding would otherwise
-            // come in with its letters replaced by question marks.
-            try { lines = File.ReadAllLines(dialog.FileName, new UTF8Encoding(false, true)); }
+            // come in with its letters replaced by question marks. Decoded by
+            // hand: reading with an encoding swaps it for a lax one at a BOM.
+            try
+            {
+                if (new FileInfo(dialog.FileName).Length > MaxImportBytes)
+                {
+                    MainWindow.ShowError($"Tệp này quá lớn cho một bảng gõ tắt (tối đa {MaxEntries} dòng).");
+                    return;
+                }
+                var bytes = File.ReadAllBytes(dialog.FileName);
+                var bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+                var text = new UTF8Encoding(false, true).GetString(bytes, bom, bytes.Length - bom);
+                lines = text.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
+            }
             catch (DecoderFallbackException)
             {
                 MainWindow.ShowError("Tệp này không phải UTF-8. Lưu lại tệp dạng UTF-8 rồi nhập lại.");
