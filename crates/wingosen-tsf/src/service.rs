@@ -2522,6 +2522,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.force_console = config::listed_console();
                     inner.lock_key = config::lock_word_key();
                     wingosen_typing::set_settings(config::typing_settings());
+                    config::load_macros(false);
                     wingosen_typing::preload_lists();
                     inner.word.reload();
                 }
@@ -2843,6 +2844,8 @@ impl TextService_Impl {
             forget_for_mode(&mut inner);
             inner.word.reload();
         }
+        // Macros reach the word being typed without ending it.
+        config::load_macros(true);
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
         let button = inner.button.clone();

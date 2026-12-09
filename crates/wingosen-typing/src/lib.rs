@@ -8,8 +8,13 @@ use std::sync::{Mutex, PoisonError};
 use ngosen_bamboo::typing::{Key, Typing};
 
 mod lists;
+mod macros;
 mod tap;
 pub use lists::{lists, preload_lists};
+pub use macros::{
+    MAX_ENTRIES, MAX_TEXT_CHARS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz,
+    valid_abbreviation, valid_text,
+};
 pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
 pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_letters};
 
@@ -38,6 +43,9 @@ pub struct Word {
     typing: Option<Typing>,
     /// The settings `typing` was made with.
     built_with: Option<TypingSettings>,
+    /// The macros generation `typing` was last given, and whether they were
+    /// on: a locked start turns them off, see `typing`.
+    macros_given: Option<(u64, bool)>,
     /// Text of the current word as it stands before the caret. Never drops
     /// text the field shows: a composition ends with it.
     shown: String,
@@ -105,6 +113,7 @@ impl Word {
         Self {
             typing: None,
             built_with: None,
+            macros_given: None,
             shown: String::new(),
             out: String::new(),
             committed: String::new(),
@@ -124,8 +133,18 @@ impl Word {
             let settings = settings();
             self.typing = Some(Typing::new(&settings, lists()));
             self.built_with = Some(settings);
+            self.macros_given = None;
         }
-        self.typing.as_mut().expect("made above")
+        // After a lock the field shows more than the engine's word ("a" then
+        // "vn" shows "avn"): an abbreviation there is not what was typed.
+        let want = (macros::generation(), self.committed.is_empty());
+        let typing = self.typing.as_mut().expect("made above");
+        if self.macros_given != Some(want) {
+            let current = if want.1 { macros::current() } else { None };
+            typing.set_macros(current.as_ref());
+            self.macros_given = Some(want);
+        }
+        typing
     }
 
     /// Takes up the settings last given to `set_settings`, forgetting the word.
@@ -133,6 +152,7 @@ impl Word {
         self.reset();
         self.typing = None;
         self.built_with = None;
+        self.macros_given = None;
     }
 
     /// Whether this word types with settings other than `new`. Each word

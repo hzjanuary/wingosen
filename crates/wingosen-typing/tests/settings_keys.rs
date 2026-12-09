@@ -87,3 +87,18 @@ fn tray_icon_values_mean_what_the_window_says() {
     assert!(tray_letters(Some("Letters")));
     assert_eq!(tray_letters(None), tray_letters(Some(&k.default)));
 }
+
+#[test]
+fn macro_switches_mean_what_the_window_says() {
+    use wingosen_typing::{capitalize_macros, macros_on};
+    let switches: [(&str, fn(Option<u32>) -> bool); 2] =
+        [("Macros", macros_on), ("CapitalizeMacros", capitalize_macros)];
+    for (name, read) in switches {
+        let k = key(name);
+        assert_eq!(k.values, ["1", "0"], "{name}");
+        assert!(read(Some(1)), "{name}");
+        assert!(!read(Some(0)), "{name}");
+        // Unset reads as the table's default.
+        assert_eq!(read(None), read(Some(k.default.parse().unwrap())), "{name}");
+    }
+}

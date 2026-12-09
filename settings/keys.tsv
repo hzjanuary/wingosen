@@ -2,8 +2,12 @@
 # The window and the input method both follow this table; a Linux test
 # (crates/wingosen-typing/tests/settings_keys.rs) checks the input method
 # reads each key and uses the same default.
+# The macro table itself is not here: it is a list of lines kept in the
+# subkey Macros (value Table), which app containers may not read.
 # name	type	default	values (| between them)
 InputMethod	string	Telex	Telex|VNI|Telex + VNI|Telex + VNI + VIQR|VIQR|Microsoft layout
 ModernStyle	dword	1	1|0
 LockWordKey	string	ctrl	ctrl|shift|off
 TrayIcon	string	colour	colour|letters
+Macros	dword	1	1|0
+CapitalizeMacros	dword	1	1|0

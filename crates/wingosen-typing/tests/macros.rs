@@ -1,0 +1,115 @@
+//! The user's macros, typed the way the text service types: `sync` with the
+//! field, `would_change` or `end_changes`, then `type_key`. The macros are
+//! process-wide, so the tests here take turns.
+
+use std::sync::Mutex;
+
+use wingosen_typing::{Word, set_macros, trailing_word};
+
+static TURN: Mutex<()> = Mutex::new(());
+
+fn table() -> Vec<String> {
+    ["vn\tViệt Nam", "hn\tHà Nội", "ngay\t$DATE"].iter().map(|s| s.to_string()).collect()
+}
+
+/// Types `keys` into an empty field; `|` is a tap of the lock key.
+fn type_keys(w: &mut Word, keys: &str) -> String {
+    let mut doc = String::new();
+    for ch in keys.chars() {
+        if ch == '|' {
+            w.lock();
+            continue;
+        }
+        let before = trailing_word(&doc).unwrap_or("").to_string();
+        let rewrite = if ch == ' ' || ch.is_ascii_punctuation() { w.end_changes(ch) } else { w.would_change(ch) };
+        if rewrite {
+            let new = w.type_key(ch, &before).to_string();
+            doc.truncate(doc.len() - before.len());
+            doc.push_str(&new);
+        } else {
+            doc.push(ch);
+        }
+        w.sync(trailing_word(&doc).unwrap_or(""));
+    }
+    doc
+}
+
+fn typed(keys: &str) -> String {
+    type_keys(&mut Word::new(), keys)
+}
+
+#[test]
+fn an_abbreviation_takes_the_case_it_was_typed_in() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    assert_eq!(typed("vn "), "việt nam ");
+    assert_eq!(typed("Vn "), "Việt Nam ");
+    assert_eq!(typed("VN "), "VIỆT NAM ");
+    assert_eq!(typed("vn."), "việt nam.");
+    // A lower-case abbreviation lower-cases the text; a capital first letter
+    // keeps the text as written, its first letter a capital, as on Linux.
+    assert_eq!(typed("hn "), "hà nội ");
+    assert_eq!(typed("Hn "), "Hà Nội ");
+    // Other words still type as usual.
+    assert_eq!(typed("vieetj "), "việt ");
+}
+
+#[test]
+fn without_capitalizing_the_text_stays_as_written() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, false, table());
+    assert_eq!(typed("vn "), "Việt Nam ");
+    assert_eq!(typed("HN "), "Hà Nội ");
+}
+
+#[test]
+fn macros_turned_off_or_left_out_do_nothing() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(false, true, table());
+    assert_eq!(typed("vn "), "vn ");
+    set_macros(true, true, Vec::new());
+    assert_eq!(typed("vn "), "vn ");
+}
+
+#[test]
+fn a_change_reaches_a_word_already_made_and_one_reloaded() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, Vec::new());
+    let mut w = Word::new();
+    assert_eq!(type_keys(&mut w, "vn "), "vn ");
+    // Saved from the window: the next word expands without a reload.
+    set_macros(true, true, table());
+    assert_eq!(type_keys(&mut w, "vn "), "việt nam ");
+    w.reload();
+    assert_eq!(type_keys(&mut w, "vn "), "việt nam ");
+    set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
+    assert_eq!(type_keys(&mut w, "Vn "), "Việt Nam ");
+    assert_eq!(type_keys(&mut w, "hn "), "hn ");
+}
+
+#[test]
+fn only_a_whole_typed_word_expands() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    // After a lock the field shows "avn", not the abbreviation.
+    assert_eq!(typed("a|vn "), "avn ");
+    // A word rebuilt from the field's text (pasted, or come back to) stays.
+    let mut w = Word::new();
+    w.sync("vn");
+    assert!(!w.end_changes(' '));
+    // The lock does not leave macros off for the next word.
+    let mut w = Word::new();
+    assert_eq!(type_keys(&mut w, "a|vn "), "avn ");
+    assert_eq!(type_keys(&mut w, "vn "), "việt nam ");
+}
+
+#[test]
+fn date_becomes_today() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    let out = typed("ngay ");
+    let date = out.trim_end();
+    let parts: Vec<&str> = date.split('/').collect();
+    assert_eq!(parts.len(), 3, "{out:?}");
+    assert!(parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())), "{out:?}");
+}
