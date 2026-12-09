@@ -11,8 +11,8 @@
       <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
         <ui:CardControl.Header>
           <StackPanel>
-            <TextBlock x:Name="MethodLabel" Text="Kiểu gõ" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock x:Name="Example" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
+            <TextBlock x:Name="MethodLabel" Text="Kiểu gõ" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="Example" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
           </StackPanel>
         </ui:CardControl.Header>
@@ -23,7 +23,7 @@
       <ui:CardControl Focusable="False" Padding="16,12">
         <ui:CardControl.Header>
           <StackPanel>
-            <TextBlock x:Name="ToneLabel" Text="Cách bỏ dấu" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="ToneLabel" Text="Cách bỏ dấu" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
             <TextBlock Text="Dấu nằm ở đâu khi chữ có hai nguyên âm." FontSize="12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           </StackPanel>

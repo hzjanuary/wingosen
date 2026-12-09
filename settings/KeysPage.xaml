@@ -11,10 +11,10 @@
       <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
         <ui:CardControl.Header>
           <StackPanel>
-            <TextBlock x:Name="LockLabel" Text="Phím chốt chữ" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="LockLabel" Text="Phím chốt chữ" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
             <TextBlock Text="Nhấp riêng phím này: chữ đang gõ giữ y như đang thấy."
                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            <TextBlock x:Name="LockExample" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
+            <TextBlock x:Name="LockExample" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
           </StackPanel>
         </ui:CardControl.Header>
@@ -30,7 +30,7 @@
       <ui:CardControl Focusable="False" Padding="16,12">
         <ui:CardControl.Header>
           <StackPanel>
-            <TextBlock x:Name="SwitchLabel" Text="Phím chuyển Anh/Việt" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="SwitchLabel" Text="Phím chuyển Anh/Việt" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
             <TextBlock Text="Nhấp Ctrl và Shift cùng lúc, không kèm phím khác. Bấm biểu tượng trên thanh tác vụ cũng chuyển."
                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           </StackPanel>

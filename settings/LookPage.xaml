@@ -11,7 +11,7 @@
       <ui:CardControl Focusable="False" Padding="16,12">
         <ui:CardControl.Header>
           <StackPanel>
-            <TextBlock x:Name="TrayLabel" Text="Biểu tượng trên thanh tác vụ" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="TrayLabel" Text="Biểu tượng trên thanh tác vụ" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
             <TextBlock Text="Nằm cạnh đồng hồ, cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E)."
                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           </StackPanel>
