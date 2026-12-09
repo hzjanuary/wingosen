@@ -51,19 +51,30 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   288px. Below 900 wide the pane folds to its icons and the wordmark hides.
-- Pages: Gõ chữ, Gõ tắt, Phím, Giao diện; Kiểm tra máy, Giới thiệu come with later changes.
+- Pages: Gõ chữ, Gõ tắt, Phím, Giao diện, Kiểm tra máy, Giới thiệu.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
 - Gõ tắt: the two switches as cards, then a card to add or edit one line (Chữ tắt, Thay bằng,
   Thêm/Thay/Lưu) with a hint that says why a key is refused, then the table with search, import
   and export. Abbreviations and texts show at the typed size. Each add, edit, delete or import
   saves the whole table at once, with Undo.
+- Kiểm tra máy: one card with what the installer set up, read each time the page shows (Kiểm tra
+  lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
+  system's success colour, error circle in its critical colour; shape and words carry the state,
+  not colour alone) and one line on what the user sees. No fix buttons: a failed check says to run
+  the installer again. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
+  its size, and "Chép thông tin máy" (the one primary button on the page).
+- Giới thiệu: icon at 64px beside the wordmark, version with the build day, one line on what it
+  is; cards for the website and for reporting a problem (Messenger, with the same copy button);
+  credits; the licence line in secondary text.
 
 ## Keyboard
 
 - Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ thử;
   Gõ tắt: the two switches, Chữ tắt, Thay bằng, the button, search, import, export, then each
-  line's Sửa and Xoá; Phím: Phím chốt chữ; Giao diện: the taskbar icon). Cards are not stops.
+  line's Sửa and Xoá; Phím: Phím chốt chữ; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
+  tra lại, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Mở website, Chép thông tin
+  máy, Mở Messenger). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
 - Phím chuyển Anh/Việt shows Ctrl+Shift as text: the input method has no setting for it yet.
 - The taskbar icon choice shows the icons themselves; the one-colour letters are drawn in the
@@ -73,6 +84,12 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 Macros do not reach app containers (Start search): the table sits in its own key that they may not
 read, since it may hold addresses or account numbers. The page says so under the table.
+
+The copied report and the log never hold typed text or macro lines. The report takes from the
+log only each app's last focus line, matched to a fixed shape; it shows the log folder as
+`%LOCALAPPDATA%\wingosen`, without the user's name. The log is `ime.log`: the first test builds wrote words into `tsf.log`, which
+the installer deletes (Store apps' own copies included). Turning the Log switch on starts an
+empty log.
 
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there.

@@ -2,6 +2,7 @@
 //! activates and again when the settings window saves.
 
 use std::io::Write;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
@@ -323,12 +324,34 @@ fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
     rc.is_ok().then_some(value)
 }
 
-thread_local! {
-    static LOG_LEVEL: u32 = dword_value(&w!("Log")).unwrap_or(0);
+/// The Log setting; UNREAD until first used. Read again with the other
+/// settings, so the window's switch reaches apps already open.
+static LOG_LEVEL: AtomicU32 = AtomicU32::new(UNREAD);
+const UNREAD: u32 = u32::MAX;
+static LOG_LOADING: Mutex<()> = Mutex::new(());
+
+fn log_level() -> u32 {
+    match LOG_LEVEL.load(Ordering::Relaxed) {
+        UNREAD => reload_log_level(),
+        level => level,
+    }
+}
+
+/// 0 off, 1 events, 2 each key decision too. Any other value is off, as
+/// the settings window reads it (keys.tsv), so its switch tells the truth.
+pub fn reload_log_level() -> u32 {
+    // Of two threads that read the setting, the one that read last publishes last.
+    let _loading = LOG_LOADING.lock().unwrap_or_else(PoisonError::into_inner);
+    let level = match dword_value(&w!("Log")) {
+        Some(level @ 0..=2) => level,
+        _ => 0,
+    };
+    LOG_LEVEL.store(level, Ordering::Relaxed);
+    level
 }
 
 pub fn detail_on() -> bool {
-    LOG_LEVEL.with(|l| *l) >= 2
+    log_level() >= 2
 }
 
 /// Like `log`, but only when Log >= 2: one line per key decision. Never
@@ -340,10 +363,11 @@ pub fn detail(msg: &str) {
 }
 
 /// Writes to the debugger and, when HKCU\Software\wingosen\Log >= 1, to
-/// %LOCALAPPDATA%\wingosen\tsf.log. Sandboxed apps cannot write there; the
+/// %LOCALAPPDATA%\wingosen\ime.log (tsf.log until the first test builds,
+/// which wrote words into it; the installer deletes that one). Sandboxed apps cannot write there; the
 /// failure is ignored.
 pub fn log(msg: &str) {
-    if LOG_LEVEL.with(|l| *l) >= 1 {
+    if log_level() >= 1 {
         write_line(msg);
     }
 }
@@ -360,7 +384,7 @@ fn write_line(msg: &str) {
         let dir = std::path::Path::new(&dir).join("wingosen");
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) =
-            std::fs::OpenOptions::new().create(true).append(true).open(dir.join("tsf.log"))
+            std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ime.log"))
         {
             let _ = f.write_all(line.as_bytes());
         }

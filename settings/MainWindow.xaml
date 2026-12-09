@@ -34,6 +34,10 @@
                                TargetPageType="{x:Type local:KeysPage}" />
         <ui:NavigationViewItem Content="Giao diện" Icon="{ui:SymbolIcon PaintBrush24}"
                                TargetPageType="{x:Type local:LookPage}" />
+        <ui:NavigationViewItem Content="Kiểm tra máy" Icon="{ui:SymbolIcon Stethoscope24}"
+                               TargetPageType="{x:Type local:CheckPage}" />
+        <ui:NavigationViewItem Content="Giới thiệu" Icon="{ui:SymbolIcon Info24}"
+                               TargetPageType="{x:Type local:AboutPage}" />
       </ui:NavigationView.MenuItems>
     </ui:NavigationView>
 
