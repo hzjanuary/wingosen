@@ -10,7 +10,7 @@ use windows::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
     RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ACTIVATE_KEYBOARD_LAYOUT_FLAGS, HKL, KLF_NOTELLSHELL, KLF_SUBSTITUTE_OK, LoadKeyboardLayoutW};
 use windows::Win32::UI::TextServices::{
     CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIP_KEYBOARD,
@@ -128,6 +128,10 @@ pub fn register() -> Result<()> {
     unsafe {
         let profiles: ITfInputProcessorProfileMgr =
             CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+        // Probe: VKey loads the substitute layout first.
+        let loaded = LoadKeyboardLayoutW(windows_core::w!("00000409"), ACTIVATE_KEYBOARD_LAYOUT_FLAGS(KLF_NOTELLSHELL.0 | KLF_SUBSTITUTE_OK.0));
+        note(&format!("LoadKeyboardLayoutW {loaded:?}"), &loaded.as_ref().map(|_| ()).map_err(|e| e.clone()));
+        let hkl = loaded.unwrap_or(US_LAYOUT);
         let r = profiles.RegisterProfile(
             &CLSID_WINGOSEN,
             LANGID_VIETNAMESE,
@@ -137,13 +141,28 @@ pub fn register() -> Result<()> {
             0,
             // Without a substitute, Windows pairs the TIP with its legacy
             // Vietnamese layout, which turns the number row into ă â ê ô...
-            US_LAYOUT,
+            hkl,
             0,
             true,
             0,
         );
-        note("RegisterProfile", &r);
-        r?;
+        note("RegisterProfile (loaded HKL)", &r);
+        if r.is_err() {
+            // Probe: VKey's fallback, the older interface.
+            let old: ITfInputProcessorProfiles =
+                CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+            let r = old.Register(&CLSID_WINGOSEN);
+            note("Register", &r);
+            r?;
+            let r = old.AddLanguageProfile(&CLSID_WINGOSEN, LANGID_VIETNAMESE, &PROFILE_WINGOSEN, &desc, &dll_path(), 0);
+            note("AddLanguageProfile", &r);
+            r?;
+            let r = old.SubstituteKeyboardLayout(&CLSID_WINGOSEN, LANGID_VIETNAMESE, &PROFILE_WINGOSEN, hkl);
+            note("SubstituteKeyboardLayout", &r);
+            let r = old.EnableLanguageProfile(&CLSID_WINGOSEN, LANGID_VIETNAMESE, &PROFILE_WINGOSEN, true);
+            note("EnableLanguageProfile", &r);
+            r?;
+        }
         let categories: ITfCategoryMgr =
             CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
         for cat in &CATEGORIES {
