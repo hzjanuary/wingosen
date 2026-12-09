@@ -28,6 +28,10 @@
       <ui:NavigationView.MenuItems>
         <ui:NavigationViewItem Content="Gõ chữ" Icon="{ui:SymbolIcon Keyboard24}"
                                TargetPageType="{x:Type local:TypingPage}" />
+        <ui:NavigationViewItem Content="Phím" Icon="{ui:SymbolIcon KeyboardShift24}"
+                               TargetPageType="{x:Type local:KeysPage}" />
+        <ui:NavigationViewItem Content="Giao diện" Icon="{ui:SymbolIcon PaintBrush24}"
+                               TargetPageType="{x:Type local:LookPage}" />
       </ui:NavigationView.MenuItems>
     </ui:NavigationView>
 

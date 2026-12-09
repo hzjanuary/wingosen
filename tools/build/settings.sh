@@ -13,7 +13,9 @@ docker run --rm --user "$(id -u):$(id -g)" \
   -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 \
   -e NUGET_PACKAGES=/nuget -v "$HOME/.cache/wingosen-nuget:/nuget" \
   -v "$root:/src" --tmpfs /build:rw,exec,size=2g \
-  "$image" sh -c 'cp -r /src/settings /build/ && cd /build/settings &&
+  "$image" sh -c 'cp -r /src/settings /build/ &&
+    mkdir -p /build/crates/wingosen-tsf && cp -r /src/crates/wingosen-tsf/icons /build/crates/wingosen-tsf/ &&
+    cd /build/settings &&
     dotnet build -c Release -nologo -v:q -o /build/out && mkdir -p /src/dist/settings &&
     cp /build/out/*.exe /build/out/*.exe.config /build/out/*.dll /src/dist/settings/ &&
     cp /nuget/wpf-ui/4.3.0/LICENSE.md /src/dist/settings/WPF-UI-LICENSE.md &&

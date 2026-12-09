@@ -110,6 +110,13 @@ impl ModeButton {
         config::detail(&format!("button: now {}, update {updated:?}", if english { "E" } else { "V" }));
     }
 
+    /// Asks the taskbar for the icon again, after TrayIcon changed.
+    pub fn redraw_icon(&self) {
+        let sink = self.state.borrow().sink.clone();
+        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON) });
+        config::detail(&format!("button: icon redrawn, update {updated:?}"));
+    }
+
     pub fn detach(&self) {
         let mut st = self.state.borrow_mut();
         st.on_switch = None;

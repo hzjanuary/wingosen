@@ -33,7 +33,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 3. **Three brand marks.**
    - The app icon in the title bar (`ngosen.ico`, `ngosen-256.png`, from the Linux icon).
    - The wordmark "Ngó Sen" at the top of the navigation pane, 26px, with diacritics, never bold.
-   - Typed text at 17px: the keys-to-result example under Kiểu gõ and the Gõ thử field.
+   - Typed text at 17px: the keys-to-result examples under Kiểu gõ and Phím chốt chữ, and the
+     Gõ thử field.
 
    The Linux window's fourth mark, the typing-mode row, is left out: on Windows the input method
    picks the way to edit for each app, so there is no mode for the user to choose.
@@ -50,13 +51,17 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   288px. Below 900 wide the pane folds to its icons and the wordmark hides.
-- Pages: Gõ chữ now; Gõ tắt, Phím, Giao diện, Kiểm tra máy, Giới thiệu come with later changes.
+- Pages: Gõ chữ, Phím, Giao diện; Gõ tắt, Kiểm tra máy, Giới thiệu come with later changes.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
 
 ## Keyboard
 
-- Tab: navigation item, Kiểu gõ, Cách bỏ dấu, Gõ thử. Cards are not stops.
+- Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ thử;
+  Phím: Phím chốt chữ; Giao diện: the taskbar icon). Cards are not stops.
+- Phím chuyển Anh/Việt shows Ctrl+Shift as text: the input method has no setting for it yet.
+- The taskbar icon choice shows the icons themselves; the one-colour letters are drawn in the
+  label's text colour, so every theme (high contrast included) keeps them visible.
 
 ## Not here
 
