@@ -131,8 +131,9 @@ namespace NgoSen.Settings
             var tip = $"{Vietnamese:X4}:{Clsid}{ProfileId}";
             using (var profile = Registry.CurrentUser.OpenSubKey(@"Control Panel\International\User Profile"))
             {
-                if (profile == null) return false;
-                foreach (var name in profile.GetSubKeyNames())
+                // Only the languages in the list: a removed one can leave its key behind.
+                if (!(profile?.GetValue("Languages") is string[] languages)) return false;
+                foreach (var name in languages)
                     using (var lang = profile.OpenSubKey(name))
                         if (lang?.GetValueNames().Any(v => string.Equals(v, tip, StringComparison.OrdinalIgnoreCase)) == true)
                             return true;
@@ -231,10 +232,11 @@ namespace NgoSen.Settings
         /// Each app's newest run as the log shows it: its last focus event
         /// with a text context, else its last focus event. Null when there is
         /// no log to read.
-        public static List<string> AppLines()
+        /// Logs that Store apps keep in their own folders: one that made the
+        /// file before the shared one existed keeps writing there.
+        public static List<string> PrivateLogs()
         {
-            // A Store app that once made its own log keeps writing there.
-            var files = new List<string> { LogFile };
+            var files = new List<string>();
             try
             {
                 var packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
@@ -244,6 +246,30 @@ namespace NgoSen.Settings
                             if (File.Exists(Path.Combine(dir, sub))) files.Add(Path.Combine(dir, sub));
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            return files;
+        }
+
+        /// Starts logging from an empty shared file. The first test builds
+        /// wrote words into the log; what is left is only what this build
+        /// writes. Made before an app writes, so a Store app joins it.
+        public static void FreshLog()
+        {
+            foreach (var file in PrivateLogs().Prepend(LogFile))
+                try { File.Delete(file); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            try
+            {
+                Directory.CreateDirectory(LogFolder);
+                File.Create(LogFile).Dispose();
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+        }
+
+        public static List<string> AppLines()
+        {
+            // A Store app that once made its own log keeps writing there.
+            var files = new List<string> { LogFile };
+            files.AddRange(PrivateLogs());
             // Key decisions can fill megabytes between two focus events: the
             // whole log is read, keeping only focus lines.
             var newest = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -266,7 +292,9 @@ namespace NgoSen.Settings
                             if (line.IndexOf("] focus: document ", StringComparison.Ordinal) < 0) continue;
                             var m = FocusLine.Match(line);
                             if (!m.Success) continue;
-                            var exe = m.Groups["exe"].Value;
+                            // A Store app's own log is told apart: its runs cannot be
+                            // ordered against the shared log's.
+                            var exe = m.Groups["exe"].Value + (file == LogFile ? "" : " (own log)");
                             // One run is one process; the newest is the one first seen
                             // last, so an older one's late events do not take its place.
                             var run = exe + ":" + m.Groups["pid"].Value;

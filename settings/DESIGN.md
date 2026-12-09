@@ -87,7 +87,8 @@ read, since it may hold addresses or account numbers. The page says so under the
 
 The copied report and the log never hold typed text or macro lines. The report takes from the
 log only each app's last focus line, matched to a fixed shape; it shows the log folder as
-`%LOCALAPPDATA%\wingosen`, without the user's name.
+`%LOCALAPPDATA%\wingosen`, without the user's name. Turning the Log switch on starts an empty log and deletes older ones, Store apps' own
+copies included: the first test builds wrote words into the log.
 
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there.

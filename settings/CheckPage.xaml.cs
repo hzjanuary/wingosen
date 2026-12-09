@@ -37,7 +37,7 @@ namespace NgoSen.Settings
             // Log=1, set by hand, logs events only.
             LogHelp.Text = level == "1"
                 ? "Đang ghi sự kiện, chưa ghi từng phím. Tắt rồi bật lại để ghi cả từng phím."
-                : "Ghi lại việc bộ gõ làm ở từng phím để tìm lỗi, không ghi chữ đã gõ. Gửi xong thì tắt.";
+                : "Ghi lại việc bộ gõ làm ở từng phím để tìm lỗi, không ghi chữ đã gõ. Bật lên là bắt đầu nhật ký mới; gửi xong thì tắt.";
             loading = false;
             ShowChecks();
             ShowFolder();
@@ -64,10 +64,12 @@ namespace NgoSen.Settings
         void ShowFolder()
         {
             var file = new FileInfo(Machine.LogFile);
+            var own = Machine.PrivateLogs();
             OpenFolder.IsEnabled = Directory.Exists(Machine.LogFolder);
-            FolderHelp.Text = file.Exists
-                ? $@"%LOCALAPPDATA%\wingosen · {Size(file.Length)}"
-                : "Chưa có nhật ký: bật Ghi nhật ký rồi gõ vài chữ ở app bị lỗi.";
+            FolderHelp.Text = !file.Exists && own.Count == 0
+                ? "Chưa có nhật ký: bật Ghi nhật ký rồi gõ vài chữ ở app bị lỗi."
+                : $@"%LOCALAPPDATA%\wingosen · {Size(file.Exists ? file.Length : 0)}"
+                  + (own.Count == 0 ? "" : $" · {own.Count} app từ Store ghi riêng trong thư mục của app đó");
         }
 
         static string Size(long bytes) =>
@@ -86,17 +88,7 @@ namespace NgoSen.Settings
         {
             if (loading) return;
             var on = Log.IsChecked == true;
-            // Made here first: a file that an app from the Store (Notepad)
-            // creates is kept in that app's own folder, out of the report.
-            if (on)
-            {
-                try
-                {
-                    Directory.CreateDirectory(Machine.LogFolder);
-                    if (!File.Exists(Machine.LogFile)) File.Create(Machine.LogFile).Dispose();
-                }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
-            }
+            if (on) Machine.FreshLog();
             Pages.Save(this, "Log", on ? "2" : "0", "Ghi nhật ký");
             Reload();
         }
