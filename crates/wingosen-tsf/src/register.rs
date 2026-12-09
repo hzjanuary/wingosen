@@ -1,13 +1,13 @@
 //! COM and TSF registration, run by `regsvr32` from an elevated installer.
 
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, WIN32_ERROR};
+use windows::Win32::Foundation::{E_ACCESSDENIED, ERROR_FILE_NOT_FOUND, WIN32_ERROR};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoUninitialize,
 };
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CLASSES_ROOT, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+    HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
     RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
@@ -93,20 +93,42 @@ impl Drop for ComInit {
     }
 }
 
+// Probe: what each step of a registration without admin rights returns.
+fn note(step: &str, r: &Result<()>) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("wingosen-register.txt");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{step}: {:?}", r.as_ref().map_err(|e| e.code()));
+    }
+}
+
 pub fn register() -> Result<()> {
-    let key = clsid_key();
     let desc: Vec<u16> = DESCRIPTION.encode_utf16().collect();
-    set_string(HKEY_CLASSES_ROOT, &key, None, &desc)?;
+    // The machine's classes need admin rights; without them the class goes
+    // to the user's own (HKCU\Software\Classes), as a per-user install.
+    let first = set_string(HKEY_CLASSES_ROOT, &clsid_key(), None, &desc);
+    note("class in HKCR", &first);
+    let (root, key) = match first {
+        Ok(()) => (HKEY_CLASSES_ROOT, clsid_key()),
+        Err(e) if e.code() == E_ACCESSDENIED => {
+            let key = format!("Software\\Classes\\{}", clsid_key());
+            let r = set_string(HKEY_CURRENT_USER, &key, None, &desc);
+            note("class in HKCU", &r);
+            r?;
+            (HKEY_CURRENT_USER, key)
+        }
+        Err(e) => return Err(e),
+    };
     let inproc = format!("{key}\\InprocServer32");
-    set_string(HKEY_CLASSES_ROOT, &inproc, None, &dll_path())?;
+    set_string(root, &inproc, None, &dll_path())?;
     let apartment: Vec<u16> = "Apartment".encode_utf16().collect();
-    set_string(HKEY_CLASSES_ROOT, &inproc, Some("ThreadingModel"), &apartment)?;
+    set_string(root, &inproc, Some("ThreadingModel"), &apartment)?;
 
     let _com = ComInit::new()?;
     unsafe {
         let profiles: ITfInputProcessorProfileMgr =
             CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
-        profiles.RegisterProfile(
+        let r = profiles.RegisterProfile(
             &CLSID_WINGOSEN,
             LANGID_VIETNAMESE,
             &PROFILE_WINGOSEN,
@@ -119,11 +141,15 @@ pub fn register() -> Result<()> {
             0,
             true,
             0,
-        )?;
+        );
+        note("RegisterProfile", &r);
+        r?;
         let categories: ITfCategoryMgr =
             CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
         for cat in &CATEGORIES {
-            categories.RegisterCategory(&CLSID_WINGOSEN, cat, &CLSID_WINGOSEN)?;
+            let r = categories.RegisterCategory(&CLSID_WINGOSEN, cat, &CLSID_WINGOSEN);
+            note(&format!("RegisterCategory {cat:?}"), &r);
+            r?;
         }
     }
     Ok(())
@@ -165,6 +191,9 @@ pub fn unregister() -> Result<()> {
             }
         }
     }
+    // A per-user registration has its class under HKCU.
+    let user = format!("Software\\Classes\\{}", clsid_key());
+    let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(user)) };
     let rc = unsafe { RegDeleteTreeW(HKEY_CLASSES_ROOT, &HSTRING::from(clsid_key())) };
-    if rc == ERROR_FILE_NOT_FOUND { Ok(()) } else { check(rc) }
+    if rc == ERROR_FILE_NOT_FOUND || rc.to_hresult() == E_ACCESSDENIED { Ok(()) } else { check(rc) }
 }
