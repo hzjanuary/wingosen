@@ -79,8 +79,8 @@ enum Plan {
     /// Backspace right after a Space that dropped keys (`dduowjcd` gave
     /// `được `): the keys come back in place.
     TakeBack,
-    /// The same through the app's window (Notepad++).
-    WindowTakeBack,
+    /// The same through this window (Notepad++).
+    WindowTakeBack(usize),
 }
 
 /// A word composed where the text cannot be read back (a field that hides
@@ -530,7 +530,7 @@ impl TextService_Impl {
         // drops none.
         self.inner.borrow_mut().word.set_drop_tail(false);
         let plan = self.plan_key(ctx, vk);
-        if plan != Plan::TakeBack && plan != Plan::WindowTakeBack {
+        if plan != Plan::TakeBack && !matches!(plan, Plan::WindowTakeBack(_)) {
             // Only a Backspace right after the Space takes the keys back:
             // any other key ends it, even one the field then ignores.
             let mut inner = self.inner.borrow_mut();
@@ -1207,13 +1207,13 @@ impl TextService_Impl {
             config::detail("take back: window text not as the Space left it");
             return None;
         }
-        Some(Plan::WindowTakeBack)
+        Some(Plan::WindowTakeBack(hwnd.0 as usize))
     }
 
     /// Brings back the keys the last Space dropped, through the window.
     /// False leaves the Backspace to the app.
-    fn take_back_in_window(&self) -> bool {
-        let edit = imm::focus().and_then(|hwnd| {
+    fn take_back_in_window(&self, hwnd: HWND) -> bool {
+        let edit = Some(hwnd).and_then(|hwnd| {
             let feed = imm::document_feed(hwnd)?;
             // Checked again: a plugin may have moved the caret, or added a
             // selection or another caret, since the plan.
@@ -2837,8 +2837,18 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     self.take_back_in_place(ctx)
                         || (is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)))
                 }
-                Plan::WindowTakeBack => {
-                    self.take_back_in_window() || imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
+                Plan::WindowTakeBack(planned) => {
+                    // Only to the window the plan was made for: focus may
+                    // have moved to another control since.
+                    match imm::focus().filter(|h| h.0 as usize == planned) {
+                        Some(h) => self.take_back_in_window(h) || repost::key(h, wparam, lparam),
+                        None => {
+                            let mut inner = self.inner.borrow_mut();
+                            inner.word.forget_take_back();
+                            inner.window_back_at = None;
+                            false
+                        }
+                    }
                 }
                 Plan::EndComposition => {
                     // Only where the Left key is sent again below and so
