@@ -210,6 +210,13 @@ namespace NgoSen.Settings
             editing = null;
             Key.Text = "";
             Text.Text = "";
+            // Emptied by the page, not typed: Ctrl+Z goes on to the window,
+            // which undoes the change just saved.
+            foreach (var box in new TextBox[] { Key, Text })
+            {
+                box.IsUndoEnabled = false;
+                box.IsUndoEnabled = true;
+            }
             ShowEditState();
         }
 

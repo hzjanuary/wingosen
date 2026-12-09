@@ -23,11 +23,12 @@ namespace NgoSen.Settings
             SizeChanged += (_, _) => FitWidth();
             hide.Tick += (_, _) => HideSavedUnlessInUse();
             // Ctrl+Z undoes the last saved change even after the message is gone:
-            // Tab cannot reach its button in time. The test field handles its own
-            // Ctrl+Z first, so typing there is undone as usual.
-            KeyDown += (_, e) =>
+            // Tab cannot reach its button in time. A text field with typing to
+            // undo keeps its own Ctrl+Z; an empty one would swallow the key.
+            PreviewKeyDown += (_, e) =>
             {
-                if (e.Key == System.Windows.Input.Key.Z && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control && undo != null)
+                if (e.Key == System.Windows.Input.Key.Z && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control && undo != null
+                    && !(System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase { CanUndo: true }))
                 {
                     OnUndo(this, null);
                     e.Handled = true;
