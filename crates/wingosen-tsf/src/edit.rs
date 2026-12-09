@@ -93,13 +93,15 @@ pub fn replace_before(
     flags: u32,
 ) -> Result<()> {
     let r = write_before(ec, at, delete, insert, flags)?;
+    let Some(r) = r else { return Err(windows::Win32::Foundation::E_FAIL.into()) };
     set_caret(ctx, ec, &r)
 }
 
-/// The text part of `replace_before`: returns the collapsed range after the
-/// inserted text, the caret not moved. Fails without touching the document
-/// when fewer than `delete` units precede the caret.
-pub fn write_before(ec: u32, at: &ITfRange, delete: usize, insert: &str, flags: u32) -> Result<ITfRange> {
+/// The text part of `replace_before`, the caret not moved: the collapsed
+/// range after the inserted text, or None when the text was written but
+/// that range could not be made. Fails without touching the document when
+/// fewer than `delete` units precede the caret.
+pub fn write_before(ec: u32, at: &ITfRange, delete: usize, insert: &str, flags: u32) -> Result<Option<ITfRange>> {
     let r = unsafe { at.Clone()? };
     unsafe {
         r.Collapse(ec, TF_ANCHOR_START)?;
@@ -110,9 +112,8 @@ pub fn write_before(ec: u32, at: &ITfRange, delete: usize, insert: &str, flags: 
         }
         let text: Vec<u16> = insert.encode_utf16().collect();
         r.SetText(ec, flags, &text)?;
-        r.Collapse(ec, TF_ANCHOR_END)?;
+        Ok(r.Collapse(ec, TF_ANCHOR_END).is_ok().then_some(r))
     }
-    Ok(r)
 }
 
 pub fn set_caret(ctx: &ITfContext, ec: u32, at: &ITfRange) -> Result<()> {
