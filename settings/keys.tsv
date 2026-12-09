@@ -1,0 +1,8 @@
+# Settings the settings window edits, under HKCU\Software\wingosen.
+# The window and the input method both follow this table; a Linux test
+# (crates/wingosen-typing/tests/settings_keys.rs) checks the input method
+# reads each key and uses the same default.
+# name	type	default	values (| between them)
+Mode	string	auto	auto|inplace|composition
+InputMethod	string	Telex	Telex|VNI|Telex + VNI|Telex + VNI + VIQR|VIQR|Microsoft layout
+ModernStyle	dword	1	1|0

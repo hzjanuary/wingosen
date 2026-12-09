@@ -1,0 +1,51 @@
+<ui:FluentWindow x:Class="NgoSen.Settings.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:local="clr-namespace:NgoSen.Settings"
+                 Title="Ngó Sen – Cài đặt" Width="1040" Height="700" MinWidth="640" MinHeight="480"
+                 WindowStartupLocation="CenterScreen"
+                 ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica" WindowCornerPreference="Round">
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <ui:TitleBar Grid.Row="0" Title="Ngó Sen – Cài đặt">
+      <ui:TitleBar.Icon>
+        <ui:ImageIcon Source="pack://application:,,,/ngosen-256.png" />
+      </ui:TitleBar.Icon>
+    </ui:TitleBar>
+
+    <ui:NavigationView x:Name="Nav" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="288"
+                       IsBackButtonVisible="Collapsed" IsPaneToggleVisible="False">
+      <ui:NavigationView.PaneHeader>
+        <!-- The wordmark: fixed size, with its diacritics, never bold. -->
+        <TextBlock Text="Ngó Sen" FontSize="26" FontWeight="Normal" Margin="16,4,16,16"
+                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" AutomationProperties.Name="Ngó Sen" />
+      </ui:NavigationView.PaneHeader>
+      <ui:NavigationView.MenuItems>
+        <ui:NavigationViewItem Content="Gõ chữ" Icon="{ui:SymbolIcon Keyboard24}"
+                               TargetPageType="{x:Type local:TypingPage}" />
+      </ui:NavigationView.MenuItems>
+    </ui:NavigationView>
+
+    <!-- "Đã lưu …" with Hoàn tác: one at a time, over the bottom of the page. -->
+    <Border x:Name="SavedBar" Grid.Row="1" Visibility="Collapsed" VerticalAlignment="Bottom"
+            Margin="320,0,40,24" Padding="16,8,8,8" CornerRadius="8" BorderThickness="1"
+            AutomationProperties.LiveSetting="Polite">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <ui:SymbolIcon x:Name="SavedIcon" Symbol="CheckmarkCircle24" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center" />
+        <TextBlock x:Name="SavedText" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
+                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+        <ui:Button x:Name="UndoButton" Grid.Column="2" Content="Hoàn tác" Margin="16,0,0,0" Click="OnUndo" ToolTip="Ctrl+Z" />
+      </Grid>
+    </Border>
+  </Grid>
+</ui:FluentWindow>
