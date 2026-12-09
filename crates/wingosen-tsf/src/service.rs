@@ -79,8 +79,9 @@ enum Plan {
     /// Backspace right after a Space that dropped keys (`dduowjcd` gave
     /// `được `): the keys come back in place.
     TakeBack,
-    /// The same through this window (Notepad++).
-    WindowTakeBack(usize),
+    /// The same through this window and editor document (Notepad++ swaps
+    /// documents in one window when its tab changes).
+    WindowTakeBack(usize, isize),
 }
 
 /// A word composed where the text cannot be read back (a field that hides
@@ -530,7 +531,7 @@ impl TextService_Impl {
         // drops none.
         self.inner.borrow_mut().word.set_drop_tail(false);
         let plan = self.plan_key(ctx, vk);
-        if plan != Plan::TakeBack && !matches!(plan, Plan::WindowTakeBack(_)) {
+        if plan != Plan::TakeBack && !matches!(plan, Plan::WindowTakeBack(..)) {
             // Only a Backspace right after the Space takes the keys back:
             // any other key ends it, even one the field then ignores.
             let mut inner = self.inner.borrow_mut();
@@ -1207,7 +1208,8 @@ impl TextService_Impl {
             config::detail("take back: window text not as the Space left it");
             return None;
         }
-        Some(Plan::WindowTakeBack(hwnd.0 as usize))
+        let (document, _) = imm::scintilla_caret(hwnd)?;
+        Some(Plan::WindowTakeBack(hwnd.0 as usize, document))
     }
 
     /// Brings back the keys the last Space dropped, through the window.
@@ -2837,10 +2839,13 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     self.take_back_in_place(ctx)
                         || (is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)))
                 }
-                Plan::WindowTakeBack(planned) => {
-                    // Only to the window the plan was made for: focus may
-                    // have moved to another control since.
-                    match imm::focus().filter(|h| h.0 as usize == planned) {
+                Plan::WindowTakeBack(planned, document) => {
+                    // Only to the window and document the plan was made for:
+                    // focus or the tab may have changed since.
+                    let same = |h: &HWND| {
+                        h.0 as usize == planned && imm::scintilla_caret(*h).is_some_and(|(d, _)| d == document)
+                    };
+                    match imm::focus().filter(same) {
                         Some(h) => self.take_back_in_window(h) || repost::key(h, wparam, lparam),
                         None => {
                             let mut inner = self.inner.borrow_mut();
