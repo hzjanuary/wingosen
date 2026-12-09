@@ -170,7 +170,7 @@ namespace NgoSen.Settings
         static Check AppContainersRead()
         {
             var check = new Check { Title = "Ô tìm kiếm của Start theo cài đặt này" };
-            RegistryRights rights = 0, denied = 0;
+            RegistryRights granted = 0, denied = 0;
             try
             {
                 using (var k = Registry.CurrentUser.OpenSubKey(@"Software\wingosen"))
@@ -180,15 +180,16 @@ namespace NgoSen.Settings
                     foreach (RegistryAccessRule r in rules ?? (System.Collections.IEnumerable)new RegistryAccessRule[0])
                     {
                         // Rights on the key itself, which the input method reads.
+                        // In the list's order, as Windows walks it (own rules before
+                        // inherited ones): the first rule to settle a right wins.
                         if (!r.IdentityReference.Equals(sid) || (r.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
-                        if (r.AccessControlType == AccessControlType.Allow) rights |= r.RegistryRights;
-                        else denied |= r.RegistryRights;
+                        if (r.AccessControlType == AccessControlType.Allow) granted |= r.RegistryRights & ~denied;
+                        else denied |= r.RegistryRights & ~granted;
                     }
                 }
             }
             catch (Exception e) when (Store.IsWriteError(e)) { }
-            // A deny wins over any allow.
-            check.Ok = (rights & ~denied & RegistryRights.ReadKey) == RegistryRights.ReadKey;
+            check.Ok = (granted & RegistryRights.ReadKey) == RegistryRights.ReadKey;
             check.Detail = check.Ok
                 ? "Cùng kiểu gõ như các app khác. Gõ tắt thì không có ở đó."
                 : "Ô tìm kiếm của Start và vài app khác đang gõ theo cài đặt mặc định.";
@@ -200,7 +201,7 @@ namespace NgoSen.Settings
         // The fixed character set keeps anything else out of the report.
         // The name is the file name as Windows has it, any printable text.
         static readonly Regex FocusLine = new Regex(
-            @"^\[(?<exe>[^\x00-\x1f]{1,260}):[0-9]{1,10}\] (?<what>focus: document (?<doc>yes|no), [A-Za-z0-9 ,:()_\[\]{}-]{1,300})$");
+            @"^\[(?<exe>[^\x00-\x1f]{1,260}):[0-9]{1,10}\] (?<what>focus: document (?<doc>yes|no), context (?<ctx>yes|no), [A-Za-z0-9 ,:()_\[\]{}-]{1,300})$");
         const int LogTail = 2 * 1024 * 1024;
 
         /// Each app's last focus event with a document, from the end of the
@@ -222,7 +223,8 @@ namespace NgoSen.Settings
             {
                 return lines;
             }
-            // The newest line with a field, else the newest line.
+            // The newest line with a text context, else the newest line: a
+            // document can be focused with nothing in it.
             var field = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var any = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var line in text.Split('\n'))
@@ -231,7 +233,7 @@ namespace NgoSen.Settings
                 if (!m.Success) continue;
                 var exe = m.Groups["exe"].Value;
                 any[exe] = m.Groups["what"].Value;
-                if (m.Groups["doc"].Value == "yes") field[exe] = m.Groups["what"].Value;
+                if (m.Groups["doc"].Value == "yes" && m.Groups["ctx"].Value == "yes") field[exe] = m.Groups["what"].Value;
             }
             foreach (var exe in any.Keys.OrderBy(e => e, StringComparer.OrdinalIgnoreCase))
                 lines.Add($"  {exe}: {(field.TryGetValue(exe, out var f) ? f : any[exe])}");

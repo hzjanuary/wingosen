@@ -32,7 +32,12 @@ namespace NgoSen.Settings
         public void Reload()
         {
             loading = true;
-            Log.IsChecked = Store.Get("Log") != "0";
+            var level = Store.Get("Log");
+            Log.IsChecked = level != "0";
+            // Log=1, set by hand, logs events only.
+            LogHelp.Text = level == "1"
+                ? "Đang ghi sự kiện, chưa ghi từng phím. Tắt rồi bật lại để ghi cả từng phím."
+                : "Ghi lại việc bộ gõ làm ở từng phím để tìm lỗi, không ghi chữ đã gõ. Gửi xong thì tắt.";
             loading = false;
             ShowChecks();
             ShowFolder();
@@ -80,7 +85,20 @@ namespace NgoSen.Settings
         void OnLog(object sender, RoutedEventArgs e)
         {
             if (loading) return;
-            Pages.Save(this, "Log", Log.IsChecked == true ? "2" : "0", "Ghi nhật ký");
+            var on = Log.IsChecked == true;
+            // Made here first: a file that an app from the Store (Notepad)
+            // creates is kept in that app's own folder, out of the report.
+            if (on)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Machine.LogFolder);
+                    if (!File.Exists(Machine.LogFile)) File.Create(Machine.LogFile).Dispose();
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            }
+            Pages.Save(this, "Log", on ? "2" : "0", "Ghi nhật ký");
+            Reload();
         }
 
         void OnOpenFolder(object sender, RoutedEventArgs e)

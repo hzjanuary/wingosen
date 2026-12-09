@@ -67,8 +67,7 @@
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock x:Name="LogLabel" Text="Ghi nhật ký" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Ghi lại việc bộ gõ làm ở từng phím để tìm lỗi, không ghi chữ đã gõ. Gửi xong thì tắt."
-                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Name="LogHelp" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           </StackPanel>
         </ui:CardControl.Header>
         <ui:ToggleSwitch x:Name="Log" Checked="OnLog" Unchecked="OnLog"

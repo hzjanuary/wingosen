@@ -134,6 +134,9 @@ struct Inner {
     mode: EditMode,
     transitory: Transitory,
     route: Route,
+    /// Whether this service last saw logging on: each apartment notes its
+    /// own focused field when logging turns on.
+    logging: bool,
     ignore_after_caret: bool,
     /// Contexts (by object address) that refused an in-place edit; they use a
     /// composition from then on.
@@ -300,6 +303,7 @@ impl TextService {
                 mode: EditMode::Auto,
                 transitory: Transitory::Off,
                 route: Route::Transitory,
+                logging: false,
                 ignore_after_caret: false,
                 no_in_place: HashSet::new(),
                 watch_letter: None,
@@ -2570,7 +2574,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.console_del = config::console_del();
                     inner.force_console = config::listed_console();
                     inner.lock_key = config::lock_word_key();
-                    config::reload_log_level();
+                    inner.logging = config::reload_log_level() >= 1;
                     wingosen_typing::set_settings(config::typing_settings());
                     config::load_macros();
                     wingosen_typing::preload_lists();
@@ -2880,8 +2884,9 @@ impl TextService_Impl {
     /// for testing (Mode, Route, Transitory, the per-app lists) still apply
     /// when an app starts using the input method.
     fn reload_settings(&self) {
-        let logging = config::log_on();
-        if config::reload_log_level() >= 1 && !logging {
+        let logging = config::reload_log_level() >= 1;
+        let was = std::mem::replace(&mut self.inner.borrow_mut().logging, logging);
+        if logging && !was {
             // Logging just turned on: note the field already focused, which
             // no focus change will report.
             let tm = self.inner.borrow().thread_mgr.clone();

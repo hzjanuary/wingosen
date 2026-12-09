@@ -328,6 +328,7 @@ fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
 /// settings, so the window's switch reaches apps already open.
 static LOG_LEVEL: AtomicU32 = AtomicU32::new(UNREAD);
 const UNREAD: u32 = u32::MAX;
+static LOG_LOADING: Mutex<()> = Mutex::new(());
 
 fn log_level() -> u32 {
     match LOG_LEVEL.load(Ordering::Relaxed) {
@@ -339,17 +340,14 @@ fn log_level() -> u32 {
 /// 0 off, 1 events, 2 each key decision too. Any other value is off, as
 /// the settings window reads it (keys.tsv), so its switch tells the truth.
 pub fn reload_log_level() -> u32 {
+    // Of two threads that read the setting, the one that read last publishes last.
+    let _loading = LOG_LOADING.lock().unwrap_or_else(PoisonError::into_inner);
     let level = match dword_value(&w!("Log")) {
         Some(level @ 0..=2) => level,
         _ => 0,
     };
     LOG_LEVEL.store(level, Ordering::Relaxed);
     level
-}
-
-/// Whether events are logged, as last read.
-pub fn log_on() -> bool {
-    log_level() >= 1
 }
 
 pub fn detail_on() -> bool {
