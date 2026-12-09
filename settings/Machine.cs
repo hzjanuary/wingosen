@@ -169,7 +169,9 @@ namespace NgoSen.Settings
 
         static Check AppContainersRead()
         {
-            var check = new Check { Title = "Ô tìm kiếm của Start theo cài đặt này" };
+            // The installer's grant to every app container; a rule for one
+            // app alone is not looked at.
+            var check = new Check { Title = "Ô tìm kiếm của Start được đọc cài đặt" };
             RegistryRights granted = 0, denied = 0;
             try
             {
@@ -193,7 +195,7 @@ namespace NgoSen.Settings
             check.Detail = check.Ok
                 ? "Cùng kiểu gõ như các app khác. Gõ tắt thì không có ở đó."
                 : "Ô tìm kiếm của Start và vài app khác đang gõ theo cài đặt mặc định.";
-            check.Report = check.Ok ? "app containers read the settings" : "app containers cannot read the settings";
+            check.Report = check.Ok ? "app containers granted read" : "app containers not granted read";
             return check;
         }
 
@@ -201,42 +203,55 @@ namespace NgoSen.Settings
         // The fixed character set keeps anything else out of the report.
         // The name is the file name as Windows has it, any printable text.
         static readonly Regex FocusLine = new Regex(
-            @"^\[(?<exe>[^\x00-\x1f]{1,260}):[0-9]{1,10}\] (?<what>focus: document (?<doc>yes|no), context (?<ctx>yes|no), [A-Za-z0-9 ,:()_\[\]{}-]{1,300})$");
-        const int LogTail = 2 * 1024 * 1024;
+            @"^\[(?<exe>[^\x00-\x1f]{1,260}):(?<pid>[0-9]{1,10})\] (?<what>focus: document (?<doc>yes|no), context (?<ctx>yes|no), [A-Za-z0-9 ,:()_\[\]{}-]{1,300})$");
+        // Read at most this much from the end of the log.
+        const long LogRead = 64L * 1024 * 1024;
 
         /// Each app's last focus event with a document, from the end of the
         /// log: how the input method sees its text field.
+        /// Each app's newest run as the log shows it: its last focus event
+        /// with a text context, else its last focus event. Null when there is
+        /// no log to read.
         public static List<string> AppLines()
         {
-            var lines = new List<string>();
-            string text;
+            // Key decisions can fill megabytes between two focus events: the
+            // whole log is read, keeping only focus lines.
+            var newest = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var field = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var any = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 using (var f = new FileStream(LogFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
-                    f.Seek(Math.Max(0, f.Length - LogTail), SeekOrigin.Begin);
+                    f.Seek(Math.Max(0, f.Length - LogRead), SeekOrigin.Begin);
                     using (var r = new StreamReader(f, new UTF8Encoding(false, false)))
-                        text = r.ReadToEnd();
+                    {
+                        string line;
+                        while ((line = r.ReadLine()) != null)
+                        {
+                            if (line.IndexOf("] focus: document ", StringComparison.Ordinal) < 0) continue;
+                            var m = FocusLine.Match(line);
+                            if (!m.Success) continue;
+                            var exe = m.Groups["exe"].Value;
+                            // One run is one process: a restarted app starts afresh.
+                            var run = exe + ":" + m.Groups["pid"].Value;
+                            newest[exe] = run;
+                            any[run] = m.Groups["what"].Value;
+                            if (m.Groups["doc"].Value == "yes" && m.Groups["ctx"].Value == "yes") field[run] = m.Groups["what"].Value;
+                        }
+                    }
                 }
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
-                return lines;
+                return null;
             }
-            // The newest line with a text context, else the newest line: a
-            // document can be focused with nothing in it.
-            var field = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var any = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var line in text.Split('\n'))
+            var lines = new List<string>();
+            foreach (var exe in newest.Keys.OrderBy(e => e, StringComparer.OrdinalIgnoreCase))
             {
-                var m = FocusLine.Match(line.TrimEnd('\r'));
-                if (!m.Success) continue;
-                var exe = m.Groups["exe"].Value;
-                any[exe] = m.Groups["what"].Value;
-                if (m.Groups["doc"].Value == "yes" && m.Groups["ctx"].Value == "yes") field[exe] = m.Groups["what"].Value;
+                var run = newest[exe];
+                lines.Add($"  {exe}: {(field.TryGetValue(run, out var f) ? f : any[run])}");
             }
-            foreach (var exe in any.Keys.OrderBy(e => e, StringComparer.OrdinalIgnoreCase))
-                lines.Add($"  {exe}: {(field.TryGetValue(exe, out var f) ? f : any[exe])}");
             return lines;
         }
 
@@ -269,8 +284,9 @@ namespace NgoSen.Settings
             s.AppendLine($"  Macro lines: {Store.GetMacroLines().Length}");
             s.AppendLine("[Apps, from the log]");
             var apps = AppLines();
-            if (apps.Count == 0) s.AppendLine("  (no log)");
-            foreach (var line in apps) s.AppendLine(line);
+            if (apps == null) s.AppendLine("  (no log)");
+            else if (apps.Count == 0) s.AppendLine("  (no focus events in the log)");
+            else foreach (var line in apps) s.AppendLine(line);
             return s.ToString();
         }
 

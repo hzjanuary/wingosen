@@ -36,20 +36,19 @@
         <ui:Button Content="Mở website" Click="OnWebsite" MinWidth="120" Icon="{ui:SymbolIcon Open24}" />
       </ui:CardControl>
 
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,24">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock Text="Báo lỗi hoặc góp ý" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock x:Name="ReportHelp" Text="Nhắn Ngó Sen qua Messenger. Chép thông tin máy rồi dán vào tin nhắn để tìm lỗi nhanh hơn."
-                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <StackPanel Orientation="Horizontal">
-          <ui:Button Content="Chép thông tin máy" Click="OnCopy" Margin="0,0,8,0" Icon="{ui:SymbolIcon Copy24}"
-                     AutomationProperties.HelpText="{Binding Text, ElementName=ReportHelp}" />
-          <ui:Button Content="Mở Messenger" Click="OnMessenger" Icon="{ui:SymbolIcon Open24}" />
+      <!-- Two actions: under the text, wrapping, so a narrow window keeps both. -->
+      <ui:Card Padding="16,12" Margin="0,0,0,24">
+        <StackPanel>
+          <TextBlock Text="Báo lỗi hoặc góp ý" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          <TextBlock x:Name="ReportHelp" Text="Nhắn Ngó Sen qua Messenger. Chép thông tin máy rồi dán vào tin nhắn để tìm lỗi nhanh hơn."
+                     FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          <WrapPanel Margin="0,8,0,0">
+            <ui:Button Content="Chép thông tin máy" Click="OnCopy" Margin="0,0,8,4" Icon="{ui:SymbolIcon Copy24}"
+                       AutomationProperties.HelpText="{Binding Text, ElementName=ReportHelp}" />
+            <ui:Button Content="Mở Messenger" Click="OnMessenger" Margin="0,0,0,4" Icon="{ui:SymbolIcon Open24}" />
+          </WrapPanel>
         </StackPanel>
-      </ui:CardControl>
+      </ui:Card>
 
       <TextBlock Text="Ghi công" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8"
                  Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
