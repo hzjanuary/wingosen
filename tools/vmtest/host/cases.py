@@ -63,6 +63,9 @@ DROP_SENTENCES = [
     (['coongty ', 'coongty ', 'BS'], 'công ty côngty'),
     # Only right after the Space: a letter typed and deleted ends it.
     (['dduowjcd ', 'a', 'BS', 'BS'], 'được'),
+    # A word taken back keeps its keys on the next Space.
+    (['thaaysy ', 'thaaysy ', 'BS', ' '], 'thấy y thấyy '),
+    (['gieefgs ', 'gieefgs ', 'BS', ' '], 'giếng giềgs '),
 ]
 
 # A tap of Ctrl keeps the word as shown and starts a new one. Case 0 is the

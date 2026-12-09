@@ -68,10 +68,22 @@ pub struct Word {
     /// Space may drop keys typed after a word or split a kept word: only
     /// where the host can rewrite the word, and bring it back on Backspace.
     drop_tail: bool,
-    /// What the last word end dropped and what it left in the field, as
-    /// `(keys as typed, text left)`, until the next key. Kept here: the host
-    /// syncs with the field after the word end, which resets the engine.
-    back: Option<(String, String)>,
+    /// What the last word end dropped, until the next key. Kept here: the
+    /// host syncs with the field after the word end, which resets the engine.
+    back: Option<TakeBack>,
+}
+
+/// What Backspace right after a word end brings back.
+#[derive(Debug, Clone)]
+struct TakeBack {
+    /// The engine's part of the word as it was shown before the word end.
+    dropped: String,
+    /// What the word end left in the field in its place.
+    left: String,
+    /// `committed` and `fixed_start` before the word end: a locked start
+    /// stays as it is when the rest comes back.
+    start: String,
+    fixed_start: bool,
 }
 
 /// Steps kept through Backspace before the word is rebuilt instead.
@@ -202,32 +214,36 @@ impl Word {
     /// None when there is nothing to take back or the field no longer ends
     /// with what that Space left: the Backspace then goes on as usual.
     pub fn take_back(&mut self, before: &str) -> Option<(usize, String)> {
-        let (dropped, shown) = self.back.take()?;
-        if !before.ends_with(&shown) {
+        let TakeBack { dropped, left, start, fixed_start } = self.back.take()?;
+        if dropped.is_empty() || !before.ends_with(&format!("{start}{left}")) {
             return None;
         }
         let t = self.typing();
         t.reset();
         t.reopen_committed(&dropped);
-        let word = t.preedit().to_owned();
-        if word.is_empty() {
-            return None;
-        }
-        let (delete, insert) = suffix_edit(&shown, &word);
+        // The engine may reopen the word in another form ("vàpb" as "vapb"):
+        // Backspace still brings back what was shown, then typed as it is.
+        let as_shown = t.preedit() != dropped;
+        let (delete, insert) = suffix_edit(&left, &dropped);
         let insert = insert.to_owned();
         // The text before the word as the field will read after the edit, so
         // the next sync takes it for this word, not another.
-        let keep = &before[..before.len() - shown.len()];
-        let field = format!("{keep}{word}");
+        let keep = &before[..before.len() - left.len()];
+        let field = format!("{keep}{dropped}");
         let rest = trailing_word(&field).unwrap_or("");
         self.lead = field[..field.len() - rest.len()].chars().rev().take(LEAD_CHARS).collect();
-        // The engine holds the word again as typed, from its keys.
-        self.committed.clear();
+        // The engine holds the word again as typed, from its keys, after the
+        // start it had before the word end.
+        self.shown = format!("{start}{dropped}");
+        self.committed = start;
+        self.fixed_start = fixed_start;
         self.literal = false;
         self.rebuilt = false;
         self.keys = None;
         self.steps = 1;
-        self.shown = word;
+        if as_shown {
+            self.go_literal();
+        }
         Some((delete, insert))
     }
 
@@ -440,6 +456,7 @@ impl Word {
         self.sync(before);
         self.back = None;
         self.out.clear();
+        let (start, fixed_start) = (self.committed.clone(), self.fixed_start);
         if !self.literal {
             self.steps += 1;
             if self.is_word_end(ch) {
@@ -454,7 +471,7 @@ impl Word {
             if let Some(left) = left
                 && !dropped.is_empty()
             {
-                self.back = Some((dropped, left));
+                self.back = Some(TakeBack { dropped, left, start, fixed_start });
             }
             if took {
                 if let Some(keys) = &mut self.keys {
@@ -1017,6 +1034,47 @@ mod tests {
             assert_eq!(synced.end_word(' '), unsynced.end_word(' '), "{keys}");
             assert_eq!(synced.end_word('y'), unsynced.end_word('y'), "{keys}");
         }
+    }
+
+    /// Applies the edit `take_back` returns to `doc`.
+    fn apply_take_back(doc: &str, edit: (usize, String)) -> String {
+        let (delete, insert) = edit;
+        let cut = doc.char_indices().rev().nth(delete - 1).map_or(0, |(i, _)| i);
+        format!("{}{insert}", &doc[..cut])
+    }
+
+    #[test]
+    fn backspace_brings_back_the_word_as_it_was_shown() {
+        let mut w = Word::new();
+        w.set_drop_tail(true);
+        let doc = type_text(&mut w, "", "vafpb");
+        assert_eq!(doc, "vàpb");
+        let doc = type_text(&mut w, &doc, " ");
+        assert_eq!(doc, "vàp ");
+        let edit = w.take_back(&doc).expect("Space dropped a key");
+        let doc = apply_take_back(&doc, edit);
+        assert_eq!(doc, "vàpb");
+        // Typed on as it is: the next key does not take the mark off.
+        assert_eq!(type_text(&mut w, &doc, "a"), "vàpba");
+    }
+
+    #[test]
+    fn a_take_back_after_a_lock_keeps_the_locked_letters() {
+        let mut w = Word::new();
+        w.set_drop_tail(true);
+        let doc = type_text(&mut w, "", "d");
+        w.lock();
+        let doc = type_text(&mut w, &doc, "coongty ");
+        let edit = w.take_back(&doc).unwrap_or_else(|| panic!("nothing to take back from {doc:?}"));
+        let doc = apply_take_back(&doc, edit);
+        assert_eq!(doc, "dcôngty");
+        // Backspace one letter at a time back to the locked "d".
+        let mut doc = doc;
+        while doc != "d" {
+            doc.pop();
+            w.sync_text(&doc);
+        }
+        assert_eq!(type_text(&mut w, &doc, "d"), "dd");
     }
 
     #[test]
