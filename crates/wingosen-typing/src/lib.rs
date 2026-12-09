@@ -8,8 +8,13 @@ use std::sync::{Mutex, PoisonError};
 use ngosen_bamboo::typing::{Key, Typing};
 
 mod lists;
+mod macros;
 mod tap;
 pub use lists::{lists, preload_lists};
+pub use macros::{
+    MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz,
+    valid_abbreviation, valid_text,
+};
 pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
 pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_letters};
 
@@ -38,6 +43,9 @@ pub struct Word {
     typing: Option<Typing>,
     /// The settings `typing` was made with.
     built_with: Option<TypingSettings>,
+    /// The macros generation `typing` was last given, and whether they were
+    /// on: a locked start turns them off, see `typing`.
+    macros_given: Option<(u64, bool)>,
     /// Text of the current word as it stands before the caret. Never drops
     /// text the field shows: a composition ends with it.
     shown: String,
@@ -58,6 +66,16 @@ pub struct Word {
     /// (pasted, or come back to with Backspace): ending it leaves it as it
     /// is, so a pasted "Tuán" does not lose its mark.
     rebuilt: bool,
+    /// The letter last asked about with `would_change`: the one the user is
+    /// typing, which the field then shows.
+    announced: Option<char>,
+    /// The word's first letter came from the field, not from a typed key
+    /// (the caret landed after it): it may not expand as an abbreviation.
+    found_start: bool,
+    /// The field has letters right before or after this word that the word
+    /// does not hold (a locked word, a composition inside a word): set by
+    /// the host, kept through `reset`.
+    joined: bool,
     /// Keys the engine replays since the word started over: the core
     /// replays them all on each peek, so Backspace keeps them only up to
     /// `MAX_STEPS`.
@@ -105,12 +123,16 @@ impl Word {
         Self {
             typing: None,
             built_with: None,
+            macros_given: None,
             shown: String::new(),
             out: String::new(),
             committed: String::new(),
             fixed_start: false,
             literal: false,
             rebuilt: false,
+            announced: None,
+            found_start: false,
+            joined: false,
             steps: 0,
             lead: String::new(),
             keys: Some(Vec::new()),
@@ -124,8 +146,21 @@ impl Word {
             let settings = settings();
             self.typing = Some(Typing::new(&settings, lists()));
             self.built_with = Some(settings);
+            self.macros_given = None;
         }
-        self.typing.as_mut().expect("made above")
+        // After a lock the field shows more than the engine's word ("a" then
+        // "vn" shows "avn"): an abbreviation there is not what was typed. A
+        // start the engine committed at a non-letter ("file[") is a boundary.
+        let whole = !self.committed.chars().next_back().is_some_and(is_word_char)
+            && !self.lead.chars().next().is_some_and(joins_word);
+        let want = (macros::generation(), whole && !self.found_start && !self.joined);
+        let typing = self.typing.as_mut().expect("made above");
+        if self.macros_given != Some(want) {
+            let current = if want.1 { macros::current() } else { None };
+            typing.set_macros(current.as_ref());
+            self.macros_given = Some(want);
+        }
+        typing
     }
 
     /// Takes up the settings last given to `set_settings`, forgetting the word.
@@ -133,6 +168,7 @@ impl Word {
         self.reset();
         self.typing = None;
         self.built_with = None;
+        self.macros_given = None;
     }
 
     /// Whether this word types with settings other than `new`. Each word
@@ -164,9 +200,17 @@ impl Word {
         self.sync(word);
     }
 
+    /// Whether the field has letters right before or after the word that it
+    /// does not hold: a composition started after a locked word ("avn") or
+    /// inside a word ("foovnbar"). Such a word is not an abbreviation.
+    pub fn set_joined(&mut self, on: bool) {
+        self.joined = on;
+    }
+
     /// The caret moved: the word it lands on was not typed with these keys.
     pub fn moved(&mut self) {
         self.back = None;
+        self.announced = None;
         self.reset();
         self.lead.clear();
     }
@@ -191,6 +235,7 @@ impl Word {
         self.fixed_start = false;
         self.literal = false;
         self.rebuilt = false;
+        self.found_start = false;
         self.steps = 0;
         self.keys = Some(Vec::new());
     }
@@ -200,6 +245,7 @@ impl Word {
     /// it was.
     pub fn would_change(&mut self, ch: char) -> bool {
         self.back = None;
+        self.announced = Some(ch);
         if self.literal {
             return false;
         }
@@ -321,6 +367,9 @@ impl Word {
 
     /// Brings the engine in step with `before`, the word now left of the caret.
     pub fn sync(&mut self, before: &str) {
+        // Good for the next read only: a letter the app turned away must not
+        // vouch for one a later Backspace shows.
+        let announced = self.announced.take();
         if before == self.shown {
             return;
         }
@@ -329,6 +378,9 @@ impl Word {
             return;
         }
         if let Some(ch) = single_appended(&self.shown, before) {
+            if self.shown.is_empty() && announced != Some(ch) {
+                self.found_start = true;
+            }
             if self.literal {
                 self.shown.push(ch);
                 self.end_literal_at(ch);
@@ -479,6 +531,8 @@ impl Word {
     /// new word that should replace `before`.
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
         self.sync(before);
+        // The engine types this key: the field will not show it as the app's.
+        self.announced = None;
         self.back = None;
         self.out.clear();
         let (start, fixed_start, keys_before) = (self.committed.clone(), self.fixed_start, self.keys.clone());
@@ -612,6 +666,12 @@ pub fn ends_word(c: char) -> bool {
 /// Letters the tracker treats as part of a word.
 pub fn is_word_char(c: char) -> bool {
     c.is_alphabetic()
+}
+
+/// Whether `c` belongs to the word next to it for macros: a letter, or a
+/// combining mark (a decomposed "á" is "a" and U+0301).
+pub fn joins_word(c: char) -> bool {
+    is_word_char(c) || ('\u{0300}'..='\u{036F}').contains(&c)
 }
 
 /// The trailing word of `text` (letters only, at most [`MAX_WORD_CHARS`]).

@@ -1,13 +1,14 @@
 //! Per-user settings under HKCU\Software\wingosen, read when the service
-//! activates. Meant for testing; there is no settings UI yet.
+//! activates and again when the settings window saves.
 
 use std::io::Write;
+use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
 use windows::Win32::Foundation::WIN32_ERROR;
 use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ, RegGetValueW,
 };
 use windows_core::{HSTRING, w};
 
@@ -205,6 +206,62 @@ pub fn lock_word_key() -> Option<wingosen_typing::TapKey> {
         log("LockWordKey not known, using Ctrl");
         Some(wingosen_typing::TapKey::Ctrl)
     })
+}
+
+/// Largest macro table read, in UTF-16 units: the most lines the table may
+/// hold at their longest, with room to spare.
+const MAX_TABLE_UNITS: usize = 4 * 1024 * 1024;
+
+/// Held from reading the settings to handing them on: of two threads that
+/// read them, the one that read last publishes last.
+static MACROS_LOADING: Mutex<()> = Mutex::new(());
+
+/// Gives the typing core the user's macros: the Macros and CapitalizeMacros
+/// switches, and the table in the subkey Macros (value Table, lines of
+/// "abbreviation<TAB>text"). The subkey is not readable from app containers
+/// (Start search), where macros then stay off. Read on each activation and
+/// each save: a save while no service in the process was active reaches it
+/// at the next activation. Unchanged, it costs one registry read.
+pub fn load_macros() {
+    let _loading = MACROS_LOADING.lock().unwrap_or_else(PoisonError::into_inner);
+    let on = wingosen_typing::macros_on(dword_value(&w!("Macros")));
+    let capitalize = wingosen_typing::capitalize_macros(dword_value(&w!("CapitalizeMacros")));
+    let lines = if on { macro_lines() } else { Vec::new() };
+    log(&format!("macros: {}, {} lines", if on { "on" } else { "off" }, lines.len()));
+    wingosen_typing::set_macros(on, capitalize, lines);
+}
+
+/// The table's lines; none when the subkey is missing, unreadable or too
+/// large. The text is never logged.
+fn macro_lines() -> Vec<String> {
+    let read = |buf: Option<&mut [u16]>, size: &mut u32| unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\wingosen\\Macros"),
+            w!("Table"),
+            RRF_RT_REG_MULTI_SZ,
+            None,
+            buf.map(|b| b.as_mut_ptr().cast()),
+            Some(size),
+        )
+    };
+    let mut size = 0u32;
+    if read(None, &mut size).is_err() {
+        return Vec::new();
+    }
+    let units = size as usize / 2;
+    if units > MAX_TABLE_UNITS {
+        log("macros: the table is too large, left out");
+        return Vec::new();
+    }
+    // The value may grow between the two reads: room for some more.
+    let mut buf = vec![0u16; units + 1024];
+    let mut size = (buf.len() * 2) as u32;
+    if read(Some(&mut buf), &mut size).is_err() {
+        return Vec::new();
+    }
+    buf.truncate(size as usize / 2);
+    wingosen_typing::split_multi_sz(&buf)
 }
 
 /// TrayIcon=letters shows plain V / E in the taskbar instead of the colour

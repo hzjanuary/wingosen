@@ -23,11 +23,12 @@ namespace NgoSen.Settings
             SizeChanged += (_, _) => FitWidth();
             hide.Tick += (_, _) => HideSavedUnlessInUse();
             // Ctrl+Z undoes the last saved change even after the message is gone:
-            // Tab cannot reach its button in time. The test field handles its own
-            // Ctrl+Z first, so typing there is undone as usual.
-            KeyDown += (_, e) =>
+            // Tab cannot reach its button in time. A text field with typing to
+            // undo keeps its own Ctrl+Z; an empty one would swallow the key.
+            PreviewKeyDown += (_, e) =>
             {
-                if (e.Key == System.Windows.Input.Key.Z && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control && undo != null)
+                if (e.Key == System.Windows.Input.Key.Z && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control && undo != null
+                    && !(System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase { CanUndo: true }))
                 {
                     OnUndo(this, null);
                     e.Handled = true;
@@ -55,6 +56,17 @@ namespace NgoSen.Settings
             Pages.Current?.SetNarrow(narrow);
         }
 
+        /// A message with nothing of its own to undo (a file written).
+        /// Undo still takes back the last change with Ctrl+Z; the button
+        /// would read as undoing this.
+        internal static void ShowNote(string text)
+        {
+            if (Application.Current.MainWindow is not MainWindow w) return;
+            w.UndoButton.Visibility = Visibility.Collapsed;
+            w.SavedText.Text = text;
+            w.Announce();
+        }
+
         internal static void ShowError(string text)
         {
             if (Application.Current.MainWindow is not MainWindow w) return;
@@ -64,18 +76,21 @@ namespace NgoSen.Settings
         }
 
         /// Shows "Đã lưu “label”." with Undo for the change just saved.
-        internal static void ShowSaved(string label, Saved saved)
+        internal static void ShowSaved(string label, Saved saved) => ShowDone($"Đã lưu “{label}”.", saved);
+
+        /// Shows what a change did ("Đã xoá gõ tắt “vn”.") with Undo.
+        internal static void ShowDone(string text, Saved saved)
         {
-            if (Application.Current.MainWindow is MainWindow w) w.Show(label, saved);
+            if (Application.Current.MainWindow is MainWindow w) w.Show(text, saved);
         }
 
         const string Reopen = " App đang mở cần mở lại mới dùng cài đặt mới.";
 
-        void Show(string label, Saved saved)
+        void Show(string text, Saved saved)
         {
             undo = saved;
             UndoButton.Visibility = Visibility.Visible;
-            SavedText.Text = $"Đã lưu “{label}”." + (saved.Applied ? "" : Reopen);
+            SavedText.Text = text + (saved.Applied ? "" : Reopen);
             Announce();
         }
 

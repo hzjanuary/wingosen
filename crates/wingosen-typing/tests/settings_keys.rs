@@ -87,3 +87,40 @@ fn tray_icon_values_mean_what_the_window_says() {
     assert!(tray_letters(Some("Letters")));
     assert_eq!(tray_letters(None), tray_letters(Some(&k.default)));
 }
+
+#[test]
+fn the_macro_page_checks_the_input_methods_limits() {
+    let code = include_str!("../../../settings/MacrosPage.xaml.cs");
+    let xaml = include_str!("../../../settings/MacrosPage.xaml");
+    let constant = |name: &str| -> usize {
+        let at = code.find(&format!("const int {name} = ")).unwrap_or_else(|| panic!("{name} missing"));
+        let rest = &code[at..];
+        rest[rest.find('=').unwrap() + 1..rest.find(';').unwrap()].trim().parse().unwrap()
+    };
+    assert_eq!(constant("MaxKey"), wingosen_typing::MAX_WORD_CHARS);
+    assert_eq!(constant("MaxText"), wingosen_typing::MAX_TEXT_CHARS);
+    assert_eq!(constant("MaxEntries"), wingosen_typing::MAX_ENTRIES);
+    let mark = "const string VietnameseLetters = \"";
+    let letters = code.find(mark).expect("VietnameseLetters missing") + mark.len();
+    let letters = &code[letters..];
+    assert_eq!(&letters[..letters.find('"').unwrap()], wingosen_typing::VIETNAMESE_LETTERS);
+    // The key field stops at the same length; the text field is checked
+    // in characters by the page, as the input method counts them.
+    assert!(xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_WORD_CHARS)));
+    assert!(!xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_TEXT_CHARS)));
+}
+
+#[test]
+fn macro_switches_mean_what_the_window_says() {
+    use wingosen_typing::{capitalize_macros, macros_on};
+    let switches: [(&str, fn(Option<u32>) -> bool); 2] =
+        [("Macros", macros_on), ("CapitalizeMacros", capitalize_macros)];
+    for (name, read) in switches {
+        let k = key(name);
+        assert_eq!(k.values, ["1", "0"], "{name}");
+        assert!(read(Some(1)), "{name}");
+        assert!(!read(Some(0)), "{name}");
+        // Unset reads as the table's default.
+        assert_eq!(read(None), read(Some(k.default.parse().unwrap())), "{name}");
+    }
+}

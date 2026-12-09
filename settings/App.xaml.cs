@@ -17,19 +17,24 @@ namespace NgoSen.Settings
         {
             // For the VM tests: "--set <name> <value> [result file]" saves one
             // setting through the same path as the window, without showing it.
-            if (e.Args.Length >= 3 && e.Args[0] == "--set")
+            // "--set-macros <file> [result file]" saves the macro table from a
+            // UTF-8 file of "abbreviation<TAB>text" lines the same way.
+            if (e.Args.Length >= 3 && e.Args[0] == "--set" || e.Args.Length >= 2 && e.Args[0] == "--set-macros")
             {
+                var macros = e.Args[0] == "--set-macros";
                 string result;
                 try
                 {
-                    Store.Set(e.Args[1], e.Args[2]);
+                    if (macros) Store.SetMacroLines(File.ReadAllLines(e.Args[1], System.Text.Encoding.UTF8));
+                    else Store.Set(e.Args[1], e.Args[2]);
                     result = "saved";
                 }
                 catch (Exception ex)
                 {
                     result = "failed: " + ex.Message;
                 }
-                if (e.Args.Length >= 4) File.WriteAllText(e.Args[3], result);
+                var resultFile = macros ? (e.Args.Length >= 3 ? e.Args[2] : null) : (e.Args.Length >= 4 ? e.Args[3] : null);
+                if (resultFile != null) File.WriteAllText(resultFile, result);
                 Shutdown(result == "saved" ? 0 : 1);
                 return;
             }
