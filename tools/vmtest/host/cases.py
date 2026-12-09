@@ -52,6 +52,24 @@ LINE_SENTENCES = [
     (['issue', 'BS', 'BS', 'BS', 'h', ' '], 'ih '),
 ]
 
+# Space drops keys typed after a word or splits a kept word; Backspace right
+# after brings the keys back. Case 0 is the control: dropping works at all.
+DROP_SENTENCES = [
+    ('dduowjcd ', 'được '),
+    (['dduowjcd ', 'BS'], 'đượcd'),
+    ('coongty ', 'công ty '),
+    # The split shown first in the same case: a plain Backspace after an
+    # unsplit 'côngty ' would also leave 'côngty'.
+    (['coongty ', 'coongty ', 'BS'], 'công ty côngty'),
+    # Only right after the Space: a letter typed and deleted ends it.
+    (['dduowjcd ', 'a', 'BS', 'BS'], 'được'),
+    # A word taken back keeps its keys on the next Space.
+    (['thaaysy ', 'thaaysy ', 'BS', ' '], 'thấy y thấyy '),
+    (['gieefgs ', 'gieefgs ', 'BS', ' '], 'giếng giềgs '),
+    # A locked start stays locked when the rest is taken back and deleted.
+    (['d', 'CTRL', 'coongty ', 'BS', 'BS', 'BS', 'BS', 'BS', 'BS', 'BS', 'd', ' '], 'dd '),
+]
+
 # A tap of Ctrl keeps the word as shown and starts a new one. Case 0 is the
 # control: Space brings an English word back here at all.
 LOCK_SENTENCES = [
