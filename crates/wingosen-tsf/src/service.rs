@@ -129,12 +129,6 @@ struct Inner {
     edit_sink: Option<(ITfSource, u32)>,
     word: Word,
     mode: EditMode,
-    /// The mode the settings ask for; `mode` may differ (Chromium windows
-    /// switch to a composition).
-    set_mode: EditMode,
-    /// "Gạch chân" chosen, which skips the window route; a composition by
-    /// default for this app keeps it.
-    composition_chosen: bool,
     transitory: Transitory,
     route: Route,
     ignore_after_caret: bool,
@@ -288,8 +282,6 @@ impl TextService {
                 edit_sink: None,
                 word: Word::new(),
                 mode: EditMode::Auto,
-                set_mode: EditMode::Auto,
-                composition_chosen: false,
                 transitory: Transitory::Off,
                 route: Route::Transitory,
                 ignore_after_caret: false,
@@ -456,15 +448,7 @@ fn utf16_len_of_last_chars(s: &str, chars: usize) -> usize {
 /// rest of the text, and a click is noticed so the word under it can be
 /// picked up.
 fn start_composition_mode() {
-    let atom = if config::composition_chosen() {
-        // Gạch chân promises the underline, also in apps that draw none.
-        attr::underline_atom()
-    } else if config::plain_composition() {
-        attr::atom()
-    } else {
-        None
-    };
-    attr::set_current(atom);
+    attr::set_current(if config::plain_composition() { attr::atom() } else { None });
     clickwatch::start();
 }
 
@@ -551,9 +535,7 @@ impl TextService_Impl {
         if letter.is_some() {
             self.check_hidden_text(ctx);
         }
-        let composition_chosen = self.inner.borrow().composition_chosen;
         if let Some(ch) = letter
-            && !composition_chosen
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm(ctx, ch)
         {
@@ -576,7 +558,6 @@ impl TextService_Impl {
             // end words as before, without a read of their whole text.
             && self.inner.borrow().transitory == Transitory::MessageChars
             && imm::focus().is_some_and(imm::is_scintilla)
-            && !composition_chosen
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm_end(ctx, c)
         {
@@ -2393,8 +2374,6 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.thread_mgr = Some(tm.clone());
                     inner.tid = tid;
                     inner.mode = config::edit_mode();
-                    inner.set_mode = inner.mode;
-                    inner.composition_chosen = config::composition_chosen();
                     inner.transitory = config::transitory();
                     inner.route = config::route();
                     inner.ignore_after_caret = config::ignore_after_caret();
@@ -2689,33 +2668,21 @@ impl TextService_Impl {
         }
     }
 
-    /// Reads the settings the settings window offers again. The keys for
-    /// testing (Route, Transitory, the per-app lists) still apply when an
-    /// app starts using the input method.
+    /// Reads the settings the settings window offers again. The edit mode
+    /// is not one of them: the input method picks it per app, and the keys
+    /// for testing (Mode, Route, Transitory, the per-app lists) still apply
+    /// when an app starts using the input method.
     fn reload_settings(&self) {
         // The word is forgotten below: a composition left open would be
         // rewritten from nothing by the next key.
         self.end_any_composition(None);
-        let mode = config::edit_mode();
-        let changed = self.inner.borrow().set_mode != mode;
-        // Keys kept to replay a word were typed for the old settings.
-        forget_for_mode(&mut self.inner.borrow_mut());
-        if changed {
-            let mut inner = self.inner.borrow_mut();
-            inner.set_mode = mode;
-            inner.mode = mode;
-        }
-        if self.inner.borrow().mode == EditMode::Composition {
-            // Also when the mode stays: Word composes under Tự chọn and
-            // Gạch chân alike, and only the underline differs.
-            start_composition_mode();
-        }
         let mut inner = self.inner.borrow_mut();
-        inner.composition_chosen = config::composition_chosen();
+        // Keys kept to replay a word were typed for the old settings.
+        forget_for_mode(&mut inner);
         inner.lock_key = config::lock_word_key();
         wingosen_typing::set_settings(config::typing_settings());
         inner.word.reload();
-        config::log(&format!("settings: read again, mode {mode:?}"));
+        config::log("settings: read again");
     }
 
     /// Subscribes to the shared mode; the first process after sign-in sets

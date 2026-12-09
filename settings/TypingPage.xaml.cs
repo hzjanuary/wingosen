@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 
 namespace NgoSen.Settings
 {
@@ -39,14 +38,6 @@ namespace NgoSen.Settings
         public void Reload()
         {
             loading = true;
-            var mode = Store.Get("Mode");
-            ModeAuto.IsChecked = mode == "auto";
-            ModeInPlace.IsChecked = mode == "inplace";
-            ModeComposition.IsChecked = mode == "composition";
-            // Undo can change the checked button under the keyboard focus.
-            var buttons = new[] { ModeAuto, ModeInPlace, ModeComposition };
-            if (System.Array.Exists(buttons, x => x.IsKeyboardFocused))
-                System.Array.Find(buttons, x => x.IsChecked == true)?.Focus();
             Method.SelectedItem = Store.Get("InputMethod");
             Example.Text = examples.TryGetValue(Store.Get("InputMethod"), out var ex) ? ex : "";
             var tone = Store.Get("ModernStyle");
@@ -69,27 +60,6 @@ namespace NgoSen.Settings
                 return;
             }
             MainWindow.ShowSaved(label, saved);
-        }
-
-        void OnMode(object sender, RoutedEventArgs e)
-        {
-            // Tab enters the group at the checked button only.
-            foreach (var b in new[] { ModeAuto, ModeInPlace, ModeComposition }) KeyboardNavigation.SetIsTabStop(b, b == sender);
-            Save("Mode", (string)((RadioButton)sender).Tag, "Chế độ gõ");
-        }
-
-        // An arrow moves to the next button in the group and chooses it.
-        void OnModeKey(object sender, KeyEventArgs e)
-        {
-            int step = e.Key switch { Key.Left or Key.Up => -1, Key.Right or Key.Down => 1, _ => 0 };
-            if (step == 0) return;
-            var buttons = new[] { ModeAuto, ModeInPlace, ModeComposition };
-            int at = System.Array.FindIndex(buttons, b => b.IsKeyboardFocused);
-            if (at < 0) return;
-            var next = buttons[(at + step + buttons.Length) % buttons.Length];
-            next.Focus();
-            next.IsChecked = true;
-            e.Handled = true;
         }
 
         void OnMethod(object sender, SelectionChangedEventArgs e)

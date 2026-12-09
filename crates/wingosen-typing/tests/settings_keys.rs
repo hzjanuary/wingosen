@@ -61,12 +61,3 @@ fn modern_style_default_matches_the_core() {
     assert_eq!(k.default, if on { "1" } else { "0" });
 }
 
-#[test]
-fn every_mode_is_one_config_rs_knows() {
-    let k = key("Mode");
-    for v in &k.values {
-        // "auto" is the fallback arm; the others are matched by name.
-        assert!(v == "auto" || CONFIG.contains(&format!("Some(\"{v}\")")), "config.rs does not know Mode {v}");
-    }
-    assert_eq!(k.default, "auto");
-}

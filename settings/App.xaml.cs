@@ -54,20 +54,9 @@ namespace NgoSen.Settings
         static void ApplyAccent()
         {
             var theme = ApplicationThemeManager.GetAppTheme();
-            // The selected mode's fill and text change together: each pair is
-            // made to be read on the other.
-            if (theme == ApplicationTheme.HighContrast)
-            {
-                Current.Resources["SegmentFillBrush"] = SystemColors.HighlightBrush;
-                Current.Resources["OnAccentBrush"] = SystemColors.HighlightTextBrush;
-                return;
-            }
+            if (theme == ApplicationTheme.HighContrast) return;
             var c = theme == ApplicationTheme.Dark ? Color.FromRgb(0x24, 0x7b, 0x6c) : Color.FromRgb(0x1c, 0x6b, 0x5f);
             ApplicationAccentColorManager.Apply(c, c, c, c);
-            Current.Resources["SegmentFillBrush"] = new SolidColorBrush(c);
-            // The library picks black text on the dark theme's accent (4.1:1);
-            // the brand's light text reads at 4.6:1 there and 5.7:1 on the light one.
-            Current.Resources["OnAccentBrush"] = new SolidColorBrush(Color.FromRgb(0xf0, 0xf5, 0xee));
         }
 
         static void BringOtherToFront()

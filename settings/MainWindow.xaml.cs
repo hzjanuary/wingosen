@@ -41,7 +41,7 @@ namespace NgoSen.Settings
         }
 
         // Below this width the pane folds to its icons and the page margins
-        // narrow, so the mode row still fits beside nothing.
+        // narrow, so each card keeps its control in view.
         internal const double Narrow = 900;
 
         void FitWidth()
