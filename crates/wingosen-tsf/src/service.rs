@@ -124,6 +124,8 @@ struct Inner {
     thread_mgr: Option<ITfThreadMgr>,
     tid: u32,
     thread_mgr_cookie: Option<u32>,
+    /// Our sink on the compartment the settings window bumps after a change.
+    settings_watch: Option<(ITfCompartment, u32)>,
     edit_sink: Option<(ITfSource, u32)>,
     word: Word,
     mode: EditMode,
@@ -276,6 +278,7 @@ impl TextService {
                 thread_mgr: None,
                 tid: 0,
                 thread_mgr_cookie: None,
+                settings_watch: None,
                 edit_sink: None,
                 word: Word::new(),
                 mode: EditMode::Auto,
@@ -2341,10 +2344,17 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                     let _ = unsafe { source.UnadviseSink(cookie) };
                 }
             }
-            if let Some((comp, cookie)) = self.inner.borrow_mut().shared.take()
-                && let Ok(source) = comp.cast::<ITfSource>()
-            {
-                let _ = unsafe { source.UnadviseSink(cookie) };
+            // Taken first: a borrow in the loop head would live through the loop.
+            let watches = {
+                let mut inner = self.inner.borrow_mut();
+                [inner.shared.take(), inner.settings_watch.take()]
+            };
+            for watch in watches {
+                if let Some((comp, cookie)) = watch
+                    && let Ok(source) = comp.cast::<ITfSource>()
+                {
+                    let _ = unsafe { source.UnadviseSink(cookie) };
+                }
             }
             config::log("deactivated");
             Ok(())
@@ -2356,44 +2366,53 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
     fn ActivateEx(&self, ptim: Ref<ITfThreadMgr>, tid: u32, flags: u32) -> Result<()> {
         guard("ActivateEx", || {
             let tm = ptim.ok()?.clone();
-            {
-                let mut inner = self.inner.borrow_mut();
-                inner.thread_mgr = Some(tm.clone());
-                inner.tid = tid;
-                inner.mode = config::edit_mode();
-                inner.transitory = config::transitory();
-                inner.route = config::route();
-                inner.ignore_after_caret = config::ignore_after_caret();
-                inner.console_del = config::console_del();
-                inner.force_console = config::listed_console();
-                inner.lock_key = config::lock_word_key();
-                wingosen_typing::set_settings(config::typing_settings());
-                wingosen_typing::preload_lists();
-                inner.word.reload();
-            }
-            if self.inner.borrow().mode == EditMode::Composition {
-                start_composition_mode();
-            }
-            let km: ITfKeystrokeMgr = tm.cast()?;
-            let key_sink: ITfKeyEventSink = self.to_interface();
-            unsafe { km.AdviseKeyEventSink(tid, &key_sink, true)? };
+            // Before the settings are read: a save in between still rings.
+            self.watch_settings(&tm);
+            let activated = (|| -> Result<()> {
+                {
+                    let mut inner = self.inner.borrow_mut();
+                    inner.thread_mgr = Some(tm.clone());
+                    inner.tid = tid;
+                    inner.mode = config::edit_mode();
+                    inner.transitory = config::transitory();
+                    inner.route = config::route();
+                    inner.ignore_after_caret = config::ignore_after_caret();
+                    inner.console_del = config::console_del();
+                    inner.force_console = config::listed_console();
+                    inner.lock_key = config::lock_word_key();
+                    wingosen_typing::set_settings(config::typing_settings());
+                    wingosen_typing::preload_lists();
+                    inner.word.reload();
+                }
+                if self.inner.borrow().mode == EditMode::Composition {
+                    start_composition_mode();
+                }
+                let km: ITfKeystrokeMgr = tm.cast()?;
+                let key_sink: ITfKeyEventSink = self.to_interface();
+                unsafe { km.AdviseKeyEventSink(tid, &key_sink, true)? };
 
-            let source: ITfSource = tm.cast()?;
-            let tm_sink: ITfThreadMgrEventSink = self.to_interface();
-            let unknown: IUnknown = tm_sink.cast()?;
-            let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
-            self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
+                let source: ITfSource = tm.cast()?;
+                let tm_sink: ITfThreadMgrEventSink = self.to_interface();
+                let unknown: IUnknown = tm_sink.cast()?;
+                let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
+                self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
-            self.watch_mode(&tm);
-            self.add_button(&tm);
-            let focus = unsafe { tm.GetFocus() }.ok();
-            self.focus_changed(focus.as_ref());
-            let (mode, transitory) = {
-                let inner = self.inner.borrow();
-                (inner.mode, inner.transitory)
-            };
-            config::log(&format!("activated, mode {mode:?}, transitory {transitory:?}, flags {flags:#x}"));
-            Ok(())
+                self.watch_mode(&tm);
+                self.add_button(&tm);
+                let focus = unsafe { tm.GetFocus() }.ok();
+                self.focus_changed(focus.as_ref());
+                let (mode, transitory) = {
+                    let inner = self.inner.borrow();
+                    (inner.mode, inner.transitory)
+                };
+                config::log(&format!("activated, mode {mode:?}, transitory {transitory:?}, flags {flags:#x}"));
+                Ok(())
+            })();
+            if activated.is_err() {
+                // Deactivate does not follow a failed activation.
+                self.unwatch_settings();
+            }
+            activated
         })
     }
 }
@@ -2541,8 +2560,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 }
 
 impl ITfCompartmentEventSink_Impl for TextService_Impl {
-    fn OnChange(&self, _guid: *const GUID) -> Result<()> {
+    fn OnChange(&self, guid: *const GUID) -> Result<()> {
         guard("OnChange", || {
+            if !guid.is_null() && unsafe { *guid } == SETTINGS_COMPARTMENT {
+                self.reload_settings();
+                return Ok(());
+            }
             let Some(vietnamese) = self.shared_mode() else { return Ok(()) };
             let mut inner = self.inner.borrow_mut();
             if inner.english == !vietnamese {
@@ -2566,6 +2589,11 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
 /// sandboxed ones included (measured 2026-12-07).
 const MODE_COMPARTMENT: GUID = GUID::from_u128(0x5e0f1c2a_8b7d_4e63_a1f4_3c9d2b6e7a10);
 
+/// The settings window bumps this global compartment after it saves a
+/// setting; every process reads its settings again (measured 2026-12-09,
+/// Start search included once it may read the key).
+const SETTINGS_COMPARTMENT: GUID = GUID::from_u128(0xe4c81f5d_fcd7_439d_b220_ae29997eae1e);
+
 /// What a switch makes stale: words and keys kept for the caret's place.
 /// In English keys pass without the checks that would clear them when the
 /// caret moves, so after a switch the caret may be anywhere.
@@ -2581,6 +2609,9 @@ fn forget_for_mode(inner: &mut Inner) {
     inner.adopt = None;
     inner.reseed = None;
     inner.expect = None;
+    inner.vanished = None;
+    inner.vanished_word = None;
+    inner.watch_raw.clear();
     own_forget(inner);
 }
 
@@ -2613,6 +2644,47 @@ fn now_ms() -> u64 {
 }
 
 impl TextService_Impl {
+    /// Subscribes to the settings window's bump.
+    fn watch_settings(&self, tm: &ITfThreadMgr) {
+        let got = (|| -> Result<(ITfCompartment, u32)> {
+            let comp = unsafe { tm.GetGlobalCompartment()?.GetCompartment(&SETTINGS_COMPARTMENT)? };
+            let sink: ITfCompartmentEventSink = self.to_interface();
+            let unknown: IUnknown = sink.cast()?;
+            let cookie = unsafe { comp.cast::<ITfSource>()?.AdviseSink(&ITfCompartmentEventSink::IID, &unknown)? };
+            Ok((comp, cookie))
+        })();
+        match got {
+            Ok(w) => self.inner.borrow_mut().settings_watch = Some(w),
+            Err(e) => config::log(&format!("settings: compartment unavailable: {e:?}")),
+        }
+    }
+
+    fn unwatch_settings(&self) {
+        let watch = self.inner.borrow_mut().settings_watch.take();
+        if let Some((comp, cookie)) = watch
+            && let Ok(source) = comp.cast::<ITfSource>()
+        {
+            let _ = unsafe { source.UnadviseSink(cookie) };
+        }
+    }
+
+    /// Reads the settings the settings window offers again. The edit mode
+    /// is not one of them: the input method picks it per app, and the keys
+    /// for testing (Mode, Route, Transitory, the per-app lists) still apply
+    /// when an app starts using the input method.
+    fn reload_settings(&self) {
+        // The word is forgotten below: a composition left open would be
+        // rewritten from nothing by the next key.
+        self.end_any_composition(None);
+        let mut inner = self.inner.borrow_mut();
+        // Keys kept to replay a word were typed for the old settings.
+        forget_for_mode(&mut inner);
+        inner.lock_key = config::lock_word_key();
+        wingosen_typing::set_settings(config::typing_settings());
+        inner.word.reload();
+        config::log("settings: read again");
+    }
+
     /// Subscribes to the shared mode; the first process after sign-in sets
     /// it from the saved value.
     fn watch_mode(&self, tm: &ITfThreadMgr) {
