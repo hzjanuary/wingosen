@@ -12,9 +12,16 @@ import time
 from vm import VM_USER, gput, start_agent, sysps
 
 
+def raise_error(e):
+    raise e
+
+
 def put_package(folder):
+    # Checked before the guest's staging folder is cleared.
+    if not os.path.isdir(folder):
+        raise SystemExit(f'not a package folder: {folder}')
     sysps(r'Remove-Item C:\t\pkg -Recurse -Force -ea 0; mkdir C:\t\pkg -Force | Out-Null')
-    for top, _, files in os.walk(folder):
+    for top, _, files in os.walk(folder, onerror=raise_error):
         rel = os.path.relpath(top, folder)
         dest = 'C:\\t\\pkg' + ('' if rel == '.' else '\\' + rel.replace('/', '\\'))
         if rel != '.':

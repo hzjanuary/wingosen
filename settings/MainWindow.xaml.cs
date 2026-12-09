@@ -15,6 +15,9 @@ namespace NgoSen.Settings
         public MainWindow()
         {
             InitializeComponent();
+            // At large scaling a small screen's work area is below the minimum.
+            MinWidth = Math.Min(MinWidth, SystemParameters.WorkArea.Width);
+            MinHeight = Math.Min(MinHeight, SystemParameters.WorkArea.Height);
             hide.Tick += (_, _) => HideSavedUnlessInUse();
             // Ctrl+Z undoes the last saved change even after the message is gone:
             // Tab cannot reach its button in time. The test field handles its own
@@ -42,10 +45,18 @@ namespace NgoSen.Settings
             if (Application.Current.MainWindow is MainWindow w) w.Show(label, saved);
         }
 
+        const string Reopen = " App đang mở cần mở lại mới dùng cài đặt mới.";
+
         void Show(string label, Saved saved)
         {
             undo = saved;
-            SavedText.Text = $"Đã lưu “{label}”.";
+            UndoButton.Visibility = Visibility.Visible;
+            SavedText.Text = $"Đã lưu “{label}”." + (saved.Applied ? "" : Reopen);
+            Announce();
+        }
+
+        void Announce()
+        {
             SavedBar.Visibility = Visibility.Visible;
             // A live setting alone announces nothing; the event makes it speak.
             System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(SavedText)
@@ -65,11 +76,18 @@ namespace NgoSen.Settings
         void OnUndo(object sender, RoutedEventArgs e)
         {
             if (undo == null) return;
-            Store.Undo(undo);
+            var applied = Store.Undo(undo);
             undo = null;
-            hide.Stop();
-            SavedBar.Visibility = Visibility.Collapsed;
             TypingPage.Current?.Reload();
+            if (applied)
+            {
+                hide.Stop();
+                SavedBar.Visibility = Visibility.Collapsed;
+                return;
+            }
+            UndoButton.Visibility = Visibility.Collapsed;
+            SavedText.Text = "Đã hoàn tác." + Reopen;
+            Announce();
         }
 
         /// The saved message's colours: a light enamel fill with an enamel

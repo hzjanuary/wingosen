@@ -21,6 +21,8 @@ namespace NgoSen.Settings
         public string Name;
         public object Before;
         public RegistryValueKind Kind;
+        // False when running apps were not told: they keep the old settings.
+        public bool Applied;
     }
 
     /// Reads and writes HKCU\Software\wingosen. Every write tells the running
@@ -88,19 +90,19 @@ namespace NgoSen.Settings
                 if (spec.Dword) k.SetValue(name, int.Parse(value), RegistryValueKind.DWord);
                 else k.SetValue(name, value, RegistryValueKind.String);
             }
-            Tsf.NotifySettingsChanged();
+            saved.Applied = Tsf.NotifySettingsChanged();
             return saved;
         }
 
         /// Puts back exactly what was there before a change, unset included.
-        public static void Undo(Saved saved)
+        public static bool Undo(Saved saved)
         {
             using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
             {
                 if (saved.Before == null) k.DeleteValue(saved.Name, false);
                 else k.SetValue(saved.Name, saved.Before, saved.Kind);
             }
-            Tsf.NotifySettingsChanged();
+            return Tsf.NotifySettingsChanged();
         }
     }
 }

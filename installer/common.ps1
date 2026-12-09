@@ -293,21 +293,25 @@ function Remove-SettingsWindow {
     }
 }
 
-function Get-AppPackagesRule {
+function Get-AppPackagesRule([int]$rights) {
     $sid = New-Object Security.Principal.SecurityIdentifier $AppPackagesSid
-    New-Object Security.AccessControl.RegistryAccessRule($sid, 'ReadKey', 'ContainerInherit', 'None', 'Allow')
+    New-Object Security.AccessControl.RegistryAccessRule($sid, [Security.AccessControl.RegistryRights]$rights, 'ContainerInherit', 'None', 'Allow')
 }
 
 # Set when this installer added the grant; a grant that was there before
 # stays at uninstall.
-$GrantMark = 'InstallerGrantedAppPackages'
+$GrantMark = 'InstallerGrantedAppPackagesRights'
 
 # The rights ALL APPLICATION PACKAGES already has on the key, explicitly.
 function Get-AppPackagesRights {
     $sid = New-Object Security.Principal.SecurityIdentifier $AppPackagesSid
     $rights = 0
     foreach ($r in (Get-Acl $SettingsKey).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])) {
-        if ($r.IdentityReference -eq $sid -and $r.AccessControlType -eq 'Allow') { $rights = $rights -bor [int]$r.RegistryRights }
+        # Only rules that reach subkeys too, like the one added here.
+        if ($r.IdentityReference -eq $sid -and $r.AccessControlType -eq 'Allow' -and
+            ($r.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ContainerInherit)) {
+            $rights = $rights -bor [int]$r.RegistryRights
+        }
     }
     $rights
 }
@@ -316,21 +320,22 @@ function Grant-AppPackagesRead {
     # New-Item -Force on an existing key would wipe the user's other values.
     if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey | Out-Null }
     $read = [int][Security.AccessControl.RegistryRights]::ReadKey
-    $had = Get-AppPackagesRights
-    if (($had -band $read) -eq $read) { return }
+    $added = $read -band (-bnot (Get-AppPackagesRights))
+    if ($added -eq 0) { return }
     $acl = Get-Acl $SettingsKey
-    $acl.AddAccessRule((Get-AppPackagesRule))
+    $acl.AddAccessRule((Get-AppPackagesRule $added))
     Set-Acl $SettingsKey $acl
-    # A partial grant from someone else merges into ours; removing ReadKey at
-    # uninstall would take theirs too, so only a grant made from nothing is ours.
-    if ($had -eq 0) { Set-ItemProperty $SettingsKey $GrantMark 1 -Type DWord }
+    # A partial grant from someone else merges into ours: uninstall takes
+    # back only the rights recorded here.
+    Set-ItemProperty $SettingsKey $GrantMark $added -Type DWord
 }
 
 function Revoke-AppPackagesRead {
     if (-not (Test-Path $SettingsKey)) { return }
-    if ((Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).$GrantMark -ne 1) { return }
+    $added = (Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).$GrantMark
+    if (-not $added) { return }
     $acl = Get-Acl $SettingsKey
-    [void]$acl.RemoveAccessRule((Get-AppPackagesRule))
+    [void]$acl.RemoveAccessRule((Get-AppPackagesRule ([int]$added)))
     Set-Acl $SettingsKey $acl
     Remove-ItemProperty $SettingsKey $GrantMark -ErrorAction SilentlyContinue
 }

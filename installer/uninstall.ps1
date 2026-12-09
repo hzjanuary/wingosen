@@ -1,5 +1,6 @@
 . (Join-Path $PSScriptRoot 'common.ps1')
 try {
+    Stop-SettingsWindow
     Remove-TipFromUser
     Remove-TestSettings
     Revoke-AppPackagesRead
