@@ -2242,6 +2242,8 @@ impl TextService_Impl {
             inner.word.forget_take_back();
             inner.back_at = None;
             inner.word.reset();
+            // A lock in the document left behind does not join words here.
+            inner.set_lock_boundary(false);
             inner.composition = None;
             inner.adopt = None;
             inner.key_seen = false;
@@ -2428,7 +2430,8 @@ fn composition_joins_letters(ec: u32, comp: &ITfComposition, prefix: &str) -> Re
     unsafe { end.Collapse(ec, TF_ANCHOR_END)? };
     let before = edit::text_before(&start, ec, prefix.encode_utf16().count() + 2)?;
     let Some(rest) = before.strip_suffix(prefix) else { return Ok(false) };
-    Ok(rest.chars().next_back().is_some_and(is_word_char) || edit::char_after(&end, ec)?.is_some_and(is_word_char))
+    Ok(rest.chars().next_back().is_some_and(wingosen_typing::joins_word)
+        || edit::char_after(&end, ec)?.is_some_and(wingosen_typing::joins_word))
 }
 
 fn word_to_recompose(ec: u32, sel: &ITfRange) -> Result<Option<String>> {

@@ -151,7 +151,8 @@ impl Word {
         // After a lock the field shows more than the engine's word ("a" then
         // "vn" shows "avn"): an abbreviation there is not what was typed. A
         // start the engine committed at a non-letter ("file[") is a boundary.
-        let whole = !self.committed.chars().next_back().is_some_and(is_word_char);
+        let whole = !self.committed.chars().next_back().is_some_and(is_word_char)
+            && !self.lead.chars().next().is_some_and(joins_word);
         let want = (macros::generation(), whole && !self.found_start && !self.joined);
         let typing = self.typing.as_mut().expect("made above");
         if self.macros_given != Some(want) {
@@ -663,6 +664,12 @@ pub fn ends_word(c: char) -> bool {
 /// Letters the tracker treats as part of a word.
 pub fn is_word_char(c: char) -> bool {
     c.is_alphabetic()
+}
+
+/// Whether `c` belongs to the word next to it for macros: a letter, or a
+/// combining mark (a decomposed "á" is "a" and U+0301).
+pub fn joins_word(c: char) -> bool {
+    is_word_char(c) || ('\u{0300}'..='\u{036F}').contains(&c)
 }
 
 /// The trailing word of `text` (letters only, at most [`MAX_WORD_CHARS`]).

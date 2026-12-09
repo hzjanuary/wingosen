@@ -37,8 +37,6 @@ namespace NgoSen.Settings
         // The macro table: its own key, which app containers may not read.
         const string MacrosPath = KeyPath + @"\Macros";
         const string TableName = "Table";
-        // ALL APPLICATION PACKAGES: the installer lets it read KeyPath.
-        static readonly SecurityIdentifier AppPackages = new SecurityIdentifier("S-1-15-2-1");
 
         static readonly Dictionary<string, KeySpec> keys = Load();
 
@@ -135,42 +133,37 @@ namespace NgoSen.Settings
                 // read for a moment can be opened by one in that moment.
                 using (var parent = Registry.CurrentUser.CreateSubKey(KeyPath))
                     parent.CreateSubKey(MacrosPath.Substring(KeyPath.Length + 1), RegistryKeyPermissionCheck.ReadWriteSubTree,
-                        PrivateRules(parent)).Dispose();
+                        PrivateRules()).Dispose();
                 k = Registry.CurrentUser.OpenSubKey(MacrosPath, RegistryKeyPermissionCheck.ReadWriteSubTree, rights);
             }
-            // A key made otherwise (by hand, or by an earlier build) is fixed here.
+            // A key made otherwise (by hand, or by an earlier build) gets the
+            // same rules.
             var acl = k.GetAccessControl();
-            if (!acl.AreAccessRulesProtected)
-            {
-                // Keeps the inherited rules as its own, then drops the one below.
-                acl.SetAccessRuleProtection(true, true);
-                k.SetAccessControl(acl);
-                acl = k.GetAccessControl();
-            }
-            if (acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<RegistryAccessRule>().Any(r => r.IdentityReference.Equals(AppPackages)))
-            {
-                acl.PurgeAccessRules(AppPackages);
-                k.SetAccessControl(acl);
-            }
+            var trusted = Trusted();
+            var own = acl.AreAccessRulesProtected && acl.GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .Cast<RegistryAccessRule>()
+                .All(r => r.AccessControlType == AccessControlType.Allow && trusted.Contains((SecurityIdentifier)r.IdentityReference));
+            if (!own) k.SetAccessControl(PrivateRules());
             return k;
         }
 
-        /// The rules the parent passes to its subkeys, less app containers'
-        /// read, held by the key itself.
-        static RegistrySecurity PrivateRules(RegistryKey parent)
+        /// The only ones who may open the macro key: the user, the system and
+        /// administrators. Not app containers of any kind, nor restricted
+        /// (sandboxed) processes.
+        static SecurityIdentifier[] Trusted() => new[]
+        {
+            WindowsIdentity.GetCurrent().User,
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+        };
+
+        static RegistrySecurity PrivateRules()
         {
             var own = new RegistrySecurity();
             own.SetAccessRuleProtection(true, false);
-            var creatorOwner = new SecurityIdentifier(WellKnownSidType.CreatorOwnerSid, null);
-            foreach (RegistryAccessRule r in parent.GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier)))
-            {
-                if ((r.InheritanceFlags & InheritanceFlags.ContainerInherit) == 0) continue;
-                if (r.IdentityReference.Equals(AppPackages) || r.IdentityReference.Equals(creatorOwner)) continue;
-                own.AddAccessRule(new RegistryAccessRule(r.IdentityReference, r.RegistryRights, r.InheritanceFlags,
-                    PropagationFlags.None, r.AccessControlType));
-            }
-            own.AddAccessRule(new RegistryAccessRule(WindowsIdentity.GetCurrent().User, RegistryRights.FullControl,
-                InheritanceFlags.ContainerInherit, PropagationFlags.None, AccessControlType.Allow));
+            foreach (var sid in Trusted())
+                own.AddAccessRule(new RegistryAccessRule(sid, RegistryRights.FullControl,
+                    InheritanceFlags.ContainerInherit, PropagationFlags.None, AccessControlType.Allow));
             return own;
         }
 

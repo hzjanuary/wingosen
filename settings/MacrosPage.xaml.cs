@@ -66,7 +66,9 @@ namespace NgoSen.Settings
             c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || VietnameseLetters.IndexOf(char.ToLowerInvariant(c)) >= 0;
 
         // One line: a line break would run a half-typed command in a terminal.
-        static bool ValidText(string text) => text.Length >= 1 && CodePoints(text) <= MaxText && !text.Any(char.IsControl);
+        static bool ValidText(string text) => text.Length >= 1 && CodePoints(text) <= MaxText && !text.Any(BreaksLine);
+
+        static bool BreaksLine(char c) => char.IsControl(c) || c == '\u2028' || c == '\u2029';
 
         // Characters as the input method counts them: a pair of UTF-16 units
         // (an emoji) is one.
@@ -139,7 +141,7 @@ namespace NgoSen.Settings
             CancelButton.Visibility = editing != null ? Visibility.Visible : Visibility.Collapsed;
             EditHint.Text =
                 key.Length > 0 && !key.All(TypableLetter) ? "Chữ tắt chỉ gồm chữ cái tiếng Việt hoặc tiếng Anh: số, dấu cách hay dấu câu sẽ kết thúc chữ trước khi gõ xong."
-                : text.Any(char.IsControl) ? "Chữ thay chỉ được một dòng."
+                : text.Any(BreaksLine) ? "Chữ thay chỉ được một dòng."
                 : CodePoints(text) > MaxText ? $"Chữ thay dài {CodePoints(text)} ký tự, tối đa {MaxText}."
                 : replaces ? $"“{entries[other].Key}” đã có, thay bằng “{entries[other].Text}”. Bấm {AddButton.Content} để đổi."
                 : !room ? $"Bảng đã đủ {MaxEntries} gõ tắt."
@@ -259,7 +261,14 @@ namespace NgoSen.Settings
             };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
             string[] lines;
-            try { lines = File.ReadAllLines(dialog.FileName, Encoding.UTF8); }
+            // Strict: a file in an older Vietnamese encoding would otherwise
+            // come in with its letters replaced by question marks.
+            try { lines = File.ReadAllLines(dialog.FileName, new UTF8Encoding(false, true)); }
+            catch (DecoderFallbackException)
+            {
+                MainWindow.ShowError("Tệp này không phải UTF-8. Lưu lại tệp dạng UTF-8 rồi nhập lại.");
+                return;
+            }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 MainWindow.ShowError("Không đọc được tệp này.");

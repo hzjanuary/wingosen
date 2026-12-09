@@ -154,6 +154,22 @@ fn a_letter_the_engine_typed_is_not_taken_for_the_apps() {
 }
 
 #[test]
+fn a_word_after_a_decomposed_letter_stays() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    // "á" written as "a" and U+0301: "vn" after it is the end of "ávn".
+    for (field, expands) in [("a\u{301}", false), ("a ", true)] {
+        let mut w = Word::new();
+        w.sync_text(field);
+        assert!(!w.would_change('v'));
+        w.sync_text(&format!("{field}v"));
+        assert!(!w.would_change('n'));
+        w.sync_text(&format!("{field}vn"));
+        assert_eq!(w.end_changes(' '), expands, "{field:?}");
+    }
+}
+
+#[test]
 fn a_one_letter_word_already_in_the_field_stays() {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_macros(true, true, table());

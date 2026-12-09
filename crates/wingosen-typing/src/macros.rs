@@ -46,11 +46,16 @@ pub fn valid_abbreviation(key: &str) -> bool {
     (1..=MAX_WORD_CHARS).contains(&n) && key.chars().all(|c| is_word_char(c) && typable_letter(c))
 }
 
+/// A control character, or the Unicode line and paragraph separators.
+fn breaks_line(c: char) -> bool {
+    c.is_control() || c == '\u{2028}' || c == '\u{2029}'
+}
+
 /// A text the input method may type: one line, no control characters. A
 /// line break would run a half-typed command in a terminal.
 pub fn valid_text(text: &str) -> bool {
     let n = text.chars().count();
-    (1..=MAX_TEXT_CHARS).contains(&n) && !text.chars().any(char::is_control)
+    (1..=MAX_TEXT_CHARS).contains(&n) && !text.chars().any(breaks_line)
 }
 
 /// The usable entries of the stored lines, in order. A line is the
@@ -180,6 +185,8 @@ mod tests {
             "dc\t",
             // A line break would run a half-typed command in a terminal.
             "nl\tdòng một\ndòng hai",
+            "ls\tdòng một\u{2028}dòng hai",
+            "ps\tđoạn một\u{2029}đoạn hai",
             // The first tab splits; a second one is a control character.
             "tab\tmột\thai",
             "no tab here",
