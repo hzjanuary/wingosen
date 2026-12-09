@@ -1020,6 +1020,25 @@ mod tests {
     }
 
     #[test]
+    fn a_word_taken_back_keeps_its_keys_on_the_next_space() {
+        let mut got = Vec::new();
+        for (keys, kept) in [("thaaysy ", "thấyy "), ("dduowjcd ", "đượcd "), ("coongty ", "côngty ")] {
+            let mut w = Word::new();
+            w.set_drop_tail(true);
+            let doc = type_text(&mut w, "", keys);
+            let (delete, insert) = w.take_back(&doc).unwrap();
+            let cut = doc.char_indices().rev().nth(delete - 1).map_or(0, |(i, _)| i);
+            let back = format!("{}{insert}", &doc[..cut]);
+            // The host allows dropping again before every Space.
+            w.set_drop_tail(true);
+            got.push((type_text(&mut w, &back, " "), kept));
+        }
+        for (doc, kept) in &got {
+            assert_eq!(doc, kept, "{got:?}");
+        }
+    }
+
+    #[test]
     fn take_back_needs_the_field_to_end_with_the_word() {
         let mut w = Word::new();
         w.set_drop_tail(true);
@@ -1033,6 +1052,7 @@ mod tests {
         assert_eq!(w.take_back(&doc), None);
     }
 
+    #[test]
     fn a_locked_word_stays_as_shown() {
         // "issue" shows "isue" until Space brings the English word back.
         let mut w = Word::new();
