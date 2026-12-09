@@ -29,7 +29,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{LEAD_CHARS, 
-    ConsoleTail, MAX_WORD_CHARS, ModifierTap, TapKey, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
+    ConsoleTail, MAX_WORD_CHARS, ModifierTap, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
 };
 
 use crate::attr;
@@ -110,6 +110,8 @@ enum Queued {
     /// Space, a digit or punctuation.
     Text(char),
     Back,
+    /// A tap of the lock key, kept in order with the letters around it.
+    Lock,
 }
 
 /// What became of a request for an edit session.
@@ -125,6 +127,8 @@ struct Inner {
     thread_mgr: Option<ITfThreadMgr>,
     tid: u32,
     thread_mgr_cookie: Option<u32>,
+    /// Our sink on the compartment the settings window bumps after a change.
+    settings_watch: Option<(ITfCompartment, u32)>,
     edit_sink: Option<(ITfSource, u32)>,
     word: Word,
     mode: EditMode,
@@ -187,6 +191,15 @@ struct Inner {
     comp_started: Option<std::time::Instant>,
     /// Ctrl+Shift tapped on their own switches Vietnamese and English.
     tap: ModifierTap,
+    /// The key whose tap alone keeps the word as shown, see
+    /// `config::lock_word_key`.
+    lock_key: Option<TapKey>,
+    /// A composition was open when the lock key went down: it ends at the
+    /// press (a modifier), so its release cannot see the word any more.
+    lock_had_comp: bool,
+    /// The word being composed started right after a locked word: emptied
+    /// with Backspace, the next letter must not compose over that word.
+    lock_boundary: bool,
     /// Clicks seen when the chord began: a click while it is held makes it
     /// a Ctrl+Shift+click, not a switch.
     tap_clicks: u32,
@@ -272,6 +285,7 @@ impl TextService {
                 thread_mgr: None,
                 tid: 0,
                 thread_mgr_cookie: None,
+                settings_watch: None,
                 edit_sink: None,
                 word: Word::new(),
                 mode: EditMode::Auto,
@@ -301,6 +315,9 @@ impl TextService {
                 types_all: config::listed_types_all(),
                 comp_started: None,
                 tap: ModifierTap::new(),
+                lock_key: Some(TapKey::Ctrl),
+                lock_had_comp: false,
+                lock_boundary: false,
                 tap_clicks: 0,
                 english: false,
                 shared: None,
@@ -417,6 +434,17 @@ fn take_back_caret(inner: &Inner, ctx: &ITfContext, ec: u32) -> Result<Option<(I
     }
     let text = edit::text_before(&sel, ec, LEAD_READ).unwrap_or_default();
     Ok((&text == left).then_some((sel, text)))
+}
+
+/// Keeps the word before the caret as shown, if one is being typed; true
+/// if one was.
+fn lock_shown_word(inner: &mut Inner) -> bool {
+    if !inner.word.shown().chars().last().is_some_and(is_word_char) {
+        return false;
+    }
+    inner.word.lock();
+    config::detail("lock key: word kept as shown");
+    true
 }
 
 fn sync_flags(read_write: bool) -> TF_CONTEXT_EDIT_CONTEXT_FLAGS {
@@ -777,8 +805,16 @@ impl TextService_Impl {
     fn recall_plan(&self, ctx: &ITfContext, vk: usize, letter: Option<char>) -> Option<Plan> {
         let id = ctx_id(ctx);
         let mut inner = self.inner.borrow_mut();
-        if clickwatch::take() && inner.recall.take().is_some() {
-            config::detail("recall: word forgotten after a click");
+        if clickwatch::take() {
+            // The caret may be on another word: a lock or a word just
+            // committed no longer applies there (as in `type_in_composition`,
+            // which no longer sees this click).
+            inner.after_commit = false;
+            inner.lock_boundary = false;
+            inner.seed_next = None;
+            if inner.recall.take().is_some() {
+                config::detail("recall: word forgotten after a click");
+            }
         }
         let r = inner.recall.as_mut()?;
         if r.ctx != id {
@@ -1305,6 +1341,20 @@ impl TextService_Impl {
             config::log("queued key dropped: no selection");
             return Ok(());
         };
+        if matches!(key, Queued::Lock) {
+            if edit::is_empty(&sel, ec)?
+                && let Ok(text) = edit::text_before(&sel, ec, LEAD_READ)
+            {
+                let composed = self.uses_composition(ctx);
+                let mut inner = self.inner.borrow_mut();
+                sync_word(&mut inner, &text);
+                if lock_shown_word(&mut inner) && composed {
+                    inner.after_commit = true;
+                    inner.lock_boundary = true;
+                }
+            }
+            return Ok(());
+        }
         let empty = edit::is_empty(&sel, ec)?;
         if !empty {
             edit::clear(&sel, ec)?;
@@ -1314,7 +1364,7 @@ impl TextService_Impl {
                 let before = edit::text_before(&sel, ec, 2)?;
                 (before.chars().last().map_or(0, char::len_utf16), String::new())
             }
-            Queued::Back => (0, String::new()),
+            Queued::Back | Queued::Lock => (0, String::new()),
             Queued::Text(c) => match self.queued_word_end(ctx, ec, &sel, empty, c)? {
                 Some(edit) => edit,
                 None => (0, c.to_string()),
@@ -1578,6 +1628,11 @@ impl TextService_Impl {
         let types_text = is_printable(vk) || letter_for(vk).is_some() || matches!(vk, 0x08 | 0xE5 | 0xE7);
         // Num Lock, Scroll Lock, volume and media keys leave the caret alone.
         let still = matches!(vk, 0x90 | 0x91 | 0xAD..=0xB3);
+        if !types_text && !still && !is_toggle_or_shift(vk) {
+            // A key that may move the caret ends a lock's hold on the next
+            // composition, the composition it ends too.
+            self.inner.borrow_mut().lock_boundary = false;
+        }
         if !types_text && !still && !is_toggle_or_shift(vk) && self.inner.borrow().composition.is_none() {
             // Keys that type no text (arrows, Home, Tab, Enter, F3 to find
             // next) may move the caret or select: the word it lands on was
@@ -1588,6 +1643,7 @@ impl TextService_Impl {
         if plan == Plan::Pass && !is_toggle_or_shift(vk) {
             let mut inner = self.inner.borrow_mut();
             inner.after_commit = false;
+            inner.lock_boundary = false;
             inner.seed_next = None;
             if letter_for(vk).is_none() {
                 let sep = is_printable(vk) && typed_char(vk).is_some_and(|c| !is_word_char(c)) && !modifier_down();
@@ -1851,6 +1907,7 @@ impl TextService_Impl {
             // A click may have put the caret back on a word.
             let mut inner = self.inner.borrow_mut();
             inner.after_commit = false;
+            inner.lock_boundary = false;
             inner.seed_next = None;
         }
         let ran = self.edit(ctx, true, move |ec| {
@@ -2025,6 +2082,11 @@ impl TextService_Impl {
             set_composition_text(&ctx2, ec, &comp, &typed)?;
             if typed.is_empty() {
                 this.finish_composition(ec);
+                // Back to the locked word: the next letter starts anew.
+                let mut inner = this.inner.borrow_mut();
+                if inner.lock_boundary {
+                    inner.after_commit = true;
+                }
             }
             Ok(())
         })
@@ -2063,6 +2125,7 @@ impl TextService_Impl {
                 let recall = keys.and_then(|keys| remembered(&ctx2, &this.inner.borrow(), keys, chars, 1));
                 this.inner.borrow_mut().recall = recall;
             }
+            this.inner.borrow_mut().lock_boundary = false;
             this.finish_composition(ec);
             this.inner.borrow_mut().after_commit = true;
             Ok(())
@@ -2407,10 +2470,17 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                     let _ = unsafe { source.UnadviseSink(cookie) };
                 }
             }
-            if let Some((comp, cookie)) = self.inner.borrow_mut().shared.take()
-                && let Ok(source) = comp.cast::<ITfSource>()
-            {
-                let _ = unsafe { source.UnadviseSink(cookie) };
+            // Taken first: a borrow in the loop head would live through the loop.
+            let watches = {
+                let mut inner = self.inner.borrow_mut();
+                [inner.shared.take(), inner.settings_watch.take()]
+            };
+            for watch in watches {
+                if let Some((comp, cookie)) = watch
+                    && let Ok(source) = comp.cast::<ITfSource>()
+                {
+                    let _ = unsafe { source.UnadviseSink(cookie) };
+                }
             }
             config::log("deactivated");
             Ok(())
@@ -2422,43 +2492,53 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
     fn ActivateEx(&self, ptim: Ref<ITfThreadMgr>, tid: u32, flags: u32) -> Result<()> {
         guard("ActivateEx", || {
             let tm = ptim.ok()?.clone();
-            {
-                let mut inner = self.inner.borrow_mut();
-                inner.thread_mgr = Some(tm.clone());
-                inner.tid = tid;
-                inner.mode = config::edit_mode();
-                inner.transitory = config::transitory();
-                inner.route = config::route();
-                inner.ignore_after_caret = config::ignore_after_caret();
-                inner.console_del = config::console_del();
-                inner.force_console = config::listed_console();
-                wingosen_typing::set_settings(config::typing_settings());
-                wingosen_typing::preload_lists();
-                inner.word.reload();
-            }
-            if self.inner.borrow().mode == EditMode::Composition {
-                start_composition_mode();
-            }
-            let km: ITfKeystrokeMgr = tm.cast()?;
-            let key_sink: ITfKeyEventSink = self.to_interface();
-            unsafe { km.AdviseKeyEventSink(tid, &key_sink, true)? };
+            // Before the settings are read: a save in between still rings.
+            self.watch_settings(&tm);
+            let activated = (|| -> Result<()> {
+                {
+                    let mut inner = self.inner.borrow_mut();
+                    inner.thread_mgr = Some(tm.clone());
+                    inner.tid = tid;
+                    inner.mode = config::edit_mode();
+                    inner.transitory = config::transitory();
+                    inner.route = config::route();
+                    inner.ignore_after_caret = config::ignore_after_caret();
+                    inner.console_del = config::console_del();
+                    inner.force_console = config::listed_console();
+                    inner.lock_key = config::lock_word_key();
+                    wingosen_typing::set_settings(config::typing_settings());
+                    wingosen_typing::preload_lists();
+                    inner.word.reload();
+                }
+                if self.inner.borrow().mode == EditMode::Composition {
+                    start_composition_mode();
+                }
+                let km: ITfKeystrokeMgr = tm.cast()?;
+                let key_sink: ITfKeyEventSink = self.to_interface();
+                unsafe { km.AdviseKeyEventSink(tid, &key_sink, true)? };
 
-            let source: ITfSource = tm.cast()?;
-            let tm_sink: ITfThreadMgrEventSink = self.to_interface();
-            let unknown: IUnknown = tm_sink.cast()?;
-            let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
-            self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
+                let source: ITfSource = tm.cast()?;
+                let tm_sink: ITfThreadMgrEventSink = self.to_interface();
+                let unknown: IUnknown = tm_sink.cast()?;
+                let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
+                self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
-            self.watch_mode(&tm);
-            self.add_button(&tm);
-            let focus = unsafe { tm.GetFocus() }.ok();
-            self.focus_changed(focus.as_ref());
-            let (mode, transitory) = {
-                let inner = self.inner.borrow();
-                (inner.mode, inner.transitory)
-            };
-            config::log(&format!("activated, mode {mode:?}, transitory {transitory:?}, flags {flags:#x}"));
-            Ok(())
+                self.watch_mode(&tm);
+                self.add_button(&tm);
+                let focus = unsafe { tm.GetFocus() }.ok();
+                self.focus_changed(focus.as_ref());
+                let (mode, transitory) = {
+                    let inner = self.inner.borrow();
+                    (inner.mode, inner.transitory)
+                };
+                config::log(&format!("activated, mode {mode:?}, transitory {transitory:?}, flags {flags:#x}"));
+                Ok(())
+            })();
+            if activated.is_err() {
+                // Deactivate does not follow a failed activation.
+                self.unwatch_settings();
+            }
+            activated
         })
     }
 }
@@ -2614,8 +2694,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 }
 
 impl ITfCompartmentEventSink_Impl for TextService_Impl {
-    fn OnChange(&self, _guid: *const GUID) -> Result<()> {
+    fn OnChange(&self, guid: *const GUID) -> Result<()> {
         guard("OnChange", || {
+            if !guid.is_null() && unsafe { *guid } == SETTINGS_COMPARTMENT {
+                self.reload_settings();
+                return Ok(());
+            }
             let Some(vietnamese) = self.shared_mode() else { return Ok(()) };
             let mut inner = self.inner.borrow_mut();
             if inner.english == !vietnamese {
@@ -2639,6 +2723,11 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
 /// sandboxed ones included (measured 2026-12-07).
 const MODE_COMPARTMENT: GUID = GUID::from_u128(0x5e0f1c2a_8b7d_4e63_a1f4_3c9d2b6e7a10);
 
+/// The settings window bumps this global compartment after it saves a
+/// setting; every process reads its settings again (measured 2026-12-09,
+/// Start search included once it may read the key).
+const SETTINGS_COMPARTMENT: GUID = GUID::from_u128(0xe4c81f5d_fcd7_439d_b220_ae29997eae1e);
+
 /// What a switch makes stale: words and keys kept for the caret's place.
 /// In English keys pass without the checks that would clear them when the
 /// caret moves, so after a switch the caret may be anywhere.
@@ -2654,6 +2743,9 @@ fn forget_for_mode(inner: &mut Inner) {
     inner.adopt = None;
     inner.reseed = None;
     inner.expect = None;
+    inner.vanished = None;
+    inner.vanished_word = None;
+    inner.watch_raw.clear();
     own_forget(inner);
 }
 
@@ -2686,6 +2778,47 @@ fn now_ms() -> u64 {
 }
 
 impl TextService_Impl {
+    /// Subscribes to the settings window's bump.
+    fn watch_settings(&self, tm: &ITfThreadMgr) {
+        let got = (|| -> Result<(ITfCompartment, u32)> {
+            let comp = unsafe { tm.GetGlobalCompartment()?.GetCompartment(&SETTINGS_COMPARTMENT)? };
+            let sink: ITfCompartmentEventSink = self.to_interface();
+            let unknown: IUnknown = sink.cast()?;
+            let cookie = unsafe { comp.cast::<ITfSource>()?.AdviseSink(&ITfCompartmentEventSink::IID, &unknown)? };
+            Ok((comp, cookie))
+        })();
+        match got {
+            Ok(w) => self.inner.borrow_mut().settings_watch = Some(w),
+            Err(e) => config::log(&format!("settings: compartment unavailable: {e:?}")),
+        }
+    }
+
+    fn unwatch_settings(&self) {
+        let watch = self.inner.borrow_mut().settings_watch.take();
+        if let Some((comp, cookie)) = watch
+            && let Ok(source) = comp.cast::<ITfSource>()
+        {
+            let _ = unsafe { source.UnadviseSink(cookie) };
+        }
+    }
+
+    /// Reads the settings the settings window offers again. The edit mode
+    /// is not one of them: the input method picks it per app, and the keys
+    /// for testing (Mode, Route, Transitory, the per-app lists) still apply
+    /// when an app starts using the input method.
+    fn reload_settings(&self) {
+        // The word is forgotten below: a composition left open would be
+        // rewritten from nothing by the next key.
+        self.end_any_composition(None);
+        let mut inner = self.inner.borrow_mut();
+        // Keys kept to replay a word were typed for the old settings.
+        forget_for_mode(&mut inner);
+        inner.lock_key = config::lock_word_key();
+        wingosen_typing::set_settings(config::typing_settings());
+        inner.word.reload();
+        config::log("settings: read again");
+    }
+
     /// Subscribes to the shared mode; the first process after sign-in sets
     /// it from the saved value.
     fn watch_mode(&self, tm: &ITfThreadMgr) {
@@ -2802,6 +2935,7 @@ impl TextService_Impl {
         let starts = key != TapKey::Other && !inner.tap.held();
         if starts {
             inner.tap_clicks = if clickwatch::start() { clickwatch::count() } else { u32::MAX };
+            inner.lock_had_comp = inner.composition.is_some();
         }
         inner.tap.down(key, now_ms());
         // Alt or Win held from before: Ctrl+Shift+Alt is a shortcut too, and
@@ -2812,17 +2946,110 @@ impl TextService_Impl {
     }
 
     fn tap_up(&self, ctx: Option<&ITfContext>, vk: usize) {
-        let tapped = {
+        let (tap, lock_key) = {
             let mut inner = self.inner.borrow_mut();
-            let tapped = inner.tap.up(tap_key(vk), now_ms());
-            // u32::MAX: clicks could not be watched; switch anyway.
-            tapped
-                && !other_modifier_down()
-                && (inner.tap_clicks == u32::MAX || inner.tap_clicks == clickwatch::count())
+            let tap = inner.tap.up(tap_key(vk), now_ms());
+            // u32::MAX: clicks could not be watched; take the tap anyway.
+            let clean = !other_modifier_down()
+                && (inner.tap_clicks == u32::MAX || inner.tap_clicks == clickwatch::count());
+            (if clean { tap } else { Tap::None }, inner.lock_key)
         };
-        if tapped {
-            self.switch_mode(ctx, "Ctrl+Shift");
+        match tap {
+            Tap::CtrlShift => self.switch_mode(ctx, "Ctrl+Shift"),
+            Tap::Single(key) if Some(key) == lock_key => self.lock_word(ctx),
+            _ => {}
         }
+    }
+
+    /// The lock key was tapped: the word stays as shown (no English word
+    /// back, no keys dropped at its end) and the next key starts a new word,
+    /// as on Linux. A tap between words changes nothing.
+    fn lock_word(&self, ctx: Option<&ITfContext>) {
+        let (had_comp, seeded) = {
+            let mut inner = self.inner.borrow_mut();
+            let had_comp = std::mem::take(&mut inner.lock_had_comp);
+            if inner.english {
+                return;
+            }
+            // A click before the tap moved the caret then, not after the lock.
+            check_clicks(&mut inner);
+            clickwatch::take();
+            // A word just rewritten outside its composition, for the next
+            // letter to compose over (`seed_next`), or one Excel moved into a
+            // new context, for the next letter to carry on (`carry`).
+            let carried = inner.carry.take().is_some() | inner.adopt.take().is_some();
+            (had_comp, inner.seed_next.take().is_some() || carried)
+        };
+        // A composition still open (Shift taps pass to the app) is committed
+        // as shown; one that ended at the press already is.
+        let open = self.inner.borrow().composition.is_some();
+        if open {
+            self.end_any_composition(ctx);
+        }
+        if open || had_comp || seeded {
+            let mut inner = self.inner.borrow_mut();
+            // The next letter must not compose over the word again.
+            inner.after_commit = true;
+            inner.lock_boundary = true;
+            inner.seed_next = None;
+            inner.recall = None;
+            inner.word.reset();
+            config::detail("lock key: composed word kept as shown");
+            return;
+        }
+        let Some(ctx) = ctx else { return };
+        if self.has_queue(ctx) {
+            // Letters typed before the tap have not reached the word yet.
+            self.queue_key(ctx, Queued::Lock);
+            return;
+        }
+        if !self.refresh_word(ctx) {
+            // The field could not be read now: lock once it can, before the
+            // keys that follow.
+            self.queue_key(ctx, Queued::Lock);
+            return;
+        }
+        let composed = self.uses_composition(ctx);
+        let mut inner = self.inner.borrow_mut();
+        if lock_shown_word(&mut inner) && composed {
+            // A composition started by the next letter would take the word
+            // before the caret up again.
+            inner.after_commit = true;
+            inner.lock_boundary = true;
+        }
+    }
+
+    /// Brings the word in step with the field before a tap of the lock key:
+    /// on the window, console and as-keys routes a letter the app typed
+    /// itself reaches the word only at the next key. False when the field
+    /// could not be read now.
+    fn refresh_word(&self, ctx: &ITfContext) -> bool {
+        if self.console_on() {
+            let mut inner = self.inner.borrow_mut();
+            let inner = &mut *inner;
+            inner.word.sync(inner.tail.word());
+            return true;
+        }
+        if self.inner.borrow().as_keys {
+            if let Some(w) = self.own_word(ctx) {
+                self.inner.borrow_mut().word.sync(&w);
+            }
+            return true;
+        }
+        if self.wants_window(ctx)
+            && let Some(hwnd) = imm::focus()
+            && let Some(feed) = imm::document_feed(hwnd)
+        {
+            let mut inner = self.inner.borrow_mut();
+            // As the next key will check it: a lock on a line or document not
+            // seen yet would be forgotten there.
+            if imm::is_scintilla(hwnd) {
+                check_document(&mut inner, hwnd);
+            }
+            sync_word(&mut inner, &feed.before());
+            return true;
+        }
+        self.sync_now(ctx)
     }
 
     /// Commits an open composition as it stands. When the app is busy the

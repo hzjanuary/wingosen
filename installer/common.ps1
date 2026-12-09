@@ -232,3 +232,154 @@ function New-ModeFile {
     New-Item -ItemType Directory -Force (Split-Path $ModeFile) | Out-Null
     [IO.File]::WriteAllText($ModeFile, 'vietnamese')
 }
+
+# The settings window lives next to the 64-bit DLL; the tray menu starts it
+# from there (32-bit apps look in the 64-bit folder too).
+$SettingsExe = 'NgoSen.Settings.exe'
+$SettingsFiles = @($SettingsExe, "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
+    'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
+    'System.Runtime.CompilerServices.Unsafe.dll',
+    'WPF-UI-LICENSE.md', 'WPF-UI-ThirdPartyNotices.txt', 'NET-PACKAGES-LICENSE.txt')
+$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk"
+# Apps in an app container (Start search) read the settings only when the key
+# lets ALL APPLICATION PACKAGES read it (measured 2026-12-09).
+$AppPackagesSid = 'S-1-15-2-1'
+
+function Stop-SettingsWindow {
+    $exe = Join-Path $Dest $SettingsExe
+    $running = @(Get-Process ([IO.Path]::GetFileNameWithoutExtension($SettingsExe)) -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $exe })
+    if ($running.Count -eq 0) { return }
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    # Stop-Process returns before Windows lets go of the files.
+    $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+    if (@($running | Where-Object { -not $_.HasExited }).Count -gt 0) {
+        throw "the settings window ($SettingsExe) is still running; close it and try again"
+    }
+}
+
+# Run before anything is changed: a failure here leaves the installed
+# version working.
+function Test-SettingsWindowReady([string]$from) {
+    foreach ($name in $SettingsFiles) {
+        if (-not (Test-Path (Join-Path $from $name))) { throw "$name not found in $from" }
+    }
+    # A file queued for deletion at restart would take the new copy with it.
+    $pending = Get-PendingRestartPaths
+    foreach ($name in $SettingsFiles) {
+        if ($pending -contains (Join-Path $Dest $name)) {
+            throw "$name is waiting for a restart to be deleted; restart Windows, then install again"
+        }
+    }
+    Stop-SettingsWindow
+}
+
+function Install-SettingsWindow([string]$from) {
+    # Every file is copied beside its target first: a copy that fails leaves
+    # the installed window whole.
+    try {
+        foreach ($name in $SettingsFiles) {
+            Copy-Item (Join-Path $from $name) (Join-Path $Dest "$name.new") -Force
+        }
+    } catch {
+        foreach ($name in $SettingsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
+        throw
+    }
+    # Names touched so far, the failing one included: Replace can move the
+    # old file to .bak and still fail.
+    $touched = @()
+    $keepBackups = $false
+    try {
+        foreach ($name in $SettingsFiles) {
+            $target = Join-Path $Dest $name
+            $touched += $name
+            if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, "$target.bak") }
+            else { [IO.File]::Move("$target.new", $target) }
+        }
+    } catch {
+        # Put back what was replaced, so the installed window still opens.
+        foreach ($name in $touched) {
+            $target = Join-Path $Dest $name
+            try {
+                if (Test-Path "$target.bak") { Copy-Item "$target.bak" $target -Force -ErrorAction Stop }
+                # A new file that was moved in goes; one still staged was never placed.
+                elseif (-not (Test-Path "$target.new")) { Remove-Item $target -Force -ErrorAction Stop }
+            } catch { $keepBackups = $true }
+        }
+        throw
+    } finally {
+        foreach ($name in $SettingsFiles) {
+            Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
+            # A backup that could not be put back is the only old copy.
+            if (-not $keepBackups) { Remove-Item (Join-Path $Dest "$name.bak") -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($Shortcut)
+    $link.TargetPath = Join-Path $Dest $SettingsExe
+    $link.WorkingDirectory = $Dest
+    $link.Description = "$AppName - C$([char]0xE0)i $([char]0x111)$([char]0x1EB7)t"
+    $link.Save()
+}
+
+function Remove-SettingsWindow {
+    Stop-SettingsWindow
+    Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
+    # The number left for a restart: the folder cannot go before them.
+    $left = 0
+    foreach ($name in $SettingsFiles) {
+        $path = Join-Path $Dest $name
+        if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
+    }
+    $left
+}
+
+function Get-AppPackagesRule([int]$rights) {
+    $sid = New-Object Security.Principal.SecurityIdentifier $AppPackagesSid
+    New-Object Security.AccessControl.RegistryAccessRule($sid, [Security.AccessControl.RegistryRights]$rights, 'ContainerInherit', 'None', 'Allow')
+}
+
+# Set when this installer added the grant; a grant that was there before
+# stays at uninstall.
+$GrantMark = 'InstallerGrantedAppPackagesRights'
+
+# The rights ALL APPLICATION PACKAGES already has on the key, explicitly.
+function Get-AppPackagesRights {
+    $sid = New-Object Security.Principal.SecurityIdentifier $AppPackagesSid
+    $rights = 0
+    foreach ($r in (Get-Acl $SettingsKey).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])) {
+        # Rights on the key itself, which the input method reads; InheritOnly
+        # rules give it nothing.
+        if ($r.IdentityReference -eq $sid -and $r.AccessControlType -eq 'Allow' -and
+            -not ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) {
+            $rights = $rights -bor [int]$r.RegistryRights
+        }
+    }
+    $rights
+}
+
+function Grant-AppPackagesRead {
+    # New-Item -Force on an existing key would wipe the user's other values.
+    if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey | Out-Null }
+    $read = [int][Security.AccessControl.RegistryRights]::ReadKey
+    $added = $read -band (-bnot (Get-AppPackagesRights))
+    if ($added -eq 0) { return }
+    # Rights an earlier install added and someone took away are still ours.
+    $added = $added -bor [int](Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).$GrantMark
+    $acl = Get-Acl $SettingsKey
+    $acl.AddAccessRule((Get-AppPackagesRule $added))
+    Set-Acl $SettingsKey $acl
+    # A partial grant from someone else merges into ours: uninstall takes
+    # back only the rights recorded here.
+    Set-ItemProperty $SettingsKey $GrantMark $added -Type DWord
+}
+
+function Revoke-AppPackagesRead {
+    if (-not (Test-Path $SettingsKey)) { return }
+    $added = (Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).$GrantMark
+    if (-not $added) { return }
+    $acl = Get-Acl $SettingsKey
+    [void]$acl.RemoveAccessRule((Get-AppPackagesRule ([int]$added)))
+    Set-Acl $SettingsKey $acl
+    Remove-ItemProperty $SettingsKey $GrantMark -ErrorAction SilentlyContinue
+}

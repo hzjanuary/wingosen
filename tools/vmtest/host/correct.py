@@ -19,13 +19,14 @@ import apps
 import ime
 import probe
 import runlog
-from cases import CARET_SENTENCES, DROP_SENTENCES, ENGLISH_SENTENCES, LINE_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS
+from cases import (CARET_SENTENCES, DROP_SENTENCES, ENGLISH_SENTENCES, LINE_SENTENCES, LOCK_SENTENCES, SENTENCES,
+                   VNI_SENTENCES, WORDS)
 from vm import caret_blink, click, press, read_all, roll, shot
 
 
 # Suites whose cases count only next to a control that restored (case 0, or
 # the case before a click case).
-GATED = ('caret', 'lines', 'dropkeys')
+GATED = ('caret', 'lines', 'lock', 'dropkeys')
 # Multiline editors the lines suite was checked in.
 LINE_APPS = {'notepad', 'npp', 'vscode'}
 
@@ -76,7 +77,8 @@ def main():
     ap.add_argument('--apps', required=True)
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
-    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret', 'lines', 'dropkeys'], default='sentences')
+    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret', 'lines', 'lock', 'dropkeys'],
+                    default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
     ap.add_argument('--set', action='append', metavar='NAME=VALUE',
@@ -90,9 +92,10 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases == 'lines' and a.roll:
-        # Rolled keys cannot send the arrows its cases use.
-        ap.error('--cases lines does not take --roll')
+    if a.cases in ('lines', 'lock') and a.roll:
+        # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
+        # down into the next key (Ctrl+D) where lock taps it alone.
+        ap.error(f'--cases {a.cases} does not take --roll')
     if a.cases == 'lines' and not set(a.apps.split(',')) <= LINE_APPS:
         # Its cases cross lines with Enter: a shell would run the line, a
         # single-line field (swingfield, an address bar) would drop it.
@@ -107,6 +110,9 @@ def main():
         left = sorted(ime.route_settings().split())
         if left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
             ap.error(f'--cases caret runs on the installed routes only; the VM has {left}')
+    if a.cases == 'lock' and ime.lock_word_key().lower() not in ('', 'ctrl'):
+        # Its cases tap Ctrl: another lock key (or none) fails a working build.
+        ap.error('--cases lock needs LockWordKey unset or ctrl on the VM')
     settings = ime.parse_settings(a.set)
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.
@@ -124,7 +130,7 @@ def main():
         pace = f'{int(a.gap * 1000)} ms/key'
         type_keys = lambda keys: press(keys, a.gap)  # noqa: E731
     cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES,
-             'lines': LINE_SENTENCES, 'dropkeys': DROP_SENTENCES}.get(a.cases, SENTENCES)
+             'lines': LINE_SENTENCES, 'lock': LOCK_SENTENCES, 'dropkeys': DROP_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
     print(run, flush=True)
