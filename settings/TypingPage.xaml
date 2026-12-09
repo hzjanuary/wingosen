@@ -28,7 +28,7 @@
                 <Setter TargetName="Fill" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
               </Trigger>
               <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="Fill" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                <Setter TargetName="Fill" Property="Background" Value="{DynamicResource SegmentFillBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
                 <Setter Property="FontWeight" Value="SemiBold" />
               </Trigger>

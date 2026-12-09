@@ -3,7 +3,7 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:local="clr-namespace:NgoSen.Settings"
-                 Title="Ngó Sen – Cài đặt" Width="1040" Height="700" MinWidth="640" MinHeight="480"
+                 Title="Ngó Sen – Cài đặt" Width="1040" Height="700" MinWidth="900" MinHeight="480"
                  WindowStartupLocation="CenterScreen"
                  ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica" WindowCornerPreference="Round">
   <Grid>

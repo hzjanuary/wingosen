@@ -2657,11 +2657,12 @@ impl TextService_Impl {
     /// testing (Route, Transitory, the per-app lists) still apply when an
     /// app starts using the input method.
     fn reload_settings(&self) {
+        // The word is forgotten below: a composition left open would be
+        // rewritten from nothing by the next key.
+        self.end_any_composition(None);
         let mode = config::edit_mode();
         let changed = self.inner.borrow().set_mode != mode;
         if changed {
-            // The word in progress belongs to the old way of editing.
-            self.end_any_composition(None);
             let mut inner = self.inner.borrow_mut();
             forget_for_mode(&mut inner);
             inner.set_mode = mode;

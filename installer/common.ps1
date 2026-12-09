@@ -238,15 +238,22 @@ function New-ModeFile {
 $SettingsExe = 'NgoSen.Settings.exe'
 $SettingsFiles = @($SettingsExe, "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
     'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
-    'System.Runtime.CompilerServices.Unsafe.dll')
+    'System.Runtime.CompilerServices.Unsafe.dll',
+    'WPF-UI-LICENSE.md', 'WPF-UI-ThirdPartyNotices.txt', 'NET-PACKAGES-LICENSE.txt')
 $Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk"
 # Apps in an app container (Start search) read the settings only when the key
 # lets ALL APPLICATION PACKAGES read it (measured 2026-12-09).
 $AppPackagesSid = 'S-1-15-2-1'
 
 function Stop-SettingsWindow {
-    Get-Process ([IO.Path]::GetFileNameWithoutExtension($SettingsExe)) -ErrorAction SilentlyContinue |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+    $running = @(Get-Process ([IO.Path]::GetFileNameWithoutExtension($SettingsExe)) -ErrorAction SilentlyContinue)
+    if ($running.Count -eq 0) { return }
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    # Stop-Process returns before Windows lets go of the files.
+    $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+    if (@($running | Where-Object { -not $_.HasExited }).Count -gt 0) {
+        throw "the settings window ($SettingsExe) is still running; close it and try again"
+    }
 }
 
 function Install-SettingsWindow([string]$from) {
@@ -278,17 +285,37 @@ function Get-AppPackagesRule {
     New-Object Security.AccessControl.RegistryAccessRule($sid, 'ReadKey', 'ContainerInherit', 'None', 'Allow')
 }
 
+# Set when this installer added the grant; a grant that was there before
+# stays at uninstall.
+$GrantMark = 'InstallerGrantedAppPackages'
+
+function Test-AppPackagesRead {
+    $sid = New-Object Security.Principal.SecurityIdentifier $AppPackagesSid
+    $rules = (Get-Acl $SettingsKey).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])
+    foreach ($r in $rules) {
+        if ($r.IdentityReference -eq $sid -and $r.AccessControlType -eq 'Allow' -and
+            ($r.RegistryRights -band [Security.AccessControl.RegistryRights]::ReadKey) -eq [Security.AccessControl.RegistryRights]::ReadKey) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Grant-AppPackagesRead {
     # New-Item -Force on an existing key would wipe the user's other values.
     if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey | Out-Null }
+    if (Test-AppPackagesRead) { return }
     $acl = Get-Acl $SettingsKey
     $acl.AddAccessRule((Get-AppPackagesRule))
     Set-Acl $SettingsKey $acl
+    Set-ItemProperty $SettingsKey $GrantMark 1 -Type DWord
 }
 
 function Revoke-AppPackagesRead {
     if (-not (Test-Path $SettingsKey)) { return }
+    if ((Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue).$GrantMark -ne 1) { return }
     $acl = Get-Acl $SettingsKey
     [void]$acl.RemoveAccessRule((Get-AppPackagesRule))
     Set-Acl $SettingsKey $acl
+    Remove-ItemProperty $SettingsKey $GrantMark -ErrorAction SilentlyContinue
 }

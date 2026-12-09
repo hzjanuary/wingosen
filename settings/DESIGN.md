@@ -35,8 +35,10 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
    - The app icon in the title bar (`ngosen.ico`, `ngosen-256.png`, from the Linux icon).
    - The wordmark "Ngó Sen" at the top of the navigation pane, 26px, with diacritics, never bold.
    - The typing mode (Tự chọn, Gõ Sen, Gạch chân) as a segmented row; the checked button is filled
-     enamel with `on-enamel` text. WPF UI would pick black text on enamel-dark (4.1:1); on-enamel
-     gives 4.6:1 there and 5.7:1 on enamel.
+     enamel with `on-enamel` text (system highlight colours in high contrast). Gạch chân chosen here
+     shows the underline; compositions the input method picks by itself (Chromium, Word) do not.
+     WPF UI would pick black text on enamel-dark (4.1:1); on-enamel gives 4.6:1 there and 5.7:1 on
+     enamel.
    - Typed text at 17px: the keys-to-result example under Kiểu gõ and the Gõ thử field.
 4. **Changes save at once.** No OK or Apply. A change writes `HKCU\Software\wingosen`, then bumps
    a global TSF compartment so every running copy of the input method reads its settings again.
@@ -49,7 +51,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 ## Layout
 
-- Window 1040×700 (min 640×480), title bar 40px, navigation pane 288px.
+- Window 1040×700 (min 900×480: the navigation pane and the mode row both fit), title bar 40px,
+  navigation pane 288px.
 - Pages: Gõ chữ now; Gõ tắt, Phím, Giao diện, Kiểm tra máy, Giới thiệu come with later changes.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.

@@ -168,7 +168,11 @@ pub fn compose_over_word() -> bool {
 /// Whether a chosen composition is drawn without an underline. Set
 /// PlainComposition to 0 to see the app's underline.
 pub fn plain_composition() -> bool {
-    dword_value(&w!("PlainComposition")) != Some(0)
+    match dword_value(&w!("PlainComposition")) {
+        Some(v) => v != 0,
+        // "Gạch chân" chosen in the settings window promises the underline.
+        None => string_value(&w!("Mode")).as_deref() != Some("composition"),
+    }
 }
 
 /// Whether this process is listed in ConsoleProcs (experimental): a
