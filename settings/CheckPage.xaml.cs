@@ -5,7 +5,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using Wpf.Ui.Controls;
 
 namespace NgoSen.Settings
@@ -15,8 +14,8 @@ namespace NgoSen.Settings
     {
         public string Title { get; set; }
         public string Detail { get; set; }
-        public SymbolRegular Symbol { get; set; }
-        public Brush Colour { get; set; }
+        public bool Ok { get; set; }
+        public SymbolRegular Symbol => Ok ? SymbolRegular.CheckmarkCircle24 : SymbolRegular.ErrorCircle24;
         public string Spoken => $"{Title}: {Detail}";
     }
 
@@ -48,8 +47,7 @@ namespace NgoSen.Settings
             {
                 Title = c.Title,
                 Detail = c.Detail,
-                Symbol = c.Ok ? SymbolRegular.CheckmarkCircle24 : SymbolRegular.ErrorCircle24,
-                Colour = (Brush)FindResource(c.Ok ? "SystemFillColorSuccessBrush" : "SystemFillColorCriticalBrush"),
+                Ok = c.Ok,
             }).ToList();
             var failed = checks.Count(c => !c.Ok);
             Summary.Text = failed == 0 ? "Mọi thứ đã sẵn sàng" : $"Có {failed} việc cần sửa";
@@ -74,6 +72,9 @@ namespace NgoSen.Settings
         {
             ShowChecks();
             ShowFolder();
+            // Focus stays on the button: the event makes the new summary speak.
+            System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(Summary)
+                ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
         }
 
         void OnLog(object sender, RoutedEventArgs e)

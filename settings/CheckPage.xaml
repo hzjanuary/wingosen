@@ -35,8 +35,19 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                   </Grid.ColumnDefinitions>
-                  <ui:SymbolIcon Symbol="{Binding Symbol}" Filled="True" FontSize="20" Margin="0,0,12,0"
-                                 VerticalAlignment="Top" Foreground="{Binding Colour}" />
+                  <!-- Dynamic: the colours follow a theme change while the page is open. -->
+                  <ui:SymbolIcon Symbol="{Binding Symbol}" Filled="True" FontSize="20" Margin="0,0,12,0" VerticalAlignment="Top">
+                    <ui:SymbolIcon.Style>
+                      <Style TargetType="ui:SymbolIcon">
+                        <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding Ok}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </ui:SymbolIcon.Style>
+                  </ui:SymbolIcon>
                   <StackPanel Grid.Column="1">
                     <TextBlock Text="{Binding Title}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                     <TextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap"

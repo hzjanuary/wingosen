@@ -53,7 +53,8 @@ namespace NgoSen.Settings
             }
         }
 
-        static readonly Regex DllName = new Regex(@"wingosen-tsf-(?<version>[0-9.]+)-(?<stamp>[0-9]{12})\.dll$", RegexOptions.IgnoreCase);
+        // A reinstall over a DLL still loaded names the new one "-2", "-3"...
+        static readonly Regex DllName = new Regex(@"wingosen-tsf-(?<version>[0-9.]+)-(?<stamp>[0-9]{12})(-[0-9]+)?\.dll$", RegexOptions.IgnoreCase);
 
         /// "0.1.0" and the build stamp (UTC yyyyMMddHHmm) from the registered
         /// DLL's name; the window's own version when none is registered.
@@ -169,7 +170,7 @@ namespace NgoSen.Settings
         static Check AppContainersRead()
         {
             var check = new Check { Title = "Ô tìm kiếm của Start theo cài đặt này" };
-            RegistryRights rights = 0;
+            RegistryRights rights = 0, denied = 0;
             try
             {
                 using (var k = Registry.CurrentUser.OpenSubKey(@"Software\wingosen"))
@@ -179,14 +180,15 @@ namespace NgoSen.Settings
                     foreach (RegistryAccessRule r in rules ?? (System.Collections.IEnumerable)new RegistryAccessRule[0])
                     {
                         // Rights on the key itself, which the input method reads.
-                        if (r.IdentityReference.Equals(sid) && r.AccessControlType == AccessControlType.Allow
-                            && (r.PropagationFlags & PropagationFlags.InheritOnly) == 0)
-                            rights |= r.RegistryRights;
+                        if (!r.IdentityReference.Equals(sid) || (r.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
+                        if (r.AccessControlType == AccessControlType.Allow) rights |= r.RegistryRights;
+                        else denied |= r.RegistryRights;
                     }
                 }
             }
             catch (Exception e) when (Store.IsWriteError(e)) { }
-            check.Ok = (rights & RegistryRights.ReadKey) == RegistryRights.ReadKey;
+            // A deny wins over any allow.
+            check.Ok = (rights & ~denied & RegistryRights.ReadKey) == RegistryRights.ReadKey;
             check.Detail = check.Ok
                 ? "Cùng kiểu gõ như các app khác. Gõ tắt thì không có ở đó."
                 : "Ô tìm kiếm của Start và vài app khác đang gõ theo cài đặt mặc định.";
@@ -196,8 +198,9 @@ namespace NgoSen.Settings
 
         // One focus event as the input method logs it ("[exe:pid] focus: ...").
         // The fixed character set keeps anything else out of the report.
+        // The name is the file name as Windows has it, any printable text.
         static readonly Regex FocusLine = new Regex(
-            @"^\[(?<exe>[A-Za-z0-9 ._()-]{1,80}):[0-9]{1,10}\] (?<what>focus: document (?<doc>yes|no), [A-Za-z0-9 ,:()_\[\]{}-]{1,300})$");
+            @"^\[(?<exe>[^\x00-\x1f]{1,260}):[0-9]{1,10}\] (?<what>focus: document (?<doc>yes|no), [A-Za-z0-9 ,:()_\[\]{}-]{1,300})$");
         const int LogTail = 2 * 1024 * 1024;
 
         /// Each app's last focus event with a document, from the end of the
@@ -219,17 +222,19 @@ namespace NgoSen.Settings
             {
                 return lines;
             }
-            var last = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // The newest line with a field, else the newest line.
+            var field = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var any = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var line in text.Split('\n'))
             {
                 var m = FocusLine.Match(line.TrimEnd('\r'));
                 if (!m.Success) continue;
                 var exe = m.Groups["exe"].Value;
-                // A field beats the desktop or a window without one.
-                if (m.Groups["doc"].Value == "yes" || !last.ContainsKey(exe)) last[exe] = m.Groups["what"].Value;
+                any[exe] = m.Groups["what"].Value;
+                if (m.Groups["doc"].Value == "yes") field[exe] = m.Groups["what"].Value;
             }
-            foreach (var p in last.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
-                lines.Add($"  {p.Key}: {p.Value}");
+            foreach (var exe in any.Keys.OrderBy(e => e, StringComparer.OrdinalIgnoreCase))
+                lines.Add($"  {exe}: {(field.TryGetValue(exe, out var f) ? f : any[exe])}");
             return lines;
         }
 

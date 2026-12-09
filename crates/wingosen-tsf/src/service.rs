@@ -2266,19 +2266,26 @@ impl TextService_Impl {
             own_forget(&mut inner);
         }
         let ctx = doc.and_then(|d| unsafe { d.GetTop() }.ok());
+        let (line, console) = self.focus_facts(doc, ctx.as_ref());
+        let mut inner = self.inner.borrow_mut();
+        inner.console = console || inner.force_console;
+        drop(inner);
+        config::log(&line);
+        self.attach_edit_sink(ctx);
+    }
+
+    /// The focus line for the log, text-free, and whether the thread is a
+    /// console's. settings/Machine.cs reads the line back for its report.
+    fn focus_facts(&self, doc: Option<&ITfDocumentMgr>, ctx: Option<&ITfContext>) -> (String, bool) {
         let open = self.inner.borrow().thread_mgr.as_ref().and_then(|tm| {
             compartment(&tm.cast().ok()?, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE)
         });
-        let disabled = ctx
-            .as_ref()
-            .and_then(|c| compartment(&c.cast().ok()?, &GUID_COMPARTMENT_KEYBOARD_DISABLED));
+        let disabled = ctx.and_then(|c| compartment(&c.cast().ok()?, &GUID_COMPARTMENT_KEYBOARD_DISABLED));
         // Transitory contexts are the ones Windows builds for apps that only
         // speak IMM32; their text is a stand-in, not the app's document.
-        let transitory = ctx
-            .as_ref()
-            .and_then(|c| unsafe { c.GetStatus() }.ok())
-            .map(|s| s.dwStaticFlags & TS_SS_TRANSITORY != 0);
-        let emulated = ctx.as_ref().map(is_imm_emulated);
+        let transitory =
+            ctx.and_then(|c| unsafe { c.GetStatus() }.ok()).map(|s| s.dwStaticFlags & TS_SS_TRANSITORY != 0);
+        let emulated = ctx.map(is_imm_emulated);
         // Consoles (Windows Terminal, conhost) activate TSF with TF_TMAE_CONSOLE.
         let active_flags = self
             .inner
@@ -2287,15 +2294,12 @@ impl TextService_Impl {
             .as_ref()
             .and_then(|tm| unsafe { tm.cast::<ITfThreadMgrEx>().ok()?.GetActiveFlags().ok() });
         let console = active_flags.is_some_and(|f| f & TF_TMAE_CONSOLE != 0);
-        let mut inner = self.inner.borrow_mut();
-        inner.console = console || inner.force_console;
-        drop(inner);
-        config::log(&format!(
+        let line = format!(
             "focus: document {}, context {}, transitory {transitory:?}, imm emulated {emulated:?}, keyboard open {open:?}, disabled {disabled:?}, active flags {active_flags:x?}",
             yes_no(doc.is_some()),
             yes_no(ctx.is_some())
-        ));
-        self.attach_edit_sink(ctx);
+        );
+        (line, console)
     }
 }
 
@@ -2876,7 +2880,17 @@ impl TextService_Impl {
     /// for testing (Mode, Route, Transitory, the per-app lists) still apply
     /// when an app starts using the input method.
     fn reload_settings(&self) {
-        config::reload_log_level();
+        let logging = config::log_on();
+        if config::reload_log_level() >= 1 && !logging {
+            // Logging just turned on: note the field already focused, which
+            // no focus change will report.
+            let tm = self.inner.borrow().thread_mgr.clone();
+            if let Some(doc) = tm.and_then(|tm| unsafe { tm.GetFocus() }.ok()) {
+                let ctx = unsafe { doc.GetTop() }.ok();
+                let (line, _) = self.focus_facts(Some(&doc), ctx.as_ref());
+                config::log(&line);
+            }
+        }
         let typing = config::typing_settings();
         // A save that leaves typing as it was (the taskbar icon, the lock
         // key) keeps the word being typed. Compared with this thread's word:
