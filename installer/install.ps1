@@ -17,7 +17,9 @@ try {
     $dll = Get-FreeDllPath $Dest $src.Name
     Copy-Item $src.FullName $dll -Force
     Invoke-Regsvr32 $dll
+    Install-SettingsWindow (Join-Path $PSScriptRoot 'settings')
     Set-TestSettings
+    Grant-AppPackagesRead
     New-ModeFile
 
     $hadVietnamese = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -eq 'vi' }).Count -gt 0

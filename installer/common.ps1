@@ -232,3 +232,63 @@ function New-ModeFile {
     New-Item -ItemType Directory -Force (Split-Path $ModeFile) | Out-Null
     [IO.File]::WriteAllText($ModeFile, 'vietnamese')
 }
+
+# The settings window lives next to the 64-bit DLL; the tray menu starts it
+# from there (32-bit apps look in the 64-bit folder too).
+$SettingsExe = 'NgoSen.Settings.exe'
+$SettingsFiles = @($SettingsExe, "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
+    'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
+    'System.Runtime.CompilerServices.Unsafe.dll')
+$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk"
+# Apps in an app container (Start search) read the settings only when the key
+# lets ALL APPLICATION PACKAGES read it (measured 2026-12-09).
+$AppPackagesSid = 'S-1-15-2-1'
+
+function Stop-SettingsWindow {
+    Get-Process ([IO.Path]::GetFileNameWithoutExtension($SettingsExe)) -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+function Install-SettingsWindow([string]$from) {
+    Stop-SettingsWindow
+    foreach ($name in $SettingsFiles) {
+        $src = Join-Path $from $name
+        if (-not (Test-Path $src)) { throw "$name not found in $from" }
+        Copy-Item $src (Join-Path $Dest $name) -Force
+    }
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($Shortcut)
+    $link.TargetPath = Join-Path $Dest $SettingsExe
+    $link.WorkingDirectory = $Dest
+    $link.Description = "$AppName - C$([char]0xE0)i $([char]0x111)$([char]0x1EB7)t"
+    $link.Save()
+}
+
+function Remove-SettingsWindow {
+    Stop-SettingsWindow
+    Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
+    foreach ($name in $SettingsFiles) {
+        $path = Join-Path $Dest $name
+        if (Test-Path $path) { [void](Remove-FileOrLater $path) }
+    }
+}
+
+function Get-AppPackagesRule {
+    $sid = New-Object Security.Principal.SecurityIdentifier $AppPackagesSid
+    New-Object Security.AccessControl.RegistryAccessRule($sid, 'ReadKey', 'ContainerInherit', 'None', 'Allow')
+}
+
+function Grant-AppPackagesRead {
+    # New-Item -Force on an existing key would wipe the user's other values.
+    if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey | Out-Null }
+    $acl = Get-Acl $SettingsKey
+    $acl.AddAccessRule((Get-AppPackagesRule))
+    Set-Acl $SettingsKey $acl
+}
+
+function Revoke-AppPackagesRead {
+    if (-not (Test-Path $SettingsKey)) { return }
+    $acl = Get-Acl $SettingsKey
+    [void]$acl.RemoveAccessRule((Get-AppPackagesRule))
+    Set-Acl $SettingsKey $acl
+}

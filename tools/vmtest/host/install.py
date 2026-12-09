@@ -14,9 +14,14 @@ from vm import VM_USER, gput, start_agent, sysps
 
 def put_package(folder):
     sysps(r'Remove-Item C:\t\pkg -Recurse -Force -ea 0; mkdir C:\t\pkg -Force | Out-Null')
-    for name in sorted(os.listdir(folder)):
-        with open(os.path.join(folder, name), 'rb') as f:
-            gput('C:\\t\\pkg\\' + name, f.read())
+    for top, _, files in os.walk(folder):
+        rel = os.path.relpath(top, folder)
+        dest = 'C:\\t\\pkg' + ('' if rel == '.' else '\\' + rel.replace('/', '\\'))
+        if rel != '.':
+            sysps('mkdir "%s" -Force | Out-Null' % dest)
+        for name in sorted(files):
+            with open(os.path.join(top, name), 'rb') as f:
+                gput(dest + '\\' + name, f.read())
 
 
 def run_script(which):

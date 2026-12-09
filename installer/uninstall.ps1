@@ -2,6 +2,8 @@
 try {
     Remove-TipFromUser
     Remove-TestSettings
+    Revoke-AppPackagesRead
+    Remove-SettingsWindow
     Restore-WindowsCtrlShift
     Remove-Item $ModeFile -Force -ErrorAction SilentlyContinue
     Unregister-All
