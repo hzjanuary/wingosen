@@ -25,6 +25,7 @@ use crate::{CLSID_WINGOSEN, config, guard};
 
 const MENU_SWITCH: u32 = 1;
 const MENU_ABOUT: u32 = 2;
+const MENU_SETTINGS: u32 = 3;
 
 /// One line that names the mode a click goes to.
 fn switch_label(english: bool) -> &'static str {
@@ -141,6 +142,7 @@ impl ModeButton {
         match id {
             MENU_SWITCH => self.switch_to(!self.english()),
             MENU_ABOUT => show_about_later(),
+            MENU_SETTINGS => open_settings(),
             _ => {}
         }
     }
@@ -174,6 +176,9 @@ impl ModeButton {
         unsafe {
             let _ = AppendMenuW(menu, MF_STRING, MENU_SWITCH as usize, &switch);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            if !sandboxed() {
+                let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS as usize, w!("Cài đặt…"));
+            }
             let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT as usize, w!("Giới thiệu Ngó Sen"));
             // Without it the menu stays open after a click elsewhere.
             let _ = SetForegroundWindow(owner);
@@ -248,6 +253,9 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
             };
             add(MENU_SWITCH, 0, switch_label(english))?;
             add(0, TF_LBMENUF_SEPARATOR, "")?;
+            if !sandboxed() {
+                add(MENU_SETTINGS, 0, "Cài đặt…")?;
+            }
             add(MENU_ABOUT, 0, "Giới thiệu Ngó Sen")?;
             Ok(())
         })
@@ -354,6 +362,73 @@ fn highest_own_window(mut hwnd: HWND) -> HWND {
             return hwnd;
         }
         hwnd = parent;
+    }
+}
+
+/// Whether this process runs in an app container (Start search): it may
+/// not start another program, so the menu leaves the settings out there
+/// (measured 2026-12-09).
+fn sandboxed() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenIsAppContainer};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        return false;
+    }
+    let mut value = 0u32;
+    let mut len = 0u32;
+    let ok = unsafe {
+        GetTokenInformation(token, TokenIsAppContainer, Some((&mut value as *mut u32).cast()), 4, &mut len)
+    }
+    .is_ok();
+    unsafe {
+        let _ = CloseHandle(token);
+    }
+    ok && value != 0
+}
+
+/// Starts the settings window installed next to this DLL. A window already
+/// open comes to the front instead (the window sees to that).
+fn open_settings() {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+    use windows::Win32::System::Threading::{
+        CreateProcessW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
+    };
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetModuleFileNameW(Some(crate::module().into()), &mut buf) } as usize;
+    let dll = String::from_utf16_lossy(&buf[..n]);
+    let Some(dir) = std::path::Path::new(&dll).parent() else { return };
+    let mut exe = dir.join("NgoSen.Settings.exe");
+    if !exe.exists()
+        && let Some(pf64) = std::env::var_os("ProgramW6432")
+    {
+        exe = std::path::Path::new(&pf64).join("wingosen").join("NgoSen.Settings.exe");
+    }
+    let mut cmd: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
+    let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+    let mut pi = PROCESS_INFORMATION::default();
+    let started = unsafe {
+        CreateProcessW(
+            None,
+            Some(windows_core::PWSTR(cmd.as_mut_ptr())),
+            None,
+            None,
+            false,
+            PROCESS_CREATION_FLAGS(0),
+            None,
+            None,
+            &si,
+            &mut pi,
+        )
+    };
+    match started {
+        Ok(()) => unsafe {
+            let _ = CloseHandle(pi.hProcess);
+            let _ = CloseHandle(pi.hThread);
+        },
+        Err(e) => config::log(&format!("menu: settings window did not start: {e:?}")),
     }
 }
 
