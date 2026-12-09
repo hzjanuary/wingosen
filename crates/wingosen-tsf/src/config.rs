@@ -3,6 +3,7 @@
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
 use windows::Win32::Foundation::WIN32_ERROR;
@@ -214,6 +215,10 @@ const MAX_TABLE_UNITS: usize = 4 * 1024 * 1024;
 
 static MACROS_READ: AtomicBool = AtomicBool::new(false);
 
+/// Held from reading the settings to handing them on: of two threads that
+/// read them, the one that read last publishes last.
+static MACROS_LOADING: Mutex<()> = Mutex::new(());
+
 /// Gives the typing core the user's macros: the Macros and CapitalizeMacros
 /// switches, and the table in the subkey Macros (value Table, lines of
 /// "abbreviation<TAB>text"). The subkey is not readable from app containers
@@ -223,6 +228,7 @@ pub fn load_macros(again: bool) {
     if MACROS_READ.swap(true, Ordering::SeqCst) && !again {
         return;
     }
+    let _loading = MACROS_LOADING.lock().unwrap_or_else(PoisonError::into_inner);
     let on = wingosen_typing::macros_on(dword_value(&w!("Macros")));
     let capitalize = wingosen_typing::capitalize_macros(dword_value(&w!("CapitalizeMacros")));
     let lines = if on { macro_lines() } else { Vec::new() };

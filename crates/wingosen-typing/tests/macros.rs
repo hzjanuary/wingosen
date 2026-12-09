@@ -9,7 +9,7 @@ use wingosen_typing::{Word, set_macros, trailing_word};
 static TURN: Mutex<()> = Mutex::new(());
 
 fn table() -> Vec<String> {
-    ["vn\tViệt Nam", "hn\tHà Nội", "ngay\t$DATE"].iter().map(|s| s.to_string()).collect()
+    ["vn\tViệt Nam", "hn\tHà Nội", "ngay\t$DATE", "k\tkhông", "đc\tđược"].iter().map(|s| s.to_string()).collect()
 }
 
 /// Types `keys` into an empty field; `|` is a tap of the lock key.
@@ -52,6 +52,8 @@ fn an_abbreviation_takes_the_case_it_was_typed_in() {
     assert_eq!(typed("Hn "), "Hà Nội ");
     // Other words still type as usual.
     assert_eq!(typed("vieetj "), "việt ");
+    // A key with Vietnamese letters matches the word as shown.
+    assert_eq!(typed("ddc "), "được ");
 }
 
 #[test]
@@ -101,6 +103,31 @@ fn only_a_whole_typed_word_expands() {
     let mut w = Word::new();
     assert_eq!(type_keys(&mut w, "a|vn "), "avn ");
     assert_eq!(type_keys(&mut w, "vn "), "việt nam ");
+}
+
+#[test]
+fn a_one_letter_word_already_in_the_field_stays() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    // Typed, it expands.
+    assert_eq!(typed("k "), "không ");
+    // The caret lands after a "k" that was there: no key made it.
+    let mut w = Word::new();
+    w.moved();
+    w.sync("k");
+    assert!(!w.end_changes(' '));
+    // Nor when a key is typed after it.
+    let mut w = Word::new();
+    w.moved();
+    w.sync("v");
+    assert!(!w.would_change('n'));
+    w.sync("vn");
+    assert!(!w.end_changes(' '));
+    // An English word typed after a click still comes back ("isue" is
+    // "issue"): only macros wait for a typed key.
+    let mut w = Word::new();
+    w.moved();
+    assert_eq!(type_keys(&mut w, "issue "), "issue ");
 }
 
 #[test]

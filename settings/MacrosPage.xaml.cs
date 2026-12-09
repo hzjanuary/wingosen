@@ -26,6 +26,10 @@ namespace NgoSen.Settings
         const int MaxKey = 32;
         const int MaxText = 500;
         const int MaxEntries = 2000;
+        // Letters other than a to z that Vietnamese typing makes.
+        const string VietnameseLetters = "àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ";
+        // Rows built at once; search reaches the others.
+        const int MaxShown = 200;
 
         List<MacroEntry> entries = new List<MacroEntry>();
         // The key of the line being edited; null when adding.
@@ -54,9 +58,12 @@ namespace NgoSen.Settings
 
         public void SetNarrow(bool narrow) => Pages.Fit(Body, narrow);
 
-        // An abbreviation the input method expands: letters only, since a
-        // digit or a symbol ends the word before it.
-        static bool ValidKey(string key) => key.Length >= 1 && key.Length <= MaxKey && key.All(char.IsLetter);
+        // An abbreviation the input method expands: letters the keyboard
+        // types, since a digit or a symbol ends the word before it.
+        static bool ValidKey(string key) => key.Length >= 1 && key.Length <= MaxKey && key.All(TypableLetter);
+
+        static bool TypableLetter(char c) =>
+            c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || VietnameseLetters.IndexOf(char.ToLowerInvariant(c)) >= 0;
 
         // One line: a line break would run a half-typed command in a terminal.
         static bool ValidText(string text) => text.Length >= 1 && text.Length <= MaxText && !text.Any(char.IsControl);
@@ -102,10 +109,11 @@ namespace NgoSen.Settings
             var shown = find.Length == 0 ? entries : entries.Where(e =>
                 e.Key.IndexOf(find, StringComparison.CurrentCultureIgnoreCase) >= 0 ||
                 e.Text.IndexOf(find, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
-            List.ItemsSource = null;
-            List.ItemsSource = shown;
+            List.ItemsSource = shown.Take(MaxShown).ToList();
             Empty.Text = entries.Count == 0 ? "Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp."
-                : shown.Count == 0 ? $"Không có gõ tắt nào khớp “{find}”." : "";
+                : shown.Count == 0 ? $"Không có gõ tắt nào khớp “{find}”."
+                : shown.Count > MaxShown ? $"Đang hiện {MaxShown} trong {shown.Count} gõ tắt. Gõ vào ô tìm để thấy các dòng khác."
+                : "";
             Empty.Visibility = Empty.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             ExportButton.IsEnabled = entries.Count > 0;
         }
@@ -124,7 +132,7 @@ namespace NgoSen.Settings
             EditTitle.Text = editing != null ? $"Sửa gõ tắt “{editing}”" : "Thêm gõ tắt";
             CancelButton.Visibility = editing != null ? Visibility.Visible : Visibility.Collapsed;
             EditHint.Text =
-                key.Length > 0 && !key.All(char.IsLetter) ? "Chữ tắt chỉ gồm chữ cái: số, dấu cách hay dấu câu sẽ kết thúc chữ trước khi gõ xong."
+                key.Length > 0 && !key.All(TypableLetter) ? "Chữ tắt chỉ gồm chữ cái tiếng Việt hoặc tiếng Anh: số, dấu cách hay dấu câu sẽ kết thúc chữ trước khi gõ xong."
                 : text.Any(char.IsControl) ? "Chữ thay chỉ được một dòng."
                 : replaces ? $"“{entries[other].Key}” đã có, thay bằng “{entries[other].Text}”. Bấm {AddButton.Content} để đổi."
                 : !room ? $"Bảng đã đủ {MaxEntries} gõ tắt."

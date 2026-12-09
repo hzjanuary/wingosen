@@ -3,6 +3,7 @@
 //! lines of "abbreviation<TAB>text"; this module decides which lines are
 //! used, so the window and the input method agree.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -27,11 +28,22 @@ pub fn capitalize_macros(value: Option<u32>) -> bool {
     value != Some(0)
 }
 
-/// An abbreviation the input method can expand: letters only, since a digit
-/// or a symbol is not part of a word here and the word would end before it.
+/// Letters other than a to z that Vietnamese typing makes. The engine
+/// matches the word as shown, so "đc" is typed as "ddc".
+pub const VIETNAMESE_LETTERS: &str =
+    "àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ";
+
+/// A letter the supported keyboard and input methods can type.
+fn typable_letter(c: char) -> bool {
+    c.is_ascii_alphabetic() || c.to_lowercase().all(|l| VIETNAMESE_LETTERS.contains(l))
+}
+
+/// An abbreviation the input method can expand: letters that can be typed,
+/// since a digit or a symbol is not part of a word here and the word would
+/// end before it.
 pub fn valid_abbreviation(key: &str) -> bool {
     let n = key.chars().count();
-    (1..=MAX_WORD_CHARS).contains(&n) && key.chars().all(is_word_char)
+    (1..=MAX_WORD_CHARS).contains(&n) && key.chars().all(|c| is_word_char(c) && typable_letter(c))
 }
 
 /// A text the input method may type: one line, no control characters. A
@@ -47,14 +59,20 @@ pub fn valid_text(text: &str) -> bool {
 /// only in case the later line wins, as on Linux.
 pub fn parse_table<S: AsRef<str>>(lines: &[S]) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
+    // Where each key, lower-cased, sits in `out`.
+    let mut at: HashMap<String, usize> = HashMap::new();
     for line in lines.iter().take(MAX_ENTRIES) {
         let Some((key, text)) = line.as_ref().split_once('\t') else { continue };
         if !valid_abbreviation(key) || !valid_text(text) {
             continue;
         }
-        match out.iter_mut().find(|(k, _)| k.to_lowercase() == key.to_lowercase()) {
-            Some(entry) => *entry = (key.to_string(), text.to_string()),
-            None => out.push((key.to_string(), text.to_string())),
+        let entry = (key.to_string(), text.to_string());
+        match at.get(&key.to_lowercase()) {
+            Some(&i) => out[i] = entry,
+            None => {
+                at.insert(key.to_lowercase(), out.len());
+                out.push(entry);
+            }
         }
     }
     out
@@ -115,6 +133,41 @@ mod tests {
 
     fn lines(all: &[&str]) -> Vec<String> {
         all.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_key_is_made_of_letters_the_keyboard_types() {
+        assert!(valid_abbreviation("vn"));
+        assert!(valid_abbreviation("đc"));
+        assert!(valid_abbreviation("ĐT"));
+        assert!(valid_abbreviation("bằng"));
+        // Letters no supported input method makes from a US keyboard.
+        assert!(!valid_abbreviation("ß"));
+        assert!(!valid_abbreviation("naïve"));
+        assert!(!valid_abbreviation("ñ"));
+    }
+
+    #[test]
+    fn a_full_table_keeps_its_order() {
+        let mut all: Vec<String> = (0..MAX_ENTRIES).map(|i| format!("{}\tt{i}", key_for(i))).collect();
+        // The last line replaces the first, in its place.
+        all[MAX_ENTRIES - 1] = format!("{}\tlast", key_for(0).to_uppercase());
+        let table = parse_table(&all);
+        assert_eq!(table.len(), MAX_ENTRIES - 1);
+        assert_eq!(table[0], (key_for(0).to_uppercase(), "last".to_string()));
+        assert_eq!(table[1].0, key_for(1));
+    }
+
+    /// A distinct key of letters for each number.
+    fn key_for(mut i: usize) -> String {
+        let mut key = String::new();
+        loop {
+            key.push((b'a' + (i % 26) as u8) as char);
+            i /= 26;
+            if i == 0 {
+                return key;
+            }
+        }
     }
 
     #[test]

@@ -12,7 +12,7 @@ mod macros;
 mod tap;
 pub use lists::{lists, preload_lists};
 pub use macros::{
-    MAX_ENTRIES, MAX_TEXT_CHARS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz,
+    MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz,
     valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
@@ -66,6 +66,12 @@ pub struct Word {
     /// (pasted, or come back to with Backspace): ending it leaves it as it
     /// is, so a pasted "Tuán" does not lose its mark.
     rebuilt: bool,
+    /// The letter last asked about with `would_change`: the one the user is
+    /// typing, which the field then shows.
+    announced: Option<char>,
+    /// The word's first letter came from the field, not from a typed key
+    /// (the caret landed after it): it may not expand as an abbreviation.
+    found_start: bool,
     /// Keys the engine replays since the word started over: the core
     /// replays them all on each peek, so Backspace keeps them only up to
     /// `MAX_STEPS`.
@@ -120,6 +126,8 @@ impl Word {
             fixed_start: false,
             literal: false,
             rebuilt: false,
+            announced: None,
+            found_start: false,
             steps: 0,
             lead: String::new(),
             keys: Some(Vec::new()),
@@ -137,7 +145,7 @@ impl Word {
         }
         // After a lock the field shows more than the engine's word ("a" then
         // "vn" shows "avn"): an abbreviation there is not what was typed.
-        let want = (macros::generation(), self.committed.is_empty());
+        let want = (macros::generation(), self.committed.is_empty() && !self.found_start);
         let typing = self.typing.as_mut().expect("made above");
         if self.macros_given != Some(want) {
             let current = if want.1 { macros::current() } else { None };
@@ -187,6 +195,7 @@ impl Word {
     /// The caret moved: the word it lands on was not typed with these keys.
     pub fn moved(&mut self) {
         self.back = None;
+        self.announced = None;
         self.reset();
         self.lead.clear();
     }
@@ -211,6 +220,7 @@ impl Word {
         self.fixed_start = false;
         self.literal = false;
         self.rebuilt = false;
+        self.found_start = false;
         self.steps = 0;
         self.keys = Some(Vec::new());
     }
@@ -220,6 +230,7 @@ impl Word {
     /// it was.
     pub fn would_change(&mut self, ch: char) -> bool {
         self.back = None;
+        self.announced = Some(ch);
         if self.literal {
             return false;
         }
@@ -348,7 +359,11 @@ impl Word {
             self.reset();
             return;
         }
+        let announced = self.announced.take();
         if let Some(ch) = single_appended(&self.shown, before) {
+            if self.shown.is_empty() && announced != Some(ch) {
+                self.found_start = true;
+            }
             if self.literal {
                 self.shown.push(ch);
                 self.end_literal_at(ch);

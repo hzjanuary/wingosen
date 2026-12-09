@@ -100,6 +100,10 @@ fn the_macro_page_checks_the_input_methods_limits() {
     assert_eq!(constant("MaxKey"), wingosen_typing::MAX_WORD_CHARS);
     assert_eq!(constant("MaxText"), wingosen_typing::MAX_TEXT_CHARS);
     assert_eq!(constant("MaxEntries"), wingosen_typing::MAX_ENTRIES);
+    let mark = "const string VietnameseLetters = \"";
+    let letters = code.find(mark).expect("VietnameseLetters missing") + mark.len();
+    let letters = &code[letters..];
+    assert_eq!(&letters[..letters.find('"').unwrap()], wingosen_typing::VIETNAMESE_LETTERS);
     // The fields stop typing at the same lengths.
     assert!(xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_WORD_CHARS)));
     assert!(xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_TEXT_CHARS)));

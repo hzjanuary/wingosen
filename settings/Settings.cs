@@ -112,8 +112,11 @@ namespace NgoSen.Settings
         public static Saved SetMacroLines(string[] lines)
         {
             var saved = new Saved { Path = MacrosPath, Name = TableName, Before = Raw(MacrosPath, TableName), Kind = Kind(MacrosPath, TableName) };
+            // An empty string ends the list for whoever reads it: the lines
+            // after it would be lost.
+            var kept = lines.Where(l => l.Length > 0 && l.IndexOf('\0') < 0).ToArray();
             using (var k = OpenMacrosKey())
-                k.SetValue(TableName, lines, RegistryValueKind.MultiString);
+                k.SetValue(TableName, kept, RegistryValueKind.MultiString);
             saved.Applied = Tsf.NotifySettingsChanged();
             return saved;
         }
