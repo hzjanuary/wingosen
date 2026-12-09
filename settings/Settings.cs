@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Win32;
 
 namespace NgoSen.Settings
@@ -18,6 +20,8 @@ namespace NgoSen.Settings
     /// What a setting held before a change, for Undo: null when it was unset.
     sealed class Saved
     {
+        // The key under HKCU the value lives in.
+        public string Path;
         public string Name;
         public object Before;
         public RegistryValueKind Kind;
@@ -30,6 +34,11 @@ namespace NgoSen.Settings
     static class Store
     {
         const string KeyPath = @"Software\wingosen";
+        // The macro table: its own key, which app containers may not read.
+        const string MacrosPath = KeyPath + @"\Macros";
+        const string TableName = "Table";
+        // ALL APPLICATION PACKAGES: the installer lets it read KeyPath.
+        static readonly SecurityIdentifier AppPackages = new SecurityIdentifier("S-1-15-2-1");
 
         static readonly Dictionary<string, KeySpec> keys = Load();
 
@@ -65,15 +74,15 @@ namespace NgoSen.Settings
             return spec.Values.FirstOrDefault(v => string.Equals(v, text, StringComparison.OrdinalIgnoreCase)) ?? spec.Default;
         }
 
-        static object Raw(string name)
+        static object Raw(string path, string name)
         {
-            using (var k = Registry.CurrentUser.OpenSubKey(KeyPath))
+            using (var k = Registry.CurrentUser.OpenSubKey(path))
                 return k?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
         }
 
-        static RegistryValueKind Kind(string name)
+        static RegistryValueKind Kind(string path, string name)
         {
-            using (var k = Registry.CurrentUser.OpenSubKey(KeyPath))
+            using (var k = Registry.CurrentUser.OpenSubKey(path))
             {
                 if (k == null || k.GetValue(name) == null) return RegistryValueKind.Unknown;
                 return k.GetValueKind(name);
@@ -86,7 +95,7 @@ namespace NgoSen.Settings
             var spec = keys[name];
             if (!spec.Values.Contains(value))
                 throw new ArgumentException($"{name}: {value} is not one of its values");
-            var saved = new Saved { Name = name, Before = Raw(name), Kind = Kind(name) };
+            var saved = new Saved { Path = KeyPath, Name = name, Before = Raw(KeyPath, name), Kind = Kind(KeyPath, name) };
             using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
             {
                 if (spec.Dword) k.SetValue(name, int.Parse(value), RegistryValueKind.DWord);
@@ -96,13 +105,51 @@ namespace NgoSen.Settings
             return saved;
         }
 
+        /// The macro table as stored: lines of "abbreviation<TAB>text".
+        public static string[] GetMacroLines() => Raw(MacrosPath, TableName) as string[] ?? new string[0];
+
+        /// Saves the whole macro table and returns what Undo needs.
+        public static Saved SetMacroLines(string[] lines)
+        {
+            var saved = new Saved { Path = MacrosPath, Name = TableName, Before = Raw(MacrosPath, TableName), Kind = Kind(MacrosPath, TableName) };
+            using (var k = OpenMacrosKey())
+                k.SetValue(TableName, lines, RegistryValueKind.MultiString);
+            saved.Applied = Tsf.NotifySettingsChanged();
+            return saved;
+        }
+
+        /// Opens the macro key for writing, made or kept so that app
+        /// containers cannot read it: it does not inherit the read the
+        /// installer gives them on the parent key. Macros may hold addresses
+        /// or account numbers; Start search then types without them.
+        static RegistryKey OpenMacrosKey()
+        {
+            Registry.CurrentUser.CreateSubKey(MacrosPath).Dispose();
+            var k = Registry.CurrentUser.OpenSubKey(MacrosPath, RegistryKeyPermissionCheck.ReadWriteSubTree,
+                RegistryRights.ReadKey | RegistryRights.WriteKey | RegistryRights.ChangePermissions);
+            var acl = k.GetAccessControl();
+            if (!acl.AreAccessRulesProtected)
+            {
+                // Keeps the inherited rules as its own, then drops the one below.
+                acl.SetAccessRuleProtection(true, true);
+                k.SetAccessControl(acl);
+                acl = k.GetAccessControl();
+            }
+            if (acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<RegistryAccessRule>().Any(r => r.IdentityReference.Equals(AppPackages)))
+            {
+                acl.PurgeAccessRules(AppPackages);
+                k.SetAccessControl(acl);
+            }
+            return k;
+        }
+
         public static bool IsWriteError(Exception e) =>
             e is UnauthorizedAccessException || e is System.Security.SecurityException || e is System.IO.IOException;
 
         /// Puts back exactly what was there before a change, unset included.
         public static bool Undo(Saved saved)
         {
-            using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
+            using (var k = saved.Path == MacrosPath ? OpenMacrosKey() : Registry.CurrentUser.CreateSubKey(KeyPath))
             {
                 if (saved.Before == null) k.DeleteValue(saved.Name, false);
                 else k.SetValue(saved.Name, saved.Before, saved.Kind);

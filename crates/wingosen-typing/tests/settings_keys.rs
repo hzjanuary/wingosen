@@ -89,6 +89,23 @@ fn tray_icon_values_mean_what_the_window_says() {
 }
 
 #[test]
+fn the_macro_page_checks_the_input_methods_limits() {
+    let code = include_str!("../../../settings/MacrosPage.xaml.cs");
+    let xaml = include_str!("../../../settings/MacrosPage.xaml");
+    let constant = |name: &str| -> usize {
+        let at = code.find(&format!("const int {name} = ")).unwrap_or_else(|| panic!("{name} missing"));
+        let rest = &code[at..];
+        rest[rest.find('=').unwrap() + 1..rest.find(';').unwrap()].trim().parse().unwrap()
+    };
+    assert_eq!(constant("MaxKey"), wingosen_typing::MAX_WORD_CHARS);
+    assert_eq!(constant("MaxText"), wingosen_typing::MAX_TEXT_CHARS);
+    assert_eq!(constant("MaxEntries"), wingosen_typing::MAX_ENTRIES);
+    // The fields stop typing at the same lengths.
+    assert!(xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_WORD_CHARS)));
+    assert!(xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_TEXT_CHARS)));
+}
+
+#[test]
 fn macro_switches_mean_what_the_window_says() {
     use wingosen_typing::{capitalize_macros, macros_on};
     let switches: [(&str, fn(Option<u32>) -> bool); 2] =

@@ -51,19 +51,28 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   288px. Below 900 wide the pane folds to its icons and the wordmark hides.
-- Pages: Gõ chữ, Phím, Giao diện; Gõ tắt, Kiểm tra máy, Giới thiệu come with later changes.
+- Pages: Gõ chữ, Gõ tắt, Phím, Giao diện; Kiểm tra máy, Giới thiệu come with later changes.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
+- Gõ tắt: the two switches as cards, then a card to add or edit one line (Chữ tắt, Thay bằng,
+  Thêm/Thay/Lưu) with a hint that says why a key is refused, then the table with search, import
+  and export. Abbreviations and texts show at the typed size. Each add, edit, delete or import
+  saves the whole table at once, with Undo.
 
 ## Keyboard
 
 - Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ thử;
-  Phím: Phím chốt chữ; Giao diện: the taskbar icon). Cards are not stops.
+  Gõ tắt: the two switches, Chữ tắt, Thay bằng, the button, search, import, export, then each
+  line's Sửa and Xoá; Phím: Phím chốt chữ; Giao diện: the taskbar icon). Cards are not stops.
+- Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
 - Phím chuyển Anh/Việt shows Ctrl+Shift as text: the input method has no setting for it yet.
 - The taskbar icon choice shows the icons themselves; the one-colour letters are drawn in the
   label's text colour, so every theme (high contrast included) keeps them visible.
 
 ## Not here
+
+Macros do not reach app containers (Start search): the table sits in its own key that they may not
+read, since it may hold addresses or account numbers. The page says so under the table.
 
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there.
