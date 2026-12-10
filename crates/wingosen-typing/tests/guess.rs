@@ -190,3 +190,205 @@ fn the_lock_key_works_on_a_word_brought_back_as_typed() {
     let keep: String = doc.chars().take(doc.chars().count() - del).collect();
     assert_eq!(format!("{keep}{insert}"), "nha cửa toif");
 }
+
+/// Types `keys` the way the composition route types in a field that shows
+/// no committed text (Chromium): each word in its own composition, its end
+/// key written with it, nothing read back from the field. `<` is Backspace
+/// after a word end.
+fn type_composed(w: &mut Word, keys: &str) -> String {
+    type_composed_reading(w, keys, false)
+}
+
+/// As `type_composed`; with `reads` the field reports its text after each
+/// edit outside a composition, as other composition hosts do.
+fn type_composed_reading(w: &mut Word, keys: &str, reads: bool) -> String {
+    let mut out = String::new();
+    let mut open = false;
+    for ch in keys.chars() {
+        if reads && !open {
+            w.sync_text(&out);
+        }
+        if ch == '<' {
+            assert!(!open, "Backspace inside a composition is not typed here");
+            match w.can_take_back().then(|| w.take_back(&out)).flatten() {
+                Some((del, insert)) => {
+                    let keep: String = out.chars().take(out.chars().count() - del).collect();
+                    out = format!("{keep}{insert}");
+                    // The word comes back in a composition.
+                    open = true;
+                }
+                None => {
+                    out.pop();
+                    w.moved();
+                }
+            }
+            continue;
+        }
+        if ch == '\n' {
+            assert!(!open, "Enter inside a composition is not typed here");
+            // A key that types no text: the caret may have moved.
+            w.moved();
+            out.push(ch);
+            continue;
+        }
+        if ch == ' ' || ch.is_ascii_punctuation() {
+            if !open {
+                // Typed by the app between compositions.
+                w.app_typed_end(ch);
+                out.push(ch);
+                continue;
+            }
+            w.expire_take_back();
+            w.set_drop_tail(ch == ' ');
+            w.set_gives_back(true);
+            w.set_guess_writes(true);
+            let shown = w.shown().to_string();
+            let ended = w.end_word(ch);
+            w.type_key(ch, &shown);
+            if ch != ' ' {
+                // Only a Space's dropped keys are taken back.
+                w.forget_dropped();
+            }
+            let keep: String = out.chars().take(out.chars().count() - shown.chars().count()).collect();
+            out = format!("{keep}{ended}");
+            // The composition ends with the word.
+            w.reset_word();
+            open = false;
+            continue;
+        }
+        if !open && !ch.is_alphabetic() && !w.composes_with(ch) {
+            // A key the engine does not take goes to the app.
+            w.app_typed_end(ch);
+            out.push(ch);
+            continue;
+        }
+        if !open {
+            // A composition starts at the caret after the word end.
+            w.reset_word();
+            open = true;
+        }
+        w.expire_take_back();
+        let shown = w.shown().to_string();
+        let new = w.type_key(ch, &shown).to_string();
+        let keep: String = out.chars().take(out.chars().count() - shown.chars().count()).collect();
+        out = format!("{keep}{new}");
+    }
+    out
+}
+
+#[test]
+fn a_sentence_is_guessed_word_by_word_in_compositions() {
+    let s = store("composed");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha cua toi "), "nha cửa tôi ");
+    // Control: without the store the words stay as typed.
+    let mut w = Word::new();
+    assert_eq!(type_composed(&mut w, "nha cua toi "), "nha cua toi ");
+    // A reset between words (a click, a caret key) ends the sentence.
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha "), "nha ");
+    w.reset();
+    assert_eq!(type_composed(&mut w, "cua toi "), "cua tôi ");
+}
+
+#[test]
+fn a_mark_the_app_typed_between_compositions_ends_the_sentence() {
+    let s = store("composed-mark");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha . cua toi "), "nha . cua tôi ");
+}
+
+#[test]
+fn backspace_after_punctuation_takes_a_composed_guess_back() {
+    let s = store("composed-comma");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha cua,"), "nha cửa,");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha cua,<"), "nha cua");
+}
+
+#[test]
+fn enter_writes_a_guess_only_where_allowed() {
+    let s = store("enter-writes");
+    for writes in [true, false] {
+        let mut w = Word::new();
+        w.set_guess(Some(&s));
+        let mut doc = String::new();
+        type_in_place(&mut w, &mut doc, "nha cua");
+        w.set_guess_writes(writes);
+        w.sync_text(&doc);
+        let ended = w.end_line();
+        assert_eq!(ended, if writes { "cửa" } else { "cua" }, "writes: {writes}");
+    }
+}
+
+#[test]
+fn a_digit_the_app_typed_between_compositions_ends_the_sentence() {
+    let s = store("composed-digit");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha 1 cua toi "), "nha 1 cua tôi ");
+}
+
+#[test]
+fn a_second_space_keeps_the_sentence_where_the_field_reads_back() {
+    let s = store("composed-reads");
+    for reads in [false, true] {
+        let mut w = Word::new();
+        w.set_guess(Some(&s));
+        assert_eq!(type_composed_reading(&mut w, "nha  cua toi ", reads), "nha  cửa tôi ", "reads: {reads}");
+    }
+}
+
+#[test]
+fn enter_the_app_typed_between_compositions_ends_the_sentence() {
+    let s = store("composed-enter");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha \ncua toi "), "nha \ncua tôi ");
+}
+
+#[test]
+fn a_read_after_an_app_typed_space_keeps_the_sentence() {
+    // As in VS Code: the words typed in compositions were never read, so
+    // the first read after the app's Space shows text the word did not
+    // track. The Space right before the caret is enough.
+    let s = store("composed-first-read");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut out = type_composed(&mut w, "nha ");
+    w.app_typed_end(' ');
+    out.push(' ');
+    w.sync_text(&format!("xy {out}"));
+    out.push_str(&type_composed(&mut w, "cua toi "));
+    assert_eq!(out, "nha  cửa tôi ");
+    // Control: a read that does not end with that Space ends the sentence.
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut out = type_composed(&mut w, "nha ");
+    w.app_typed_end(' ');
+    out.push(' ');
+    w.sync_text(&format!("{out}."));
+    out.push_str(&type_composed(&mut w, "cua toi "));
+    assert_eq!(out, "nha  cua tôi ");
+}
+
+#[test]
+fn a_late_read_after_an_app_typed_space_keeps_the_sentence() {
+    // The app may report the text before it shows the Space it typed.
+    let s = store("composed-late-read");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut out = type_composed(&mut w, "nha ");
+    w.app_typed_end(' ');
+    w.sync_text(&out);
+    out.push(' ');
+    w.sync_text(&out);
+    out.push_str(&type_composed(&mut w, "cua toi "));
+    assert_eq!(out, "nha  cửa tôi ");
+}

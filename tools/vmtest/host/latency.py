@@ -25,8 +25,8 @@ from cases import DEFAULT_KEYS, KEYS
 from vm import VK, caret_blink, foreground_rect, key, read_all, type_
 
 WINDOW_S = 0.8
-# Apps typed in place, where Đoán dấu writes the word end.
-GUESS_APPS = {'notepad', 'wpf'}
+# Apps where Đoán dấu writes the word end: in place, compositions, Scintilla.
+GUESS_APPS = {'notepad', 'wpf', 'chrome', 'vscode', 'npp'}
 
 
 def changed_rows(a, b, gap=6):
@@ -145,8 +145,8 @@ def main():
 
     cases = [k for k in KEYS if k[0] in a.cases.split(',')]
     if any(k[0] == 'end-guess' for k in cases) and not set(a.apps.split(',')) <= GUESS_APPS:
-        # Only the in-place route guesses; compositions keep the word as typed.
-        ap.error(f'--cases end-guess takes in-place apps only: {",".join(sorted(GUESS_APPS))}')
+        # Terminals and apps typed as keys keep the word as typed.
+        ap.error(f'--cases end-guess takes these apps only: {",".join(sorted(GUESS_APPS))}')
     settings = ime.parse_settings(a.set)
     if settings:
         ime.settings(**settings)

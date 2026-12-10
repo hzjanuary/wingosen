@@ -125,6 +125,9 @@ pub struct Word {
     /// Why the last `sync_text` that found other text before the word did
     /// what it did, for the log.
     lead_note: &'static str,
+    lead_counts: String,
+    /// A word end the app typed between compositions, until the next word.
+    app_typed: Option<char>,
     /// What the last word end peeked found Đoán dấu would do, for the log.
     end_note: &'static str,
     /// The next word end may be rewritten with Đoán dấu's marks, see
@@ -205,6 +208,8 @@ impl Word {
             end_peeked: None,
             fixed: false,
             lead_note: "",
+            lead_counts: String::new(),
+            app_typed: None,
             end_note: "",
             guess_writes: true,
         }
@@ -260,6 +265,11 @@ impl Word {
         self.guess.is_some()
     }
 
+    /// Whether Đoán dấu is on for this word (`set_guess`).
+    pub fn guesses(&self) -> bool {
+        self.guessing()
+    }
+
     /// Whether the word end about to be peeked or typed may take Đoán dấu's
     /// marks: not where Backspace cannot take them back (a key queued
     /// behind an edit) or the key may be a command (Shift+Space). The
@@ -296,13 +306,34 @@ impl Word {
     /// reads the same (the caret moved to an identical word): the keys typed
     /// for one are not the other's.
     pub fn sync_text(&mut self, text: &str) {
+        let typed = self.app_typed;
         let word = trailing_word(text).unwrap_or("");
         let lead: String = text[..text.len() - word.len()].chars().rev().take(LEAD_CHARS).collect();
+        // Reads after a word end the app typed (`app_typed_end`), until the
+        // next word: the text before it was typed in compositions, which
+        // may not have been read, and a read may come before the app shows
+        // the separator. One right before the caret is enough.
+        if lead != self.lead && word.is_empty() && typed.is_some_and(|c| lead.starts_with(c)) {
+            self.lead_note = "word end typed by the app between compositions";
+            self.lead = lead.clone();
+        }
         if lead != self.lead && !self.app_ended_word(&lead) {
+            let same = lead.chars().zip(self.lead.chars()).take_while(|(a, b)| a == b).count();
+            self.lead_counts = format!(
+                "read {} kept {} same {same}, word {}",
+                lead.chars().count(),
+                self.lead.chars().count(),
+                word.chars().count()
+            );
             self.reset();
             self.lead = lead;
         }
         self.sync(word);
+    }
+
+    /// Lengths behind the last lead note: no text, for the log.
+    pub fn lead_counts(&mut self) -> String {
+        std::mem::take(&mut self.lead_counts)
     }
 
     /// Whether the field now shows the word and the end last peeked after
@@ -362,6 +393,7 @@ impl Word {
         self.locked = None;
         self.announced = None;
         self.end_peeked = None;
+        self.app_typed = None;
     }
 
     /// Whether the field has letters right before or after the word that it
@@ -412,6 +444,31 @@ impl Word {
             }
         }
         self.shown.clear();
+        self.committed.clear();
+        self.fixed_start = false;
+        self.literal = false;
+        self.rebuilt = false;
+        self.found_start = false;
+        self.steps = 0;
+        self.keys = Some(Vec::new());
+        self.locked = None;
+        self.end_peeked = None;
+        self.app_typed = None;
+    }
+
+    /// Forgets the word, as a composition ending or starting at the caret
+    /// does, where nothing before it is read. Right after a word end while
+    /// guessing, the sentence goes on: the engine holds no word, so there
+    /// is nothing to forget. Otherwise as `reset`.
+    pub fn reset_word(&mut self) {
+        let between_words = self.guessing()
+            && self.shown.is_empty()
+            && !self.held
+            && self.typing.as_ref().is_some_and(|t| t.preedit().is_empty());
+        if !between_words {
+            return self.reset();
+        }
+        self.app_typed = None;
         self.committed.clear();
         self.fixed_start = false;
         self.literal = false;
@@ -600,6 +657,40 @@ impl Word {
         self.back = None;
     }
 
+    /// After a word end that may not take back what it dropped or expanded
+    /// (punctuation in a composition): Backspace can still take back a guess
+    /// it wrote, nothing else.
+    pub fn forget_dropped(&mut self) {
+        if self.back.is_some() || self.held {
+            self.forget_take_back();
+        }
+    }
+
+    /// A character the app typed by itself between words, outside a
+    /// composition: a word end is typed into the engine too, so a sentence
+    /// ends where the text does, and the text before the next word reads as
+    /// expected. Nothing is written for it. Anything else (a digit) ends the
+    /// sentence.
+    pub fn app_typed_end(&mut self, end: char) {
+        if !self.guessing() || !self.shown.is_empty() || end.is_alphabetic() {
+            return;
+        }
+        if !self.is_word_end(end) {
+            return self.moved();
+        }
+        let t = self.typing();
+        t.set_drop_kept_tail(false);
+        t.key(Key::Char(end));
+        t.take_commit();
+        if t.take_change().is_some() {
+            t.edit_dropped();
+        }
+        t.take_dropped_word();
+        self.word_ended(&end.to_string());
+        self.end_peeked = None;
+        self.app_typed = Some(end);
+    }
+
     /// Forgets what the last word end dropped: Backspace no longer brings it
     /// back (focus moved to another field).
     pub fn forget_take_back(&mut self) {
@@ -757,7 +848,7 @@ impl Word {
             return self.shown.clone();
         }
         let out = format!("{}{}{}", self.committed, peek.commit, peek.preedit);
-        with_change(out, peek.change.as_ref())
+        with_change(out, peek.change.as_ref().filter(|_| self.guess_writes))
     }
 
     /// Whether ending the word with Enter changes it.
@@ -772,11 +863,14 @@ impl Word {
         self.sync(before);
         let new = self.end_line();
         if new != self.shown {
+            let writes = self.guess_writes;
             let t = self.typing();
             // Typed, not only peeked: an abbreviation kept counts as kept.
             t.key(Key::Enter);
             t.take_commit();
-            t.take_change();
+            if t.take_change().is_some() && !writes {
+                t.edit_dropped();
+            }
             t.take_dropped_word();
         }
         self.moved();

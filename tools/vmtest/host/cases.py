@@ -182,10 +182,10 @@ KEYS = [
 # Enter runs a command in a terminal: measured only when asked for.
 DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back', 'end-shorthand', 'end-guess')]
 
-# Đoán dấu: keys, the text where the word end is written in place (Notepad,
-# WPF), and the text as typed. Expected text comes from the shipped table
-# through the typing layer on Linux. The first word of a sentence gets no
-# marks, as on Linux.
+# Đoán dấu: keys, the text where it guesses (in place, compositions,
+# Notepad++), and the text as typed. Expected text comes from the shipped
+# table through the typing layer on Linux. The first word of a sentence gets
+# no marks, as on Linux.
 _GUESS = [
     ('toi di hoc ', 'toi đi học ', 'toi di hoc '),
     ('hom nay troi dep qua ', 'hom nay trời đẹp quá ', 'hom nay troi dep qua '),
@@ -193,13 +193,27 @@ _GUESS = [
     # Backspace right after brings back the word as typed; then typed on.
     (['toi di hoc ', 'BS'], 'toi đi hoc', 'toi di hoc'),
     (['toi di hoc ', 'BS', ' '], 'toi đi hoc ', 'toi di hoc '),
+    (['toi di hoc,', 'BS'], 'toi đi hoc', 'toi di hoc'),
+    # A mark typed on its own ends the sentence: "troi" starts a new one.
+    ('hom nay . troi dep qua ', 'hom nay . troi đẹp quá ', 'hom nay . troi dep qua '),
+    # Enter after a word end starts a new sentence, as a digit does.
+    (['toi di hoc ', '\n', 'di hoc '], 'toi đi học \ndi học ', 'toi di hoc \ndi hoc '),
+    ('hom nay 1 troi dep qua ', 'hom nay 1 troi đẹp quá ', 'hom nay 1 troi dep qua '),
+    # A second Space keeps the sentence.
+    ('hom nay  troi dep qua ', 'hom nay  trời đẹp quá ', 'hom nay  troi dep qua '),
+    # A new sentence after the caret moved, with text before it.
+    (['xin chao ', 'LEFT', 'RIGHT', 'hom nay troi dep qua '], 'xin chào hom nay trời đẹp quá ',
+     'xin chao hom nay troi dep qua '),
+    # A word that may be English stays as keys while guessing.
+    ('is chaf ', 'is chà ', 'í chà '),
     # Backspace inside a word keeps the sentence.
     (['toi di hock', 'BS', ' '], 'toi đi học ', 'toi di hoc '),
-    (['toi di hoc', '\n', 'a'], 'toi đi học\na', 'toi di hoc\na'),
+    # Notepad++ ends no word at Enter (the window route).
+    (['toi di hoc', '\n', 'a'], {'npp': 'toi đi hoc\na', 'else': 'toi đi học\na'}, 'toi di hoc\na'),
     # Words typed with their marks and English words stay.
     ('tooi ddi hocj ', 'tôi đi học ', 'tôi đi học '),
     ('issue office ', 'issue office ', 'issue office '),
 ]
-GUESS_SENTENCES = [(k, {'in_place': g, 'else': p}) for k, g, p in _GUESS]
+GUESS_SENTENCES = [(k, g) for k, g, _ in _GUESS]
 # With GuessMarks=0: as typed everywhere.
 GUESS_OFF_SENTENCES = [(k, p) for k, _, p in _GUESS]
