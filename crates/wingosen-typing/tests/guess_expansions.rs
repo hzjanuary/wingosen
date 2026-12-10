@@ -1,0 +1,69 @@
+//! Đoán dấu with the user's macros and the chat abbreviations on, as
+//! installed, typed the way the in-place route types: the text before the
+//! caret is read before each key, letters go to the app unless they change
+//! the word, a word end is written by the service only when it changes the
+//! word, and Backspace right after one is tried as `take_back` first.
+
+use std::sync::Arc;
+
+use wingosen_typing::{Store, Word, set_chat_shorthand, set_macros, trailing_word};
+
+const TINY: &[u8] = include_bytes!("data/tiny.timsen");
+
+fn store(name: &str) -> Store {
+    let dir = std::env::temp_dir().join(format!("wingosen-guess-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    Store::open_shared(Arc::new(TINY.to_vec()), &[], dir.join("learned")).unwrap()
+}
+
+/// Types `keys` after `doc`; `<` is Backspace.
+fn type_in_place(w: &mut Word, doc: &mut String, keys: &str) {
+    for ch in keys.chars() {
+        w.sync_text(doc);
+        if ch == '<' {
+            match w.can_take_back().then(|| w.take_back(doc)).flatten() {
+                Some((del, insert)) => {
+                    let keep: String = doc.chars().take(doc.chars().count() - del).collect();
+                    *doc = format!("{keep}{insert}");
+                }
+                None => {
+                    doc.pop();
+                }
+            }
+            continue;
+        }
+        let before = trailing_word(doc).unwrap_or("").to_string();
+        let end = ch == ' ' || ch.is_ascii_punctuation();
+        w.set_drop_tail(end);
+        w.set_gives_back(end);
+        let rewrite = if end { !before.is_empty() && w.end_changes(ch) } else { w.would_change(ch) };
+        if rewrite {
+            let new = w.type_key(ch, &before).to_string();
+            doc.truncate(doc.len() - before.len());
+            doc.push_str(&new);
+        } else {
+            doc.push(ch);
+        }
+    }
+}
+
+fn typed(store: Option<&Store>, keys: &str) -> String {
+    let mut w = Word::new();
+    w.set_guess(store);
+    let mut doc = String::new();
+    type_in_place(&mut w, &mut doc, keys);
+    doc
+}
+
+#[test]
+fn a_sentence_is_guessed_with_macros_and_abbreviations_on() {
+    let dir = std::env::temp_dir().join(format!("wingosen-guess-macros-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
+    set_chat_shorthand(true, Some(&dir.join("kept")));
+    let s = store("macros");
+    assert_eq!(typed(Some(&s), "nha cua toi "), "nha cửa tôi ");
+    assert_eq!(typed(None, "nha cua toi Vn "), "nha cua toi Việt Nam ");
+    assert_eq!(typed(Some(&s), "nha cua toi Vn "), "nha cửa tôi Việt Nam ");
+}

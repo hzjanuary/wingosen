@@ -140,6 +140,10 @@ struct Inner {
     settings_watch: Option<(ITfCompartment, u32)>,
     edit_sink: Option<(ITfSource, u32)>,
     word: Word,
+    /// Đoán dấu is on in the settings, see `config::guess_marks`.
+    guess_marks: bool,
+    /// The last key's context guesses, see `set_guess_here`.
+    guess_here: bool,
     mode: EditMode,
     transitory: Transitory,
     route: Route,
@@ -321,6 +325,8 @@ impl TextService {
                 settings_watch: None,
                 edit_sink: None,
                 word: Word::new(),
+                guess_marks: false,
+                guess_here: false,
                 mode: EditMode::Auto,
                 transitory: Transitory::Off,
                 route: Route::Transitory,
@@ -551,6 +557,26 @@ impl TextService_Impl {
         }
     }
 
+    /// Đoán dấu only where the word end is written in place: a word end that
+    /// changes the word is written over it and Backspace right after takes
+    /// the change back. Not in a composition, through a window (Notepad++
+    /// types its words there), as keys or in a console. Decided once per key:
+    /// removing the store, even for a moment, ends the sentence it guesses.
+    fn set_guess_here(&self, ctx: &ITfContext) {
+        let here = {
+            let inner = self.inner.borrow();
+            inner.guess_marks && !inner.as_keys && !(inner.console_del && inner.console)
+        } && !self.uses_composition(ctx)
+            && !self.wants_window(ctx);
+        let mut inner = self.inner.borrow_mut();
+        if here != inner.guess_here {
+            inner.guess_here = here;
+            config::detail(if here { "guessing: on here" } else { "guessing: off here" });
+        }
+        let store = if here { wingosen_typing::store() } else { None };
+        inner.word.set_guess(store);
+    }
+
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
         // Only routes that can take a word end back turn these on (in place,
         // Scintilla, Chromium compositions): elsewhere Space drops no keys
@@ -574,6 +600,7 @@ impl TextService_Impl {
 
     fn plan_key(&self, ctx: &ITfContext, vk: usize) -> Plan {
         self.compose_in_chromium();
+        self.set_guess_here(ctx);
         let composing = self.inner.borrow().composition.is_some();
         if modifier_down() {
             // A shortcut (Ctrl+Z, Ctrl+V) may change the text out of sight.
@@ -888,7 +915,12 @@ impl TextService_Impl {
         self.inner.borrow_mut().word.set_gives_back(!(shifted && c == ' '));
         // Claimed, the key must be written: IMM32 hosts may drop a key given
         // back. So the caret is checked here too, not only at the edit.
-        if self.inner.borrow_mut().word.end_changes(c) && self.caret_ends_word(ctx) {
+        let changes = self.inner.borrow_mut().word.end_changes(c);
+        let note = self.inner.borrow_mut().word.end_note();
+        if !note.is_empty() {
+            config::detail(note);
+        }
+        if changes && self.caret_ends_word(ctx) {
             config::detail("word end: changes the word");
             Plan::Letter(c)
         } else {
@@ -2832,6 +2864,10 @@ fn take_over_composition(cc: &ITfContextComposition, ec: u32, sink: &ITfComposit
 /// See `Word::sync_text`.
 fn sync_word(inner: &mut Inner, text: &str) {
     inner.word.sync_text(text);
+    let note = inner.word.lead_note();
+    if !note.is_empty() {
+        config::detail(&format!("sync: {note}"));
+    }
 }
 
 /// Whether a word end may be rewritten through the window: only where the
@@ -3057,6 +3093,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.console_del = config::console_del();
                     inner.force_console = config::listed_console();
                     inner.lock_key = config::lock_word_key();
+                    inner.guess_marks = config::guess_marks();
                     inner.logging = config::reload_log_level() >= 1;
                     wingosen_typing::set_settings(config::typing_settings());
                     config::load_macros();
@@ -3435,6 +3472,7 @@ impl TextService_Impl {
         config::load_macros();
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
+        inner.guess_marks = config::guess_marks();
         let button = inner.button.clone();
         drop(inner);
         // The taskbar keeps the icon it last asked for.

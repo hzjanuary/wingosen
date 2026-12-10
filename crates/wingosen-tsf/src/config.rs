@@ -272,6 +272,12 @@ fn macro_lines() -> Vec<String> {
 
 /// TrayIcon=letters shows plain V / E in the taskbar instead of the colour
 /// logos.
+/// Whether Đoán dấu gives marks to words typed without them; on unless
+/// GuessMarks is 0.
+pub fn guess_marks() -> bool {
+    dword_value(&w!("GuessMarks")) != Some(0)
+}
+
 pub fn tray_letters() -> bool {
     wingosen_typing::tray_letters(string_value(&w!("TrayIcon")).as_deref())
 }
