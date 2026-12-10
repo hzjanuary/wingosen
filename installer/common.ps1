@@ -482,24 +482,31 @@ function Test-SettingsWindowReady([string]$from) {
 # Doan dau's table and lists. Running apps map the table, opened with delete
 # sharing: the old file can be deleted while they still read it, and a new one
 # copied in its place. Copying over it in place would fail.
-$DiacriticsFiles = @('diacritics.timsen', 'diacritics.names', 'diacritics.sayings')
+# The table goes last: an app checks it still maps the installed table after
+# reading the lists, so lists and table always come from one release.
+$DiacriticsFiles = @('diacritics.names', 'diacritics.sayings', 'diacritics.timsen')
 
 # Every new file is staged first, then the swaps run back to back; an app that
 # opens the files in between fails and tries again at its next activation.
 function Install-DiacriticsFiles([string]$from) {
     $pending = Get-PendingRestartPaths
     $changed = @()
-    foreach ($name in $DiacriticsFiles) {
-        $src = Join-Path $from $name
-        if (-not (Test-Path $src)) { throw "$name not found in $from" }
-        $target = Join-Path $Dest $name
-        # A path queued for deletion at restart would take the new copy with it.
-        if ($pending -contains $target) {
-            throw "$name is waiting for a restart to be deleted; restart Windows, then install again"
+    try {
+        foreach ($name in $DiacriticsFiles) {
+            $src = Join-Path $from $name
+            if (-not (Test-Path $src)) { throw "$name not found in $from" }
+            $target = Join-Path $Dest $name
+            # A path queued for deletion at restart would take the new copy with it.
+            if ($pending -contains $target) {
+                throw "$name is waiting for a restart to be deleted; restart Windows, then install again"
+            }
+            if ((Test-Path $target) -and ((Get-FileHash $target).Hash -eq (Get-FileHash $src).Hash)) { continue }
+            Copy-Item $src "$target.new" -Force
+            $changed += $name
         }
-        if ((Test-Path $target) -and ((Get-FileHash $target).Hash -eq (Get-FileHash $src).Hash)) { continue }
-        Copy-Item $src "$target.new" -Force
-        $changed += $name
+    } catch {
+        foreach ($name in $DiacriticsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
+        throw
     }
     foreach ($name in $changed) {
         $target = Join-Path $Dest $name
@@ -512,6 +519,7 @@ function Install-DiacriticsFiles([string]$from) {
 function Remove-DiacriticsFiles {
     $left = 0
     foreach ($name in $DiacriticsFiles) {
+        Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
         $path = Join-Path $Dest $name
         if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
     }

@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, GetFileSizeEx,
-    OPEN_EXISTING,
+    BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+    GetFileSizeEx, OPEN_EXISTING,
 };
 use windows::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, PAGE_READONLY,
@@ -84,7 +85,8 @@ fn map(path: &std::path::Path) -> Result<View, String> {
 unsafe fn map_file(file: HANDLE) -> windows_core::Result<View> {
     let mut size = 0i64;
     unsafe { GetFileSizeEx(file, &mut size)? };
-    if size <= 0 {
+    // A slice cannot be longer than isize::MAX, which a 32-bit process could map.
+    if size <= 0 || size as u64 > isize::MAX as u64 {
         return Err(windows_core::Error::from_hresult(windows_core::HRESULT(0x8007_000Du32 as i32)));
     }
     let mapping = unsafe { CreateFileMappingW(file, None, PAGE_READONLY, 0, 0, None)? };
@@ -97,13 +99,49 @@ unsafe fn map_file(file: HANDLE) -> windows_core::Result<View> {
     Ok(View { ptr: view.Value as *const u8, len: size as usize, file })
 }
 
-/// The table mapped, the names list read, and where learning goes.
+/// Volume and file index: the same for every name of one file, different
+/// once the installer has put a new file at the path.
+fn file_id(file: HANDLE) -> Option<(u32, u32, u32)> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(file, &mut info) }.ok()?;
+    Some((info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow))
+}
+
+/// Whether `path` still names the file `view` maps.
+fn still_at(view: &View, path: &std::path::Path) -> bool {
+    let name = HSTRING::from(path.as_os_str());
+    let Ok(file) = (unsafe {
+        CreateFileW(
+            &name,
+            FILE_READ_ATTRIBUTES.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+    }) else {
+        return false;
+    };
+    let now = file_id(file);
+    let _ = unsafe { CloseHandle(file) };
+    now.is_some() && now == file_id(view.file)
+}
+
+/// The table mapped, the names list read, and where learning goes. The
+/// installer swaps the table last, so names read while the mapped table is
+/// still the installed one belong to the same release; otherwise the open
+/// fails and is tried again later.
 pub fn store_files() -> Result<StoreFiles, String> {
     let dir = install_dir().ok_or("no Program Files folder")?;
-    let table: SharedTable = Arc::new(map(&dir.join("diacritics.timsen"))?);
-    // Missing while the installer swaps the files: the open fails and is tried again later.
+    let table_path = dir.join("diacritics.timsen");
+    let view = map(&table_path)?;
     let names = dir.join("diacritics.names");
     let extras = std::fs::read(&names).map_err(|e| format!("cannot read {}: {e}", names.display()))?;
+    if !still_at(&view, &table_path) {
+        return Err("the installer replaced the table while it was opening".into());
+    }
     let learned = crate::config::learned_diacritics_file().ok_or("no LOCALAPPDATA")?;
+    let table: SharedTable = Arc::new(view);
     Ok(StoreFiles { table, extras, learned })
 }
