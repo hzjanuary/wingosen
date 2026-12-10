@@ -246,13 +246,13 @@ function Remove-LegacyLogs {
         }
     }
     foreach ($p in $paths) {
-        if (Test-Path -LiteralPath $p) {
+        if ((Test-Path -LiteralPath $p) -and (Test-NoLinks $p)) {
             try { Remove-Item -LiteralPath $p -Force -ErrorAction Stop }
             catch { Write-Host "Could not delete the old log $p; delete it by hand." -ForegroundColor Yellow }
         }
     }
     # Move-OldData leaves the old folder to this log; empty, it goes.
-    try { [IO.Directory]::Delete($OldDataDir) } catch {}
+    if (Test-NoLinks $OldDataDir) { try { [IO.Directory]::Delete($OldDataDir) } catch {} }
 }
 
 # The rules the settings window gives the Macros key (Store.PrivateRules):
@@ -270,27 +270,36 @@ function Get-PrivateRules {
 }
 
 # Copies into $to the values and subkeys of $from that it does not have yet,
-# so a copy cut short is finished by the next install. The Macros key gets
-# the settings window's private rules before anything is copied into it,
-# whatever rules it had: one that inherited the parent's would let app
-# containers read it once the installer grants them the parent.
-function Copy-RegistryTree([Microsoft.Win32.RegistryKey]$from, [Microsoft.Win32.RegistryKey]$to, [switch]$Root) {
+# so a copy cut short is finished by the next install. Values named in
+# $skip stay behind. The Macros key is made fresh with the settings
+# window's private rules before anything is copied into it: one that
+# inherited the parent's would let app containers read it once the
+# installer grants them the parent, and a handle opened before its rules
+# changed would still read what is copied in.
+function Copy-RegistryTree([Microsoft.Win32.RegistryKey]$from, [Microsoft.Win32.RegistryKey]$to, [switch]$Root, [string[]]$skip = @()) {
     $have = $to.GetValueNames()
     foreach ($name in $from.GetValueNames()) {
-        if ($have -contains $name) { continue }
+        if (($have -contains $name) -or ($skip -contains $name)) { continue }
         $to.SetValue($name, $from.GetValue($name, $null, 'DoNotExpandEnvironmentNames'), $from.GetValueKind($name))
     }
     foreach ($name in $from.GetSubKeyNames()) {
         $src = $from.OpenSubKey($name)
         try {
-            $own = if ($Root -and $name -eq 'Macros') { Get-PrivateRules } else { $null }
-            $rights = [Security.AccessControl.RegistryRights]'ReadKey, WriteKey, ChangePermissions'
-            $dst = $to.OpenSubKey($name, 'ReadWriteSubTree', $rights)
-            if ($null -eq $dst) {
-                if ($own) { $dst = $to.CreateSubKey($name, 'ReadWriteSubTree', $own) }
-                else { $dst = $to.CreateSubKey($name, 'ReadWriteSubTree') }
-            } elseif ($own) {
-                $dst.SetAccessControl($own)
+            $dst = $to.OpenSubKey($name, 'ReadWriteSubTree')
+            if ($Root -and $name -eq 'Macros') {
+                # What the new key already holds comes along into the fresh one.
+                $kept = @()
+                if ($null -ne $dst) {
+                    foreach ($v in $dst.GetValueNames()) {
+                        $kept += , @($v, $dst.GetValue($v, $null, 'DoNotExpandEnvironmentNames'), $dst.GetValueKind($v))
+                    }
+                    $dst.Close()
+                    $to.DeleteSubKeyTree($name)
+                }
+                $dst = $to.CreateSubKey($name, 'ReadWriteSubTree', (Get-PrivateRules))
+                foreach ($v in $kept) { $dst.SetValue($v[0], $v[1], $v[2]) }
+            } elseif ($null -eq $dst) {
+                $dst = $to.CreateSubKey($name, 'ReadWriteSubTree')
             }
             try { Copy-RegistryTree $src $dst } finally { $dst.Close() }
         } finally { $src.Close() }
@@ -301,50 +310,86 @@ function Copy-RegistryTree([Microsoft.Win32.RegistryKey]$from, [Microsoft.Win32.
 # (a value already there wins), then the old key goes. Run once the new DLL
 # is registered: until then the old one may still be the one apps load, and
 # it reads the old key. Before Grant-AppPackagesRead, so the copied Macros
-# key is never readable to app containers.
+# key is never readable to app containers. The grant mark stays behind: it
+# tells uninstall what the installer granted on the old key, and
+# Grant-AppPackagesRead records its own on the new one.
 function Move-OldSettings {
     if (-not (Test-Path $OldSettingsKey)) { return }
     $hkcu = [Microsoft.Win32.Registry]::CurrentUser
     $from = $hkcu.OpenSubKey(($OldSettingsKey -replace '^HKCU:\\', ''))
     try {
         $to = $hkcu.CreateSubKey(($SettingsKey -replace '^HKCU:\\', ''), 'ReadWriteSubTree')
-        try {
-            # The grant mark tells uninstall what this installer granted on
-            # that key; Grant-AppPackagesRead records its own on the new one.
-            $hadMark = $to.GetValueNames() -contains $GrantMark
-            Copy-RegistryTree $from $to -Root
-            if (-not $hadMark) { $to.DeleteValue($GrantMark, $false) }
-        } finally { $to.Close() }
+        try { Copy-RegistryTree $from $to -Root -skip $GrantMark } finally { $to.Close() }
     } finally { $from.Close() }
     Remove-Item $OldSettingsKey -Recurse -Force
 }
 
-# The mode file and logs of a build from before the rename. A file already
-# under the new name wins. A file that cannot be moved is copied; one that
-# cannot be read either stays, with its folder, for the next install.
+# Whether $path, and every folder between %LOCALAPPDATA% and it, is a plain
+# file or folder. The installer runs elevated in folders the user can
+# change: through a link it could move or delete files anywhere.
+function Test-NoLinks([string]$path) {
+    $base = [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\')
+    $full = [IO.Path]::GetFullPath($path)
+    if (-not $full.StartsWith("$base\", [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $at = $base
+    foreach ($part in $full.Substring($base.Length + 1).Split('\')) {
+        $at = Join-Path $at $part
+        $item = Get-Item -LiteralPath $at -Force -ErrorAction SilentlyContinue
+        # Nothing further exists to go through.
+        if ($null -eq $item) { return $true }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    }
+    $true
+}
+
+# The files a build before the rename kept in its data folder. Only these
+# move; the first builds' tsf.log, which held typed words, never does
+# (Remove-LegacyLogs deletes it).
+$DataFiles = @('mode', 'ime.log')
+
+# The data files of a build from before the rename. A file already under
+# the new name wins. A file that cannot be moved is copied, under its name
+# only once whole; one that cannot be read either stays, with its folder,
+# for the next install.
 function Move-OldData {
-    if (-not (Test-Path $OldDataDir)) { return }
+    if (-not (Test-Path -LiteralPath $OldDataDir)) { return }
+    if (-not (Test-NoLinks $OldDataDir) -or -not (Test-NoLinks $DataDir)) { return }
     New-Item -ItemType Directory -Force $DataDir | Out-Null
-    foreach ($f in Get-ChildItem $OldDataDir -File -ErrorAction SilentlyContinue) {
-        # The first builds' log of typed words is never carried over;
-        # Remove-LegacyLogs deletes it.
-        if ($f.Name -eq 'tsf.log') { continue }
-        $to = Join-Path $DataDir $f.Name
-        if (-not (Test-Path $to)) {
-            try { Move-Item -LiteralPath $f.FullName $to -ErrorAction Stop; continue }
-            catch { try { Copy-Item -LiteralPath $f.FullName $to -ErrorAction Stop } catch { continue } }
+    foreach ($name in $DataFiles) {
+        $from = Join-Path $OldDataDir $name
+        if (-not (Test-Path -LiteralPath $from) -or -not (Test-NoLinks $from)) { continue }
+        $to = Join-Path $DataDir $name
+        if (-not (Test-Path -LiteralPath $to)) {
+            try { Move-Item -LiteralPath $from $to -ErrorAction Stop; continue }
+            catch {
+                $part = "$to.part"
+                try {
+                    Copy-Item -LiteralPath $from $part -Force -ErrorAction Stop
+                    Move-Item -LiteralPath $part $to -ErrorAction Stop
+                } catch {
+                    Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+                    continue
+                }
+            }
         }
-        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue
     }
     # Only once empty: whatever is left there is the only copy.
     try { [IO.Directory]::Delete($OldDataDir) } catch {}
     # Packaged apps kept their logs in private copies of the old folder.
     $packages = Join-Path $env:LOCALAPPDATA 'Packages'
-    if (Test-Path $packages) {
-        foreach ($dir in Get-ChildItem $packages -Directory -ErrorAction SilentlyContinue) {
+    if (Test-Path -LiteralPath $packages) {
+        foreach ($dir in Get-ChildItem -LiteralPath $packages -Directory -ErrorAction SilentlyContinue) {
             foreach ($sub in 'LocalCache\Local\wingosen', 'LocalState\wingosen') {
                 $old = Join-Path $dir.FullName $sub
-                if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
+                if (-not (Test-Path -LiteralPath $old) -or -not (Test-NoLinks $old)) { continue }
+                foreach ($name in 'ime.log', 'tsf.log') {
+                    $log = Join-Path $old $name
+                    if ((Test-Path -LiteralPath $log) -and (Test-NoLinks $log)) {
+                        Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                try { [IO.Directory]::Delete($old) } catch {}
             }
         }
     }
