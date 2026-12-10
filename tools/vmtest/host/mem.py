@@ -39,10 +39,27 @@ def commit(proc):
     return pid, float(mib)
 
 
-def store_opened(pid):
-    """Whether process `pid` logged that it opened the store."""
-    found = u(rf"if (Test-Path {LOG}) {{ (Select-String -Path {LOG} -SimpleMatch ':{pid}] diacritics store: opened' | measure).Count }}")
-    return found.strip() not in ('', '0')
+def log_lines():
+    """How many lines the log has now; later checks read only what follows."""
+    n = u(rf"if (Test-Path {LOG}) {{ (Get-Content {LOG} | measure).Count }} else {{ 0 }}").strip()
+    if not n.isdigit():
+        raise LookupError('log not readable')
+    return int(n)
+
+
+def store_opened(pid, after):
+    """Whether process `pid` logged, after line `after`, that it opened the store."""
+    found = u(rf"(Get-Content {LOG} | select -Skip {after} | ?{{ $_ -like '*:{pid}] diacritics store: opened*' }} | measure).Count").strip()
+    return found.isdigit() and int(found) > 0
+
+
+def wait_store(pid, after, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        if store_opened(pid, after):
+            return
+        time.sleep(1)
+    raise LookupError('no "store opened" line for this process')
 
 
 def main():
@@ -63,16 +80,21 @@ def main():
         for name in a.apps:
             row = {'app': name}
             try:
+                after = 0 if a.no_store else log_lines()
                 app = apps.ready(name)
                 ime.ensure(app, 'wingosen')
+                pid, _ = commit(app.proc)
+                if not a.no_store:
+                    wait_store(pid, after)
+                # Other background loads settle too.
                 time.sleep(4)
-                pid, first = commit(app.proc)
+                pid1, first = commit(app.proc)
                 time.sleep(2)
                 pid2, second = commit(app.proc)
-                if not a.no_store and not store_opened(pid):
-                    raise LookupError('no "store opened" line for this process')
-                row.update(pid=pid, commit_mib=[first, second], same_pid=pid == pid2)
-                lines.append(f'{name:8} commit MiB {first:.2f} {second:.2f}' + ('' if pid == pid2 else ' (pid changed)'))
+                if not pid == pid1 == pid2:
+                    raise LookupError('the window moved to another process while measuring')
+                row.update(pid=pid, commit_mib=[first, second])
+                lines.append(f'{name:8} commit MiB {first:.2f} {second:.2f}')
             except Exception as e:
                 failed += 1
                 # Only the kind: a probe's message may quote text read from the field.
