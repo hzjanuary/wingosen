@@ -30,11 +30,8 @@ GATED = ('caret', 'lines', 'lock', 'dropkeys')
 # Multiline editors the lines suite was checked in.
 LINE_APPS = {'notepad', 'npp', 'vscode'}
 # Multiline fields on the routes where Enter ends the word: in place (Notepad,
-# WPF) and Chromium compositions (textareas, Slack's message box).
-ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta', 'slack'}
-# Chat apps send the message at Enter: their cases break lines with
-# Shift+Enter, so nothing is sent, and no picture is kept of them.
-CHAT_APPS = {name for name, app in apps.APPS.items() if app.chat}
+# WPF) and Chromium compositions (textareas).
+ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta'}
 
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
@@ -99,8 +96,6 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if set(a.apps.split(',')) & CHAT_APPS and a.cases != 'enter':
-        ap.error(f'chat apps ({",".join(sorted(CHAT_APPS))}) take --cases enter only')
     if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter') and a.roll:
         # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
         # down into the next key (Ctrl+D) where lock and dropkeys tap it alone.
@@ -165,14 +160,10 @@ def main():
     try:
         caret_blink(False)
         out = open(run / 'results.jsonl', 'w')
-        # A chat app this run types into is the run's to close: open, it
-        # keeps the keys from the other windows.
-        for name in set(a.apps.split(',')) & CHAT_APPS:
-            apps.stop(apps.APPS[name])
         # The input method is global: set it where it is known to work.
         ime.ensure(apps.ready('notepad'), 'wingosen')
         for name in a.apps.split(','):
-            app = apps.ready(name, chat=a.cases == 'enter')
+            app = apps.ready(name)
             probe_text = ime.probe_text(app)
             print(name, 'probe typed', repr(probe_text), flush=True)
             # Gated suites are Telex: the probe "aa1" types "â1" through the
@@ -191,8 +182,6 @@ def main():
                 # 'CLICK' clicks the app's field between runs of keys; 'PAUSE'
                 # waits as long without clicking.
                 parts = [keys] if isinstance(keys, str) else keys
-                if name in CHAT_APPS:
-                    parts = ['SHIFT+\n' if k == '\n' else k for k in parts]
                 run_keys = []
                 # None marks the end: it cannot be a key name ('END' is one).
                 for k in parts + [None]:
@@ -231,8 +220,7 @@ def main():
                 good += ok
                 # A failed control is inconclusive (3), not a regression (4).
                 caret_failed |= a.cases in GATED and not ok and not unproven and not is_control
-                # A chat app shows the user's account: no picture of it.
-                if not ok and name not in CHAT_APPS:
+                if not ok:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
                        'probe_text': probe_text, 'inconclusive': unproven, 'control': control,
@@ -250,10 +238,6 @@ def main():
                 # Each app learns on its own: both cases taken back are kept.
                 note += f' (counts: {ime.shorthand_counts() or "none"})'
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
-            if app.chat:
-                # No test text left as a draft in the user's conversation.
-                apps.clear(app)
-                apps.stop(app)
             apps.kill_all()
         # Caret runs gate on their result: a failure exits 4, a failed
         # control (nothing proven) exits 3.

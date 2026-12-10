@@ -1,10 +1,9 @@
 """The places the kit types into: how to open each one, focus its text field
 and empty it. `ready()` returns only when the field's process has the keys."""
-import os
 import time
 from pathlib import Path
 
-from vm import click, foreground, gput, key, maximize, read_all, u
+from vm import click, foreground, gput, key, maximize, u
 
 PAGE = r'C:\t\p.html'
 PAGE_HTML = (b'<!doctype html><meta charset="utf-8"><title>probe</title>'
@@ -28,11 +27,8 @@ def _vscode(extra=''):
 
 class App:
     def __init__(self, name, proc, launch, wait, prep=None, field=(0.35, 0.3), addr=False, setup=None,
-                 whole_change=False, chat=False):
+                 whole_change=False):
         self.name, self.proc, self.launch, self.wait = name, proc, launch, wait
-        # Signed in with the user's account: Enter sends and the window shows
-        # their conversations. Opened only for a caller that asks (`ready`).
-        self.chat = chat
         self.prep, self.field, self.addr = prep, field, addr
         # Latency watches every area that typing changes, not only the top one:
         # a sheet shows the text in the formula bar and in the cell.
@@ -140,9 +136,6 @@ APPS = {a.name: a for a in [
         setup=_put_electron_app),
     # The first body line sits just under the note title.
     App('obsidian', 'Obsidian', OBSIDIAN, 8, field=(0.45, 0.19)),
-    # The message box of the conversation Slack shows last: keep it on the
-    # user's own DM, which nobody else reads. Enter would send.
-    App('slack', 'slack', r'Start-Process "$env:LOCALAPPDATA\slack\slack.exe"', 15, field=(0.6, 0.845), chat=True),
     App('marktext', 'marktext', r'Start-Process $env:LOCALAPPDATA\Programs\marktext\marktext.exe', 8),
     # Windows PowerShell's PSReadLine: Ctrl+A selects the line, Ctrl+C copies it.
     App('terminal', 'WindowsTerminal', 'Start-Process wt.exe', 5),
@@ -184,17 +177,10 @@ def clear(app):
     time.sleep(0.3)
 
 
-def ready(name, chat=False):
-    """Open the app maximized, click into its field and check it has the keys.
-    A chat app only for a caller that types no Enter and keeps no picture of
-    it (`chat`)."""
+def ready(name):
+    """Open the app maximized, click into its field and check it has the keys."""
     app = APPS[name]
-    if app.chat and not chat:
-        raise RuntimeError(f'{name} is signed in to the user\'s account: only correct.py --cases enter types there')
     kill_all()
-    if app.chat:
-        # Left out of kill_all: only a run that asked for it closes it.
-        stop(app)
     if 'p.html' in app.launch:
         gput(PAGE, PAGE_HTML)
     if app.setup:
@@ -210,24 +196,5 @@ def ready(name, chat=False):
     fg = foreground()
     if fg != app.proc:
         raise RuntimeError(f'{name}: keys go to {fg!r}, not {app.proc!r}')
-    if app.chat:
-        check_chat(app)
     clear(app)
     return app
-
-
-def stop(app):
-    u(f'Get-Process {app.proc} -ea 0 | Stop-Process -Force -ea 0')
-    time.sleep(1.5)
-
-
-def check_chat(app):
-    """A chat app is typed into only in the conversation named on this host
-    (VMTEST_CHAT_TITLE_<APP>, its window title: the user's own DM, which no
-    one else reads), and only while its message box holds no draft."""
-    want = os.environ.get(f'VMTEST_CHAT_TITLE_{app.name.upper()}')
-    title = u(f'(Get-Process {app.proc} | Where-Object MainWindowTitle | Select-Object -First 1).MainWindowTitle')
-    if not want or title != want:
-        raise RuntimeError(f'{app.name}: not on the conversation VMTEST_CHAT_TITLE_{app.name.upper()} names')
-    if read_all() not in ('NOCOPY', ''):
-        raise RuntimeError(f'{app.name}: the message box holds a draft, left as it is')

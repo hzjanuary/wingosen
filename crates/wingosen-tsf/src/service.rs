@@ -1777,12 +1777,21 @@ impl TextService_Impl {
             };
             let (del_chars, insert) = suffix_edit(before, &new);
             let delete = utf16_len_of_last_chars(before, del_chars);
-            match edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION) {
-                Ok(_) => {
-                    this.inner.borrow_mut().word.type_line_end(before);
-                    config::detail("line end: word rewritten");
-                }
-                Err(e) => config::log(&format!("line end: edit failed: {e:?}")),
+            if let Err(e) = edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION) {
+                config::log(&format!("line end: edit failed: {e:?}"));
+                return Ok(());
+            }
+            // Read back, as in place: an app may take the edit and ignore it.
+            let read = READ_BACK.max(new.encode_utf16().count());
+            let back = match edit::selection(&ctx2, ec)? {
+                Some(sel) => edit::text_before(&sel, ec, read).unwrap_or_default(),
+                None => String::new(),
+            };
+            if back.ends_with(&new) {
+                this.inner.borrow_mut().word.type_line_end(before);
+                config::detail("line end: word rewritten");
+            } else {
+                config::detail("line end: rewrite not read back");
             }
             Ok(())
         });
