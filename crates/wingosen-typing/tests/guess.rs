@@ -190,3 +190,60 @@ fn the_lock_key_works_on_a_word_brought_back_as_typed() {
     let keep: String = doc.chars().take(doc.chars().count() - del).collect();
     assert_eq!(format!("{keep}{insert}"), "nha cửa toif");
 }
+
+/// Types `keys` the way the composition route types in a field that shows
+/// no committed text (Chromium): each word in its own composition, its end
+/// key written with it, nothing read back from the field.
+fn type_composed(w: &mut Word, keys: &str) -> String {
+    let mut out = String::new();
+    let mut open = false;
+    for ch in keys.chars() {
+        if ch == ' ' || ch.is_ascii_punctuation() {
+            if !open {
+                out.push(ch);
+                continue;
+            }
+            w.expire_take_back();
+            w.set_drop_tail(ch == ' ');
+            w.set_gives_back(true);
+            w.set_guess_writes(true);
+            let shown = w.shown().to_string();
+            let ended = w.end_word(ch);
+            w.type_key(ch, &shown);
+            out.push_str(&ended);
+            // The composition ends with the word.
+            w.reset_word();
+            open = false;
+            continue;
+        }
+        if !open {
+            // A composition starts at the caret after the word end.
+            w.reset_word();
+            open = true;
+        }
+        w.expire_take_back();
+        let shown = w.shown().to_string();
+        w.type_key(ch, &shown);
+    }
+    if open {
+        out.push_str(w.shown());
+    }
+    out
+}
+
+#[test]
+fn a_sentence_is_guessed_word_by_word_in_compositions() {
+    let s = store("composed");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha cua toi "), "nha cửa tôi ");
+    // Control: without the store the words stay as typed.
+    let mut w = Word::new();
+    assert_eq!(type_composed(&mut w, "nha cua toi "), "nha cua toi ");
+    // A reset between words (a click, a caret key) ends the sentence.
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha "), "nha ");
+    w.reset();
+    assert_eq!(type_composed(&mut w, "cua toi "), "cua tôi ");
+}

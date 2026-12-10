@@ -557,19 +557,18 @@ impl TextService_Impl {
         }
     }
 
-    /// Đoán dấu only where the word end is written in place: a word end that
-    /// changes the word is written over it and Backspace right after takes
-    /// the change back. Not in a composition, through a window (Notepad++
-    /// types its words there), as keys or in a console. A context the window
-    /// route may take but that falls back to TSF (no document feed) guesses.
+    /// Đoán dấu where a word end that changes the word can be written over
+    /// it and Backspace right after can take the change back: in place, in
+    /// compositions and through Scintilla's window. Each route says at its
+    /// word ends whether a guess may be written there
+    /// (`Word::set_guess_writes`). Not as keys (Zalo) or in a console.
     /// Decided once per key: removing the store, even for a moment, ends the
     /// sentence it guesses.
-    fn set_guess_here(&self, ctx: &ITfContext) {
+    fn set_guess_here(&self) {
         let here = {
             let inner = self.inner.borrow();
             inner.guess_marks && !inner.as_keys && !(inner.console_del && inner.console)
-        } && !self.uses_composition(ctx)
-            && !(self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)));
+        };
         let mut inner = self.inner.borrow_mut();
         if here != inner.guess_here {
             inner.guess_here = here;
@@ -602,7 +601,7 @@ impl TextService_Impl {
 
     fn plan_key(&self, ctx: &ITfContext, vk: usize) -> Plan {
         self.compose_in_chromium();
-        self.set_guess_here(ctx);
+        self.set_guess_here();
         let composing = self.inner.borrow().composition.is_some();
         if modifier_down() {
             // A shortcut (Ctrl+Z, Ctrl+V) may change the text out of sight.
@@ -713,14 +712,24 @@ impl TextService_Impl {
                             self.inner.borrow_mut().word.set_drop_tail(true);
                         }
                         self.inner.borrow_mut().word.set_gives_back(gives_back);
+                        // A guess only where Backspace can take it back.
+                        self.inner.borrow_mut().word.set_guess_writes(gives_back);
                         Plan::CommitWith(c)
                     }
                     None => Plan::EndComposition,
                 },
                 _ if composing && vk == VK_RETURN.0 as usize => Plan::EndCompositionLine,
                 _ if composing => Plan::EndComposition,
-                _ if vk == VK_BACK.0 as usize && self.inner.borrow().back_at.is_some() => self.plan_take_back(ctx),
-                _ => Plan::Pass,
+                _ => {
+                    let back = vk == VK_BACK.0 as usize;
+                    let plan = if back && self.inner.borrow().back_at.is_some() { self.plan_take_back(ctx) } else { Plan::Pass };
+                    if back && plan == Plan::Pass && self.inner.borrow().word.guesses() {
+                        // Deletes text the field may not show: the sentence
+                        // Đoán dấu guesses no longer ends there.
+                        self.inner.borrow_mut().word.moved();
+                    }
+                    plan
+                }
             };
         }
         if composing {
@@ -1278,11 +1287,11 @@ impl TextService_Impl {
             return Some(Plan::Pass);
         }
         sync_word(&mut inner, &before);
-        // Backspace right after can bring dropped keys back (`plan_window_take_back`),
-        // not a guess: none is written through the window.
+        // Backspace right after can take back dropped keys or a guess
+        // (`plan_window_take_back`).
         inner.word.set_drop_tail(true);
         inner.word.set_gives_back(true);
-        inner.word.set_guess_writes(false);
+        inner.word.set_guess_writes(true);
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
     }
 
@@ -2303,7 +2312,12 @@ impl TextService_Impl {
                             }
                         };
                         let mut inner = this.inner.borrow_mut();
-                        inner.word.reset();
+                        if inner.reseed.is_none() && seed.is_none() {
+                            // A word typed afresh: the sentence goes on.
+                            inner.word.reset_word();
+                        } else {
+                            inner.word.reset();
+                        }
                         inner.composition = Some(c.clone());
                         inner.comp_started = Some(std::time::Instant::now());
                         if let Some(keys) = inner.reseed.take() {
@@ -2431,6 +2445,10 @@ impl TextService_Impl {
                 // the text before it (the prefix) is not made.
                 let shown = inner.word.shown().to_owned();
                 let ended = inner.word.end_word(c);
+                let note = inner.word.end_note();
+                if !note.is_empty() {
+                    config::detail(&format!("composition {note}"));
+                }
                 let changed = ended != format!("{shown}{c}");
                 // Where Space may drop keys and changes the word, it is typed
                 // once written, so the word keeps what Backspace brings back.
@@ -2462,6 +2480,11 @@ impl TextService_Impl {
                 if !drops {
                     inner.word.forget_take_back();
                 }
+            } else if this.inner.borrow().word.guesses() {
+                // Unchanged, the key still ends the word in the engine, which
+                // goes on with the sentence: the field may not show the text
+                // committed (Chromium), so it cannot be read back from there.
+                this.inner.borrow_mut().word.type_key(c, &shown);
             }
             {
                 // A word the ending changed is not what its keys type again.
@@ -2721,7 +2744,8 @@ impl TextService_Impl {
     fn finish_composition(&self, ec: u32) {
         let comp = {
             let mut inner = self.inner.borrow_mut();
-            inner.word.reset();
+            // After a word end the sentence Đoán dấu guesses goes on.
+            inner.word.reset_word();
             inner.comp_keys = None;
             inner.prefix.clear();
             inner.composition.take()
@@ -3969,6 +3993,19 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             match trailing_word(&before) {
                 Some(w) => config::detail(&format!("end edit: word of {} chars before the caret", w.chars().count())),
                 None => config::detail("end edit: no word before the caret"),
+            }
+            // Chromium's composition fields keep no committed text, so an
+            // empty read there says nothing about the caret: the sentence
+            // Đoán dấu guesses is kept from the words committed. Caret keys,
+            // clicks and Backspace outside a word end it instead.
+            let composes = match inner.mode {
+                EditMode::Composition => true,
+                EditMode::InPlace => false,
+                EditMode::Auto => inner.no_in_place.contains(&id),
+            };
+            if before.is_empty() && composes && is_transitory(ctx) && inner.word.guesses() {
+                config::detail("end edit: field shows no text, sentence kept");
+                return Ok(());
             }
             // Keys sent as keys report each step of the rewrite; the word
             // is kept from the keys instead (`own_word`), with their history.

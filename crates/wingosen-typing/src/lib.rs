@@ -260,6 +260,11 @@ impl Word {
         self.guess.is_some()
     }
 
+    /// Whether Đoán dấu is on for this word (`set_guess`).
+    pub fn guesses(&self) -> bool {
+        self.guessing()
+    }
+
     /// Whether the word end about to be peeked or typed may take Đoán dấu's
     /// marks: not where Backspace cannot take them back (a key queued
     /// behind an edit) or the key may be a command (Shift+Space). The
@@ -412,6 +417,29 @@ impl Word {
             }
         }
         self.shown.clear();
+        self.committed.clear();
+        self.fixed_start = false;
+        self.literal = false;
+        self.rebuilt = false;
+        self.found_start = false;
+        self.steps = 0;
+        self.keys = Some(Vec::new());
+        self.locked = None;
+        self.end_peeked = None;
+    }
+
+    /// Forgets the word, as a composition ending or starting at the caret
+    /// does, where nothing before it is read. Right after a word end while
+    /// guessing, the sentence goes on: the engine holds no word, so there
+    /// is nothing to forget. Otherwise as `reset`.
+    pub fn reset_word(&mut self) {
+        let between_words = self.guessing()
+            && self.shown.is_empty()
+            && !self.held
+            && self.typing.as_ref().is_some_and(|t| t.preedit().is_empty());
+        if !between_words {
+            return self.reset();
+        }
         self.committed.clear();
         self.fixed_start = false;
         self.literal = false;
