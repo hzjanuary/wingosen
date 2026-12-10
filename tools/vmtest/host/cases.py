@@ -201,6 +201,9 @@ _GUESS = [
     ('hom nay 1 troi dep qua ', 'hom nay 1 troi đẹp quá ', 'hom nay 1 troi dep qua '),
     # A second Space keeps the sentence.
     ('hom nay  troi dep qua ', 'hom nay  trời đẹp quá ', 'hom nay  troi dep qua '),
+    # A new sentence after the caret moved, with text before it.
+    (['xin chao ', 'LEFT', 'RIGHT', 'hom nay troi dep qua '], 'xin chào hom nay trời đẹp quá ',
+     'xin chao hom nay troi dep qua '),
     # A word that may be English stays as keys while guessing.
     ('is chaf ', 'is chà ', 'í chà '),
     # Backspace inside a word keeps the sentence.
