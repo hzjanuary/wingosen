@@ -528,7 +528,9 @@ impl Word {
             && !composed.is_empty()
             && composed != keys
             && (preedit == keys || preedit == composed)
-            && keys.chars().chain(composed.chars()).all(is_word_char);
+            && keys.chars().chain(composed.chars()).all(is_word_char)
+            // Each form must fit in a word, or a swap could not come back.
+            && start.chars().count() + keys.chars().count().max(composed.chars().count()) <= MAX_WORD_CHARS;
         usable.then_some((start, keys, composed, preedit))
     }
 
@@ -1560,6 +1562,21 @@ mod tests {
         assert_eq!(doc, "dtiếng");
         let doc = tap(&mut w, &doc);
         assert_eq!(doc, "dtieengs");
+    }
+
+    #[test]
+    fn no_toggle_past_the_longest_word() {
+        // 26 locked letters and "tiếng" fit in a word; "tieengs" does not,
+        // so a swap to the keys could not be swapped back.
+        let mut w = Word::new();
+        let start = "bc".repeat(13);
+        let doc = type_text(&mut w, "", &start);
+        let doc = tap(&mut w, &doc);
+        let doc = type_text(&mut w, &doc, "tieengs");
+        assert_eq!(doc, format!("{start}tiếng"));
+        let doc = tap(&mut w, &doc);
+        let doc = tap(&mut w, &doc);
+        assert_eq!(doc, format!("{start}tiếng"), "kept as shown, not swapped");
     }
 
     #[test]

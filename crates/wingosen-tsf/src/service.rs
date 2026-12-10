@@ -3686,6 +3686,9 @@ impl TextService_Impl {
         let Ok(text) = edit::text_before(&sel, ec, LEAD_READ) else { return Ok(false) };
         let (del_chars, insert, shown) = {
             let mut inner = self.inner.borrow_mut();
+            // A tap queued by a busy app runs late: a click since then put
+            // the caret after another word, which the lock must not swap.
+            check_clicks(&mut inner);
             sync_word(&mut inner, &text);
             if !inner.word.shown().chars().last().is_some_and(is_word_char) {
                 return Ok(true);
