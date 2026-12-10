@@ -155,6 +155,8 @@ def main():
     if settings.get('InputMethod', want_method) != want_method:
         ap.error(f'--cases {a.cases} needs InputMethod={want_method or "(unset)"}')
     settings['InputMethod'] = want_method
+    # GuessMarks is set where the cleanup that puts it back runs.
+    guess_set = {'GuessMarks': settings.pop('GuessMarks')} if 'GuessMarks' in settings else {}
     if settings:
         ime.settings(**settings)
     if a.roll:
@@ -169,7 +171,8 @@ def main():
              'shorthand': SHORTHAND_SENTENCES, 'enter': ENTER_SENTENCES, 'guess': GUESS_SENTENCES,
              'guess-off': GUESS_OFF_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
-                         {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
+                         {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label,
+                          'set': {**settings, **guess_set}})
     print(run, flush=True)
     lines = []
     out = None
@@ -186,6 +189,8 @@ def main():
     if learns and not saved_counts:
         raise RuntimeError('shorthand counts not saved')
     try:
+        if guess_set:
+            ime.settings(**guess_set)
         caret_blink(False)
         out = open(run / 'results.jsonl', 'w')
         # The input method is global: set it where it is known to work.

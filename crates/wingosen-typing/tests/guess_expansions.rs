@@ -4,9 +4,13 @@
 //! the word, a word end is written by the service only when it changes the
 //! word, and Backspace right after one is tried as `take_back` first.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use wingosen_typing::{Store, Word, set_chat_shorthand, set_macros, trailing_word};
+
+/// The macros and the chat abbreviations are set for the whole process:
+/// the tests here take turns.
+static SETTINGS: Mutex<()> = Mutex::new(());
 
 const TINY: &[u8] = include_bytes!("data/tiny.timsen");
 
@@ -60,6 +64,7 @@ fn typed(store: Option<&Store>, keys: &str) -> String {
 
 #[test]
 fn a_sentence_is_guessed_with_macros_and_abbreviations_on() {
+    let _turn = SETTINGS.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = std::env::temp_dir().join(format!("wingosen-guess-macros-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
@@ -72,6 +77,7 @@ fn a_sentence_is_guessed_with_macros_and_abbreviations_on() {
 
 #[test]
 fn an_expanded_abbreviation_keeps_the_sentence() {
+    let _turn = SETTINGS.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = std::env::temp_dir().join(format!("wingosen-guess-kept-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
@@ -81,4 +87,40 @@ fn an_expanded_abbreviation_keeps_the_sentence() {
     // sentence.
     assert_eq!(typed(Some(&s), "nha ko cua toi "), "nha không cửa tôi ");
     assert_eq!(typed(None, "nha ko cua toi "), "nha không cua toi ");
+}
+
+/// Types `keys`; `_` is a Space the service claims but the host refuses to
+/// write, so the app types it itself.
+fn type_refused(w: &mut Word, doc: &mut String, keys: &str) {
+    for ch in keys.chars() {
+        if ch == '_' {
+            w.sync_text(doc);
+            w.expire_take_back();
+            w.set_drop_tail(true);
+            w.set_gives_back(true);
+            assert!(w.end_changes(' '), "the Space expands the abbreviation");
+            doc.push(' ');
+            continue;
+        }
+        type_in_place(w, doc, &ch.to_string());
+    }
+}
+
+#[test]
+fn an_abbreviation_the_field_never_showed_is_not_counted_as_kept() {
+    let _turn = SETTINGS.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = std::env::temp_dir().join(format!("wingosen-guess-refused-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
+    let s = store("refused");
+    for guess in [None, Some(&s)] {
+        set_chat_shorthand(true, Some(&dir.join(format!("kept-{}", guess.is_some()))));
+        let mut w = Word::new();
+        w.set_guess(guess);
+        let mut doc = String::new();
+        // "ko" taken back, then a Space the field typed as it is, then taken
+        // back again: twice in a row, so the last stays as typed.
+        type_refused(&mut w, &mut doc, "ko < ko_nha ko < ko ");
+        assert_eq!(doc, "ko ko nha ko ko ", "guess: {}", guess.is_some());
+    }
 }

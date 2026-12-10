@@ -327,15 +327,17 @@ impl Word {
         self.held = false;
         let t = self.typing();
         // The app typed the key as it is: nothing dropped, nothing expanded.
+        // Checked before the key is typed: an abbreviation the engine would
+        // expand counts as kept once typed, though the field never showed it.
         t.set_drop_kept_tail(false);
-        t.key(Key::Char(end));
-        let commit = t.take_commit();
-        let changed = t.take_change().is_some();
-        t.take_dropped_word();
-        if commit != part {
+        if t.peek(Key::Char(end)).commit != part {
             self.lead_note = "word end typed by the app, engine committed other text";
             return false;
         }
+        t.key(Key::Char(end));
+        t.take_commit();
+        let changed = t.take_change().is_some();
+        t.take_dropped_word();
         if changed {
             t.edit_dropped();
             self.lead_note = "word end typed by the app, its change dropped";
