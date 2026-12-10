@@ -70,6 +70,27 @@ DROP_SENTENCES = [
     (['d', 'CTRL', 'coongty ', 'BS', 'BS', 'BS', 'BS', 'BS', 'BS', 'BS', 'd', ' '], 'dd '),
 ]
 
+# Chat abbreviations (ChatShorthand on). Their counts are shared by every app
+# through one file, and by the cases: empty it before each app, and read it
+# after (it should hold bme and ko at 2). Case 0 is the control:
+# abbreviations expand at all.
+SHORTHAND_SENTENCES = [
+    ('ko ', 'không '),
+    ('Ko ', 'Không '),
+    ('KO ', 'KO '),
+    ('dc, ', 'được, '),
+    (['ko ', 'BS'], 'ko'),
+    (['ko ', 'BS', ' '], 'ko '),
+    # Taken back twice in a row, it stays as typed: the last case differs
+    # from the first only by the counts. Each starts on an empty field, since
+    # Notepad++ leaves a word end alone while its completion list is open, as
+    # it is when the abbreviation is already in the document.
+    ('bme ', 'bố mẹ '),
+    (['bme ', 'BS'], 'bme'),
+    (['bme ', 'BS'], 'bme'),
+    ('bme ', 'bme '),
+]
+
 # A tap of Ctrl keeps the word as shown and starts a new one. Case 0 is the
 # control: Space brings an English word back here at all.
 LOCK_SENTENCES = [
@@ -109,9 +130,11 @@ KEYS = [
     ('tone-long', 'nguwowi', 'f', 'người'),
     # Keys that end a word: they finish a composition where one is used.
     ('end', 'ban', ' ', 'ban '),
+    # A chat abbreviation: the Space reads the shared counts file.
+    ('end-shorthand', 'ko', ' ', 'không '),
     ('enter', 'ban', '\n', 'ban\n'),
     # Backspace alone, for the cost of the deletes a rewrite sends.
     ('back', 'bann', 'BS', 'ban'),
 ]
 # Enter runs a command in a terminal: measured only when asked for.
-DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back')]
+DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back', 'end-shorthand')]

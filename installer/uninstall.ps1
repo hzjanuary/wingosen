@@ -12,6 +12,7 @@ try {
     $settingsLeft = Remove-SettingsWindow
     Restore-WindowsCtrlShift
     Remove-Item $ModeFile -Force -ErrorAction SilentlyContinue
+    Remove-Item $ShorthandFile -Force -ErrorAction SilentlyContinue
     Unregister-All
     $later = 0
     foreach ($dir in $Dest, $Dest32) {

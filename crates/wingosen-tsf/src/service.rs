@@ -535,9 +535,14 @@ impl TextService_Impl {
     }
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
-        // Only routes that can take dropped keys back turn this on (in place,
-        // Scintilla, Chromium compositions): elsewhere Space drops none.
-        self.inner.borrow_mut().word.set_drop_tail(false);
+        // Only routes that can take a word end back turn these on (in place,
+        // Scintilla, Chromium compositions): elsewhere Space drops no keys
+        // and chat abbreviations stay as typed.
+        {
+            let word = &mut self.inner.borrow_mut().word;
+            word.set_drop_tail(false);
+            word.set_gives_back(false);
+        }
         let plan = self.plan_key(ctx, vk);
         if plan != Plan::TakeBack && !matches!(plan, Plan::WindowTakeBack(..)) {
             // Only a Backspace right after the Space takes the keys back:
@@ -655,9 +660,11 @@ impl TextService_Impl {
                 _ if composing && is_printable(vk) => match typed_char(vk) {
                     Some(c) => {
                         // Here Backspace can take dropped keys back (`take_back_in_composition`).
-                        if c == ' ' && self.composition_drops_tail(ctx) {
+                        let gives_back = self.composition_drops_tail(ctx);
+                        if c == ' ' && gives_back {
                             self.inner.borrow_mut().word.set_drop_tail(true);
                         }
+                        self.inner.borrow_mut().word.set_gives_back(gives_back);
                         Plan::CommitWith(c)
                     }
                     None => Plan::EndComposition,
@@ -845,6 +852,7 @@ impl TextService_Impl {
         // at Shift+Space, which may be an editor command.
         let shifted = key_down(VK_SHIFT.0);
         self.inner.borrow_mut().word.set_drop_tail(!shifted);
+        self.inner.borrow_mut().word.set_gives_back(true);
         // Claimed, the key must be written: IMM32 hosts may drop a key given
         // back. So the caret is checked here too, not only at the edit.
         if self.inner.borrow_mut().word.end_changes(c) && self.caret_ends_word(ctx) {
@@ -1204,6 +1212,7 @@ impl TextService_Impl {
         sync_word(&mut inner, &before);
         // Backspace right after can bring dropped keys back (`plan_window_take_back`).
         inner.word.set_drop_tail(true);
+        inner.word.set_gives_back(true);
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
     }
 
@@ -1639,6 +1648,7 @@ impl TextService_Impl {
                 let watched = check_clicks(&mut inner);
                 sync_word(&mut inner, &text);
                 inner.word.set_drop_tail(!key_down(VK_SHIFT.0));
+                inner.word.set_gives_back(true);
                 if !watched || !inner.word.end_changes(ch) {
                     config::detail("word end: no change here, left to the app");
                     return Ok(());

@@ -20,7 +20,7 @@
                          AutomationProperties.LabeledBy="{Binding ElementName=OnLabel}" />
       </ui:CardControl>
 
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,24">
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock x:Name="CapitalizeLabel" Text="Viết hoa theo chữ tắt" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -33,6 +33,70 @@
         <ui:ToggleSwitch x:Name="Capitalize" Checked="OnSwitch" Unchecked="OnSwitch"
                          AutomationProperties.LabeledBy="{Binding ElementName=CapitalizeLabel}" />
       </ui:CardControl>
+
+      <!-- The chat abbreviations the input method ships. -->
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="ChatLabel" Text="Bung chữ viết tắt khi chat" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Chữ viết tắt hay gặp khi chat ra chữ đủ. Xoá ngay sau khi bung thì ra lại chữ vừa gõ; xoá như vậy hai lần liền thì chữ đó để nguyên từ đó về sau. Không bung trong Terminal."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Text="ko → không    dc → được" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch x:Name="ChatOn" Checked="OnSwitch" Unchecked="OnSwitch"
+                         AutomationProperties.LabeledBy="{Binding ElementName=ChatLabel}" />
+      </ui:CardControl>
+
+      <ui:Card Padding="16,12" Margin="0,0,0,24">
+        <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="KeptLine" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <ui:Button x:Name="ChatViewButton" Grid.Column="1" Content="Xem danh sách" Click="OnToggleChatList" />
+          </Grid>
+          <ItemsControl x:Name="ChatList" Focusable="False" Visibility="Collapsed" Margin="0,8,0,0"
+                        KeyboardNavigation.TabNavigation="Continue" AutomationProperties.Name="Chữ viết tắt khi chat">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" Padding="0,6">
+                  <Grid MinHeight="32">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="2*" MinWidth="100" />
+                      <ColumnDefinition Width="5*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Key}" FontSize="{StaticResource TypedFontSize}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" Margin="0,0,12,0"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="{StaticResource TypedFontSize}" VerticalAlignment="Center"
+                               TextWrapping="Wrap" Margin="0,0,12,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <ui:Button Grid.Column="2" Content="Bung lại" VerticalAlignment="Center" Click="OnExpandAgain"
+                               AutomationProperties.Name="{Binding ExpandName}">
+                      <ui:Button.Style>
+                        <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                          <!-- Hidden keeps its width: the columns line up on every row. -->
+                          <Setter Property="Visibility" Value="Hidden" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Kept}" Value="True">
+                              <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </ui:Button.Style>
+                    </ui:Button>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ui:Card>
 
       <!-- Add or edit one line. -->
       <ui:Card Padding="16,12" Margin="0,0,0,4">

@@ -112,9 +112,9 @@ fn the_macro_page_checks_the_input_methods_limits() {
 
 #[test]
 fn macro_switches_mean_what_the_window_says() {
-    use wingosen_typing::{capitalize_macros, macros_on};
-    let switches: [(&str, fn(Option<u32>) -> bool); 2] =
-        [("Macros", macros_on), ("CapitalizeMacros", capitalize_macros)];
+    use wingosen_typing::{capitalize_macros, chat_shorthand_on, macros_on};
+    let switches: [(&str, fn(Option<u32>) -> bool); 3] =
+        [("Macros", macros_on), ("CapitalizeMacros", capitalize_macros), ("ChatShorthand", chat_shorthand_on)];
     for (name, read) in switches {
         let k = key(name);
         assert_eq!(k.values, ["1", "0"], "{name}");

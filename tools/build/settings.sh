@@ -15,6 +15,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
   -v "$root:/src" --tmpfs /build:rw,exec,size=2g \
   "$image" sh -c 'cp -r /src/settings /build/ &&
     mkdir -p /build/crates/wingosen-tsf && cp -r /src/crates/wingosen-tsf/icons /build/crates/wingosen-tsf/ &&
+    mkdir -p /build/crates/wingosen-typing/data && cp /src/crates/wingosen-typing/data/chat-shorthand.tsv /build/crates/wingosen-typing/data/ &&
     cd /build/settings &&
     dotnet build -c Release -nologo -v:q -o /build/out && mkdir -p /src/dist/settings &&
     cp /build/out/*.exe /build/out/*.exe.config /build/out/*.dll /src/dist/settings/ &&

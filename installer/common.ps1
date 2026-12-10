@@ -409,6 +409,18 @@ function Remove-OldInstall {
     }
 }
 
+# The chat abbreviations the user keeps as typed are counted in this file,
+# shared by every app and the settings window. Made empty here for the same
+# reason as the mode file: a packaged app's own new file would be private.
+$ShorthandFile = Join-Path $DataDir 'kept-chat-shorthand'
+
+function New-ShorthandFile {
+    if (Test-Path -LiteralPath $ShorthandFile) { return }
+    if (-not (Test-NoLinks $ShorthandFile)) { return }
+    New-Item -ItemType Directory -Force $DataDir | Out-Null
+    [IO.File]::WriteAllText($ShorthandFile, '')
+}
+
 function New-ModeFile {
     if (Test-Path $ModeFile) { return }
     # An old mode file Move-OldData could not take yet: a default here would
