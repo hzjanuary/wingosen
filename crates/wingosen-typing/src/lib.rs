@@ -322,10 +322,10 @@ impl Word {
 
     /// Tells the engine whether the word end `end` about to be peeked or
     /// typed may drop keys.
-    fn arm_end(&mut self, end: char) {
+    fn arm_end(&mut self, end: Key) {
         self.chat = self.gives_back;
         let on = self.drop_tail;
-        self.typing().set_drop_kept_tail(on && end == ' ');
+        self.typing().set_drop_kept_tail(on && end == Key::Char(' '));
     }
 
     /// For Backspace right after the Space that dropped keys or split a
@@ -412,7 +412,7 @@ impl Word {
         if self.literal || self.rebuilt || self.shown.is_empty() || !self.is_word_end(end) {
             return plain;
         }
-        self.arm_end(end);
+        self.arm_end(Key::Char(end));
         let peek = self.typing().peek(Key::Char(end));
         if !peek.took {
             return plain;
@@ -424,6 +424,46 @@ impl Word {
     pub fn end_changes(&mut self, end: char) -> bool {
         let plain = format!("{}{end}", self.shown);
         self.end_word(end) != plain
+    }
+
+    /// What the word becomes when Enter ends it, without the line break: the
+    /// app types that. A macro expands as at Space. Leaves the engine as it
+    /// was.
+    pub fn end_line(&mut self) -> String {
+        self.back = None;
+        if self.literal || self.rebuilt || self.shown.is_empty() {
+            return self.shown.clone();
+        }
+        self.arm_end(Key::Enter);
+        // The engine leaves Enter to the app and commits the word it ends.
+        let peek = self.typing().peek(Key::Enter);
+        if peek.commit.is_empty() {
+            return self.shown.clone();
+        }
+        format!("{}{}{}", self.committed, peek.commit, peek.preedit)
+    }
+
+    /// Whether ending the word with Enter changes it.
+    pub fn line_end_changes(&mut self) -> bool {
+        self.end_line() != self.shown
+    }
+
+    /// Ends the word with Enter before the app gets the key, and returns the
+    /// word that should replace `before`. Enter cannot be taken back, and
+    /// the line break starts a new word: the engine forgets this one.
+    pub fn type_line_end(&mut self, before: &str) -> &str {
+        self.sync(before);
+        let new = self.end_line();
+        if new != self.shown {
+            let t = self.typing();
+            // Typed, not only peeked: an abbreviation kept counts as kept.
+            t.key(Key::Enter);
+            t.take_commit();
+            t.take_dropped_word();
+        }
+        self.moved();
+        self.out = new;
+        &self.out
     }
 
     /// Brings the engine in step with `before`, the word now left of the caret.
@@ -601,7 +641,7 @@ impl Word {
         if !self.literal {
             self.steps += 1;
             if self.is_word_end(ch) {
-                self.arm_end(ch);
+                self.arm_end(Key::Char(ch));
             }
             let t = self.typing();
             let took = t.key(Key::Char(ch));

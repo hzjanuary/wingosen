@@ -9,10 +9,16 @@ use wingosen_typing::{Word, set_chat_shorthand, set_macros, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
-/// Types `keys` after `doc`; `<` is Backspace. With `composition`, the word
-/// is reset at each word end, as when a composition ends, instead of synced.
+/// Types `keys` after `doc`; `<` is Backspace, `\n` is Enter on a route
+/// that gives back, rewritten before the app types the line break. With
+/// `composition`, the word is reset at each word end, as when a composition
+/// ends, instead of synced.
 fn type_into(w: &mut Word, doc: &mut String, keys: &str, composition: bool) {
     for ch in keys.chars() {
+        if ch == '\n' {
+            enter(w, doc, true);
+            continue;
+        }
         if ch == '<' {
             if let Some((del, insert)) = w.take_back(doc) {
                 let keep: String = doc.chars().take(doc.chars().count() - del).collect();
@@ -40,6 +46,19 @@ fn type_into(w: &mut Word, doc: &mut String, keys: &str, composition: bool) {
             w.sync(trailing_word(doc).unwrap_or(""));
         }
     }
+}
+
+/// Enter after `doc`, as the in-place route takes it.
+fn enter(w: &mut Word, doc: &mut String, gives_back: bool) {
+    let before = trailing_word(doc).unwrap_or("").to_string();
+    w.set_gives_back(gives_back);
+    if w.line_end_changes() {
+        let new = w.type_line_end(&before).to_string();
+        doc.truncate(doc.len() - before.len());
+        doc.push_str(&new);
+    }
+    doc.push('\n');
+    w.sync(trailing_word(doc).unwrap_or(""));
 }
 
 /// Types `keys` the way Scintilla is typed through its window: the whole
@@ -198,4 +217,35 @@ fn no_abbreviation_where_backspace_cannot_take_it_back() {
     let mut w = Word::new();
     w.sync("ko");
     assert_eq!(w.type_key(' ', "ko"), "khoan ");
+}
+
+#[test]
+fn enter_expands_an_abbreviation_where_space_would() {
+    let _turn = turn();
+    assert_eq!(typed("ko\n"), "không\n");
+    assert_eq!(typed("Ko\nko "), "Không\nkhông ");
+    // Enter cannot be taken back: Backspace right after deletes the line break.
+    assert_eq!(typed("ko\n<"), "không");
+    // Where Backspace could not take it back, "ko" stays; macros still expand.
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_into(&mut w, &mut doc, "ko", false);
+    enter(&mut w, &mut doc, false);
+    assert_eq!(doc, "ko\n");
+    set_macros(true, true, vec!["ko\tkhoan".to_string()]);
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_into(&mut w, &mut doc, "ko", false);
+    enter(&mut w, &mut doc, false);
+    assert_eq!(doc, "khoan\n");
+}
+
+#[test]
+fn an_abbreviation_enter_expands_counts_as_kept() {
+    let _turn = turn();
+    let mut w = Word::new();
+    let mut doc = String::new();
+    // Taken back once, then kept at Enter: the next take-back is the first.
+    type_into(&mut w, &mut doc, "ko < ko\nko < ko ", false);
+    assert_eq!(doc, "ko không\nko không ");
 }

@@ -91,6 +91,25 @@ SHORTHAND_SENTENCES = [
     ('bme ', 'bme '),
 ]
 
+# Enter ends the word as Space does, before the line break reaches the app.
+# Needs Macros on with the table (subkey Macros, value Table) holding
+# "vn<TAB>Việt Nam", and ChatShorthand on. Case 0 is the control: the macro
+# expands at Space here at all. "Vn" gives "Việt Nam" with CapitalizeMacros
+# on or off.
+ENTER_SENTENCES = [
+    ('Vn ', 'Việt Nam '),
+    (['Vn', '\n', 'a'], 'Việt Nam\na'),
+    (['ko', '\n', 'a'], 'không\na'),
+    # An English word comes back as at Space; a word Enter does not change
+    # is left to the app.
+    (['issue', '\n', 'a'], 'issue\na'),
+    (['vieetj', '\n', 'a'], 'việt\na'),
+    # One line break per Enter, expanded or not.
+    (['Vn', '\n', 'Vn', '\n', 'a'], 'Việt Nam\nViệt Nam\na'),
+    # Enter is not taken back: Backspace right after deletes the line break.
+    (['Vn', '\n', 'BS', ' '], 'Việt Nam '),
+]
+
 # A tap of Ctrl keeps the word as shown and starts a new one. Case 0 is the
 # control: Space brings an English word back here at all.
 LOCK_SENTENCES = [
