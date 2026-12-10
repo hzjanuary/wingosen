@@ -121,6 +121,9 @@ enum Queued {
     Back,
     /// A tap of the lock key, kept in order with the letters around it.
     Lock,
+    /// A key that ends the lock's toggle (Esc, a shortcut), in order with
+    /// the taps queued before it, though the key itself goes to the app.
+    EndLock,
 }
 
 /// What became of a request for an edit session.
@@ -1530,6 +1533,10 @@ impl TextService_Impl {
     }
 
     fn run_queued(&self, ctx: &ITfContext, ec: u32, key: Queued) -> Result<()> {
+        if key == Queued::EndLock {
+            self.inner.borrow_mut().word.forget_lock();
+            return Ok(());
+        }
         let Some(sel) = edit::selection(ctx, ec)? else {
             config::log("queued key dropped: no selection");
             return Ok(());
@@ -1560,7 +1567,7 @@ impl TextService_Impl {
                 let before = edit::text_before(&sel, ec, 2)?;
                 (before.chars().last().map_or(0, char::len_utf16), String::new())
             }
-            Queued::Back | Queued::Lock => (0, String::new()),
+            Queued::Back | Queued::Lock | Queued::EndLock => (0, String::new()),
             Queued::Text(c) => match self.queued_word_end(ctx, ec, &sel, empty, c)? {
                 Some(edit) => edit,
                 None => (0, c.to_string()),
@@ -3120,7 +3127,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyDown", || {
-            self.tap_down(wparam.0);
+            self.tap_down(pic.as_ref(), wparam.0);
             if self.inner.borrow().english {
                 return Ok(false.into());
             }
@@ -3151,7 +3158,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
             // Ctrl and Shift come here without OnTestKeyDown.
-            self.tap_down(wparam.0);
+            self.tap_down(pic.as_ref(), wparam.0);
             if self.inner.borrow().english {
                 return Ok(false.into());
             }
@@ -3545,14 +3552,20 @@ impl TextService_Impl {
         }
     }
 
-    fn tap_down(&self, vk: usize) {
+    fn tap_down(&self, ctx: Option<&ITfContext>, vk: usize) {
         let key = tap_key(vk);
+        let ends_lock = !is_toggle_or_shift(vk) && !matches!(vk, 0x5B | 0x5C);
+        // With edits queued in this context, the toggle ends in queue order:
+        // a tap queued before this key still swaps.
+        let queued_end = ends_lock
+            && ctx.is_some_and(|ctx| {
+                matches!(self.inner.borrow().queued, Some((id, _)) if id == ctx_id(ctx))
+                    && self.queue_key(ctx, Queued::EndLock)
+            });
         let mut inner = self.inner.borrow_mut();
         // Any key but a modifier ends the lock's hold on the word, as on
         // Linux: the next tap no longer swaps it (Ctrl+C ends it at C).
-        // With edits queued, the key is queued too and ends it in its turn:
-        // a tap queued before it still swaps.
-        if !is_toggle_or_shift(vk) && !matches!(vk, 0x5B | 0x5C) && inner.queued.is_none() {
+        if ends_lock && !queued_end {
             inner.word.forget_lock();
         }
         let starts = key != TapKey::Other && !inner.tap.held();
