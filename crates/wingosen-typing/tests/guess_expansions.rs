@@ -33,11 +33,13 @@ fn type_in_place(w: &mut Word, doc: &mut String, keys: &str) {
             }
             continue;
         }
+        // As the service: any other key ends what Backspace could take back.
+        w.expire_take_back();
         let before = trailing_word(doc).unwrap_or("").to_string();
         let end = ch == ' ' || ch.is_ascii_punctuation();
         w.set_drop_tail(end);
         w.set_gives_back(end);
-        let rewrite = if end { !before.is_empty() && w.end_changes(ch) } else { w.would_change(ch) };
+        let rewrite = if end { w.end_changes(ch) && !before.is_empty() } else { w.would_change(ch) };
         if rewrite {
             let new = w.type_key(ch, &before).to_string();
             doc.truncate(doc.len() - before.len());
@@ -66,4 +68,17 @@ fn a_sentence_is_guessed_with_macros_and_abbreviations_on() {
     assert_eq!(typed(Some(&s), "nha cua toi "), "nha cửa tôi ");
     assert_eq!(typed(None, "nha cua toi Vn "), "nha cua toi Việt Nam ");
     assert_eq!(typed(Some(&s), "nha cua toi Vn "), "nha cửa tôi Việt Nam ");
+}
+
+#[test]
+fn an_expanded_abbreviation_keeps_the_sentence() {
+    let dir = std::env::temp_dir().join(format!("wingosen-guess-kept-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
+    set_chat_shorthand(true, Some(&dir.join("kept")));
+    let s = store("kept");
+    // The key after "không " ends what Backspace could take back, not the
+    // sentence.
+    assert_eq!(typed(Some(&s), "nha ko cua toi "), "nha không cửa tôi ");
+    assert_eq!(typed(None, "nha ko cua toi "), "nha không cua toi ");
 }

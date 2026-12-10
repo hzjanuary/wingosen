@@ -563,8 +563,10 @@ impl Word {
         self.fixed_start = false;
         self.literal = false;
         self.rebuilt = false;
-        // Its keys are the engine's now: Backspace goes through the engine.
-        self.keys = None;
+        // The word as typed is its keys when the engine reads it so, which
+        // the lock key needs to show them again.
+        let raw = self.typing().raw_text();
+        self.keys = (raw == self.shown).then(|| self.shown.chars().map(Key::Char).collect());
         self.steps = 1;
         self.end_peeked = None;
         Some((delete, insert))
@@ -581,6 +583,19 @@ impl Word {
             let _ = set.expand_again(&word);
         }
         self.moved();
+    }
+
+    /// A key other than Backspace came after a word end: Backspace no longer
+    /// brings back what it dropped or changed. While guessing, the sentence
+    /// goes on: the engine counts an abbreviation it expanded as kept at its
+    /// next key or reset, so no reset is needed for that.
+    pub fn expire_take_back(&mut self) {
+        if !self.guessing() {
+            return self.forget_take_back();
+        }
+        self.fixed = false;
+        // A reset held for the take-back is still due at the next use.
+        self.back = None;
     }
 
     /// Forgets what the last word end dropped: Backspace no longer brings it

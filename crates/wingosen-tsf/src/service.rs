@@ -591,7 +591,7 @@ impl TextService_Impl {
             // Only a Backspace right after the Space takes the keys back:
             // any other key ends it, even one the field then ignores.
             let mut inner = self.inner.borrow_mut();
-            inner.word.forget_take_back();
+            inner.word.expire_take_back();
             inner.back_at = None;
             inner.window_back_at = None;
         }

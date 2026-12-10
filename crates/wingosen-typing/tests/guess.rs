@@ -32,6 +32,8 @@ fn type_in_place(w: &mut Word, doc: &mut String, keys: &str) {
             }
             continue;
         }
+        // As the service: any other key ends what Backspace could take back.
+        w.expire_take_back();
         let before = trailing_word(doc).unwrap_or("").to_string();
         let end = ch == ' ' || ch.is_ascii_punctuation();
         w.set_drop_tail(end);
@@ -172,4 +174,19 @@ fn a_word_end_that_may_not_write_keeps_the_word_and_the_sentence() {
     w.set_guess_writes(true);
     type_in_place(&mut w, &mut doc, "toi ");
     assert_eq!(doc, "nha cua tôi ");
+}
+
+#[test]
+fn the_lock_key_works_on_a_word_brought_back_as_typed() {
+    let s = store("undo-lock");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut doc = String::new();
+    type_in_place(&mut w, &mut doc, "nha cua toi <f");
+    assert_eq!(doc, "nha cửa tòi");
+    w.sync_text(&doc);
+    assert_eq!(w.tap_lock(), None);
+    let (del, insert) = w.tap_lock().expect("the lock key shows the keys");
+    let keep: String = doc.chars().take(doc.chars().count() - del).collect();
+    assert_eq!(format!("{keep}{insert}"), "nha cửa toif");
 }

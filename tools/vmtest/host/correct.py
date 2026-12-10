@@ -110,9 +110,9 @@ def main():
         # Its cases cross lines with Enter: a shell would run the line, a
         # single-line field (swingfield, an address bar) would drop it.
         ap.error(f'--cases lines takes multiline editors only: {",".join(sorted(LINE_APPS))}')
-    if a.cases == 'enter' and not set(a.apps.split(',')) <= ENTER_APPS:
-        # As for lines; and only the routes Enter expands on.
-        ap.error(f'--cases enter takes these apps only: {",".join(sorted(ENTER_APPS))}')
+    if a.cases in ('enter', 'guess', 'guess-off') and not set(a.apps.split(',')) <= ENTER_APPS:
+        # As for lines; and only the routes Enter ends the word on.
+        ap.error(f'--cases {a.cases} takes these apps only: {",".join(sorted(ENTER_APPS))}')
     if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
         # Rows are paired with their control by app and case.
         ap.error('--cases caret runs each app once')
@@ -143,6 +143,12 @@ def main():
         # ("issue" shows "isue"); Đoán dấu keeps a word that may be English
         # as its keys at the start of a sentence. Run without it.
         settings['GuessMarks'] = 0
+    # Put back as found, absent or not: the operator may have turned it off.
+    saved_guess = None
+    if 'GuessMarks' in settings:
+        saved_guess = ime.setting('GuessMarks')
+        if saved_guess not in ('', '0', '1'):
+            ap.error(f'GuessMarks on the VM reads {saved_guess!r}: cannot put it back after the run')
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.
     want_method = 'VNI' if a.cases == 'vni' else None
@@ -270,15 +276,14 @@ def main():
         if saved_counts and ime.restore_shorthand_counts() != 'restored':
             lines.append('shorthand counts not restored')
             status = status or 2
-        if settings.get('GuessMarks') == 0:
-            # Other suites run with Đoán dấu as installed.
+        if saved_guess is not None:
             try:
-                cleared = ime.clear_setting('GuessMarks')
+                restored = ime.restore_setting('GuessMarks', saved_guess)
             except Exception as e:  # noqa: BLE001
-                cleared = False
-                lines.append(f'GuessMarks not cleared: {e}')
-            if not cleared:
-                lines.append('VM may still have GuessMarks=0')
+                restored = False
+                lines.append(f'GuessMarks not restored: {e}')
+            if not restored:
+                lines.append(f'GuessMarks not put back to {saved_guess or "(unset)"}')
                 status = status or 2
         if want_method:
             # Other tools probe with Telex keys: leave the VM on Telex. A

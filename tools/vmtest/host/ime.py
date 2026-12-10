@@ -120,6 +120,22 @@ def clear_setting(name):
     return left == '[]'
 
 
+def setting(name):
+    """The value `name` on the VM as text: '' when unset, TIMEOUT if the
+    agent did not answer."""
+    return u(f'(Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).{name}').strip()
+
+
+def restore_setting(name, value):
+    """Puts back a DWORD value read with `setting` ('' removes it) and reads
+    it back in the same request. Returns True once it reads as `value`."""
+    if value == '':
+        return clear_setting(name)
+    left = u(f'Set-ItemProperty HKCU:\\Software\\NgoSen {name} {int(value)} -Type DWord; '
+             f'"[" + (Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).{name} + "]"')
+    return left == f'[{int(value)}]'
+
+
 def clear_input_method():
     """Removes InputMethod, see `clear_setting`."""
     use_method(None)
