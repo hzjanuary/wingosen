@@ -2255,7 +2255,7 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
-            let (text, chars, changed) = {
+            let (text, chars, changed, shown, drops) = {
                 // A letter before the composition that the word does not hold
                 // makes it part of a longer word.
                 let prefix = this.inner.borrow().prefix.clone();
@@ -2267,18 +2267,16 @@ impl TextService_Impl {
                 // Only the composition's range is rewritten, so a change to
                 // the text before it (the prefix) is not made.
                 let shown = inner.word.shown().to_owned();
-                // Typed rather than peeked where Space may drop keys: the
-                // word keeps what Backspace right after brings back.
-                let ended = if inner.word.drops_tail() && inner.word.end_changes(c) {
-                    inner.word.type_key(c, &shown).to_owned()
-                } else {
-                    inner.word.end_word(c)
-                };
+                let ended = inner.word.end_word(c);
+                let changed = ended != format!("{shown}{c}");
+                // Where Space may drop keys and changes the word, it is typed
+                // once written, so the word keeps what Backspace brings back.
+                let mut drops = inner.word.drops_tail() && changed;
                 let text = match ended.strip_prefix(inner.prefix.as_str()) {
                     Some(rest) => rest.to_owned(),
                     None => {
                         // The part before the composition cannot change here.
-                        inner.word.forget_take_back();
+                        drops = false;
                         let mut t = shown.strip_prefix(inner.prefix.as_str()).unwrap_or(&shown).to_owned();
                         t.push(c);
                         t
@@ -2287,10 +2285,13 @@ impl TextService_Impl {
                 // Letters the composition commits, for recall: the key is
                 // counted on its own.
                 let chars = text.chars().count() - 1;
-                let changed = ended != format!("{shown}{c}");
-                (text, chars, changed)
+                (text, chars, changed, shown, drops)
             };
+            // Not written, the word stays as the composition shows it.
             set_composition_text(&ctx2, ec, &comp, &text)?;
+            if drops {
+                this.inner.borrow_mut().word.type_key(c, &shown);
+            }
             {
                 // A word the ending changed is not what its keys type again.
                 let keys = this.inner.borrow_mut().comp_keys.take().filter(|k| !k.is_empty() && !changed);
@@ -2339,8 +2340,10 @@ impl TextService_Impl {
         // A word longer than the text read back at Backspace could not be
         // found there again.
         let short = self.inner.borrow().word.shown().chars().count() < MAX_WORD_CHARS;
+        // As-keys apps take nothing back (`plan_take_back`).
         !key_down(VK_SHIFT.0)
             && short
+            && !self.inner.borrow().as_keys
             && !self.inner.borrow().hidden.contains(&ctx_id(ctx))
             && is_transitory(ctx)
             && !is_imm_emulated(ctx)
