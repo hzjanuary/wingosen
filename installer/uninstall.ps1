@@ -5,6 +5,7 @@ try {
     Move-OldSettings
     # Before the mode file below is removed.
     Move-OldData
+    Remove-LegacyLogs
     Remove-TipFromUser
     Remove-TestSettings
     Revoke-AppPackagesRead

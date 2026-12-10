@@ -237,8 +237,7 @@ $ModeFile = Join-Path $DataDir 'mode'
 # The first test builds wrote words into tsf.log; the input method now
 # writes ime.log, so the old file only ever holds what those builds wrote.
 function Remove-LegacyLogs {
-    # Either folder: the rename moves the old folder's files to the new one.
-    $paths = @((Join-Path $OldDataDir 'tsf.log'), (Join-Path $DataDir 'tsf.log'))
+    $paths = @(Join-Path $OldDataDir 'tsf.log')
     $packages = Join-Path $env:LOCALAPPDATA 'Packages'
     if (Test-Path $packages) {
         foreach ($dir in Get-ChildItem $packages -Directory -ErrorAction SilentlyContinue) {
@@ -252,14 +251,30 @@ function Remove-LegacyLogs {
             catch { Write-Host "Could not delete the old log $p; delete it by hand." -ForegroundColor Yellow }
         }
     }
+    # Move-OldData leaves the old folder to this log; empty, it goes.
+    try { [IO.Directory]::Delete($OldDataDir) } catch {}
+}
+
+# The rules the settings window gives the Macros key (Store.PrivateRules):
+# only the user, SYSTEM and Administrators, nothing inherited. Macros may
+# hold addresses or account numbers; app containers may not read them.
+function Get-PrivateRules {
+    $own = New-Object Security.AccessControl.RegistrySecurity
+    $own.SetAccessRuleProtection($true, $false)
+    foreach ($sid in [Security.Principal.WindowsIdentity]::GetCurrent().User,
+        (New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'),
+        (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544')) {
+        $own.AddAccessRule((New-Object Security.AccessControl.RegistryAccessRule($sid, 'FullControl', 'ContainerInherit', 'None', 'Allow')))
+    }
+    $own
 }
 
 # Copies into $to the values and subkeys of $from that it does not have yet,
-# so a copy cut short is finished by the next install. A subkey with its own
-# protected rules (Macros, which app containers may not read) gets them
-# before anything is copied into it: one that inherited the parent's rules
-# would let them read it.
-function Copy-RegistryTree([Microsoft.Win32.RegistryKey]$from, [Microsoft.Win32.RegistryKey]$to) {
+# so a copy cut short is finished by the next install. The Macros key gets
+# the settings window's private rules before anything is copied into it,
+# whatever rules it had: one that inherited the parent's would let app
+# containers read it once the installer grants them the parent.
+function Copy-RegistryTree([Microsoft.Win32.RegistryKey]$from, [Microsoft.Win32.RegistryKey]$to, [switch]$Root) {
     $have = $to.GetValueNames()
     foreach ($name in $from.GetValueNames()) {
         if ($have -contains $name) { continue }
@@ -268,18 +283,13 @@ function Copy-RegistryTree([Microsoft.Win32.RegistryKey]$from, [Microsoft.Win32.
     foreach ($name in $from.GetSubKeyNames()) {
         $src = $from.OpenSubKey($name)
         try {
-            $acl = $src.GetAccessControl('Access')
-            $own = $null
-            if ($acl.AreAccessRulesProtected) {
-                $own = New-Object Security.AccessControl.RegistrySecurity
-                $own.SetSecurityDescriptorSddlForm($acl.GetSecurityDescriptorSddlForm('Access'), 'Access')
-            }
+            $own = if ($Root -and $name -eq 'Macros') { Get-PrivateRules } else { $null }
             $rights = [Security.AccessControl.RegistryRights]'ReadKey, WriteKey, ChangePermissions'
             $dst = $to.OpenSubKey($name, 'ReadWriteSubTree', $rights)
             if ($null -eq $dst) {
                 if ($own) { $dst = $to.CreateSubKey($name, 'ReadWriteSubTree', $own) }
                 else { $dst = $to.CreateSubKey($name, 'ReadWriteSubTree') }
-            } elseif ($own -and -not $dst.GetAccessControl('Access').AreAccessRulesProtected) {
+            } elseif ($own) {
                 $dst.SetAccessControl($own)
             }
             try { Copy-RegistryTree $src $dst } finally { $dst.Close() }
@@ -302,7 +312,7 @@ function Move-OldSettings {
             # The grant mark tells uninstall what this installer granted on
             # that key; Grant-AppPackagesRead records its own on the new one.
             $hadMark = $to.GetValueNames() -contains $GrantMark
-            Copy-RegistryTree $from $to
+            Copy-RegistryTree $from $to -Root
             if (-not $hadMark) { $to.DeleteValue($GrantMark, $false) }
         } finally { $to.Close() }
     } finally { $from.Close() }
@@ -316,6 +326,9 @@ function Move-OldData {
     if (-not (Test-Path $OldDataDir)) { return }
     New-Item -ItemType Directory -Force $DataDir | Out-Null
     foreach ($f in Get-ChildItem $OldDataDir -File -ErrorAction SilentlyContinue) {
+        # The first builds' log of typed words is never carried over;
+        # Remove-LegacyLogs deletes it.
+        if ($f.Name -eq 'tsf.log') { continue }
         $to = Join-Path $DataDir $f.Name
         if (-not (Test-Path $to)) {
             try { Move-Item -LiteralPath $f.FullName $to -ErrorAction Stop; continue }
