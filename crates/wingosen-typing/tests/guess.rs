@@ -107,3 +107,19 @@ fn a_store_ready_after_the_first_words_still_guesses() {
     type_in_place(&mut w, &mut doc, "nha cua toi ");
     assert_eq!(doc, "nha cửa tôi ");
 }
+
+#[test]
+fn a_word_typed_before_a_caret_move_is_not_restored() {
+    let s = store("click");
+    for guess in [None, Some(&s)] {
+        let mut w = Word::new();
+        w.set_guess(guess);
+        let mut doc = String::new();
+        type_in_place(&mut w, &mut doc, "issue");
+        assert_eq!(doc, "isue");
+        // A click: the word before the caret was not typed with these keys.
+        w.moved();
+        type_in_place(&mut w, &mut doc, " ");
+        assert_eq!(doc, "isue ", "guess: {}", guess.is_some());
+    }
+}

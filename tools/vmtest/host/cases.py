@@ -171,6 +171,8 @@ KEYS = [
     ('tone-long', 'nguwowi', 'f', 'người'),
     # Keys that end a word: they finish a composition where one is used.
     ('end', 'ban', ' ', 'ban '),
+    # Đoán dấu gives the word its marks at the Space, in place.
+    ('end-guess', 'toi di', ' ', 'toi đi '),
     # A chat abbreviation: the Space reads the shared counts file.
     ('end-shorthand', 'ko', ' ', 'không '),
     ('enter', 'ban', '\n', 'ban\n'),
@@ -178,7 +180,7 @@ KEYS = [
     ('back', 'bann', 'BS', 'ban'),
 ]
 # Enter runs a command in a terminal: measured only when asked for.
-DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back', 'end-shorthand')]
+DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back', 'end-shorthand', 'end-guess')]
 
 # Đoán dấu: keys, the text where the word end is written in place (Notepad,
 # WPF), and the text as typed. Expected text comes from the shipped table

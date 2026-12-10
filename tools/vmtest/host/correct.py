@@ -138,6 +138,11 @@ def main():
         if settings.get('GuessMarks', want_guess) != want_guess:
             ap.error(f'--cases {a.cases} sets GuessMarks itself')
         settings['GuessMarks'] = want_guess
+    if a.cases in GATED:
+        # Their cases rely on words shown as typed while the keys go on
+        # ("issue" shows "isue"); Đoán dấu keeps a word that may be English
+        # as its keys at the start of a sentence. Run without it.
+        settings['GuessMarks'] = 0
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.
     want_method = 'VNI' if a.cases == 'vni' else None
@@ -265,7 +270,7 @@ def main():
         if saved_counts and ime.restore_shorthand_counts() != 'restored':
             lines.append('shorthand counts not restored')
             status = status or 2
-        if a.cases == 'guess-off':
+        if settings.get('GuessMarks') == 0:
             # Other suites run with Đoán dấu as installed.
             try:
                 ime.settings(GuessMarks=None)
