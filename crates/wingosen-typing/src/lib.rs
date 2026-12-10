@@ -106,9 +106,26 @@ pub struct Word {
     /// take-backs in a row would never keep it as typed. Its next other use
     /// resets it first.
     held: bool,
+    /// The word the lock key last kept, which another tap swaps between its
+    /// keys and its marks (`tap_lock`). Any key or edit ends it.
+    locked: Option<Locked>,
     /// The abbreviation the last `take_back` counted as taken back, until
     /// the host has written it (`take_back_failed`).
     retracted: Option<String>,
+}
+
+/// A word kept by the lock key in both its forms, see `Word::tap_lock`.
+#[derive(Debug, Clone)]
+struct Locked {
+    /// The start of the word the engine did not hold (an earlier lock): it
+    /// stays as it is.
+    start: String,
+    /// The keys typed for the rest ("tieengs").
+    keys: String,
+    /// The marks they make ("tiếng").
+    composed: String,
+    /// The field shows `composed`, else `keys`.
+    shows_composed: bool,
 }
 
 /// What Backspace right after a word end brings back.
@@ -164,6 +181,7 @@ impl Word {
             chat: false,
             back: None,
             held: false,
+            locked: None,
             retracted: None,
         }
     }
@@ -277,6 +295,7 @@ impl Word {
         self.found_start = false;
         self.steps = 0;
         self.keys = Some(Vec::new());
+        self.locked = None;
     }
 
     /// Whether typing `ch` would change the word beyond appending `ch`.
@@ -284,6 +303,7 @@ impl Word {
     /// it was.
     pub fn would_change(&mut self, ch: char) -> bool {
         self.back = None;
+        self.locked = None;
         self.announced = Some(ch);
         if self.literal {
             return false;
@@ -346,6 +366,7 @@ impl Word {
     /// None when there is nothing to take back or the field no longer ends
     /// with what that Space left: the Backspace then goes on as usual.
     pub fn take_back(&mut self, before: &str) -> Option<(usize, String)> {
+        self.locked = None;
         let TakeBack { dropped, left, start, fixed_start, keys, found_start, joined } = self.back.take()?;
         if dropped.is_empty() || !before.ends_with(&format!("{start}{left}")) {
             return None;
@@ -433,6 +454,7 @@ impl Word {
     /// Keeps the word as it is shown (the lock key, a tap of Ctrl): ending it
     /// changes nothing, and the next key starts a new engine word after it.
     pub fn lock(&mut self) {
+        self.locked = None;
         if self.shown.is_empty() {
             return;
         }
@@ -445,11 +467,79 @@ impl Word {
         self.keys = Some(Vec::new());
     }
 
+    /// A tap of the lock key where the host can rewrite the word, as on
+    /// Linux: the first tap keeps the word as shown, each further one swaps
+    /// it between the keys typed and the marks they make ("tiếng" and
+    /// "tieengs"). A word shown as its keys gets its marks at the first tap,
+    /// since keeping the keys needs no lock. Returns the edit that shows the
+    /// other form, as the characters to delete before the caret and the text
+    /// to put there; None leaves the field as it is.
+    pub fn tap_lock(&mut self) -> Option<(usize, String)> {
+        if self.locked.is_some() {
+            return self.swap_locked();
+        }
+        let forms = self.typed_forms();
+        self.lock();
+        let (start, keys, composed, preedit) = forms?;
+        let shows_composed = preedit != keys;
+        self.locked = Some(Locked { start, keys, composed, shows_composed });
+        if shows_composed { None } else { self.swap_locked() }
+    }
+
+    /// A key that leaves the text alone (Esc, a shortcut) was pressed: the
+    /// next tap of the lock key no longer swaps the word.
+    pub fn forget_lock(&mut self) {
+        self.locked = None;
+    }
+
+    fn swap_locked(&mut self) -> Option<(usize, String)> {
+        let locked = self.locked.as_mut()?;
+        let (from, to) =
+            if locked.shows_composed { (&locked.composed, &locked.keys) } else { (&locked.keys, &locked.composed) };
+        if self.shown != format!("{}{from}", locked.start) {
+            self.locked = None;
+            return None;
+        }
+        let (delete, insert) = suffix_edit(from, to);
+        let insert = insert.to_owned();
+        let shown = format!("{}{to}", locked.start);
+        locked.shows_composed = !locked.shows_composed;
+        // Kept as the lock keeps a word: the next key starts a new one.
+        self.committed.clone_from(&shown);
+        self.shown = shown;
+        Some((delete, insert))
+    }
+
+    /// The engine's part of the word in its two forms, when its keys alone
+    /// typed it and the field shows one of them: the start before it, the
+    /// keys, the marks they make and the form shown. Both forms must be
+    /// letters, or the field's word would not read as either (VNI digits).
+    fn typed_forms(&mut self) -> Option<(String, String, String, String)> {
+        if self.literal || self.rebuilt || self.shown.is_empty() {
+            return None;
+        }
+        let typed: String =
+            self.keys.as_ref()?.iter().map(|k| if let Key::Char(c) = k { Some(*c) } else { None }).collect::<Option<_>>()?;
+        let start = self.committed.clone();
+        let t = self.typing();
+        let (keys, composed, preedit) = (t.raw_text(), t.composed_text(), t.preedit().to_owned());
+        let usable = keys == typed
+            && self.shown == format!("{start}{preedit}")
+            && !composed.is_empty()
+            && composed != keys
+            && (preedit == keys || preedit == composed)
+            && keys.chars().chain(composed.chars()).all(is_word_char)
+            // Each form must fit in a word, or a swap could not come back.
+            && start.chars().count() + keys.chars().count().max(composed.chars().count()) <= MAX_WORD_CHARS;
+        usable.then_some((start, keys, composed, preedit))
+    }
+
     /// What the word becomes when `end` (Space, punctuation) ends it, `end`
     /// included: an English word the engine gave marks to comes back
     /// ("isue" -> "issue "). Leaves the engine as it was.
     pub fn end_word(&mut self, end: char) -> String {
         self.back = None;
+        self.locked = None;
         let plain = format!("{}{end}", self.shown);
         if self.literal || self.rebuilt || self.shown.is_empty() || !self.is_word_end(end) {
             return plain;
@@ -516,6 +606,8 @@ impl Word {
         if before == self.shown {
             return;
         }
+        // The field changed: the word locked is no longer the one shown.
+        self.locked = None;
         if before.is_empty() {
             self.reset();
             return;
@@ -677,6 +769,7 @@ impl Word {
         // The engine types this key: the field will not show it as the app's.
         self.announced = None;
         self.back = None;
+        self.locked = None;
         self.out.clear();
         let (start, fixed_start, keys_before) = (self.committed.clone(), self.fixed_start, self.keys.clone());
         let (found_start, joined) = (self.found_start, self.joined);
@@ -1407,6 +1500,126 @@ mod tests {
         let doc = type_text(&mut w, &doc, "issue");
         assert_eq!(doc, "disue");
         assert_eq!(w.end_word(' '), "dissue ");
+    }
+
+    /// Applies an edit (characters to delete before the caret, text to put
+    /// there) to `doc`.
+    fn apply_edit(doc: &str, (delete, insert): (usize, String)) -> String {
+        let keep = doc.chars().count() - delete;
+        let cut = doc.char_indices().nth(keep).map_or(doc.len(), |(i, _)| i);
+        format!("{}{insert}", &doc[..cut])
+    }
+
+    /// A tap of the lock key where the host rewrites the word, as the
+    /// in-place route does: synced with the field, the edit applied.
+    fn tap(w: &mut Word, doc: &str) -> String {
+        w.sync_text(doc);
+        let Some(edit) = w.tap_lock() else { return doc.to_owned() };
+        let doc = apply_edit(doc, edit);
+        w.sync_text(&doc);
+        doc
+    }
+
+    #[test]
+    fn second_lock_tap_toggles_keys_and_marks() {
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "ok ", "tieengs");
+        assert_eq!(doc, "ok tiếng");
+        let doc = tap(&mut w, &doc);
+        assert_eq!(doc, "ok tiếng", "the first tap keeps the word");
+        let doc = tap(&mut w, &doc);
+        assert_eq!(doc, "ok tieengs", "the second tap shows the keys");
+        let doc = tap(&mut w, &doc);
+        assert_eq!(doc, "ok tiếng", "a third tap brings the marks back");
+        let doc = tap(&mut w, &doc);
+        assert_eq!(doc, "ok tieengs");
+        // The word stays as it was left: Space adds only itself.
+        assert!(!w.end_changes(' '));
+        assert_eq!(type_text(&mut w, &doc, " "), "ok tieengs ");
+    }
+
+    #[test]
+    fn first_lock_tap_marks_a_word_shown_as_its_keys() {
+        // "tunx" shows its keys; keeping them needs no lock.
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "tunx");
+        assert_eq!(doc, "tunx");
+        let doc = tap(&mut w, &doc);
+        assert_eq!(doc, "tũn");
+        let doc = tap(&mut w, &doc);
+        assert_eq!(doc, "tunx");
+        assert_eq!(type_text(&mut w, &doc, " "), "tunx ");
+    }
+
+    #[test]
+    fn lock_toggle_after_an_earlier_lock_keeps_its_start() {
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "d");
+        let doc = tap(&mut w, &doc);
+        let doc = type_text(&mut w, &doc, "tieengs");
+        assert_eq!(doc, "dtiếng");
+        let doc = tap(&mut w, &doc);
+        assert_eq!(doc, "dtiếng");
+        let doc = tap(&mut w, &doc);
+        assert_eq!(doc, "dtieengs");
+    }
+
+    #[test]
+    fn no_toggle_past_the_longest_word() {
+        // 26 locked letters and "tiếng" fit in a word; "tieengs" does not,
+        // so a swap to the keys could not be swapped back.
+        let mut w = Word::new();
+        let start = "bc".repeat(13);
+        let doc = type_text(&mut w, "", &start);
+        let doc = tap(&mut w, &doc);
+        let doc = type_text(&mut w, &doc, "tieengs");
+        assert_eq!(doc, format!("{start}tiếng"));
+        let doc = tap(&mut w, &doc);
+        let doc = tap(&mut w, &doc);
+        assert_eq!(doc, format!("{start}tiếng"), "kept as shown, not swapped");
+    }
+
+    #[test]
+    fn a_key_after_the_lock_ends_the_toggle() {
+        // A letter starts a new word, which has nothing to swap.
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "tieengs");
+        let doc = tap(&mut w, &doc);
+        let doc = type_text(&mut w, &doc, "a");
+        assert_eq!(tap(&mut w, &doc), "tiếnga");
+        // A key that leaves the text alone (Esc) ends it too.
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "tieengs");
+        let doc = tap(&mut w, &doc);
+        w.forget_lock();
+        assert_eq!(tap(&mut w, &doc), "tiếng");
+        // So does a caret move.
+        let mut w = Word::new();
+        let doc = type_text(&mut w, "", "tieengs");
+        let doc = tap(&mut w, &doc);
+        w.moved();
+        assert_eq!(tap(&mut w, &doc), "tiếng");
+    }
+
+    #[test]
+    fn only_words_typed_in_letters_toggle() {
+        // Taken up from the field: its keys are not known.
+        let mut w = Word::new();
+        let doc = tap(&mut w, "tiếng");
+        assert_eq!(tap(&mut w, &doc), "tiếng");
+        // Keys and marks the same, or no Vietnamese word.
+        for (keys, shown) in [("tieng", "tieng"), ("issue", "isue")] {
+            let mut w = Word::new();
+            let doc = type_text(&mut w, "", keys);
+            let doc = tap(&mut w, &doc);
+            assert_eq!(tap(&mut w, &doc), shown, "{keys}");
+        }
+        // VNI keys hold digits, which the field would not show as the word.
+        let mut w = word_with("VNI");
+        let doc = type_text(&mut w, "", "tie6ng1");
+        assert_eq!(doc, "tiếng");
+        let doc = tap(&mut w, &doc);
+        assert_eq!(tap(&mut w, &doc), "tiếng");
     }
 
     #[test]

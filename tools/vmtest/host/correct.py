@@ -33,6 +33,10 @@ LINE_APPS = {'notepad', 'npp', 'vscode'}
 # WPF) and Chromium compositions (textareas).
 ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta'}
 
+# Apps whose words are rewritten in place: a case may expect other text there
+# ({'in_place': ..., 'else': ...}).
+IN_PLACE_APPS = {'notepad', 'wpf'}
+
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
 
@@ -181,6 +185,8 @@ def main():
             oks = []
             controls_failed = False
             for i, (keys, want) in enumerate(cases):
+                if isinstance(want, dict):
+                    want = want['in_place' if name in IN_PLACE_APPS else 'else']
                 apps.clear(app)
                 probe.cmd('start')
                 # 'CLICK' clicks the app's field between runs of keys; 'PAUSE'
