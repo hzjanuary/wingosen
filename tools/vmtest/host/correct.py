@@ -30,8 +30,11 @@ GATED = ('caret', 'lines', 'lock', 'dropkeys')
 # Multiline editors the lines suite was checked in.
 LINE_APPS = {'notepad', 'npp', 'vscode'}
 # Multiline fields on the routes where Enter ends the word: in place (Notepad,
-# WPF) and Chromium compositions (textareas).
-ENTER_APPS = {'notepad', 'wpf', 'chrome', 'edgeweb', 'electronta'}
+# WPF) and Chromium compositions (textareas, Slack's message box).
+ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta', 'slack'}
+# Chat apps send the message at Enter: their cases break lines with
+# Shift+Enter, so nothing is sent.
+CHAT_APPS = {'slack'}
 
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
@@ -181,6 +184,8 @@ def main():
                 # 'CLICK' clicks the app's field between runs of keys; 'PAUSE'
                 # waits as long without clicking.
                 parts = [keys] if isinstance(keys, str) else keys
+                if name in CHAT_APPS:
+                    parts = ['SHIFT+\n' if k == '\n' else k for k in parts]
                 run_keys = []
                 # None marks the end: it cannot be a key name ('END' is one).
                 for k in parts + [None]:
@@ -219,7 +224,8 @@ def main():
                 good += ok
                 # A failed control is inconclusive (3), not a regression (4).
                 caret_failed |= a.cases in GATED and not ok and not unproven and not is_control
-                if not ok:
+                # A chat app shows the user's account: no picture of it.
+                if not ok and name not in CHAT_APPS:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
                        'probe_text': probe_text, 'inconclusive': unproven, 'control': control,

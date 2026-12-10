@@ -136,6 +136,9 @@ APPS = {a.name: a for a in [
         setup=_put_electron_app),
     # The first body line sits just under the note title.
     App('obsidian', 'Obsidian', OBSIDIAN, 8, field=(0.45, 0.19)),
+    # The message box of the conversation Slack shows last: keep it on the
+    # user's own DM, which nobody else reads. Enter would send.
+    App('slack', 'slack', r'Start-Process "$env:LOCALAPPDATA\slack\slack.exe"', 15, field=(0.6, 0.845)),
     App('marktext', 'marktext', r'Start-Process $env:LOCALAPPDATA\Programs\marktext\marktext.exe', 8),
     # Windows PowerShell's PSReadLine: Ctrl+A selects the line, Ctrl+C copies it.
     App('terminal', 'WindowsTerminal', 'Start-Process wt.exe', 5),
@@ -159,7 +162,7 @@ APPS = {a.name: a for a in [
 ]}
 
 # Zalo starts with Windows and raises its window over the app under test.
-ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,javaw,idea64'
+ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,slack,Zalo,WindowsTerminal,alacritty,warp,javaw,idea64'
 
 
 def kill_all():
