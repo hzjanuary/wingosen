@@ -147,8 +147,11 @@ def main():
     saved_guess = None
     if 'GuessMarks' in settings:
         saved_guess = ime.setting('GuessMarks')
-        if saved_guess not in ('', '0', '1'):
-            ap.error(f'GuessMarks on the VM reads {saved_guess!r}: cannot put it back after the run')
+        kind = ime.setting_kind('GuessMarks')
+        # Put back as a DWORD: another type (which the service ignores) or
+        # value would come back changed.
+        if saved_guess not in ('', '0', '1') or kind not in ('', 'DWord') or (saved_guess == '') != (kind == ''):
+            ap.error(f'GuessMarks on the VM reads {saved_guess!r} ({kind or "unset"}): cannot put it back after the run')
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.
     want_method = 'VNI' if a.cases == 'vni' else None

@@ -126,6 +126,13 @@ def setting(name):
     return u(f'(Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).{name}').strip()
 
 
+def setting_kind(name):
+    """The registry type of the value `name` on the VM (DWord, String...):
+    '' when unset, TIMEOUT if the agent did not answer."""
+    return u(f"$k = Get-Item HKCU:\\Software\\NgoSen -ea 0; "
+             f"if ($k -and $k.GetValueNames() -contains '{name}') {{ $k.GetValueKind('{name}') }}").strip()
+
+
 def restore_setting(name, value):
     """Puts back a DWORD value read with `setting` ('' removes it) and reads
     it back in the same request. Returns True once it reads as `value`."""
