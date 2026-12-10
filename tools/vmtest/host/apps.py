@@ -27,8 +27,11 @@ def _vscode(extra=''):
 
 class App:
     def __init__(self, name, proc, launch, wait, prep=None, field=(0.35, 0.3), addr=False, setup=None,
-                 whole_change=False):
+                 whole_change=False, chat=False):
         self.name, self.proc, self.launch, self.wait = name, proc, launch, wait
+        # Signed in with the user's account: Enter sends and the window shows
+        # their conversations. Opened only for a caller that asks (`ready`).
+        self.chat = chat
         self.prep, self.field, self.addr = prep, field, addr
         # Latency watches every area that typing changes, not only the top one:
         # a sheet shows the text in the formula bar and in the cell.
@@ -138,7 +141,7 @@ APPS = {a.name: a for a in [
     App('obsidian', 'Obsidian', OBSIDIAN, 8, field=(0.45, 0.19)),
     # The message box of the conversation Slack shows last: keep it on the
     # user's own DM, which nobody else reads. Enter would send.
-    App('slack', 'slack', r'Start-Process "$env:LOCALAPPDATA\slack\slack.exe"', 15, field=(0.6, 0.845)),
+    App('slack', 'slack', r'Start-Process "$env:LOCALAPPDATA\slack\slack.exe"', 15, field=(0.6, 0.845), chat=True),
     App('marktext', 'marktext', r'Start-Process $env:LOCALAPPDATA\Programs\marktext\marktext.exe', 8),
     # Windows PowerShell's PSReadLine: Ctrl+A selects the line, Ctrl+C copies it.
     App('terminal', 'WindowsTerminal', 'Start-Process wt.exe', 5),
@@ -180,9 +183,13 @@ def clear(app):
     time.sleep(0.3)
 
 
-def ready(name):
-    """Open the app maximized, click into its field and check it has the keys."""
+def ready(name, chat=False):
+    """Open the app maximized, click into its field and check it has the keys.
+    A chat app only for a caller that types no Enter and keeps no picture of
+    it (`chat`)."""
     app = APPS[name]
+    if app.chat and not chat:
+        raise RuntimeError(f'{name} is signed in to the user\'s account: only correct.py --cases enter types there')
     kill_all()
     if 'p.html' in app.launch:
         gput(PAGE, PAGE_HTML)

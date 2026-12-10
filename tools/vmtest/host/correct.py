@@ -33,8 +33,8 @@ LINE_APPS = {'notepad', 'npp', 'vscode'}
 # WPF) and Chromium compositions (textareas, Slack's message box).
 ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta', 'slack'}
 # Chat apps send the message at Enter: their cases break lines with
-# Shift+Enter, so nothing is sent.
-CHAT_APPS = {'slack'}
+# Shift+Enter, so nothing is sent, and no picture is kept of them.
+CHAT_APPS = {name for name, app in apps.APPS.items() if app.chat}
 
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
@@ -99,7 +99,9 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand') and a.roll:
+    if set(a.apps.split(',')) & CHAT_APPS and a.cases != 'enter':
+        ap.error(f'chat apps ({",".join(sorted(CHAT_APPS))}) take --cases enter only')
+    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter') and a.roll:
         # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
         # down into the next key (Ctrl+D) where lock and dropkeys tap it alone.
         # Nor chords (SHIFT+SPACE in shorthand).
@@ -156,8 +158,9 @@ def main():
     status = 1
     # The suite learns and empties the counts the VM's user shares: as found
     # afterwards, for the runs that follow.
-    saved_counts = a.cases == 'shorthand' and ime.save_shorthand_counts() == 'saved'
-    if a.cases == 'shorthand' and not saved_counts:
+    learns = a.cases in ('shorthand', 'enter')
+    saved_counts = learns and ime.save_shorthand_counts() == 'saved'
+    if learns and not saved_counts:
         raise RuntimeError('shorthand counts not saved')
     try:
         caret_blink(False)
@@ -165,7 +168,7 @@ def main():
         # The input method is global: set it where it is known to work.
         ime.ensure(apps.ready('notepad'), 'wingosen')
         for name in a.apps.split(','):
-            app = apps.ready(name)
+            app = apps.ready(name, chat=a.cases == 'enter')
             probe_text = ime.probe_text(app)
             print(name, 'probe typed', repr(probe_text), flush=True)
             # Gated suites are Telex: the probe "aa1" types "â1" through the
@@ -173,7 +176,7 @@ def main():
             # without it.
             ime_on = a.cases not in GATED or 'â' in probe_text
             probe.cmd('band 0 0 1 1')
-            if a.cases == 'shorthand' and ime.empty_shorthand_counts() != 'emptied':
+            if learns and ime.empty_shorthand_counts() != 'emptied':
                 raise RuntimeError('shorthand counts not emptied')
             good = 0
             oks = []
