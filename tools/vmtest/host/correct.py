@@ -144,6 +144,11 @@ def main():
     caret_failed = False
     # Stays nonzero unless every app ran through.
     status = 1
+    # The suite learns and empties the counts the VM's user shares: as found
+    # afterwards, for the runs that follow.
+    saved_counts = a.cases == 'shorthand' and ime.save_shorthand_counts() == 'saved'
+    if a.cases == 'shorthand' and not saved_counts:
+        raise RuntimeError('shorthand counts not saved')
     try:
         caret_blink(False)
         out = open(run / 'results.jsonl', 'w')
@@ -230,6 +235,9 @@ def main():
         # control (nothing proven) exits 3.
         status = 4 if caret_failed else 3 if inconclusive else 0
     finally:
+        if saved_counts and ime.restore_shorthand_counts() != 'restored':
+            lines.append('shorthand counts not restored')
+            status = status or 2
         if want_method:
             # Other tools probe with Telex keys: leave the VM on Telex. A
             # failure here must not keep the run from being recorded.

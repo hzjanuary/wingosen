@@ -327,7 +327,9 @@ impl Word {
     /// Tells the engine whether the word end `end` about to be peeked or
     /// typed may drop keys.
     fn arm_end(&mut self, end: char) {
-        self.chat = self.gives_back;
+        // Not inside an address or a name ("ae@x", "ko_x"): only where a
+        // chat sentence goes on or ends. The user's own macros expand at any.
+        self.chat = self.gives_back && (end == ' ' || ",.!?;:)]}\"'".contains(end));
         let on = self.drop_tail;
         self.typing().set_drop_kept_tail(on && end == ' ');
     }

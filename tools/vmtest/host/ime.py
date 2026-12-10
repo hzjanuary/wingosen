@@ -53,6 +53,17 @@ def empty_shorthand_counts():
     return u(f'[IO.File]::WriteAllText("{KEPT_SHORTHAND}", ""); "emptied"')
 
 
+def save_shorthand_counts():
+    """Copies the counts aside, for `restore_shorthand_counts`."""
+    return u(f'Copy-Item "{KEPT_SHORTHAND}" "{KEPT_SHORTHAND}.vmtest" -Force; "saved"')
+
+
+def restore_shorthand_counts():
+    """Puts back the counts `save_shorthand_counts` copied, in place."""
+    return u(f'$s = "{KEPT_SHORTHAND}.vmtest"; [IO.File]::WriteAllText("{KEPT_SHORTHAND}", [IO.File]::ReadAllText($s)); '
+             'Remove-Item $s; "restored"')
+
+
 def shorthand_counts():
     """The counts file as one line, tabs and line ends shown."""
     return u(f'[IO.File]::ReadAllText("{KEPT_SHORTHAND}")').replace('\t', ' ').replace('\r', '').replace('\n', '; ')

@@ -79,6 +79,8 @@ SHORTHAND_SENTENCES = [
     # Shift+Space may be an editor command: left to the app. Before 'ko' is
     # taken back, so the case above is its control.
     (['ko', 'SHIFT+SPACE'], 'ko '),
+    # Not inside an address: 'ae' is "anh em" at a Space.
+    ('ae@x ', 'ae@x '),
     ('Ko ', 'Không '),
     ('KO ', 'KO '),
     ('dc, ', 'được, '),

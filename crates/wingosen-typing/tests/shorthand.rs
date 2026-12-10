@@ -274,3 +274,21 @@ fn a_refused_take_back_of_a_capitalized_expansion_is_not_counted() {
     type_into(&mut w, &mut doc, " tq < tq ", false);
     assert_eq!(doc, "Trung Quốc tq Trung Quốc ");
 }
+
+#[test]
+fn abbreviations_stay_inside_addresses_and_identifiers() {
+    let _turn = turn();
+    assert_eq!(typed("ae@x "), "ae@x ");
+    assert_eq!(typed("ko_x "), "ko_x ");
+    assert_eq!(typed("ko/x "), "ko/x ");
+    // At the ends of a chat sentence they still expand.
+    assert_eq!(typed("ko? "), "không? ");
+    assert_eq!(typed("(ko) "), "(không) ");
+}
+
+#[test]
+fn a_users_macro_still_expands_at_any_punctuation() {
+    let _turn = turn();
+    set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
+    assert_eq!(typed("vn@"), "việt nam@");
+}

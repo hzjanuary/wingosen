@@ -43,7 +43,7 @@ def key(*names, hold=15):
 
 
 # Characters typed with Shift on a US layout, and the key under them.
-SHIFTED = {':': ';', '!': '1', '?': '/'}
+SHIFTED = {':': ';', '!': '1', '?': '/', '@': '2'}
 
 
 def type_(text, gap=0.06):
