@@ -1,9 +1,12 @@
 # wingosen
 
+I only **vibecode** this project.
+
 A Vietnamese input method for Windows, built as a Text Services Framework (TSF)
 text service. Windows lists it as "Ngó Sen": wingosen is only the repository name.
 Words are corrected in place, without an underlined composition, wherever the app
-allows it; where a composition is needed it is drawn without an underline.
+allows it. Where a composition is needed it asks for no underline, though some apps
+draw their own.
 
 Status: test builds. x64 and x86 DLLs (32-bit apps such as WPS Office load the x86 one).
 
@@ -16,25 +19,27 @@ Status: test builds. x64 and x86 DLLs (32-bit apps such as WPS Office load the x
   hotkey and the uninstaller puts it back. The mode is remembered across sign-ins.
 - Lock key: a tap of Ctrl alone (or Shift, or off) keeps the word being typed as shown,
   so the next keys do not combine with it. Where words are rewritten in place (Notepad,
-  WPF apps), each further tap swaps the word between its keys and its marks (`tiếng`,
-  `tieengs`, `tiếng`), and a word shown as its keys (`tunx`) gets its marks at the first
-  tap.
+  WPF apps), taps in a row swap a word typed with letters only between its keys and its
+  marks (`tiếng`, `tieengs`, `tiếng`); a word shown as its keys (`tunx`) gets its marks
+  at the first tap. Any other key ends the swapping.
 - Space and punctuation end a word, and an English word the keys turned Vietnamese comes
   back (`issue`, not `isue`). Where Backspace can take it back (not in terminals or Zalo,
   for example), Space also drops extra keys (`dduowjcd` gives `được `) and splits a kept
-  word (`coongty` gives `công ty `); Backspace right after that Space brings the typed
-  keys back.
+  word (`coongty` gives `công ty `); Backspace right after that Space brings back the
+  word as it was shown before the Space (`đượcd`, `côngty`).
 - Macros (Gõ tắt): an abbreviation followed by Space or punctuation becomes its text,
   by default in the case the abbreviation was typed in. Enter expands it too where the
-  word is rewritten in place or in a composition (Notepad, browsers, Electron apps);
-  Enter itself cannot be taken back. Macros do not reach Start search
-  and other app-container apps, which may not read the table.
+  word is rewritten in place or in a composition (Notepad, browsers, Electron apps).
+  Macros do not reach Start search and other app-container apps, which may not read the
+  table.
 - Chat abbreviations: common ones such as `ko` → `không` and `dc` → `được` expand,
-  on by default. They expand only where Backspace can take them back (not in terminals
-  or Zalo, for example), and only at Space, Enter or sentence punctuation: inside
-  `ae@x` or `ko_x` they stay as typed. Shift+Space is left to the app. Backspace right after brings the abbreviation back; taken back
-  twice, it stays as typed from then on (listed in
-  `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand`). A macro with the same abbreviation wins.
+  on by default, only where Backspace can take them back (not in terminals or Zalo, for
+  example). They expand at Space, Enter or sentence punctuation; inside `ae@x` or `ko_x`
+  they stay as typed, and Shift+Space does not expand them. Backspace right after the
+  Space that expanded one brings the abbreviation back (not after Enter, nor after
+  punctuation in browsers and Electron apps). Taken back twice in a row, it stays as typed
+  from then on (listed in `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand`, and expanded
+  again from the settings window). A macro with the same abbreviation wins.
 
 ## Apps
 
@@ -69,8 +74,9 @@ edits); the macro table is in its `Macros` subkey.
 `2` adds one line per key decision. The log holds events and counts, never typed text or
 macro lines.
 
-`Mode` (string, not in the window): `auto` (default), `inplace` or `composition` forces
-one way of editing in every app.
+`Mode` (string, not in the window): `auto` (default), `inplace` or `composition` picks
+how TSF edits a word. Terminals and the apps rewritten through their window keep their
+own route.
 
 ## Layout
 
@@ -97,7 +103,8 @@ tools/package.sh                # both DLLs, settings window and scripts in dist
 
 Copy the `dist/ngosen-…` folder to Windows and run `install.cmd`. It asks for
 administrator rights, installs to `C:\Program Files\NgoSen` (the x86 DLL to
-`C:\Program Files (x86)\NgoSen`), registers the DLLs as `ngosen-tsf-*.dll` and adds
+`C:\Program Files (x86)\NgoSen`), registers the DLLs as `ngosen-tsf-*.dll` (x64) and
+`ngosen-tsf32-*.dll` (x86) and adds
 Ngó Sen to the Vietnamese input methods of the current user. Each build has a new DLL
 name, since a DLL loaded in a running app cannot be overwritten. Switch with Win+Space.
 `uninstall.cmd` removes it.
