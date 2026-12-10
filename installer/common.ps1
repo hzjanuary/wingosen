@@ -256,8 +256,9 @@ function Remove-LegacyLogs {
 
 # Copies into $to the values and subkeys of $from that it does not have yet,
 # so a copy cut short is finished by the next install. A subkey with its own
-# protected rules (Macros, which app containers may not read) is created
-# with them: one that inherited the parent's rules would let them read it.
+# protected rules (Macros, which app containers may not read) gets them
+# before anything is copied into it: one that inherited the parent's rules
+# would let them read it.
 function Copy-RegistryTree([Microsoft.Win32.RegistryKey]$from, [Microsoft.Win32.RegistryKey]$to) {
     $have = $to.GetValueNames()
     foreach ($name in $from.GetValueNames()) {
@@ -267,16 +268,19 @@ function Copy-RegistryTree([Microsoft.Win32.RegistryKey]$from, [Microsoft.Win32.
     foreach ($name in $from.GetSubKeyNames()) {
         $src = $from.OpenSubKey($name)
         try {
-            $dst = $to.OpenSubKey($name, 'ReadWriteSubTree')
+            $acl = $src.GetAccessControl('Access')
+            $own = $null
+            if ($acl.AreAccessRulesProtected) {
+                $own = New-Object Security.AccessControl.RegistrySecurity
+                $own.SetSecurityDescriptorSddlForm($acl.GetSecurityDescriptorSddlForm('Access'), 'Access')
+            }
+            $rights = [Security.AccessControl.RegistryRights]'ReadKey, WriteKey, ChangePermissions'
+            $dst = $to.OpenSubKey($name, 'ReadWriteSubTree', $rights)
             if ($null -eq $dst) {
-                $acl = $src.GetAccessControl('Access')
-                if ($acl.AreAccessRulesProtected) {
-                    $own = New-Object Security.AccessControl.RegistrySecurity
-                    $own.SetSecurityDescriptorSddlForm($acl.GetSecurityDescriptorSddlForm('Access'), 'Access')
-                    $dst = $to.CreateSubKey($name, 'ReadWriteSubTree', $own)
-                } else {
-                    $dst = $to.CreateSubKey($name, 'ReadWriteSubTree')
-                }
+                if ($own) { $dst = $to.CreateSubKey($name, 'ReadWriteSubTree', $own) }
+                else { $dst = $to.CreateSubKey($name, 'ReadWriteSubTree') }
+            } elseif ($own -and -not $dst.GetAccessControl('Access').AreAccessRulesProtected) {
+                $dst.SetAccessControl($own)
             }
             try { Copy-RegistryTree $src $dst } finally { $dst.Close() }
         } finally { $src.Close() }
@@ -294,7 +298,13 @@ function Move-OldSettings {
     $from = $hkcu.OpenSubKey(($OldSettingsKey -replace '^HKCU:\\', ''))
     try {
         $to = $hkcu.CreateSubKey(($SettingsKey -replace '^HKCU:\\', ''), 'ReadWriteSubTree')
-        try { Copy-RegistryTree $from $to } finally { $to.Close() }
+        try {
+            # The grant mark tells uninstall what this installer granted on
+            # that key; Grant-AppPackagesRead records its own on the new one.
+            $hadMark = $to.GetValueNames() -contains $GrantMark
+            Copy-RegistryTree $from $to
+            if (-not $hadMark) { $to.DeleteValue($GrantMark, $false) }
+        } finally { $to.Close() }
     } finally { $from.Close() }
     Remove-Item $OldSettingsKey -Recurse -Force
 }
@@ -343,6 +353,9 @@ function Remove-OldInstall {
 
 function New-ModeFile {
     if (Test-Path $ModeFile) { return }
+    # An old mode file Move-OldData could not take yet: a default here would
+    # win over it at the next install.
+    if (Test-Path (Join-Path $OldDataDir 'mode')) { return }
     New-Item -ItemType Directory -Force (Split-Path $ModeFile) | Out-Null
     [IO.File]::WriteAllText($ModeFile, 'vietnamese')
 }
