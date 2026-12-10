@@ -125,6 +125,9 @@ pub struct Word {
     /// Why the last `sync_text` that found other text before the word did
     /// what it did, for the log.
     lead_note: &'static str,
+    lead_counts: String,
+    /// A word end the app typed between compositions, until the next read.
+    app_typed: Option<char>,
     /// What the last word end peeked found Đoán dấu would do, for the log.
     end_note: &'static str,
     /// The next word end may be rewritten with Đoán dấu's marks, see
@@ -205,6 +208,8 @@ impl Word {
             end_peeked: None,
             fixed: false,
             lead_note: "",
+            lead_counts: String::new(),
+            app_typed: None,
             end_note: "",
             guess_writes: true,
         }
@@ -301,13 +306,33 @@ impl Word {
     /// reads the same (the caret moved to an identical word): the keys typed
     /// for one are not the other's.
     pub fn sync_text(&mut self, text: &str) {
+        let typed = self.app_typed.take();
         let word = trailing_word(text).unwrap_or("");
         let lead: String = text[..text.len() - word.len()].chars().rev().take(LEAD_CHARS).collect();
+        // The first read after a word end the app typed (`app_typed_end`):
+        // the text before it was typed in compositions, which may not have
+        // been read. The separator right before the caret is enough.
+        if lead != self.lead && word.is_empty() && typed.is_some_and(|c| lead.starts_with(c)) {
+            self.lead_note = "word end typed by the app between compositions";
+            self.lead = lead.clone();
+        }
         if lead != self.lead && !self.app_ended_word(&lead) {
+            let same = lead.chars().zip(self.lead.chars()).take_while(|(a, b)| a == b).count();
+            self.lead_counts = format!(
+                "read {} kept {} same {same}, word {}",
+                lead.chars().count(),
+                self.lead.chars().count(),
+                word.chars().count()
+            );
             self.reset();
             self.lead = lead;
         }
         self.sync(word);
+    }
+
+    /// Lengths behind the last lead note: no text, for the log.
+    pub fn lead_counts(&mut self) -> String {
+        std::mem::take(&mut self.lead_counts)
     }
 
     /// Whether the field now shows the word and the end last peeked after
@@ -367,6 +392,7 @@ impl Word {
         self.locked = None;
         self.announced = None;
         self.end_peeked = None;
+        self.app_typed = None;
     }
 
     /// Whether the field has letters right before or after the word that it
@@ -426,6 +452,7 @@ impl Word {
         self.keys = Some(Vec::new());
         self.locked = None;
         self.end_peeked = None;
+        self.app_typed = None;
     }
 
     /// Forgets the word, as a composition ending or starting at the caret
@@ -659,6 +686,7 @@ impl Word {
         t.take_dropped_word();
         self.word_ended(&end.to_string());
         self.end_peeked = None;
+        self.app_typed = Some(end);
     }
 
     /// Forgets what the last word end dropped: Backspace no longer brings it

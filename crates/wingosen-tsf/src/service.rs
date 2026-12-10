@@ -561,14 +561,18 @@ impl TextService_Impl {
     /// it and Backspace right after can take the change back: in place, in
     /// compositions and through Scintilla's window. Each route says at its
     /// word ends whether a guess may be written there
-    /// (`Word::set_guess_writes`). Not as keys (Zalo) or in a console.
-    /// Decided once per key: removing the store, even for a moment, ends the
-    /// sentence it guesses.
-    fn set_guess_here(&self) {
+    /// (`Word::set_guess_writes`). Not as keys (Zalo), in a console or in a
+    /// composition Backspace cannot take a guess back from (IMM32 apps):
+    /// the store also changes the word while it is typed. Decided once per
+    /// key: removing the store, even for a moment, ends the sentence it
+    /// guesses.
+    fn set_guess_here(&self, ctx: &ITfContext) {
         let here = {
             let inner = self.inner.borrow();
             inner.guess_marks && !inner.as_keys && !(inner.console_del && inner.console)
-        };
+        } && (!self.uses_composition(ctx)
+            || self.composition_route_gives_back(ctx)
+            || (self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx))));
         let mut inner = self.inner.borrow_mut();
         if here != inner.guess_here {
             inner.guess_here = here;
@@ -601,7 +605,7 @@ impl TextService_Impl {
 
     fn plan_key(&self, ctx: &ITfContext, vk: usize) -> Plan {
         self.compose_in_chromium();
-        self.set_guess_here();
+        self.set_guess_here(ctx);
         let composing = self.inner.borrow().composition.is_some();
         if modifier_down() {
             // A shortcut (Ctrl+Z, Ctrl+V) may change the text out of sight.
@@ -721,7 +725,9 @@ impl TextService_Impl {
                 _ if composing && vk == VK_RETURN.0 as usize => Plan::EndCompositionLine,
                 _ if composing => Plan::EndComposition,
                 _ => {
-                    // A word end the app types between compositions.
+                    // A word end the app types between compositions. Enter
+                    // and other keys that type no text end the sentence in
+                    // `note_caret_key`.
                     if !composing
                         && is_printable(vk)
                         && let Some(c) = typed_char(vk)
@@ -1477,7 +1483,9 @@ impl TextService_Impl {
         if done && rewrite {
             let mut inner = self.inner.borrow_mut();
             if !inner.word.can_take_back() && inner.word.is_word_end(ch) {
-                inner.word.reset();
+                // While guessing the sentence goes on; the next key accepts
+                // an abbreviation, as a focus change does.
+                inner.word.reset_word();
             }
         }
         // Counts and times only: never the text.
@@ -2546,9 +2554,14 @@ impl TextService_Impl {
         // A word longer than the text read back at Backspace could not be
         // found there again.
         let short = self.inner.borrow().word.shown().chars().count() < MAX_WORD_CHARS;
+        short && self.composition_route_gives_back(ctx)
+    }
+
+    /// Whether this composition route can take a word end back at all,
+    /// whatever the word.
+    fn composition_route_gives_back(&self, ctx: &ITfContext) -> bool {
         // As-keys apps take nothing back (`plan_take_back`).
-        short
-            && !self.inner.borrow().as_keys
+        !self.inner.borrow().as_keys
             && !self.inner.borrow().hidden.contains(&ctx_id(ctx))
             && is_transitory(ctx)
             && !is_imm_emulated(ctx)
@@ -2910,7 +2923,7 @@ fn sync_word(inner: &mut Inner, text: &str) {
     inner.word.sync_text(text);
     let note = inner.word.lead_note();
     if !note.is_empty() {
-        config::detail(&format!("sync: {note}"));
+        config::detail(&format!("sync: {note} ({})", inner.word.lead_counts()));
     }
 }
 

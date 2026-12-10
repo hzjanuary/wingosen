@@ -224,6 +224,13 @@ fn type_composed_reading(w: &mut Word, keys: &str, reads: bool) -> String {
             }
             continue;
         }
+        if ch == '\n' {
+            assert!(!open, "Enter inside a composition is not typed here");
+            // A key that types no text: the caret may have moved.
+            w.moved();
+            out.push(ch);
+            continue;
+        }
         if ch == ' ' || ch.is_ascii_punctuation() {
             if !open {
                 // Typed by the app between compositions.
@@ -336,4 +343,37 @@ fn a_second_space_keeps_the_sentence_where_the_field_reads_back() {
         w.set_guess(Some(&s));
         assert_eq!(type_composed_reading(&mut w, "nha  cua toi ", reads), "nha  cửa tôi ", "reads: {reads}");
     }
+}
+
+#[test]
+fn enter_the_app_typed_between_compositions_ends_the_sentence() {
+    let s = store("composed-enter");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha \ncua toi "), "nha \ncua tôi ");
+}
+
+#[test]
+fn a_read_after_an_app_typed_space_keeps_the_sentence() {
+    // As in VS Code: the words typed in compositions were never read, so
+    // the first read after the app's Space shows text the word did not
+    // track. The Space right before the caret is enough.
+    let s = store("composed-first-read");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut out = type_composed(&mut w, "nha ");
+    w.app_typed_end(' ');
+    out.push(' ');
+    w.sync_text(&format!("xy {out}"));
+    out.push_str(&type_composed(&mut w, "cua toi "));
+    assert_eq!(out, "nha  cửa tôi ");
+    // Control: a read that does not end with that Space ends the sentence.
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut out = type_composed(&mut w, "nha ");
+    w.app_typed_end(' ');
+    out.push(' ');
+    w.sync_text(&format!("{out}."));
+    out.push_str(&type_composed(&mut w, "cua toi "));
+    assert_eq!(out, "nha  cua tôi ");
 }

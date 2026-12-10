@@ -34,6 +34,9 @@ LINE_APPS = {'notepad', 'npp', 'vscode'}
 ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta'}
 # Multiline editors on the routes Đoán dấu writes on.
 GUESS_APPS = ENTER_APPS | {'vscode', 'npp'}
+# Multiline fields on a route Đoán dấu stays off on (IMM32 compositions): the
+# guess suite expects the text as typed there.
+NO_GUESS_APPS = {'swingarea'}
 
 # Apps whose words are rewritten in place: a case may expect other text there
 # ({'in_place': ..., 'else': ...}), or in one app ({'npp': ..., 'else': ...}).
@@ -115,9 +118,9 @@ def main():
     if a.cases == 'enter' and not set(a.apps.split(',')) <= ENTER_APPS:
         # As for lines; and only the routes Enter ends the word on.
         ap.error(f'--cases enter takes these apps only: {",".join(sorted(ENTER_APPS))}')
-    if a.cases in ('guess', 'guess-off') and not set(a.apps.split(',')) <= GUESS_APPS:
+    if a.cases in ('guess', 'guess-off') and not set(a.apps.split(',')) <= GUESS_APPS | NO_GUESS_APPS:
         # A case presses Enter: multiline editors only.
-        ap.error(f'--cases {a.cases} takes these apps only: {",".join(sorted(GUESS_APPS))}')
+        ap.error(f'--cases {a.cases} takes these apps only: {",".join(sorted(GUESS_APPS | NO_GUESS_APPS))}')
     if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
         # Rows are paired with their control by app and case.
         ap.error('--cases caret runs each app once')
@@ -222,6 +225,8 @@ def main():
             oks = []
             controls_failed = False
             for i, (keys, want) in enumerate(cases):
+                if a.cases == 'guess' and name in NO_GUESS_APPS:
+                    want = GUESS_OFF_SENTENCES[i][1]
                 if isinstance(want, dict):
                     want = want[name] if name in want else want[
                         'in_place' if name in IN_PLACE_APPS and 'in_place' in want else 'else']

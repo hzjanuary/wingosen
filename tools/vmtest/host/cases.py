@@ -196,6 +196,13 @@ _GUESS = [
     (['toi di hoc,', 'BS'], 'toi đi hoc', 'toi di hoc'),
     # A mark typed on its own ends the sentence: "troi" starts a new one.
     ('hom nay . troi dep qua ', 'hom nay . troi đẹp quá ', 'hom nay . troi dep qua '),
+    # Enter after a word end starts a new sentence, as a digit does.
+    (['toi di hoc ', '\n', 'di hoc '], 'toi đi học \ndi học ', 'toi di hoc \ndi hoc '),
+    ('hom nay 1 troi dep qua ', 'hom nay 1 troi đẹp quá ', 'hom nay 1 troi dep qua '),
+    # A second Space keeps the sentence.
+    ('hom nay  troi dep qua ', 'hom nay  trời đẹp quá ', 'hom nay  troi dep qua '),
+    # A word that may be English stays as keys while guessing.
+    ('is chaf ', 'is chà ', 'í chà '),
     # Backspace inside a word keeps the sentence.
     (['toi di hock', 'BS', ' '], 'toi đi học ', 'toi di hoc '),
     # Notepad++ ends no word at Enter (the window route).
