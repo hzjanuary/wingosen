@@ -15,18 +15,24 @@ Status: test builds. x64 and x86 DLLs (32-bit apps such as WPS Office load the x
   on the taskbar icon (V / E). The installer turns off Windows' own Ctrl+Shift layout
   hotkey and the uninstaller puts it back. The mode is remembered across sign-ins.
 - Lock key: a tap of Ctrl alone (or Shift, or off) keeps the word being typed as shown,
-  so the next keys do not combine with it.
+  so the next keys do not combine with it. Where words are rewritten in place (Notepad,
+  WPF apps), each further tap swaps the word between its keys and its marks (`tiếng`,
+  `tieengs`, `tiếng`), and a word shown as its keys (`tunx`) gets its marks at the first
+  tap.
 - Space and punctuation end a word, and an English word the keys turned Vietnamese comes
   back (`issue`, not `isue`). Where Backspace can take it back (not in terminals or Zalo,
   for example), Space also drops extra keys (`dduowjcd` gives `được `) and splits a kept
   word (`coongty` gives `công ty `); Backspace right after that Space brings the typed
   keys back.
 - Macros (Gõ tắt): an abbreviation followed by Space or punctuation becomes its text,
-  by default in the case the abbreviation was typed in. Macros do not reach Start search
+  by default in the case the abbreviation was typed in. Enter expands it too where the
+  word is rewritten in place or in a composition (Notepad, browsers, Electron apps);
+  Enter itself cannot be taken back. Macros do not reach Start search
   and other app-container apps, which may not read the table.
 - Chat abbreviations: common ones such as `ko` → `không` and `dc` → `được` expand,
-  on by default. They expand only where Backspace can take them back: not in terminals
-  or Zalo, for example. Backspace right after brings the abbreviation back; taken back
+  on by default. They expand only where Backspace can take them back (not in terminals
+  or Zalo, for example), and only at Space, Enter or sentence punctuation: inside
+  `ae@x` or `ko_x` they stay as typed. Shift+Space is left to the app. Backspace right after brings the abbreviation back; taken back
   twice, it stays as typed from then on (listed in
   `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand`). A macro with the same abbreviation wins.
 
