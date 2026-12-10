@@ -76,6 +76,9 @@ DROP_SENTENCES = [
 # abbreviations expand at all.
 SHORTHAND_SENTENCES = [
     ('ko ', 'không '),
+    # Shift+Space may be an editor command: left to the app. Before 'ko' is
+    # taken back, so the case above is its control.
+    (['ko', 'SHIFT+SPACE'], 'ko '),
     ('Ko ', 'Không '),
     ('KO ', 'KO '),
     ('dc, ', 'được, '),
@@ -94,8 +97,6 @@ SHORTHAND_SENTENCES = [
     # Notepad++ fails it: 'dc' is in the document after the take-back, so
     # its completion list is open at the word ends.
     (['dc ', 'BS', ' ', 'dc, ', 'dc ', 'BS', ' ', 'dc '], 'dc được, dc được '),
-    # Shift+Space may be an editor command: left to the app.
-    (['ko', 'SHIFT+SPACE'], 'ko '),
 ]
 
 # A tap of Ctrl keeps the word as shown and starts a new one. Case 0 is the

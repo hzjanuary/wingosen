@@ -106,6 +106,9 @@ pub struct Word {
     /// take-backs in a row would never keep it as typed. Its next other use
     /// resets it first.
     held: bool,
+    /// The abbreviation the last `take_back` counted as taken back, until
+    /// the host has written it (`take_back_failed`).
+    retracted: Option<String>,
 }
 
 /// What Backspace right after a word end brings back.
@@ -161,6 +164,7 @@ impl Word {
             chat: false,
             back: None,
             held: false,
+            retracted: None,
         }
     }
 
@@ -339,6 +343,16 @@ impl Word {
         if dropped.is_empty() || !before.ends_with(&format!("{start}{left}")) {
             return None;
         }
+        // The engine counts the take-back of an abbreviation it expanded as
+        // it reopens the word, before the host has made the edit.
+        let key = dropped.to_lowercase();
+        self.retracted = shorthand::current()
+            .filter(|s| {
+                // The word end follows the text: "không " or "không,".
+                let shown = left.trim_end_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+                s.list().iter().any(|(k, t, _)| *k == key && shown == *t)
+            })
+            .map(|_| dropped.clone());
         let (delete, insert) = suffix_edit(&left, &dropped);
         let insert = insert.to_owned();
         // The text before the word as the field will read after the edit, so
@@ -376,13 +390,27 @@ impl Word {
         Some((delete, insert))
     }
 
+    /// After `take_back`, when the host could not make its edit: the field
+    /// still shows the word end, so an abbreviation was not taken back. Its
+    /// count starts again (the core cannot take one step back), which errs
+    /// towards expanding it.
+    pub fn take_back_failed(&mut self) {
+        if let Some(word) = self.retracted.take()
+            && let Some(set) = shorthand::current()
+        {
+            let _ = set.expand_again(&word);
+        }
+        self.moved();
+    }
+
     /// Forgets what the last word end dropped: Backspace no longer brings it
     /// back (focus moved to another field).
     pub fn forget_take_back(&mut self) {
-        self.back = None;
         // An abbreviation it expanded is kept now: left until the next key,
-        // a focus change would never count it.
-        if std::mem::take(&mut self.held)
+        // a focus change would never count it. Held by a sync or not (a
+        // window route syncs only before the next key).
+        let pending = self.back.take().is_some();
+        if (std::mem::take(&mut self.held) || pending)
             && let Some(t) = &mut self.typing
         {
             t.reset();

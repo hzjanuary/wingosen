@@ -214,3 +214,33 @@ fn an_expansion_left_by_a_focus_change_counts_as_kept() {
     type_into(&mut b, &mut doc, "ko < ko ", false);
     assert_eq!(doc, "ko không ");
 }
+
+#[test]
+fn an_expansion_left_by_a_focus_change_counts_as_kept_through_the_window() {
+    let _turn = turn();
+    // Scintilla is not synced after the edit, so nothing has held the
+    // engine when the focus leaves.
+    let (mut a, mut doc) = (Word::new(), String::new());
+    type_through_window(&mut a, &mut doc, "ko < ko ");
+    assert_eq!(doc, "ko không ");
+    a.forget_take_back();
+    let (mut b, mut doc) = (Word::new(), String::new());
+    type_through_window(&mut b, &mut doc, "ko < ko ");
+    assert_eq!(doc, "ko không ");
+}
+
+#[test]
+fn a_take_back_the_field_refused_is_not_counted() {
+    let _turn = turn();
+    let (mut w, mut doc) = (Word::new(), String::new());
+    type_into(&mut w, &mut doc, "ko ", false);
+    assert_eq!(doc, "không ");
+    // The host cannot write "ko" back: the Backspace goes to the app.
+    assert!(w.take_back(&doc).is_some());
+    w.take_back_failed();
+    doc.pop();
+    w.sync(trailing_word(&doc).unwrap_or(""));
+    // One take-back the user saw is not two in a row.
+    type_into(&mut w, &mut doc, " ko < ko ", false);
+    assert_eq!(doc, "không ko không ");
+}

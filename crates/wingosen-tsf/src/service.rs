@@ -804,7 +804,7 @@ impl TextService_Impl {
                 Ok(end) => end,
                 Err(e) => {
                     config::log(&format!("take back failed: {e:?}"));
-                    this.inner.borrow_mut().word.moved();
+                    this.inner.borrow_mut().word.take_back_failed();
                     return Ok(());
                 }
             };
@@ -1258,7 +1258,7 @@ impl TextService_Impl {
             // keys would land after what is left.
             if !imm::scintilla_changeable(hwnd, del_chars) {
                 // The word was reopened for an edit that is not made.
-                self.inner.borrow_mut().word.moved();
+                self.inner.borrow_mut().word.take_back_failed();
                 return None;
             }
             Some((hwnd, del_chars, insert))
@@ -2423,7 +2423,7 @@ impl TextService_Impl {
             let started = range.and_then(|r| unsafe { cc.StartComposition(ec, &r, &sink) }.ok());
             let Some(comp) = started else {
                 config::detail("take back: no composition over the word, left to the app");
-                this.inner.borrow_mut().word.moved();
+                this.inner.borrow_mut().word.take_back_failed();
                 return Ok(());
             };
             {
