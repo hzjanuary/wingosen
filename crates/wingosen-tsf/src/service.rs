@@ -3061,6 +3061,14 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     wingosen_typing::set_settings(config::typing_settings());
                     config::load_macros();
                     wingosen_typing::preload_lists();
+                    wingosen_typing::preload_store(crate::table::store_files, |o| match o.result {
+                        Ok(problem) => config::log(&format!(
+                            "diacritics store: opened in {:.1} ms{}",
+                            o.ms,
+                            problem.map(|p| format!(", learned file: {p}")).unwrap_or_default()
+                        )),
+                        Err(e) => config::log(&format!("diacritics store: not opened ({:.1} ms): {e}", o.ms)),
+                    });
                     inner.word.reload();
                 }
                 if self.inner.borrow().mode == EditMode::Composition {

@@ -7,6 +7,7 @@ try {
     Test-SettingsWindowReady (Join-Path $PSScriptRoot 'settings')
     New-Item -ItemType Directory -Force $Dest | Out-Null
     Install-SettingsWindow (Join-Path $PSScriptRoot 'settings')
+    Install-DiacriticsFiles $PSScriptRoot
     Unregister-All
 
     if ($src32 -and (Test-Path $Regsvr32x86)) {

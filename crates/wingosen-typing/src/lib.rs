@@ -7,10 +7,12 @@ use std::sync::{Mutex, PoisonError};
 
 use ngosen_bamboo::typing::{Key, Typing};
 
+mod guess;
 mod lists;
 mod macros;
 mod shorthand;
 mod tap;
+pub use guess::{Opened, SharedTable, Store, StoreFiles, preload_store, store};
 pub use lists::{lists, preload_lists};
 pub use macros::{
     MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz,

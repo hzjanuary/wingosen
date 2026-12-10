@@ -285,6 +285,13 @@ fn mode_file() -> Option<std::path::PathBuf> {
     data_dir().map(|d| d.join("mode"))
 }
 
+/// Where Đoán dấu keeps what it learned, as Linux names it. Packaged apps
+/// write it too: new files in a folder that exists outside the package reach
+/// the real folder, measured on Windows 11 with and without file virtualization.
+pub fn learned_diacritics_file() -> Option<std::path::PathBuf> {
+    data_dir().map(|d| d.join("learned-diacritics"))
+}
+
 /// %LOCALAPPDATA%\NgoSen, which the installer creates.
 fn data_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| std::path::Path::new(&d).join("NgoSen"))

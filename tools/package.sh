@@ -16,6 +16,20 @@ cp "$root"/installer/*.cmd "$root"/installer/*.ps1 "$out/"
 # A rebuild in the same minute reuses $out: replace the folder, not nest in it.
 rm -rf "$out/settings"
 cp -r "$root/dist/settings" "$out/settings"
+# Doan dau's table and lists, from the core at the pinned commit; the DLL maps the table.
+# Copied inside the build container, from the checkout the DLLs were built with.
+docker run --rm --user "$(id -u):$(id -g)" -v "$root:/src" -w /src -v "$out:/out" \
+  -v "$HOME/.cache/wingosen-cargo:/cargo-home" -e CARGO_HOME=/cargo-home wingosen-build:1 bash -c '
+    set -e
+    # The image has no JSON tool; the core is the one package whose manifest is bamboo-rs/Cargo.toml.
+    manifest=$(cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-gnullvm |
+      grep -o "\"manifest_path\":\"[^\"]*/bamboo-rs/Cargo.toml\"" | head -1 | cut -d\" -f4)
+    test -n "$manifest"
+    data=$(dirname "$(dirname "$manifest")")/data
+    for f in diacritics.timsen diacritics.names diacritics.sayings; do cp "$data/$f" "$data/$f.license" /out/; done'
+for f in diacritics.timsen diacritics.names diacritics.sayings; do
+  test -s "$out/$f" || { echo "$f missing from the package" >&2; exit 1; }
+done
 # The DLLs embed these word lists; their notices must travel with them.
 cp "$root"/crates/wingosen-typing/data/*.license "$out/"
 # PowerShell 5 reads BOM-less scripts as ANSI; keep them ASCII.
