@@ -71,8 +71,8 @@ DROP_SENTENCES = [
 ]
 
 # Chat abbreviations (ChatShorthand on). Their counts are shared by every app
-# through one file, and by the cases: empty it before each app, and read it
-# after (it should hold bme and ko at 2). Case 0 is the control:
+# through one file, and by the cases: correct.py empties it before each app
+# and shows it after (it should hold bme 2 and ko 2). Case 0 is the control:
 # abbreviations expand at all.
 SHORTHAND_SENTENCES = [
     ('ko ', 'không '),
@@ -89,6 +89,13 @@ SHORTHAND_SENTENCES = [
     (['bme ', 'BS'], 'bme'),
     (['bme ', 'BS'], 'bme'),
     ('bme ', 'bme '),
+    # Used once with punctuation between two take-backs: not in a row, so
+    # it still expands (Chromium typed the punctuation from a preview).
+    # Notepad++ fails it: 'dc' is in the document after the take-back, so
+    # its completion list is open at the word ends.
+    (['dc ', 'BS', ' ', 'dc, ', 'dc ', 'BS', ' ', 'dc '], 'dc được, dc được '),
+    # Shift+Space may be an editor command: left to the app.
+    (['ko', 'SHIFT+SPACE'], 'ko '),
 ]
 
 # A tap of Ctrl keeps the word as shown and starts a new one. Case 0 is the

@@ -157,6 +157,8 @@ def main():
             # without it.
             ime_on = a.cases not in GATED or 'â' in probe_text
             probe.cmd('band 0 0 1 1')
+            if a.cases == 'shorthand' and ime.empty_shorthand_counts() != 'emptied':
+                raise RuntimeError('shorthand counts not emptied')
             good = 0
             oks = []
             controls_failed = False
@@ -218,6 +220,9 @@ def main():
                 # Without a word end that restores, a click has nothing to stop.
                 note = ' (a control failed: its click case is inconclusive)'
                 inconclusive.append(name)
+            if a.cases == 'shorthand':
+                # Each app learns on its own: both cases taken back are kept.
+                note += f' (counts: {ime.shorthand_counts() or "none"})'
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
             apps.kill_all()
         # Caret runs gate on their result: a failure exits 4, a failed

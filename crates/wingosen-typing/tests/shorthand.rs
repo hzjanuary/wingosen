@@ -199,3 +199,18 @@ fn no_abbreviation_where_backspace_cannot_take_it_back() {
     w.sync("ko");
     assert_eq!(w.type_key(' ', "ko"), "khoan ");
 }
+
+#[test]
+fn an_expansion_left_by_a_focus_change_counts_as_kept() {
+    let _turn = turn();
+    // Taken back once, then used: the count starts again even when the
+    // field loses focus before another key.
+    let (mut a, mut doc) = (Word::new(), String::new());
+    type_into(&mut a, &mut doc, "ko < ko ", false);
+    assert_eq!(doc, "ko không ");
+    a.forget_take_back();
+    // Another app takes it back once: not twice in a row.
+    let (mut b, mut doc) = (Word::new(), String::new());
+    type_into(&mut b, &mut doc, "ko < ko ", false);
+    assert_eq!(doc, "ko không ");
+}

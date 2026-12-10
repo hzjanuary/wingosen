@@ -380,6 +380,13 @@ impl Word {
     /// back (focus moved to another field).
     pub fn forget_take_back(&mut self) {
         self.back = None;
+        // An abbreviation it expanded is kept now: left until the next key,
+        // a focus change would never count it.
+        if std::mem::take(&mut self.held)
+            && let Some(t) = &mut self.typing
+        {
+            t.reset();
+        }
     }
 
     /// Whether `take_back` may have something to bring back: the last key

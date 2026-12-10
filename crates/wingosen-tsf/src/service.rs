@@ -660,7 +660,9 @@ impl TextService_Impl {
                 _ if composing && is_printable(vk) => match typed_char(vk) {
                     Some(c) => {
                         // Here Backspace can take dropped keys back (`take_back_in_composition`).
-                        let gives_back = self.composition_drops_tail(ctx);
+                        // Not at Shift+Space, which may be an editor command.
+                        let shifted_space = c == ' ' && key_down(VK_SHIFT.0);
+                        let gives_back = !shifted_space && self.composition_drops_tail(ctx);
                         if c == ' ' && gives_back {
                             self.inner.borrow_mut().word.set_drop_tail(true);
                         }
@@ -852,7 +854,7 @@ impl TextService_Impl {
         // at Shift+Space, which may be an editor command.
         let shifted = key_down(VK_SHIFT.0);
         self.inner.borrow_mut().word.set_drop_tail(!shifted);
-        self.inner.borrow_mut().word.set_gives_back(true);
+        self.inner.borrow_mut().word.set_gives_back(!(shifted && c == ' '));
         // Claimed, the key must be written: IMM32 hosts may drop a key given
         // back. So the caret is checked here too, not only at the edit.
         if self.inner.borrow_mut().word.end_changes(c) && self.caret_ends_word(ctx) {
@@ -1647,8 +1649,9 @@ impl TextService_Impl {
                 let mut inner = this.inner.borrow_mut();
                 let watched = check_clicks(&mut inner);
                 sync_word(&mut inner, &text);
-                inner.word.set_drop_tail(!key_down(VK_SHIFT.0));
-                inner.word.set_gives_back(true);
+                let shifted = key_down(VK_SHIFT.0);
+                inner.word.set_drop_tail(!shifted);
+                inner.word.set_gives_back(!(shifted && ch == ' '));
                 if !watched || !inner.word.end_changes(ch) {
                     config::detail("word end: no change here, left to the app");
                     return Ok(());
@@ -2299,8 +2302,16 @@ impl TextService_Impl {
             };
             // Not written, the word stays as the composition shows it.
             set_composition_text(&ctx2, ec, &comp, &text)?;
-            if drops {
-                this.inner.borrow_mut().word.type_key(c, &shown);
+            // A changed word is typed once written too: the engine then knows
+            // an abbreviation it expanded at punctuation was used, so a
+            // take-back before it and one after are not in a row. Only a
+            // Space that may drop keys is taken back.
+            if changed {
+                let mut inner = this.inner.borrow_mut();
+                inner.word.type_key(c, &shown);
+                if !drops {
+                    inner.word.forget_take_back();
+                }
             }
             {
                 // A word the ending changed is not what its keys type again.
@@ -2351,8 +2362,7 @@ impl TextService_Impl {
         // found there again.
         let short = self.inner.borrow().word.shown().chars().count() < MAX_WORD_CHARS;
         // As-keys apps take nothing back (`plan_take_back`).
-        !key_down(VK_SHIFT.0)
-            && short
+        short
             && !self.inner.borrow().as_keys
             && !self.inner.borrow().hidden.contains(&ctx_id(ctx))
             && is_transitory(ctx)
