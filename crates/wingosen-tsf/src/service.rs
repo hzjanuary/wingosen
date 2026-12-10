@@ -3637,10 +3637,8 @@ impl TextService_Impl {
                 Ok(())
             }) {
                 Granted::Ran if done.get() => return,
-                Granted::Busy => {
-                    self.queue_key(ctx, Queued::Lock);
-                    return;
-                }
+                // Busy: a queued tap would only lock, at the caret it finds
+                // then. The plain lock below reads the word now.
                 _ => {}
             }
         }
@@ -3690,9 +3688,10 @@ impl TextService_Impl {
         if !edit::is_empty(&sel, ec)? {
             return Ok(false);
         }
-        // Mid-word a swap would rewrite only part of the word.
+        // Mid-word a swap would rewrite only part of the word, or leave a
+        // combining mark after it on another letter.
         let ignore_after = self.inner.borrow().ignore_after_caret;
-        if !ignore_after && edit::char_after(&sel, ec)?.is_some_and(is_word_char) {
+        if !ignore_after && edit::char_after(&sel, ec)?.is_some_and(wingosen_typing::joins_word) {
             return Ok(false);
         }
         let Ok(text) = edit::text_before(&sel, ec, LEAD_READ) else { return Ok(false) };
