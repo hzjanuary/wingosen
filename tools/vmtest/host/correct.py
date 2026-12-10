@@ -96,9 +96,10 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases in ('lines', 'lock', 'dropkeys') and a.roll:
+    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand') and a.roll:
         # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
         # down into the next key (Ctrl+D) where lock and dropkeys tap it alone.
+        # Nor chords (SHIFT+SPACE in shorthand).
         ap.error(f'--cases {a.cases} does not take --roll')
     if a.cases == 'lines' and not set(a.apps.split(',')) <= LINE_APPS:
         # Its cases cross lines with Enter: a shell would run the line, a
@@ -150,6 +151,11 @@ def main():
     caret_failed = False
     # Stays nonzero unless every app ran through.
     status = 1
+    # The suite learns and empties the counts the VM's user shares: as found
+    # afterwards, for the runs that follow.
+    saved_counts = a.cases == 'shorthand' and ime.save_shorthand_counts() == 'saved'
+    if a.cases == 'shorthand' and not saved_counts:
+        raise RuntimeError('shorthand counts not saved')
     try:
         caret_blink(False)
         out = open(run / 'results.jsonl', 'w')
@@ -164,6 +170,8 @@ def main():
             # without it.
             ime_on = a.cases not in GATED or 'â' in probe_text
             probe.cmd('band 0 0 1 1')
+            if a.cases == 'shorthand' and ime.empty_shorthand_counts() != 'emptied':
+                raise RuntimeError('shorthand counts not emptied')
             good = 0
             oks = []
             controls_failed = False
@@ -225,12 +233,18 @@ def main():
                 # Without a word end that restores, a click has nothing to stop.
                 note = ' (a control failed: its click case is inconclusive)'
                 inconclusive.append(name)
+            if a.cases == 'shorthand':
+                # Each app learns on its own: both cases taken back are kept.
+                note += f' (counts: {ime.shorthand_counts() or "none"})'
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
             apps.kill_all()
         # Caret runs gate on their result: a failure exits 4, a failed
         # control (nothing proven) exits 3.
         status = 4 if caret_failed else 3 if inconclusive else 0
     finally:
+        if saved_counts and ime.restore_shorthand_counts() != 'restored':
+            lines.append('shorthand counts not restored')
+            status = status or 2
         if want_method:
             # Other tools probe with Telex keys: leave the VM on Telex. A
             # failure here must not keep the run from being recorded.

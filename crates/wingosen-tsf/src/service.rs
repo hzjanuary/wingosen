@@ -666,7 +666,9 @@ impl TextService_Impl {
                 _ if composing && is_printable(vk) => match typed_char(vk) {
                     Some(c) => {
                         // Here Backspace can take dropped keys back (`take_back_in_composition`).
-                        let gives_back = self.composition_drops_tail(ctx);
+                        // Not at Shift+Space, which may be an editor command.
+                        let shifted_space = c == ' ' && key_down(VK_SHIFT.0);
+                        let gives_back = !shifted_space && self.composition_gives_back(ctx);
                         if c == ' ' && gives_back {
                             self.inner.borrow_mut().word.set_drop_tail(true);
                         }
@@ -809,7 +811,7 @@ impl TextService_Impl {
                 Ok(end) => end,
                 Err(e) => {
                     config::log(&format!("take back failed: {e:?}"));
-                    this.inner.borrow_mut().word.moved();
+                    this.inner.borrow_mut().word.take_back_failed();
                     return Ok(());
                 }
             };
@@ -872,7 +874,7 @@ impl TextService_Impl {
         // at Shift+Space, which may be an editor command.
         let shifted = key_down(VK_SHIFT.0);
         self.inner.borrow_mut().word.set_drop_tail(!shifted);
-        self.inner.borrow_mut().word.set_gives_back(true);
+        self.inner.borrow_mut().word.set_gives_back(!(shifted && c == ' '));
         // Claimed, the key must be written: IMM32 hosts may drop a key given
         // back. So the caret is checked here too, not only at the edit.
         if self.inner.borrow_mut().word.end_changes(c) && self.caret_ends_word(ctx) {
@@ -1276,7 +1278,7 @@ impl TextService_Impl {
             // keys would land after what is left.
             if !imm::scintilla_changeable(hwnd, del_chars) {
                 // The word was reopened for an edit that is not made.
-                self.inner.borrow_mut().word.moved();
+                self.inner.borrow_mut().word.take_back_failed();
                 return None;
             }
             Some((hwnd, del_chars, insert))
@@ -1403,6 +1405,15 @@ impl TextService_Impl {
                 before[start..].to_owned()
             });
         self.inner.borrow_mut().window_back_at = tail.map(|t| (hwnd.0 as usize, caret_after, t));
+        // A word end nothing can take back is final, as when a composition
+        // ends: the engine learns now that an abbreviation was used, not at
+        // a next key that may come after a focus change.
+        if done && rewrite {
+            let mut inner = self.inner.borrow_mut();
+            if !inner.word.can_take_back() && inner.word.is_word_end(ch) {
+                inner.word.reset();
+            }
+        }
         // Counts and times only: never the text.
         config::detail(&format!(
             "imm {variant:?}: delete {delete}, insert {} units, {}, read {read_us} us, total {} us",
@@ -1667,8 +1678,9 @@ impl TextService_Impl {
                 let mut inner = this.inner.borrow_mut();
                 let watched = check_clicks(&mut inner);
                 sync_word(&mut inner, &text);
-                inner.word.set_drop_tail(!key_down(VK_SHIFT.0));
-                inner.word.set_gives_back(true);
+                let shifted = key_down(VK_SHIFT.0);
+                inner.word.set_drop_tail(!shifted);
+                inner.word.set_gives_back(!(shifted && ch == ' '));
                 if !watched || !inner.word.end_changes(ch) {
                     config::detail("word end: no change here, left to the app");
                     return Ok(());
@@ -2371,8 +2383,16 @@ impl TextService_Impl {
             };
             // Not written, the word stays as the composition shows it.
             set_composition_text(&ctx2, ec, &comp, &text)?;
-            if drops {
-                this.inner.borrow_mut().word.type_key(c, &shown);
+            // A changed word is typed once written too: the engine then knows
+            // an abbreviation it expanded at punctuation was used, so a
+            // take-back before it and one after are not in a row. Only a
+            // Space that may drop keys is taken back.
+            if changed {
+                let mut inner = this.inner.borrow_mut();
+                inner.word.type_key(c, &shown);
+                if !drops {
+                    inner.word.forget_take_back();
+                }
             }
             {
                 // A word the ending changed is not what its keys type again.
@@ -2414,16 +2434,12 @@ impl TextService_Impl {
         })
     }
 
-    /// Whether Space ending a composition here may drop keys: Chromium
-    /// fields (transitory, not IMM32), where a composition can be started
-    /// again over the word to bring them back. Not in fields that hide
-    /// their text, nor in IMM32 windows (Excel's cell editor).
-    fn composition_drops_tail(&self, ctx: &ITfContext) -> bool {
-        !key_down(VK_SHIFT.0) && self.composition_gives_back(ctx)
-    }
-
-    /// Whether Backspace right after a word end could take it back here, as
-    /// `composition_drops_tail` without its Shift check.
+    /// Whether Backspace right after a word end could take it back here,
+    /// so Space may drop keys: Chromium fields (transitory, not IMM32),
+    /// where a composition can be started again over the word to bring
+    /// them back. Not in fields that hide their text, nor in IMM32 windows
+    /// (Excel's cell editor). Shift is the caller's: only Shift+Space is
+    /// left to the app.
     fn composition_gives_back(&self, ctx: &ITfContext) -> bool {
         // A word longer than the text read back at Backspace could not be
         // found there again.
@@ -2448,6 +2464,8 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
         let eaten2 = eaten.clone();
+        let reopened = Rc::new(Cell::new(false));
+        let reopened2 = reopened.clone();
         let ran = self.edit(ctx, true, move |ec| {
             if this.inner.borrow().composition.is_some() {
                 return Ok(());
@@ -2461,6 +2479,7 @@ impl TextService_Impl {
                 config::detail("take back: field changed, left to the app");
                 return Ok(());
             };
+            reopened2.set(true);
             // The composition holds the engine's whole word again, not only
             // the part that changes: Backspaces after it then stay in the
             // word as typed, a locked start with them.
@@ -2490,7 +2509,6 @@ impl TextService_Impl {
             let started = range.and_then(|r| unsafe { cc.StartComposition(ec, &r, &sink) }.ok());
             let Some(comp) = started else {
                 config::detail("take back: no composition over the word, left to the app");
-                this.inner.borrow_mut().word.moved();
                 return Ok(());
             };
             {
@@ -2519,7 +2537,6 @@ impl TextService_Impl {
                     // the word, and the Backspace goes to the app.
                     config::log(&format!("take back failed: {e:?}"));
                     this.finish_composition(ec);
-                    this.inner.borrow_mut().word.moved();
                     return Ok(());
                 }
             };
@@ -2541,6 +2558,11 @@ impl TextService_Impl {
         inner.word.forget_take_back();
         inner.back_at = None;
         let eaten = ran && eaten.get();
+        if reopened.get() && !eaten {
+            // Reopened for an edit that was not made, by any of the failures
+            // above: nothing was taken back.
+            inner.word.take_back_failed();
+        }
         if !eaten {
             // The app deletes as for a Backspace passed on (`note_caret_key`):
             // the next letter may go on the word now before the caret.

@@ -39,7 +39,7 @@
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock x:Name="ChatLabel" Text="Bung chữ viết tắt khi chat" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Chữ viết tắt hay gặp khi chat ra chữ đủ. Xoá ngay sau khi bung thì ra lại chữ vừa gõ; xoá như vậy hai lần liền thì chữ đó để nguyên từ đó về sau. Không bung trong Terminal."
+            <TextBlock Text="Chữ viết tắt hay gặp khi chat ra chữ đủ. Bung bằng dấu cách thì xoá ngay sau đó sẽ ra lại chữ vừa gõ; xoá như vậy hai lần liền thì chữ đó để nguyên từ đó về sau. Không bung trong Terminal."
                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <TextBlock Text="ko → không    dc → được" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
