@@ -721,6 +721,13 @@ impl TextService_Impl {
                 _ if composing && vk == VK_RETURN.0 as usize => Plan::EndCompositionLine,
                 _ if composing => Plan::EndComposition,
                 _ => {
+                    // A word end the app types between compositions.
+                    if !composing
+                        && is_printable(vk)
+                        && let Some(c) = typed_char(vk)
+                    {
+                        self.inner.borrow_mut().word.app_typed_end(c);
+                    }
                     let back = vk == VK_BACK.0 as usize;
                     let plan = if back && self.inner.borrow().back_at.is_some() { self.plan_take_back(ctx) } else { Plan::Pass };
                     if back && plan == Plan::Pass && self.inner.borrow().word.guesses() {
@@ -911,8 +918,10 @@ impl TextService_Impl {
         }
         let Some(c) = end else {
             // Enter drops no keys. Chat abbreviations expand as at Space
-            // here, as on Linux, though Enter cannot be taken back.
+            // here, as on Linux, though Enter cannot be taken back; so does
+            // a guess.
             self.inner.borrow_mut().word.set_gives_back(true);
+            self.inner.borrow_mut().word.set_guess_writes(true);
             if self.inner.borrow_mut().word.line_end_changes() && self.caret_ends_word(ctx) {
                 config::detail("line end: changes the word");
                 return Plan::EndLine;
@@ -2478,7 +2487,8 @@ impl TextService_Impl {
                 let mut inner = this.inner.borrow_mut();
                 inner.word.type_key(c, &shown);
                 if !drops {
-                    inner.word.forget_take_back();
+                    // A guess written stays for Backspace to take back.
+                    inner.word.forget_dropped();
                 }
             } else if this.inner.borrow().word.guesses() {
                 // Unchanged, the key still ends the word in the engine, which
@@ -2694,6 +2704,8 @@ impl TextService_Impl {
                     inner.word.set_joined(joined);
                     inner.word.set_drop_tail(false);
                     inner.word.set_gives_back(gives_back);
+                    // A guess only where Backspace could take one back.
+                    inner.word.set_guess_writes(gives_back);
                     let shown = inner.word.shown().to_owned();
                     let ended = inner.word.end_line();
                     // Only the composition's range is rewritten: a change to
@@ -3971,6 +3983,10 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 return Ok(());
             }
             let sel = edit::selection(ctx, ec)?;
+            let caret = match &sel {
+                Some(sel) => edit::is_empty(sel, ec)?,
+                None => false,
+            };
             let before = match &sel {
                 Some(sel) if at_word_end(sel, ec)? => edit::text_before(sel, ec, LEAD_READ)?,
                 _ => String::new(),
@@ -4003,7 +4019,8 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 EditMode::InPlace => false,
                 EditMode::Auto => inner.no_in_place.contains(&id),
             };
-            if before.is_empty() && composes && is_transitory(ctx) && inner.word.guesses() {
+            let read_nothing = caret && before.is_empty() && sel.as_ref().is_some_and(|s| at_word_end(s, ec).unwrap_or(false));
+            if read_nothing && composes && is_transitory(ctx) && inner.word.guesses() {
                 config::detail("end edit: field shows no text, sentence kept");
                 return Ok(());
             }

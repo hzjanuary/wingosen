@@ -193,6 +193,9 @@ _GUESS = [
     # Backspace right after brings back the word as typed; then typed on.
     (['toi di hoc ', 'BS'], 'toi đi hoc', 'toi di hoc'),
     (['toi di hoc ', 'BS', ' '], 'toi đi hoc ', 'toi di hoc '),
+    (['toi di hoc,', 'BS'], 'toi đi hoc', 'toi di hoc'),
+    # A mark typed on its own ends the sentence: "troi" starts a new one.
+    ('hom nay . troi dep qua ', 'hom nay . troi đẹp quá ', 'hom nay . troi dep qua '),
     # Backspace inside a word keeps the sentence.
     (['toi di hock', 'BS', ' '], 'toi đi học ', 'toi di hoc '),
     # Notepad++ ends no word at Enter (the window route).

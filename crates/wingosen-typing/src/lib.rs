@@ -628,6 +628,34 @@ impl Word {
         self.back = None;
     }
 
+    /// After a word end that may not take back what it dropped or expanded
+    /// (punctuation in a composition): Backspace can still take back a guess
+    /// it wrote, nothing else.
+    pub fn forget_dropped(&mut self) {
+        if self.back.is_some() || self.held {
+            self.forget_take_back();
+        }
+    }
+
+    /// A word end the app typed by itself, where the field shows no text to
+    /// read it back (between compositions): the engine types it too, so a
+    /// sentence ends where the text does. Nothing is written for it.
+    pub fn app_typed_end(&mut self, end: char) {
+        if !self.guessing() || !self.shown.is_empty() || !self.is_word_end(end) {
+            return;
+        }
+        let t = self.typing();
+        t.set_drop_kept_tail(false);
+        t.key(Key::Char(end));
+        t.take_commit();
+        if t.take_change().is_some() {
+            t.edit_dropped();
+        }
+        t.take_dropped_word();
+        self.typing().end_word();
+        self.end_peeked = None;
+    }
+
     /// Forgets what the last word end dropped: Backspace no longer brings it
     /// back (focus moved to another field).
     pub fn forget_take_back(&mut self) {
@@ -785,7 +813,7 @@ impl Word {
             return self.shown.clone();
         }
         let out = format!("{}{}{}", self.committed, peek.commit, peek.preedit);
-        with_change(out, peek.change.as_ref())
+        with_change(out, peek.change.as_ref().filter(|_| self.guess_writes))
     }
 
     /// Whether ending the word with Enter changes it.
@@ -800,11 +828,14 @@ impl Word {
         self.sync(before);
         let new = self.end_line();
         if new != self.shown {
+            let writes = self.guess_writes;
             let t = self.typing();
             // Typed, not only peeked: an abbreviation kept counts as kept.
             t.key(Key::Enter);
             t.take_commit();
-            t.take_change();
+            if t.take_change().is_some() && !writes {
+                t.edit_dropped();
+            }
             t.take_dropped_word();
         }
         self.moved();
