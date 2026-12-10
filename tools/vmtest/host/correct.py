@@ -118,6 +118,10 @@ def main():
         left = sorted(ime.route_settings().split())
         if left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
             ap.error(f'--cases caret runs on the installed routes only; the VM has {left}')
+    if a.cases in ('shorthand', 'enter') and ime.chat_shorthand() not in ('', '1'):
+        # Their cases expand chat abbreviations: switched off, a working
+        # build would fail them.
+        ap.error(f'--cases {a.cases} needs ChatShorthand unset or 1 on the VM')
     if a.cases in ('lock', 'dropkeys', 'lines') and ime.lock_word_key().lower() not in ('', 'ctrl'):
         # Its cases tap Ctrl: another lock key (or none) fails a working build.
         ap.error(f'--cases {a.cases} needs LockWordKey unset or ctrl on the VM')
