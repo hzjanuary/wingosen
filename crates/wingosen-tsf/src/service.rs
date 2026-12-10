@@ -2381,6 +2381,8 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
         let eaten2 = eaten.clone();
+        let reopened = Rc::new(Cell::new(false));
+        let reopened2 = reopened.clone();
         let ran = self.edit(ctx, true, move |ec| {
             if this.inner.borrow().composition.is_some() {
                 return Ok(());
@@ -2394,6 +2396,7 @@ impl TextService_Impl {
                 config::detail("take back: field changed, left to the app");
                 return Ok(());
             };
+            reopened2.set(true);
             // The composition holds the engine's whole word again, not only
             // the part that changes: Backspaces after it then stay in the
             // word as typed, a locked start with them.
@@ -2423,7 +2426,6 @@ impl TextService_Impl {
             let started = range.and_then(|r| unsafe { cc.StartComposition(ec, &r, &sink) }.ok());
             let Some(comp) = started else {
                 config::detail("take back: no composition over the word, left to the app");
-                this.inner.borrow_mut().word.take_back_failed();
                 return Ok(());
             };
             {
@@ -2452,7 +2454,6 @@ impl TextService_Impl {
                     // the word, and the Backspace goes to the app.
                     config::log(&format!("take back failed: {e:?}"));
                     this.finish_composition(ec);
-                    this.inner.borrow_mut().word.moved();
                     return Ok(());
                 }
             };
@@ -2474,6 +2475,11 @@ impl TextService_Impl {
         inner.word.forget_take_back();
         inner.back_at = None;
         let eaten = ran && eaten.get();
+        if reopened.get() && !eaten {
+            // Reopened for an edit that was not made, by any of the failures
+            // above: nothing was taken back.
+            inner.word.take_back_failed();
+        }
         if !eaten {
             // The app deletes as for a Backspace passed on (`note_caret_key`):
             // the next letter may go on the word now before the caret.
