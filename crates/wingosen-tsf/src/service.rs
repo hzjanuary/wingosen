@@ -4019,7 +4019,11 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 EditMode::InPlace => false,
                 EditMode::Auto => inner.no_in_place.contains(&id),
             };
-            let read_nothing = caret && before.is_empty() && sel.as_ref().is_some_and(|s| at_word_end(s, ec).unwrap_or(false));
+            // Nothing before the caret and nothing after it: an empty read,
+            // not a caret moved to the start of the text.
+            let read_nothing = caret
+                && before.is_empty()
+                && sel.as_ref().is_some_and(|s| matches!(edit::char_after(s, ec), Ok(None)));
             if read_nothing && composes && is_transitory(ctx) && inner.word.guesses() {
                 config::detail("end edit: field shows no text, sentence kept");
                 return Ok(());

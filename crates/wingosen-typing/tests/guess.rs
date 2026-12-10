@@ -196,9 +196,18 @@ fn the_lock_key_works_on_a_word_brought_back_as_typed() {
 /// key written with it, nothing read back from the field. `<` is Backspace
 /// after a word end.
 fn type_composed(w: &mut Word, keys: &str) -> String {
+    type_composed_reading(w, keys, false)
+}
+
+/// As `type_composed`; with `reads` the field reports its text after each
+/// edit outside a composition, as other composition hosts do.
+fn type_composed_reading(w: &mut Word, keys: &str, reads: bool) -> String {
     let mut out = String::new();
     let mut open = false;
     for ch in keys.chars() {
+        if reads && !open {
+            w.sync_text(&out);
+        }
         if ch == '<' {
             assert!(!open, "Backspace inside a composition is not typed here");
             match w.can_take_back().then(|| w.take_back(&out)).flatten() {
@@ -238,6 +247,12 @@ fn type_composed(w: &mut Word, keys: &str) -> String {
             // The composition ends with the word.
             w.reset_word();
             open = false;
+            continue;
+        }
+        if !open && !ch.is_alphabetic() && !w.composes_with(ch) {
+            // A key the engine does not take goes to the app.
+            w.app_typed_end(ch);
+            out.push(ch);
             continue;
         }
         if !open {
@@ -302,5 +317,23 @@ fn enter_writes_a_guess_only_where_allowed() {
         w.sync_text(&doc);
         let ended = w.end_line();
         assert_eq!(ended, if writes { "cửa" } else { "cua" }, "writes: {writes}");
+    }
+}
+
+#[test]
+fn a_digit_the_app_typed_between_compositions_ends_the_sentence() {
+    let s = store("composed-digit");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    assert_eq!(type_composed(&mut w, "nha 1 cua toi "), "nha 1 cua tôi ");
+}
+
+#[test]
+fn a_second_space_keeps_the_sentence_where_the_field_reads_back() {
+    let s = store("composed-reads");
+    for reads in [false, true] {
+        let mut w = Word::new();
+        w.set_guess(Some(&s));
+        assert_eq!(type_composed_reading(&mut w, "nha  cua toi ", reads), "nha  cửa tôi ", "reads: {reads}");
     }
 }

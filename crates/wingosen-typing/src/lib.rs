@@ -637,12 +637,17 @@ impl Word {
         }
     }
 
-    /// A word end the app typed by itself, where the field shows no text to
-    /// read it back (between compositions): the engine types it too, so a
-    /// sentence ends where the text does. Nothing is written for it.
+    /// A character the app typed by itself between words, outside a
+    /// composition: a word end is typed into the engine too, so a sentence
+    /// ends where the text does, and the text before the next word reads as
+    /// expected. Nothing is written for it. Anything else (a digit) ends the
+    /// sentence.
     pub fn app_typed_end(&mut self, end: char) {
-        if !self.guessing() || !self.shown.is_empty() || !self.is_word_end(end) {
+        if !self.guessing() || !self.shown.is_empty() || end.is_alphabetic() {
             return;
+        }
+        if !self.is_word_end(end) {
+            return self.moved();
         }
         let t = self.typing();
         t.set_drop_kept_tail(false);
@@ -652,7 +657,7 @@ impl Word {
             t.edit_dropped();
         }
         t.take_dropped_word();
-        self.typing().end_word();
+        self.word_ended(&end.to_string());
         self.end_peeked = None;
     }
 
