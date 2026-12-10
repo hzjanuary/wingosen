@@ -131,12 +131,12 @@ LOCK_SENTENCES = [
     # A letter typed and deleted after the tap leaves the lock in place.
     (['d', 'CTRL', 'x', 'BS', 'd', ' '], 'dd '),
     # Each further tap swaps the word between its keys and its marks. Only
-    # where words are rewritten in place (Notepad, Word): a composition is
-    # committed by the first tap, as Linux's preedit is.
-    (['tieengs', 'CTRL', 'CTRL', ' '], 'tieengs '),
+    # where words are rewritten in place (Notepad, WPF): elsewhere the first
+    # tap commits the word, as Linux's preedit does, and the others do nothing.
+    (['tieengs', 'CTRL', 'CTRL', ' '], {'in_place': 'tieengs ', 'else': 'tiếng '}),
     (['tieengs', 'CTRL', 'CTRL', 'CTRL', ' '], 'tiếng '),
     # A word shown as its keys gets its marks at the first tap.
-    (['tunx', 'CTRL', ' '], 'tũn '),
+    (['tunx', 'CTRL', ' '], {'in_place': 'tũn ', 'else': 'tunx '}),
     (['tunx', 'CTRL', 'CTRL', ' '], 'tunx '),
     # Any other key ends the toggle, one that types nothing too.
     (['tieengs', 'CTRL', 'a', 'CTRL', ' '], 'tiếnga '),
