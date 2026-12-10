@@ -44,7 +44,8 @@ CARET_SENTENCES = [
 LINE_SENTENCES = [
     # Control: words restore here at all.
     ('issue ', 'issue '),
-    (['issue', '\n', 'issue', 'BS', 'BS', 'BS', 'BS', 'BS', ' '], 'isue '),
+    # The lock keeps the first 'isue' as shown: Enter would bring 'issue' back.
+    (['issue', 'CTRL', '\n', 'issue', 'BS', 'BS', 'BS', 'BS', 'BS', ' '], 'isue '),
     # Backspace over a word and the spaces before it, onto an identical word
     # with the same 32 characters before it (arrows keep the first as typed).
     ([' ' * 32 + 'issue', 'LEFT', 'RIGHT', ' ' * 32 + 'issue'] + ['BS'] * 36 + [' '], ' ' * 32 + 'isue '),
@@ -71,11 +72,16 @@ DROP_SENTENCES = [
 ]
 
 # Chat abbreviations (ChatShorthand on). Their counts are shared by every app
-# through one file, and by the cases: empty it before each app, and read it
-# after (it should hold bme and ko at 2). Case 0 is the control:
+# through one file, and by the cases: correct.py empties it before each app
+# and shows it after (it should hold bme 2 and ko 2). Case 0 is the control:
 # abbreviations expand at all.
 SHORTHAND_SENTENCES = [
     ('ko ', 'không '),
+    # Shift+Space may be an editor command: left to the app. Before 'ko' is
+    # taken back, so the case above is its control.
+    (['ko', 'SHIFT+SPACE'], 'ko '),
+    # Not inside an address: 'ae' is "anh em" at a Space.
+    ('ae@x ', 'ae@x '),
     ('Ko ', 'Không '),
     ('KO ', 'KO '),
     ('dc, ', 'được, '),
@@ -89,6 +95,30 @@ SHORTHAND_SENTENCES = [
     (['bme ', 'BS'], 'bme'),
     (['bme ', 'BS'], 'bme'),
     ('bme ', 'bme '),
+    # Used once with punctuation between two take-backs: not in a row, so
+    # it still expands (Chromium typed the punctuation from a preview).
+    # Notepad++ fails it: 'dc' is in the document after the take-back, so
+    # its completion list is open at the word ends.
+    (['dc ', 'BS', ' ', 'dc, ', 'dc ', 'BS', ' ', 'dc '], 'dc được, dc được '),
+]
+
+# Enter ends the word as Space does, before the line break reaches the app.
+# Needs Macros on with the table (subkey Macros, value Table) holding
+# "vn<TAB>Việt Nam", and ChatShorthand on. Case 0 is the control: the macro
+# expands at Space here at all. "Vn" gives "Việt Nam" with CapitalizeMacros
+# on or off.
+ENTER_SENTENCES = [
+    ('Vn ', 'Việt Nam '),
+    (['Vn', '\n', 'a'], 'Việt Nam\na'),
+    (['ko', '\n', 'a'], 'không\na'),
+    # An English word comes back as at Space; a word Enter does not change
+    # is left to the app.
+    (['issue', '\n', 'a'], 'issue\na'),
+    (['vieetj', '\n', 'a'], 'việt\na'),
+    # One line break per Enter, expanded or not.
+    (['Vn', '\n', 'Vn', '\n', 'a'], 'Việt Nam\nViệt Nam\na'),
+    # Enter is not taken back: Backspace right after deletes the line break.
+    (['Vn', '\n', 'BS', ' '], 'Việt Nam '),
 ]
 
 # A tap of Ctrl keeps the word as shown and starts a new one. Case 0 is the

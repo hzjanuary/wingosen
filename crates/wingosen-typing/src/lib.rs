@@ -109,6 +109,9 @@ pub struct Word {
     /// The word the lock key last kept, which another tap swaps between its
     /// keys and its marks (`tap_lock`). Any key or edit ends it.
     locked: Option<Locked>,
+    /// The abbreviation the last `take_back` counted as taken back, until
+    /// the host has written it (`take_back_failed`).
+    retracted: Option<String>,
 }
 
 /// A word kept by the lock key in both its forms, see `Word::tap_lock`.
@@ -179,6 +182,7 @@ impl Word {
             back: None,
             held: false,
             locked: None,
+            retracted: None,
         }
     }
 
@@ -342,10 +346,17 @@ impl Word {
 
     /// Tells the engine whether the word end `end` about to be peeked or
     /// typed may drop keys.
-    fn arm_end(&mut self, end: char) {
-        self.chat = self.gives_back;
+    fn arm_end(&mut self, end: Key) {
+        // Not inside an address or a name ("ae@x", "ko_x"): only where a
+        // chat sentence goes on or ends (Enter too). The user's own macros
+        // expand at any.
+        self.chat = self.gives_back
+            && match end {
+                Key::Char(c) => c == ' ' || ",.!?;:)]}\"'".contains(c),
+                _ => true,
+            };
         let on = self.drop_tail;
-        self.typing().set_drop_kept_tail(on && end == ' ');
+        self.typing().set_drop_kept_tail(on && end == Key::Char(' '));
     }
 
     /// For Backspace right after the Space that dropped keys or split a
@@ -360,6 +371,16 @@ impl Word {
         if dropped.is_empty() || !before.ends_with(&format!("{start}{left}")) {
             return None;
         }
+        // The engine counts the take-back of an abbreviation it expanded as
+        // it reopens the word, before the host has made the edit.
+        let key = dropped.to_lowercase();
+        self.retracted = shorthand::current()
+            .filter(|s| {
+                // The word end follows the text: "không " or "không,".
+                let shown = left.trim_end_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+                s.list().iter().any(|(k, t, _)| *k == key && shown == t.to_lowercase())
+            })
+            .map(|_| dropped.clone());
         let (delete, insert) = suffix_edit(&left, &dropped);
         let insert = insert.to_owned();
         // The text before the word as the field will read after the edit, so
@@ -397,10 +418,31 @@ impl Word {
         Some((delete, insert))
     }
 
+    /// After `take_back`, when the host could not make its edit: the field
+    /// still shows the word end, so an abbreviation was not taken back. Its
+    /// count starts again (the core cannot take one step back), which errs
+    /// towards expanding it.
+    pub fn take_back_failed(&mut self) {
+        if let Some(word) = self.retracted.take()
+            && let Some(set) = shorthand::current()
+        {
+            let _ = set.expand_again(&word);
+        }
+        self.moved();
+    }
+
     /// Forgets what the last word end dropped: Backspace no longer brings it
     /// back (focus moved to another field).
     pub fn forget_take_back(&mut self) {
-        self.back = None;
+        // An abbreviation it expanded is kept now: left until the next key,
+        // a focus change would never count it. Held by a sync or not (a
+        // window route syncs only before the next key).
+        let pending = self.back.take().is_some();
+        if (std::mem::take(&mut self.held) || pending)
+            && let Some(t) = &mut self.typing
+        {
+            t.reset();
+        }
     }
 
     /// Whether `take_back` may have something to bring back: the last key
@@ -500,7 +542,7 @@ impl Word {
         if self.literal || self.rebuilt || self.shown.is_empty() || !self.is_word_end(end) {
             return plain;
         }
-        self.arm_end(end);
+        self.arm_end(Key::Char(end));
         let peek = self.typing().peek(Key::Char(end));
         if !peek.took {
             return plain;
@@ -512,6 +554,46 @@ impl Word {
     pub fn end_changes(&mut self, end: char) -> bool {
         let plain = format!("{}{end}", self.shown);
         self.end_word(end) != plain
+    }
+
+    /// What the word becomes when Enter ends it, without the line break: the
+    /// app types that. A macro expands as at Space. Leaves the engine as it
+    /// was.
+    pub fn end_line(&mut self) -> String {
+        self.back = None;
+        if self.literal || self.rebuilt || self.shown.is_empty() {
+            return self.shown.clone();
+        }
+        self.arm_end(Key::Enter);
+        // The engine leaves Enter to the app and commits the word it ends.
+        let peek = self.typing().peek(Key::Enter);
+        if peek.commit.is_empty() {
+            return self.shown.clone();
+        }
+        format!("{}{}{}", self.committed, peek.commit, peek.preedit)
+    }
+
+    /// Whether ending the word with Enter changes it.
+    pub fn line_end_changes(&mut self) -> bool {
+        self.end_line() != self.shown
+    }
+
+    /// Ends the word with Enter before the app gets the key, and returns the
+    /// word that should replace `before`. Enter cannot be taken back, and
+    /// the line break starts a new word: the engine forgets this one.
+    pub fn type_line_end(&mut self, before: &str) -> &str {
+        self.sync(before);
+        let new = self.end_line();
+        if new != self.shown {
+            let t = self.typing();
+            // Typed, not only peeked: an abbreviation kept counts as kept.
+            t.key(Key::Enter);
+            t.take_commit();
+            t.take_dropped_word();
+        }
+        self.moved();
+        self.out = new;
+        &self.out
     }
 
     /// Brings the engine in step with `before`, the word now left of the caret.
@@ -692,7 +774,7 @@ impl Word {
         if !self.literal {
             self.steps += 1;
             if self.is_word_end(ch) {
-                self.arm_end(ch);
+                self.arm_end(Key::Char(ch));
             }
             let t = self.typing();
             let took = t.key(Key::Char(ch));

@@ -418,7 +418,14 @@ function New-ShorthandFile {
     if (Test-Path -LiteralPath $ShorthandFile) { return }
     if (-not (Test-NoLinks $ShorthandFile)) { return }
     New-Item -ItemType Directory -Force $DataDir | Out-Null
-    [IO.File]::WriteAllText($ShorthandFile, '')
+    # CreateNew: a file that appeared since the check keeps its counts.
+    try { [IO.File]::Open($ShorthandFile, 'CreateNew', 'Write', 'None').Dispose() } catch [IO.IOException] { }
+}
+
+# Removes one of the user's data files. The uninstaller runs elevated: a
+# link in the path could point it at a file elsewhere.
+function Remove-DataFile([string]$path) {
+    if (Test-NoLinks $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
 }
 
 function New-ModeFile {
