@@ -16,6 +16,13 @@ cp "$root"/installer/*.cmd "$root"/installer/*.ps1 "$out/"
 # A rebuild in the same minute reuses $out: replace the folder, not nest in it.
 rm -rf "$out/settings"
 cp -r "$root/dist/settings" "$out/settings"
+# Doan dau's table and lists, from the core at the pinned commit; the DLL maps the table.
+core_data=$(cd "$root" && cargo metadata --format-version 1 | python3 -c 'import json, sys, pathlib
+m = [p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "ngosen-bamboo"]
+print(pathlib.Path(m[0]).parent.parent / "data")')
+for f in diacritics.timsen diacritics.names diacritics.sayings; do
+  cp "$core_data/$f" "$core_data/$f.license" "$out/"
+done
 # The DLLs embed these word lists; their notices must travel with them.
 cp "$root"/crates/wingosen-typing/data/*.license "$out/"
 # PowerShell 5 reads BOM-less scripts as ANSI; keep them ASCII.

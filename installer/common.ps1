@@ -479,6 +479,33 @@ function Test-SettingsWindowReady([string]$from) {
     Stop-SettingsWindow
 }
 
+# Doan dau's table and lists. Running apps map the table, opened with delete
+# sharing: the old file can be deleted while they still read it, and a new one
+# copied in its place. Copying over it in place would fail.
+$DiacriticsFiles = @('diacritics.timsen', 'diacritics.names', 'diacritics.sayings')
+
+function Install-DiacriticsFiles([string]$from) {
+    foreach ($name in $DiacriticsFiles) {
+        $src = Join-Path $from $name
+        if (-not (Test-Path $src)) { throw "$name not found in $from" }
+        $target = Join-Path $Dest $name
+        if ((Test-Path $target) -and ((Get-FileHash $target).Hash -eq (Get-FileHash $src).Hash)) { continue }
+        Copy-Item $src "$target.new" -Force
+        if (Test-Path $target) { Remove-Item $target -Force -ErrorAction Stop }
+        Move-Item "$target.new" $target
+    }
+}
+
+# The number left for a restart.
+function Remove-DiacriticsFiles {
+    $left = 0
+    foreach ($name in $DiacriticsFiles) {
+        $path = Join-Path $Dest $name
+        if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
+    }
+    $left
+}
+
 function Install-SettingsWindow([string]$from) {
     # Every file is copied beside its target first: a copy that fails leaves
     # the installed window whole.

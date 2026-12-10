@@ -10,6 +10,7 @@ try {
     Remove-TestSettings
     Revoke-AppPackagesRead
     $settingsLeft = Remove-SettingsWindow
+    $settingsLeft += Remove-DiacriticsFiles
     Restore-WindowsCtrlShift
     Remove-DataFile $ModeFile
     Remove-DataFile $ShorthandFile
