@@ -350,7 +350,7 @@ impl Word {
             .filter(|s| {
                 // The word end follows the text: "không " or "không,".
                 let shown = left.trim_end_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-                s.list().iter().any(|(k, t, _)| *k == key && shown == *t)
+                s.list().iter().any(|(k, t, _)| *k == key && shown == t.to_lowercase())
             })
             .map(|_| dropped.clone());
         let (delete, insert) = suffix_edit(&left, &dropped);

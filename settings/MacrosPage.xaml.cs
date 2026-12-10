@@ -44,6 +44,20 @@ namespace NgoSen.Settings
             InitializeComponent();
             Pages.Attach(this);
             Reload();
+            // Apps keep abbreviations while the window is in the background:
+            // show them on coming back.
+            Window window = null;
+            EventHandler activated = (_, _) => ShowChat();
+            Loaded += (_, _) =>
+            {
+                window = Window.GetWindow(this);
+                if (window != null) window.Activated += activated;
+            };
+            Unloaded += (_, _) =>
+            {
+                if (window != null) window.Activated -= activated;
+                window = null;
+            };
         }
 
         public void Reload()

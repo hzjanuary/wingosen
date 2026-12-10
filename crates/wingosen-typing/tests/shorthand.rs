@@ -67,6 +67,10 @@ fn type_through_window(w: &mut Word, doc: &mut String, keys: &str) {
             let new = w.type_key(ch, &before).to_string();
             doc.truncate(doc.len() - before.len());
             doc.push_str(&new);
+            // As the service does once the window has the word end.
+            if end && !w.can_take_back() {
+                w.reset();
+            }
         } else {
             doc.push(ch);
         }
@@ -243,4 +247,30 @@ fn a_take_back_the_field_refused_is_not_counted() {
     // One take-back the user saw is not two in a row.
     type_into(&mut w, &mut doc, " ko < ko ", false);
     assert_eq!(doc, "không ko không ");
+}
+
+#[test]
+fn a_punctuation_expansion_left_by_a_focus_change_counts_as_kept_through_the_window() {
+    let _turn = turn();
+    let (mut a, mut doc) = (Word::new(), String::new());
+    type_through_window(&mut a, &mut doc, "ko < ko,");
+    assert_eq!(doc, "ko không,");
+    a.forget_take_back();
+    let (mut b, mut doc) = (Word::new(), String::new());
+    type_through_window(&mut b, &mut doc, "ko < ko ");
+    assert_eq!(doc, "ko không ");
+}
+
+#[test]
+fn a_refused_take_back_of_a_capitalized_expansion_is_not_counted() {
+    let _turn = turn();
+    let (mut w, mut doc) = (Word::new(), String::new());
+    type_into(&mut w, &mut doc, "tq ", false);
+    assert_eq!(doc, "Trung Quốc ");
+    assert!(w.take_back(&doc).is_some());
+    w.take_back_failed();
+    doc.pop();
+    w.sync(trailing_word(&doc).unwrap_or(""));
+    type_into(&mut w, &mut doc, " tq < tq ", false);
+    assert_eq!(doc, "Trung Quốc tq Trung Quốc ");
 }

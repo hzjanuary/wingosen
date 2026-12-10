@@ -1385,6 +1385,15 @@ impl TextService_Impl {
                 before[start..].to_owned()
             });
         self.inner.borrow_mut().window_back_at = tail.map(|t| (hwnd.0 as usize, caret_after, t));
+        // A word end nothing can take back is final, as when a composition
+        // ends: the engine learns now that an abbreviation was used, not at
+        // a next key that may come after a focus change.
+        if done && rewrite {
+            let mut inner = self.inner.borrow_mut();
+            if !inner.word.can_take_back() && inner.word.is_word_end(ch) {
+                inner.word.reset();
+            }
+        }
         // Counts and times only: never the text.
         config::detail(&format!(
             "imm {variant:?}: delete {delete}, insert {} units, {}, read {read_us} us, total {} us",
