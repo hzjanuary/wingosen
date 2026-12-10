@@ -100,6 +100,11 @@ def route_settings():
              "ForEach-Object { \"$_=$($k.GetValue($_))\" } }").strip()
 
 
+def chat_shorthand():
+    """The ChatShorthand value on the VM: '' when unset (on)."""
+    return u('(Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).ChatShorthand').strip()
+
+
 def lock_word_key():
     """The LockWordKey value on the VM: '' when unset (Ctrl), TIMEOUT if the
     agent did not answer."""

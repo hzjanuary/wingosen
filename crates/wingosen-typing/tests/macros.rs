@@ -12,12 +12,24 @@ fn table() -> Vec<String> {
     ["vn\tViệt Nam", "hn\tHà Nội", "ngay\t$DATE", "k\tkhông", "đc\tđược"].iter().map(|s| s.to_string()).collect()
 }
 
-/// Types `keys` into an empty field; `|` is a tap of the lock key.
+/// Types `keys` into an empty field; `|` is a tap of the lock key, `\n` is
+/// Enter: the word is rewritten first, then the app types the line break.
 fn type_keys(w: &mut Word, keys: &str) -> String {
     let mut doc = String::new();
     for ch in keys.chars() {
         if ch == '|' {
             w.lock();
+            continue;
+        }
+        if ch == '\n' {
+            let before = trailing_word(&doc).unwrap_or("").to_string();
+            if w.line_end_changes() {
+                let new = w.type_line_end(&before).to_string();
+                doc.truncate(doc.len() - before.len());
+                doc.push_str(&new);
+            }
+            doc.push('\n');
+            w.sync(trailing_word(&doc).unwrap_or(""));
             continue;
         }
         let before = trailing_word(&doc).unwrap_or("").to_string();
@@ -87,6 +99,27 @@ fn a_change_reaches_a_word_already_made_and_one_reloaded() {
     set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
     assert_eq!(type_keys(&mut w, "Vn "), "Việt Nam ");
     assert_eq!(type_keys(&mut w, "hn "), "hn ");
+}
+
+#[test]
+fn enter_expands_a_macro_before_the_line_break() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    assert_eq!(typed("vn\n"), "việt nam\n");
+    assert_eq!(typed("Vn\n"), "Việt Nam\n");
+    assert_eq!(typed("xin vn\nhn "), "xin việt nam\nhà nội ");
+    // An English word comes back as at Space.
+    assert_eq!(typed("issue\n"), "issue\n");
+    // Other words, a locked one, and a word rebuilt from the field stay.
+    assert_eq!(typed("vieetj\n"), "việt\n");
+    assert_eq!(typed("a|vn\n"), "avn\n");
+    let mut w = Word::new();
+    w.sync("vn");
+    assert!(!w.line_end_changes());
+    assert_eq!(w.type_line_end("vn"), "vn");
+    // Turned off, nothing expands.
+    set_macros(false, true, table());
+    assert_eq!(typed("vn\n"), "vn\n");
 }
 
 #[test]
