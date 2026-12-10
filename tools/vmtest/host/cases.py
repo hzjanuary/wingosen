@@ -171,6 +171,8 @@ KEYS = [
     ('tone-long', 'nguwowi', 'f', 'người'),
     # Keys that end a word: they finish a composition where one is used.
     ('end', 'ban', ' ', 'ban '),
+    # Đoán dấu gives the word its marks at the Space, in place.
+    ('end-guess', 'toi di', ' ', 'toi đi '),
     # A chat abbreviation: the Space reads the shared counts file.
     ('end-shorthand', 'ko', ' ', 'không '),
     ('enter', 'ban', '\n', 'ban\n'),
@@ -178,4 +180,26 @@ KEYS = [
     ('back', 'bann', 'BS', 'ban'),
 ]
 # Enter runs a command in a terminal: measured only when asked for.
-DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back', 'end-shorthand')]
+DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back', 'end-shorthand', 'end-guess')]
+
+# Đoán dấu: keys, the text where the word end is written in place (Notepad,
+# WPF), and the text as typed. Expected text comes from the shipped table
+# through the typing layer on Linux. The first word of a sentence gets no
+# marks, as on Linux.
+_GUESS = [
+    ('toi di hoc ', 'toi đi học ', 'toi di hoc '),
+    ('hom nay troi dep qua ', 'hom nay trời đẹp quá ', 'hom nay troi dep qua '),
+    ('toi di hoc, ', 'toi đi học, ', 'toi di hoc, '),
+    # Backspace right after brings back the word as typed; then typed on.
+    (['toi di hoc ', 'BS'], 'toi đi hoc', 'toi di hoc'),
+    (['toi di hoc ', 'BS', ' '], 'toi đi hoc ', 'toi di hoc '),
+    # Backspace inside a word keeps the sentence.
+    (['toi di hock', 'BS', ' '], 'toi đi học ', 'toi di hoc '),
+    (['toi di hoc', '\n', 'a'], 'toi đi học\na', 'toi di hoc\na'),
+    # Words typed with their marks and English words stay.
+    ('tooi ddi hocj ', 'tôi đi học ', 'tôi đi học '),
+    ('issue office ', 'issue office ', 'issue office '),
+]
+GUESS_SENTENCES = [(k, {'in_place': g, 'else': p}) for k, g, p in _GUESS]
+# With GuessMarks=0: as typed everywhere.
+GUESS_OFF_SENTENCES = [(k, p) for k, _, p in _GUESS]

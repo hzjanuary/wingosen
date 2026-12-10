@@ -1,0 +1,192 @@
+//! Đoán dấu typed the way the in-place route types: the text before the
+//! caret is read before each key, letters go to the app unless they change
+//! the word, a word end is written by the service only when it changes the
+//! word, and Backspace right after one is tried as `take_back` first.
+
+use std::sync::Arc;
+
+use wingosen_typing::{Store, Word, trailing_word};
+
+const TINY: &[u8] = include_bytes!("data/tiny.timsen");
+
+fn store(name: &str) -> Store {
+    let dir = std::env::temp_dir().join(format!("wingosen-guess-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    Store::open_shared(Arc::new(TINY.to_vec()), &[], dir.join("learned")).unwrap()
+}
+
+/// Types `keys` after `doc`; `<` is Backspace.
+fn type_in_place(w: &mut Word, doc: &mut String, keys: &str) {
+    for ch in keys.chars() {
+        w.sync_text(doc);
+        if ch == '<' {
+            match w.can_take_back().then(|| w.take_back(doc)).flatten() {
+                Some((del, insert)) => {
+                    let keep: String = doc.chars().take(doc.chars().count() - del).collect();
+                    *doc = format!("{keep}{insert}");
+                }
+                None => {
+                    doc.pop();
+                }
+            }
+            continue;
+        }
+        // As the service: any other key ends what Backspace could take back.
+        w.expire_take_back();
+        let before = trailing_word(doc).unwrap_or("").to_string();
+        let end = ch == ' ' || ch.is_ascii_punctuation();
+        w.set_drop_tail(end);
+        w.set_gives_back(end);
+        // As the service: every word end is peeked, even with no word open.
+        let rewrite = if end { w.end_changes(ch) && !before.is_empty() } else { w.would_change(ch) };
+        if rewrite {
+            let new = w.type_key(ch, &before).to_string();
+            doc.truncate(doc.len() - before.len());
+            doc.push_str(&new);
+        } else {
+            doc.push(ch);
+        }
+    }
+}
+
+fn typed(store: Option<&Store>, keys: &str) -> String {
+    let mut w = Word::new();
+    w.set_guess(store);
+    let mut doc = String::new();
+    type_in_place(&mut w, &mut doc, keys);
+    doc
+}
+
+#[test]
+fn a_sentence_is_guessed_across_words() {
+    let s = store("sentence");
+    assert_eq!(typed(Some(&s), "nha cua toi "), "nha cửa tôi ");
+    // Control: without the store the words stay as typed.
+    assert_eq!(typed(None, "nha cua toi "), "nha cua toi ");
+}
+
+#[test]
+fn backspace_right_after_brings_back_the_word_as_typed() {
+    let s = store("undo");
+    // The word took marks first, or Backspace would only delete the Space.
+    assert_eq!(typed(Some(&s), "nha cua toi "), "nha cửa tôi ");
+    assert_eq!(typed(Some(&s), "nha cua toi <"), "nha cửa toi");
+    // A word typed on after that ends as typed.
+    assert_eq!(typed(Some(&s), "nha cua toi < "), "nha cửa toi ");
+    // A later Backspace deletes as usual.
+    assert_eq!(typed(Some(&s), "nha cua toi <<"), "nha cửa to");
+}
+
+#[test]
+fn backspace_inside_a_word_keeps_the_sentence() {
+    let s = store("inside");
+    assert_eq!(typed(Some(&s), "nha cua toik< "), "nha cửa tôi ");
+}
+
+#[test]
+fn a_moved_caret_ends_the_sentence() {
+    let s = store("moved");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut doc = String::new();
+    type_in_place(&mut w, &mut doc, "nha cua ");
+    w.moved();
+    type_in_place(&mut w, &mut doc, "toi ");
+    // Words after a caret move start a new sentence.
+    assert_eq!(doc, "nha cửa toi ");
+}
+
+#[test]
+fn a_store_ready_after_the_first_words_still_guesses() {
+    let s = store("late");
+    let mut w = Word::new();
+    let mut doc = String::new();
+    // Typed before the store opened, as the first keys in an app may be.
+    type_in_place(&mut w, &mut doc, "aa1 ");
+    w.moved();
+    doc.clear();
+    w.set_guess(Some(&s));
+    type_in_place(&mut w, &mut doc, "nha cua toi ");
+    assert_eq!(doc, "nha cửa tôi ");
+}
+
+#[test]
+fn a_word_typed_before_a_caret_move_is_not_restored() {
+    let s = store("click");
+    for guess in [None, Some(&s)] {
+        let mut w = Word::new();
+        w.set_guess(guess);
+        let mut doc = String::new();
+        type_in_place(&mut w, &mut doc, "issue");
+        assert_eq!(doc, "isue");
+        // A click: the word before the caret was not typed with these keys.
+        w.moved();
+        type_in_place(&mut w, &mut doc, " ");
+        assert_eq!(doc, "isue ", "guess: {}", guess.is_some());
+    }
+}
+
+#[test]
+fn a_second_space_keeps_the_sentence() {
+    let s = store("spaces");
+    assert_eq!(typed(Some(&s), "nha  cua toi "), "nha  cửa tôi ");
+    assert_eq!(typed(Some(&s), "nha cua  toi "), "nha cửa  tôi ");
+}
+
+#[test]
+fn backspace_erasing_a_one_letter_word_keeps_the_sentence() {
+    let s = store("one-letter");
+    assert_eq!(typed(Some(&s), "nha z<cua toi "), "nha cửa tôi ");
+    // Control: a longer word erased letter by letter keeps it too.
+    assert_eq!(typed(Some(&s), "nha zz<<cua toi "), "nha cửa tôi ");
+}
+
+#[test]
+fn backspace_inside_a_word_keeps_its_keys_for_the_lock_key() {
+    let s = store("lock");
+    for guess in [None, Some(&s)] {
+        let mut w = Word::new();
+        w.set_guess(guess);
+        let mut doc = String::new();
+        type_in_place(&mut w, &mut doc, "tieengsk<");
+        assert_eq!(doc, "tiếng", "guess: {}", guess.is_some());
+        w.sync_text(&doc);
+        // The first tap keeps the word as shown, the second shows its keys.
+        assert_eq!(w.tap_lock(), None);
+        let (del, insert) = w.tap_lock().expect("the lock key shows the keys");
+        let keep: String = doc.chars().take(doc.chars().count() - del).collect();
+        assert_eq!(format!("{keep}{insert}"), "tieengs", "guess: {}", guess.is_some());
+    }
+}
+
+#[test]
+fn a_word_end_that_may_not_write_keeps_the_word_and_the_sentence() {
+    let s = store("no-write");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut doc = String::new();
+    type_in_place(&mut w, &mut doc, "nha cua");
+    // Shift+Space, or a Space queued behind an edit: left to the app.
+    w.set_guess_writes(false);
+    type_in_place(&mut w, &mut doc, " ");
+    assert_eq!(doc, "nha cua ");
+    w.set_guess_writes(true);
+    type_in_place(&mut w, &mut doc, "toi ");
+    assert_eq!(doc, "nha cua tôi ");
+}
+
+#[test]
+fn the_lock_key_works_on_a_word_brought_back_as_typed() {
+    let s = store("undo-lock");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut doc = String::new();
+    type_in_place(&mut w, &mut doc, "nha cua toi <f");
+    assert_eq!(doc, "nha cửa tòi");
+    w.sync_text(&doc);
+    assert_eq!(w.tap_lock(), None);
+    let (del, insert) = w.tap_lock().expect("the lock key shows the keys");
+    let keep: String = doc.chars().take(doc.chars().count() - del).collect();
+    assert_eq!(format!("{keep}{insert}"), "nha cửa toif");
+}

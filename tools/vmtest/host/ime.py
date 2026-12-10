@@ -111,14 +111,42 @@ def lock_word_key():
     return u('(Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).LockWordKey').strip()
 
 
-def clear_input_method():
-    """Removes InputMethod and reads it back in the same request: a second
-    request would replace this one if the agent were still busy. Returns
-    True once it reads as unset; TIMEOUT or a value means unverified."""
-    use_method(None)
-    left = u('Remove-ItemProperty HKCU:\\Software\\NgoSen InputMethod -ea 0; '
-             '"[" + (Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).InputMethod + "]"')
+def clear_setting(name):
+    """Removes the value `name` and reads it back in the same request: a
+    second request would replace this one if the agent were still busy.
+    Returns True once it reads as unset; TIMEOUT or a value means unverified."""
+    left = u(f'Remove-ItemProperty HKCU:\\Software\\NgoSen {name} -ea 0; '
+             f'"[" + (Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).{name} + "]"')
     return left == '[]'
+
+
+def setting(name):
+    """The value `name` on the VM as text: '' when unset, TIMEOUT if the
+    agent did not answer."""
+    return u(f'(Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).{name}').strip()
+
+
+def setting_kind(name):
+    """The registry type of the value `name` on the VM (DWord, String...):
+    '' when unset, TIMEOUT if the agent did not answer."""
+    return u(f"$k = Get-Item HKCU:\\Software\\NgoSen -ea 0; "
+             f"if ($k -and $k.GetValueNames() -contains '{name}') {{ $k.GetValueKind('{name}') }}").strip()
+
+
+def restore_setting(name, value):
+    """Puts back a DWORD value read with `setting` ('' removes it) and reads
+    it back in the same request. Returns True once it reads as `value`."""
+    if value == '':
+        return clear_setting(name)
+    left = u(f'Set-ItemProperty HKCU:\\Software\\NgoSen {name} {int(value)} -Type DWord; '
+             f'"[" + (Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).{name} + "]"')
+    return left == f'[{int(value)}]'
+
+
+def clear_input_method():
+    """Removes InputMethod, see `clear_setting`."""
+    use_method(None)
+    return clear_setting('InputMethod')
 
 
 def parse_settings(pairs):
