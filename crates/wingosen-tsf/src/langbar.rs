@@ -436,7 +436,7 @@ fn open_settings() {
     if !exe.exists()
         && let Some(pf64) = program_files_64()
     {
-        exe = std::path::Path::new(&pf64).join("wingosen").join("NgoSen.Settings.exe");
+        exe = std::path::Path::new(&pf64).join("NgoSen").join("NgoSen.Settings.exe");
     }
     if !exe.exists() {
         crate::config::log("settings window not found");

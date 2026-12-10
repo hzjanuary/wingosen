@@ -1,8 +1,8 @@
 . (Join-Path $PSScriptRoot 'common.ps1')
 try {
-    $src = Get-ChildItem $PSScriptRoot -Filter 'wingosen-tsf-*.dll' | Select-Object -First 1
-    if (-not $src) { throw 'wingosen-tsf-*.dll not found next to install.ps1' }
-    $src32 = Get-ChildItem $PSScriptRoot -Filter 'wingosen-tsf32-*.dll' | Select-Object -First 1
+    $src = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf-*.dll' | Select-Object -First 1
+    if (-not $src) { throw 'ngosen-tsf-*.dll not found next to install.ps1' }
+    $src32 = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf32-*.dll' | Select-Object -First 1
 
     Test-SettingsWindowReady (Join-Path $PSScriptRoot 'settings')
     New-Item -ItemType Directory -Force $Dest | Out-Null
@@ -20,6 +20,8 @@ try {
     $dll = Get-FreeDllPath $Dest $src.Name
     Copy-Item $src.FullName $dll -Force
     Invoke-Regsvr32 $dll
+    Move-OldSettings
+    Move-OldData
     Set-TestSettings
     Grant-AppPackagesRead
     New-ModeFile
@@ -32,6 +34,7 @@ try {
     try { Disable-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
 
     Remove-OldFiles
+    Remove-OldInstall
     Write-Host "$AppName installed: $dll"
     if ($hadVietnamese) {
         Write-Host 'Switch to it with Win+Space. Apps that were already open may need a restart.'
@@ -44,4 +47,4 @@ try {
 } catch {
     Write-Host "Install failed: $_" -ForegroundColor Red
 }
-if (-not $env:WINGOSEN_QUIET) { Read-Host 'Press Enter to close' }
+if (-not $env:NGOSEN_QUIET) { Read-Host 'Press Enter to close' }

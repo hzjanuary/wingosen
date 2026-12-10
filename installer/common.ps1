@@ -2,13 +2,17 @@ $ErrorActionPreference = 'Stop'
 $Clsid = '{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}'
 $ProfileId = '{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'
 $Tip = "042A:$Clsid$ProfileId"
-$Dest = Join-Path $env:ProgramFiles 'wingosen'
+$Dest = Join-Path $env:ProgramFiles 'NgoSen'
 # 32-bit apps (WPS Office, older tools) load only a 32-bit DLL, registered in
 # the 32-bit view of the registry by the 32-bit regsvr32.
-$Dest32 = Join-Path ${env:ProgramFiles(x86)} 'wingosen'
+$Dest32 = Join-Path ${env:ProgramFiles(x86)} 'NgoSen'
+# Test builds before the rename installed here, kept settings in
+# Software\wingosen and data in %LOCALAPPDATA%\wingosen.
+$OldDest = Join-Path $env:ProgramFiles 'wingosen'
+$OldDest32 = Join-Path ${env:ProgramFiles(x86)} 'wingosen'
 $Regsvr32x86 = "$env:SystemRoot\SysWOW64\regsvr32.exe"
 
-Add-Type -Namespace Wingosen -Name Native -MemberDefinition @'
+Add-Type -Namespace NgoSen -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
 public static extern bool MoveFileEx(string existing, string target, int flags);
 [DllImport("user32.dll", SetLastError = true)]
@@ -20,7 +24,8 @@ public static extern bool SystemParametersInfo(uint action, uint param, IntPtr p
 # Obsidian, MarkText, Electron, Windows Terminal and Alacritty.
 # The name users see. Built from a code point: these scripts must stay ASCII.
 $AppName = "Ng$([char]0xF3) Sen"
-$SettingsKey = 'HKCU:\Software\wingosen'
+$SettingsKey = 'HKCU:\Software\NgoSen'
+$OldSettingsKey = 'HKCU:\Software\wingosen'
 $TestSettings = [ordered]@{
     Transitory       = 'messagechars'
     Route            = 'emulated'
@@ -80,7 +85,7 @@ function Add-TipToUser {
     if (-not $vi) {
         $list.Add('vi')
         $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
-        # A new language comes with the Windows Vietnamese keyboard; keep only wingosen.
+        # A new language comes with the Windows Vietnamese keyboard; keep only ours.
         $vi.InputMethodTips.Clear()
     }
     if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $Tip })) { $vi.InputMethodTips.Add($Tip) }
@@ -94,7 +99,7 @@ function Remove-TipFromUser {
     foreach ($lang in $list) {
         $match = @($lang.InputMethodTips | Where-Object { $_ -ieq $Tip })
         foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m); $changed = $true }
-        # Only a language that wingosen alone kept in the list goes with it.
+        # Only a language that we alone kept in the list goes with it.
         if ($match.Count -gt 0 -and $lang.InputMethodTips.Count -eq 0) { $emptied += $lang }
     }
     foreach ($e in $emptied) { [void]$list.Remove($e) }
@@ -106,7 +111,7 @@ function Remove-FileOrLater([string]$path) {
     Remove-Item $path -Force -ErrorAction SilentlyContinue
     if (Test-Path $path) {
         # MOVEFILE_DELAY_UNTIL_REBOOT
-        [void][Wingosen.Native]::MoveFileEx($path, [NullString]::Value, 4)
+        [void][NgoSen.Native]::MoveFileEx($path, [NullString]::Value, 4)
         return $false
     }
     return $true
@@ -140,7 +145,7 @@ function Get-FreeDllPath([string]$dir, [string]$name) {
 function Remove-OldFiles {
     $current = @((Get-RegisteredDll), (Get-RegisteredDll -X86))
     foreach ($dir in $Dest, $Dest32) {
-        Get-ChildItem $dir -Filter 'wingosen-tsf*.dll' -ErrorAction SilentlyContinue |
+        Get-ChildItem $dir -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
             Where-Object { $current -notcontains $_.FullName } |
             ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
     }
@@ -148,10 +153,10 @@ function Remove-OldFiles {
 
 # Windows switches keyboards on Ctrl+Shift by default ("Layout Hotkey", or
 # "Language Hotkey" when set to Ctrl+Shift), before the input method sees
-# Shift; wingosen uses that tap to switch Vietnamese and English. Values:
+# Shift; the input method uses that tap to switch Vietnamese and English. Values:
 # 1 Left Alt+Shift, 2 Ctrl+Shift, 3 none. Win+Space still switches keyboards.
 $ToggleKey = 'HKCU:\Keyboard Layout\Toggle'
-$SavedHotkeysKey = 'HKCU:\Software\wingosen\WindowsHotkeys'
+$SavedHotkeysKey = 'HKCU:\Software\NgoSen\WindowsHotkeys'
 
 function Get-HotkeyValue([string]$name) {
     $item = Get-ItemProperty $ToggleKey -ErrorAction SilentlyContinue
@@ -188,7 +193,7 @@ function Set-HotkeyValues([hashtable]$values) {
 
 function Update-WindowsHotkeys {
     # SPI_SETLANGTOGGLE: Windows reads the toggle values again now.
-    [void][Wingosen.Native]::SystemParametersInfo(0x5B, 0, [IntPtr]::Zero, 0)
+    [void][NgoSen.Native]::SystemParametersInfo(0x5B, 0, [IntPtr]::Zero, 0)
 }
 
 function Disable-WindowsCtrlShift {
@@ -225,12 +230,15 @@ function Restore-WindowsCtrlShift {
 # The service remembers Vietnamese or English in this file. It must exist
 # before any app runs: Windows 11 Notepad and other packaged apps may change
 # an existing file in AppData, but a file they create is private to them.
-$ModeFile = Join-Path $env:LOCALAPPDATA 'wingosen\mode'
+$DataDir = Join-Path $env:LOCALAPPDATA 'NgoSen'
+$OldDataDir = Join-Path $env:LOCALAPPDATA 'wingosen'
+$ModeFile = Join-Path $DataDir 'mode'
 
 # The first test builds wrote words into tsf.log; the input method now
 # writes ime.log, so the old file only ever holds what those builds wrote.
 function Remove-LegacyLogs {
-    $paths = @(Join-Path $env:LOCALAPPDATA 'wingosen\tsf.log')
+    # Either folder: the rename moves the old folder's files to the new one.
+    $paths = @((Join-Path $OldDataDir 'tsf.log'), (Join-Path $DataDir 'tsf.log'))
     $packages = Join-Path $env:LOCALAPPDATA 'Packages'
     if (Test-Path $packages) {
         foreach ($dir in Get-ChildItem $packages -Directory -ErrorAction SilentlyContinue) {
@@ -243,6 +251,51 @@ function Remove-LegacyLogs {
             try { Remove-Item -LiteralPath $p -Force -ErrorAction Stop }
             catch { Write-Host "Could not delete the old log $p; delete it by hand." -ForegroundColor Yellow }
         }
+    }
+}
+
+# Settings of a test build from before the rename. A key already under the
+# new name wins. Run once the new DLL is registered: until then the old one
+# may still be the one apps load, and it reads the old key.
+function Move-OldSettings {
+    if (-not (Test-Path $OldSettingsKey)) { return }
+    if (-not (Test-Path $SettingsKey)) { Copy-Item $OldSettingsKey $SettingsKey -Recurse }
+    Remove-Item $OldSettingsKey -Recurse -Force
+}
+
+# The mode file and logs of a build from before the rename. A file in use
+# stays behind with its folder; the next install moves it.
+function Move-OldData {
+    if (-not (Test-Path $OldDataDir)) { return }
+    New-Item -ItemType Directory -Force $DataDir | Out-Null
+    foreach ($f in Get-ChildItem $OldDataDir -File -ErrorAction SilentlyContinue) {
+        $to = Join-Path $DataDir $f.Name
+        if (-not (Test-Path $to)) { Move-Item -LiteralPath $f.FullName $to -ErrorAction SilentlyContinue }
+    }
+    Remove-Item $OldDataDir -Recurse -Force -ErrorAction SilentlyContinue
+    # Packaged apps kept their logs in private copies of the old folder.
+    $packages = Join-Path $env:LOCALAPPDATA 'Packages'
+    if (Test-Path $packages) {
+        foreach ($dir in Get-ChildItem $packages -Directory -ErrorAction SilentlyContinue) {
+            foreach ($sub in 'LocalCache\Local\wingosen', 'LocalState\wingosen') {
+                $old = Join-Path $dir.FullName $sub
+                if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+        }
+    }
+}
+
+# The program folders of a build from before the rename, once nothing
+# registered points into them. Files still loaded go at the next restart.
+function Remove-OldInstall {
+    foreach ($dir in $OldDest, $OldDest32) {
+        if (-not (Test-Path $dir)) { continue }
+        $left = 0
+        foreach ($f in Get-ChildItem $dir -File -ErrorAction SilentlyContinue) {
+            if (-not (Remove-FileOrLater $f.FullName)) { $left++ }
+        }
+        if ($left -eq 0) { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        else { [void][NgoSen.Native]::MoveFileEx($dir, [NullString]::Value, 4) }
     }
 }
 
@@ -265,9 +318,10 @@ $Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk"
 $AppPackagesSid = 'S-1-15-2-1'
 
 function Stop-SettingsWindow {
-    $exe = Join-Path $Dest $SettingsExe
+    # A window started from the folder of a build before the rename counts too.
+    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe))
     $running = @(Get-Process ([IO.Path]::GetFileNameWithoutExtension($SettingsExe)) -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $exe })
+        Where-Object { $exes -contains $_.Path })
     if ($running.Count -eq 0) { return }
     $running | Stop-Process -Force -ErrorAction SilentlyContinue
     # Stop-Process returns before Windows lets go of the files.

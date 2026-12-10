@@ -35,13 +35,13 @@ fn window() -> Option<HWND> {
     if let Some(h) = WINDOW.with_borrow(|w| *w) {
         return Some(h);
     }
-    let class = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: crate::module(), lpszClassName: w!("wingosen-repost"), ..Default::default() };
+    let class = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: crate::module(), lpszClassName: w!("ngosen-repost"), ..Default::default() };
     // Fails harmlessly when another thread of this process registered it.
     unsafe { RegisterClassW(&class) };
     let hwnd = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
-            w!("wingosen-repost"),
+            w!("ngosen-repost"),
             None,
             WINDOW_STYLE(0),
             0,

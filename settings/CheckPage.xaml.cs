@@ -68,7 +68,7 @@ namespace NgoSen.Settings
             OpenFolder.IsEnabled = Directory.Exists(Machine.LogFolder);
             FolderHelp.Text = !file.Exists && own.Count == 0
                 ? "Chưa có nhật ký: bật Ghi nhật ký rồi gõ vài chữ ở app bị lỗi."
-                : $@"%LOCALAPPDATA%\wingosen · {Size(file.Exists ? file.Length : 0)}"
+                : $@"%LOCALAPPDATA%\NgoSen · {Size(file.Exists ? file.Length : 0)}"
                   + (own.Count == 0 ? "" : $" · {own.Count} app từ Store ghi riêng trong thư mục của app đó");
         }
 

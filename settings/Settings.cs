@@ -29,11 +29,11 @@ namespace NgoSen.Settings
         public bool Applied;
     }
 
-    /// Reads and writes HKCU\Software\wingosen. Every write tells the running
+    /// Reads and writes HKCU\Software\NgoSen. Every write tells the running
     /// input method to read its settings again.
     static class Store
     {
-        const string KeyPath = @"Software\wingosen";
+        const string KeyPath = @"Software\NgoSen";
         // The macro table: its own key, which app containers may not read.
         const string MacrosPath = KeyPath + @"\Macros";
         const string TableName = "Table";
