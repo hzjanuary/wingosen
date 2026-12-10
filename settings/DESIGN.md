@@ -38,7 +38,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
    The Linux window's fourth mark, the typing-mode row, is left out: on Windows the input method
    picks the way to edit for each app, so there is no mode for the user to choose.
-4. **Changes save at once.** No OK or Apply. A change writes `HKCU\Software\wingosen`, then bumps
+4. **Changes save at once.** No OK or Apply. A change writes `HKCU\Software\NgoSen`, then bumps
    a global TSF compartment so every running copy of the input method reads its settings again.
    A message over the bottom of the page says "Đã lưu “<setting>”." with Hoàn tác (`saved-*`
    colours); it leaves after 5 seconds unless the pointer or focus is on it. Ctrl+Z undoes the
@@ -87,7 +87,7 @@ read, since it may hold addresses or account numbers. The page says so under the
 
 The copied report and the log never hold typed text or macro lines. The report takes from the
 log only each app's last focus line, matched to a fixed shape; it shows the log folder as
-`%LOCALAPPDATA%\wingosen`, without the user's name. The log is `ime.log`: the first test builds wrote words into `tsf.log`, which
+`%LOCALAPPDATA%\NgoSen`, without the user's name. The log is `ime.log`: the first test builds wrote words into `tsf.log`, which
 the installer deletes (Store apps' own copies included). Turning the Log switch on starts an
 empty log.
 

@@ -36,7 +36,7 @@ namespace NgoSen.Settings
         const string AppPackagesSid = "S-1-15-2-1";
 
         public static string LogFolder =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wingosen");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NgoSen");
         // Not tsf.log: the first test builds wrote words into that one.
         public static string LogFile => Path.Combine(LogFolder, "ime.log");
 
@@ -55,7 +55,7 @@ namespace NgoSen.Settings
         }
 
         // A reinstall over a DLL still loaded names the new one "-2", "-3"...
-        static readonly Regex DllName = new Regex(@"wingosen-tsf-(?<version>[0-9.]+)-(?<stamp>[0-9]{12})(-[0-9]+)?\.dll$", RegexOptions.IgnoreCase);
+        static readonly Regex DllName = new Regex(@"ngosen-tsf-(?<version>[0-9.]+)-(?<stamp>[0-9]{12})(-[0-9]+)?\.dll$", RegexOptions.IgnoreCase);
 
         /// "0.1.0" and the build stamp (UTC yyyyMMddHHmm) from the registered
         /// DLL's name; the window's own version when none is registered.
@@ -196,7 +196,7 @@ namespace NgoSen.Settings
             RegistryRights granted = 0, denied = 0;
             try
             {
-                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\wingosen"))
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\NgoSen"))
                 {
                     var sid = new SecurityIdentifier(AppPackagesSid);
                     var rules = k?.GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier));
@@ -243,7 +243,7 @@ namespace NgoSen.Settings
                 var packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
                 if (Directory.Exists(packages))
                     foreach (var dir in Directory.GetDirectories(packages))
-                        foreach (var sub in new[] { @"LocalCache\Local\wingosen\ime.log", @"LocalState\wingosen\ime.log" })
+                        foreach (var sub in new[] { @"LocalCache\Local\NgoSen\ime.log", @"LocalState\NgoSen\ime.log" })
                             if (File.Exists(Path.Combine(dir, sub))) files.Add(Path.Combine(dir, sub));
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }

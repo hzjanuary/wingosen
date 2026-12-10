@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the x64 and x86 DLLs and puts them with the install scripts into
-# dist/wingosen-<stamp>/. 32-bit apps (WPS Office) load only the x86 one.
+# dist/ngosen-<stamp>/. 32-bit apps (WPS Office) load only the x86 one.
 # The DLL name carries the stamp: a DLL loaded in a running app cannot be overwritten.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -8,10 +8,10 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 "$root/tools/build/settings.sh" >/dev/null
 stamp=$(date -u +%Y%m%d%H%M)
 ver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/crates/wingosen-tsf/Cargo.toml" | head -1)
-out="$root/dist/wingosen-$ver-$stamp"
+out="$root/dist/ngosen-$ver-$stamp"
 mkdir -p "$out"
-cp "$root/dist/wingosen-x86_64-pc-windows-gnullvm.dll" "$out/wingosen-tsf-$ver-$stamp.dll"
-cp "$root/dist/wingosen-i686-pc-windows-gnullvm.dll" "$out/wingosen-tsf32-$ver-$stamp.dll"
+cp "$root/dist/wingosen-x86_64-pc-windows-gnullvm.dll" "$out/ngosen-tsf-$ver-$stamp.dll"
+cp "$root/dist/wingosen-i686-pc-windows-gnullvm.dll" "$out/ngosen-tsf32-$ver-$stamp.dll"
 cp "$root"/installer/*.cmd "$root"/installer/*.ps1 "$out/"
 # A rebuild in the same minute reuses $out: replace the folder, not nest in it.
 rm -rf "$out/settings"

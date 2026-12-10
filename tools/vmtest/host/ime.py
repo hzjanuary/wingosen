@@ -45,32 +45,32 @@ def ensure(app, state, tries=4):
 
 
 def settings(**values):
-    """HKCU\\Software\\wingosen values, read when the service activates in an app:
+    """HKCU\\Software\\NgoSen values, read when the service activates in an app:
     set them before opening the app. Strings are REG_SZ, ints DWORD."""
     # New-Item -Force on an existing key would wipe the other values.
     if 'InputMethod' in values:
         use_method(values['InputMethod'])
-    lines = ['if (-not (Test-Path HKCU:\\Software\\wingosen)) { New-Item HKCU:\\Software\\wingosen | Out-Null }']
+    lines = ['if (-not (Test-Path HKCU:\\Software\\NgoSen)) { New-Item HKCU:\\Software\\NgoSen | Out-Null }']
     for name, value in values.items():
         if value is None:
-            lines.append(f"Remove-ItemProperty HKCU:\\Software\\wingosen {name} -ea 0")
+            lines.append(f"Remove-ItemProperty HKCU:\\Software\\NgoSen {name} -ea 0")
         elif isinstance(value, int):
-            lines.append(f"Set-ItemProperty HKCU:\\Software\\wingosen {name} {value} -Type DWord")
+            lines.append(f"Set-ItemProperty HKCU:\\Software\\NgoSen {name} {value} -Type DWord")
         else:
-            lines.append(f"Set-ItemProperty HKCU:\\Software\\wingosen {name} '{value}' -Type String")
+            lines.append(f"Set-ItemProperty HKCU:\\Software\\NgoSen {name} '{value}' -Type String")
     return u('; '.join(lines))
 
 
 def input_method():
     """The InputMethod value on the VM: '' when unset, TIMEOUT if the agent did not answer."""
-    return u('(Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).InputMethod')
+    return u('(Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).InputMethod')
 
 
 def route_settings():
     """The values on the VM that choose how text reaches an app (Mode, Route,
     Transitory, Console and every per-app *Procs list), as 'Name=value'
     lines; '' when none is set."""
-    return u("$k = Get-Item HKCU:\\Software\\wingosen -ea 0; if ($k) { $k.GetValueNames() | "
+    return u("$k = Get-Item HKCU:\\Software\\NgoSen -ea 0; if ($k) { $k.GetValueNames() | "
              "Where-Object { $_ -in 'Mode','Route','Transitory','Console' -or $_ -like '*Procs' } | "
              "ForEach-Object { \"$_=$($k.GetValue($_))\" } }").strip()
 
@@ -78,7 +78,7 @@ def route_settings():
 def lock_word_key():
     """The LockWordKey value on the VM: '' when unset (Ctrl), TIMEOUT if the
     agent did not answer."""
-    return u('(Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).LockWordKey').strip()
+    return u('(Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).LockWordKey').strip()
 
 
 def clear_input_method():
@@ -86,8 +86,8 @@ def clear_input_method():
     request would replace this one if the agent were still busy. Returns
     True once it reads as unset; TIMEOUT or a value means unverified."""
     use_method(None)
-    left = u('Remove-ItemProperty HKCU:\\Software\\wingosen InputMethod -ea 0; '
-             '"[" + (Get-ItemProperty HKCU:\\Software\\wingosen -ea 0).InputMethod + "]"')
+    left = u('Remove-ItemProperty HKCU:\\Software\\NgoSen InputMethod -ea 0; '
+             '"[" + (Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).InputMethod + "]"')
     return left == '[]'
 
 

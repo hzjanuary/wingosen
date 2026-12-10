@@ -1,4 +1,4 @@
-//! Per-user settings under HKCU\Software\wingosen, read when the service
+//! Per-user settings under HKCU\Software\NgoSen, read when the service
 //! activates and again when the settings window saves.
 
 use std::io::Write;
@@ -48,7 +48,7 @@ fn string_value(name: &windows_core::PCWSTR) -> Option<String> {
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\wingosen"),
+            w!("Software\\NgoSen"),
             *name,
             RRF_RT_REG_SZ,
             None,
@@ -238,7 +238,7 @@ fn macro_lines() -> Vec<String> {
     let read = |buf: Option<&mut [u16]>, size: &mut u32| unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\wingosen\\Macros"),
+            w!("Software\\NgoSen\\Macros"),
             w!("Table"),
             RRF_RT_REG_MULTI_SZ,
             None,
@@ -277,7 +277,7 @@ pub fn tray_letters() -> bool {
 /// real file. The installer creates it; a packaged app never creates it, as
 /// a new file would also be private.
 fn mode_file() -> Option<std::path::PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|d| std::path::Path::new(&d).join("wingosen").join("mode"))
+    std::env::var_os("LOCALAPPDATA").map(|d| std::path::Path::new(&d).join("NgoSen").join("mode"))
 }
 
 /// Whether typing starts in Vietnamese after sign-in. No file (a new
@@ -313,7 +313,7 @@ fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\wingosen"),
+            w!("Software\\NgoSen"),
             *name,
             RRF_RT_REG_DWORD,
             None,
@@ -362,8 +362,8 @@ pub fn detail(msg: &str) {
     }
 }
 
-/// Writes to the debugger and, when HKCU\Software\wingosen\Log >= 1, to
-/// %LOCALAPPDATA%\wingosen\ime.log (tsf.log until the first test builds,
+/// Writes to the debugger and, when HKCU\Software\NgoSen\Log >= 1, to
+/// %LOCALAPPDATA%\NgoSen\ime.log (tsf.log until the first test builds,
 /// which wrote words into it; the installer deletes that one). Sandboxed apps cannot write there; the
 /// failure is ignored.
 pub fn log(msg: &str) {
@@ -381,7 +381,7 @@ fn write_line(msg: &str) {
     let line = format!("[{exe}:{pid}] {msg}\n");
     unsafe { OutputDebugStringW(&HSTRING::from(line.as_str())) };
     if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
-        let dir = std::path::Path::new(&dir).join("wingosen");
+        let dir = std::path::Path::new(&dir).join("NgoSen");
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) =
             std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ime.log"))

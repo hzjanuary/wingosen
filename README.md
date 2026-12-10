@@ -18,20 +18,20 @@ IMM32 (Notepad++, VS Code, other apps that get a transitory TSF context) do not 
 
 ```sh
 cargo test -p wingosen-typing   # on Linux
-tools/package.sh                               # DLL + scripts in dist/wingosen-<version>-<stamp>/
+tools/package.sh                               # DLL + scripts in dist/ngosen-<version>-<stamp>/
 ```
 
 ## Install a test build
 
-Copy the `dist/wingosen-…` folder to Windows and run `install.cmd`. It asks for
+Copy the `dist/ngosen-…` folder to Windows and run `install.cmd`. It asks for
 administrator rights, registers the DLL and adds it to the Vietnamese
 input methods of the current user. Windows lists it as "Ngó Sen": wingosen is only the
 repository name. Switch with Win+Space. `uninstall.cmd` removes it.
 
-Settings for testing live in `HKCU\Software\wingosen`:
+Settings for testing live in `HKCU\Software\NgoSen`:
 
 - `Mode` (string): `auto` (default), `inplace` or `composition`.
-- `Log` (DWORD): `1` writes events to `%LOCALAPPDATA%\wingosen\ime.log`; `2` adds one line
+- `Log` (DWORD): `1` writes events to `%LOCALAPPDATA%\NgoSen\ime.log`; `2` adds one line
   per key decision. Typed text is not logged except the word involved when an in-place edit
   cannot be read back.
 
