@@ -26,7 +26,7 @@ from vm import caret_blink, click, press, read_all, roll, shot
 
 # Suites whose cases count only next to a control that restored (case 0, or
 # the case before a click case).
-GATED = ('caret', 'lines', 'lock', 'dropkeys')
+GATED = ('caret', 'lines', 'lock', 'dropkeys', 'enter')
 # Multiline editors the lines suite was checked in.
 LINE_APPS = {'notepad', 'npp', 'vscode'}
 # Multiline fields on the routes where Enter ends the word: in place (Notepad,
