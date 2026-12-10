@@ -8,7 +8,8 @@ Words are corrected in place, without an underlined composition, wherever the ap
 allows it. Where a composition is needed it asks for no underline, though some apps
 draw their own.
 
-Status: test builds. x64 and x86 DLLs (32-bit apps such as WPS Office load the x86 one).
+Status: test builds, for 64-bit Windows. Both an x64 and an x86 DLL are installed: 32-bit
+apps such as WPS Office load the x86 one.
 
 ## Typing
 
@@ -22,22 +23,23 @@ Status: test builds. x64 and x86 DLLs (32-bit apps such as WPS Office load the x
   WPF apps), taps in a row swap a word typed with letters only between its keys and its
   marks (`tiếng`, `tieengs`, `tiếng`); a word shown as its keys (`tunx`) gets its marks
   at the first tap. Any other key ends the swapping.
-- Space and punctuation end a word, and an English word the keys turned Vietnamese comes
-  back (`issue`, not `isue`). Where Backspace can take it back (not in terminals or Zalo,
-  for example), Space also drops extra keys (`dduowjcd` gives `được `) and splits a kept
-  word (`coongty` gives `công ty `); Backspace right after that Space brings back the
-  word as it was shown before the Space (`đượcd`, `côngty`).
+- Space and punctuation that types no mark end a word, and an English word the keys
+  turned Vietnamese comes back (`issue`, not `isue`). Where Backspace can take it back
+  (not in terminals or Zalo, for example), Space also drops extra keys (`dduowjcd` gives
+  `được `) and splits a kept word (`coongty` gives `công ty `); Backspace right after
+  that Space brings back the word as it was shown before the Space (`đượcd`, `côngty`).
 - Macros (Gõ tắt): an abbreviation followed by Space or punctuation becomes its text,
   by default in the case the abbreviation was typed in. Enter expands it too where the
-  word is rewritten in place or in a composition (Notepad, browsers, Electron apps).
+  word is rewritten in place or in a composition (Notepad, browsers, Electron apps), not in
+  Notepad++ or other apps rewritten through their window.
   Macros do not reach Start search and other app-container apps, which may not read the
   table.
 - Chat abbreviations: common ones such as `ko` → `không` and `dc` → `được` expand,
   on by default, only where Backspace can take them back (not in terminals or Zalo, for
   example). They expand at Space, Enter or sentence punctuation; inside `ae@x` or `ko_x`
   they stay as typed, and Shift+Space does not expand them. Backspace right after the
-  Space that expanded one brings the abbreviation back (not after Enter, nor after
-  punctuation in browsers and Electron apps). Taken back twice in a row, it stays as typed
+  Space that expanded one brings the abbreviation back; after Enter or punctuation it
+  only deletes that key. Taken back twice in a row, it stays as typed
   from then on (listed in `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand`, and expanded
   again from the settings window). A macro with the same abbreviation wins.
 
