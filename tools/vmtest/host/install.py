@@ -32,7 +32,7 @@ def put_package(folder):
 
 
 def run_script(which):
-    return sysps(r'''$a=New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -Command "$env:NGOSEN_QUIET=1; & C:\t\pkg\%(w)s.ps1 *> C:\t\%(w)s.log"'
+    return sysps(r'''$a=New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -Command "$env:NGOSEN_QUIET=1; $env:WINGOSEN_QUIET=1; & C:\t\pkg\%(w)s.ps1 *> C:\t\%(w)s.log"'
 $p=New-ScheduledTaskPrincipal -UserId %(user)s -LogonType Interactive -RunLevel Highest
 Register-ScheduledTask -Force -TaskName wg-%(w)s -Action $a -Principal $p | Out-Null
 Remove-Item C:\t\%(w)s.log -ea 0; Start-ScheduledTask wg-%(w)s

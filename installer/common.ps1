@@ -254,25 +254,67 @@ function Remove-LegacyLogs {
     }
 }
 
-# Settings of a test build from before the rename. A key already under the
-# new name wins. Run once the new DLL is registered: until then the old one
-# may still be the one apps load, and it reads the old key.
+# Copies into $to the values and subkeys of $from that it does not have yet,
+# so a copy cut short is finished by the next install. A subkey with its own
+# protected rules (Macros, which app containers may not read) is created
+# with them: one that inherited the parent's rules would let them read it.
+function Copy-RegistryTree([Microsoft.Win32.RegistryKey]$from, [Microsoft.Win32.RegistryKey]$to) {
+    $have = $to.GetValueNames()
+    foreach ($name in $from.GetValueNames()) {
+        if ($have -contains $name) { continue }
+        $to.SetValue($name, $from.GetValue($name, $null, 'DoNotExpandEnvironmentNames'), $from.GetValueKind($name))
+    }
+    foreach ($name in $from.GetSubKeyNames()) {
+        $src = $from.OpenSubKey($name)
+        try {
+            $dst = $to.OpenSubKey($name, 'ReadWriteSubTree')
+            if ($null -eq $dst) {
+                $acl = $src.GetAccessControl('Access')
+                if ($acl.AreAccessRulesProtected) {
+                    $own = New-Object Security.AccessControl.RegistrySecurity
+                    $own.SetSecurityDescriptorSddlForm($acl.GetSecurityDescriptorSddlForm('Access'), 'Access')
+                    $dst = $to.CreateSubKey($name, 'ReadWriteSubTree', $own)
+                } else {
+                    $dst = $to.CreateSubKey($name, 'ReadWriteSubTree')
+                }
+            }
+            try { Copy-RegistryTree $src $dst } finally { $dst.Close() }
+        } finally { $src.Close() }
+    }
+}
+
+# Settings of a test build from before the rename, merged into the new key
+# (a value already there wins), then the old key goes. Run once the new DLL
+# is registered: until then the old one may still be the one apps load, and
+# it reads the old key. Before Grant-AppPackagesRead, so the copied Macros
+# key is never readable to app containers.
 function Move-OldSettings {
     if (-not (Test-Path $OldSettingsKey)) { return }
-    if (-not (Test-Path $SettingsKey)) { Copy-Item $OldSettingsKey $SettingsKey -Recurse }
+    $hkcu = [Microsoft.Win32.Registry]::CurrentUser
+    $from = $hkcu.OpenSubKey(($OldSettingsKey -replace '^HKCU:\\', ''))
+    try {
+        $to = $hkcu.CreateSubKey(($SettingsKey -replace '^HKCU:\\', ''), 'ReadWriteSubTree')
+        try { Copy-RegistryTree $from $to } finally { $to.Close() }
+    } finally { $from.Close() }
     Remove-Item $OldSettingsKey -Recurse -Force
 }
 
-# The mode file and logs of a build from before the rename. A file in use
-# stays behind with its folder; the next install moves it.
+# The mode file and logs of a build from before the rename. A file already
+# under the new name wins. A file that cannot be moved is copied; one that
+# cannot be read either stays, with its folder, for the next install.
 function Move-OldData {
     if (-not (Test-Path $OldDataDir)) { return }
     New-Item -ItemType Directory -Force $DataDir | Out-Null
     foreach ($f in Get-ChildItem $OldDataDir -File -ErrorAction SilentlyContinue) {
         $to = Join-Path $DataDir $f.Name
-        if (-not (Test-Path $to)) { Move-Item -LiteralPath $f.FullName $to -ErrorAction SilentlyContinue }
+        if (-not (Test-Path $to)) {
+            try { Move-Item -LiteralPath $f.FullName $to -ErrorAction Stop; continue }
+            catch { try { Copy-Item -LiteralPath $f.FullName $to -ErrorAction Stop } catch { continue } }
+        }
+        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
     }
-    Remove-Item $OldDataDir -Recurse -Force -ErrorAction SilentlyContinue
+    # Only once empty: whatever is left there is the only copy.
+    try { [IO.Directory]::Delete($OldDataDir) } catch {}
     # Packaged apps kept their logs in private copies of the old folder.
     $packages = Join-Path $env:LOCALAPPDATA 'Packages'
     if (Test-Path $packages) {
