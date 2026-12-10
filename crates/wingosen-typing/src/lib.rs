@@ -347,14 +347,8 @@ impl Word {
     /// Tells the engine whether the word end `end` about to be peeked or
     /// typed may drop keys.
     fn arm_end(&mut self, end: Key) {
-        // Not inside an address or a name ("ae@x", "ko_x"): only where a
-        // chat sentence goes on or ends (Enter too). The user's own macros
-        // expand at any.
-        self.chat = self.gives_back
-            && match end {
-                Key::Char(c) => c == ' ' || ",.!?;:)]}\"'".contains(c),
-                _ => true,
-            };
+        // Which word ends expand a chat abbreviation is the engine's rule.
+        self.chat = self.gives_back;
         let on = self.drop_tail;
         self.typing().set_drop_kept_tail(on && end == Key::Char(' '));
     }

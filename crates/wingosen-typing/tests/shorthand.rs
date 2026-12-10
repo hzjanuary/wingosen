@@ -331,6 +331,8 @@ fn abbreviations_stay_inside_addresses_and_identifiers() {
     assert_eq!(typed("ae@x "), "ae@x ");
     assert_eq!(typed("ko_x "), "ko_x ");
     assert_eq!(typed("ko/x "), "ko/x ");
+    assert_eq!(typed("_ko_ "), "_ko_ ");
+    assert_eq!(typed("[b]ko[/b] "), "[b]ko[/b] ");
     // At the ends of a chat sentence they still expand.
     assert_eq!(typed("ko? "), "không? ");
     assert_eq!(typed("(ko) "), "(không) ");
