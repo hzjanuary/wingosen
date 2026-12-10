@@ -237,6 +237,9 @@ struct Inner {
     /// caret and the caret itself: Backspace brings the keys back only there,
     /// with the caret where the Space left it.
     back_at: Option<(usize, String, ITfRange)>,
+    /// The context and caret the lock key last left a word at in place: a
+    /// further tap swaps that word only with the caret still there.
+    lock_at: Option<(usize, ITfRange)>,
     /// The same for a window-route app: its window, the editor's document
     /// and caret, and the end of the text the Space left before the caret.
     window_back_at: Option<(usize, Option<(isize, isize)>, String)>,
@@ -359,6 +362,7 @@ impl TextService {
                 dropped_at: None,
                 swallow: None,
                 back_at: None,
+                lock_at: None,
                 window_back_at: None,
                 back_lock: false,
                 back_prefix: String::new(),
@@ -472,6 +476,13 @@ fn take_back_caret(inner: &Inner, ctx: &ITfContext, ec: u32) -> Result<Option<(I
 
 /// Keeps the word before the caret as shown, if one is being typed; true
 /// if one was.
+/// The caret of `sel`, collapsed, to compare with a later one.
+fn caret_at(ctx: &ITfContext, sel: &ITfRange, ec: u32) -> Option<(usize, ITfRange)> {
+    let caret = unsafe { sel.Clone() }.ok()?;
+    unsafe { caret.Collapse(ec, TF_ANCHOR_START) }.ok()?;
+    Some((ctx_id(ctx), caret))
+}
+
 fn lock_shown_word(inner: &mut Inner) -> bool {
     if !inner.word.shown().chars().last().is_some_and(is_word_char) {
         return false;
@@ -3539,7 +3550,9 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         // Any key but a modifier ends the lock's hold on the word, as on
         // Linux: the next tap no longer swaps it (Ctrl+C ends it at C).
-        if !is_toggle_or_shift(vk) && !matches!(vk, 0x5B | 0x5C) {
+        // With edits queued, the key is queued too and ends it in its turn:
+        // a tap queued before it still swaps.
+        if !is_toggle_or_shift(vk) && !matches!(vk, 0x5B | 0x5C) && inner.queued.is_none() {
             inner.word.forget_lock();
         }
         let starts = key != TapKey::Other && !inner.tap.held();
@@ -3689,12 +3702,20 @@ impl TextService_Impl {
             // A tap queued by a busy app runs late: a click since then put
             // the caret after another word, which the lock must not swap.
             check_clicks(&mut inner);
+            // Nor an identical word the app moved the caret to.
+            let here = inner.lock_at.take().is_some_and(|(id, caret)| {
+                id == ctx_id(ctx) && unsafe { sel.IsEqualStart(ec, &caret, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
+            });
+            if !here {
+                inner.word.forget_lock();
+            }
             sync_word(&mut inner, &text);
             if !inner.word.shown().chars().last().is_some_and(is_word_char) {
                 return Ok(true);
             }
             let Some((del_chars, insert)) = inner.word.tap_lock() else {
                 config::detail("lock key: word kept as shown");
+                inner.lock_at = caret_at(ctx, &sel, ec);
                 return Ok(true);
             };
             (del_chars, insert, inner.word.shown().to_owned())
@@ -3702,7 +3723,7 @@ impl TextService_Impl {
         let delete = utf16_len_of_last_chars(&text, del_chars);
         if let Err(e) = edit::replace_before(ctx, ec, &sel, delete, &insert, TF_ST_CORRECTION) {
             config::log(&format!("lock key: swap failed: {e:?}"));
-            self.inner.borrow_mut().word.moved();
+            self.keep_word_as_shown(ctx, ec)?;
             return Ok(true);
         }
         let read = READ_BACK.max(shown.encode_utf16().count());
@@ -3710,16 +3731,32 @@ impl TextService_Impl {
             Some(sel) => edit::text_before(&sel, ec, read).unwrap_or_default(),
             None => String::new(),
         };
-        let mut inner = self.inner.borrow_mut();
         if back.ends_with(&shown) {
             config::detail("lock key: word swapped");
+            let caret = edit::selection(ctx, ec)?.and_then(|sel| caret_at(ctx, &sel, ec));
+            let mut inner = self.inner.borrow_mut();
             inner.expect = Some(shown);
+            inner.lock_at = caret;
         } else {
             // Counts only: never the text.
             config::log(&format!("lock key: swap read back {} chars", back.chars().count()));
-            inner.word.moved();
+            self.keep_word_as_shown(ctx, ec)?;
         }
         Ok(true)
+    }
+
+    /// After a swap that did not land: the tap still keeps the word the
+    /// field shows, as a plain lock does.
+    fn keep_word_as_shown(&self, ctx: &ITfContext, ec: u32) -> Result<()> {
+        let mut inner = self.inner.borrow_mut();
+        inner.word.moved();
+        if let Some(sel) = edit::selection(ctx, ec)?
+            && let Ok(text) = edit::text_before(&sel, ec, LEAD_READ)
+        {
+            sync_word(&mut inner, &text);
+            lock_shown_word(&mut inner);
+        }
+        Ok(())
     }
 
     /// Brings the word in step with the field before a tap of the lock key:
