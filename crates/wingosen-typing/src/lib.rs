@@ -126,7 +126,7 @@ pub struct Word {
     /// what it did, for the log.
     lead_note: &'static str,
     lead_counts: String,
-    /// A word end the app typed between compositions, until the next read.
+    /// A word end the app typed between compositions, until the next word.
     app_typed: Option<char>,
     /// What the last word end peeked found Đoán dấu would do, for the log.
     end_note: &'static str,
@@ -306,12 +306,13 @@ impl Word {
     /// reads the same (the caret moved to an identical word): the keys typed
     /// for one are not the other's.
     pub fn sync_text(&mut self, text: &str) {
-        let typed = self.app_typed.take();
+        let typed = self.app_typed;
         let word = trailing_word(text).unwrap_or("");
         let lead: String = text[..text.len() - word.len()].chars().rev().take(LEAD_CHARS).collect();
-        // The first read after a word end the app typed (`app_typed_end`):
-        // the text before it was typed in compositions, which may not have
-        // been read. The separator right before the caret is enough.
+        // Reads after a word end the app typed (`app_typed_end`), until the
+        // next word: the text before it was typed in compositions, which
+        // may not have been read, and a read may come before the app shows
+        // the separator. One right before the caret is enough.
         if lead != self.lead && word.is_empty() && typed.is_some_and(|c| lead.starts_with(c)) {
             self.lead_note = "word end typed by the app between compositions";
             self.lead = lead.clone();
@@ -467,6 +468,7 @@ impl Word {
         if !between_words {
             return self.reset();
         }
+        self.app_typed = None;
         self.committed.clear();
         self.fixed_start = false;
         self.literal = false;

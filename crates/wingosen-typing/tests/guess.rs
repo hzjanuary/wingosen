@@ -377,3 +377,18 @@ fn a_read_after_an_app_typed_space_keeps_the_sentence() {
     out.push_str(&type_composed(&mut w, "cua toi "));
     assert_eq!(out, "nha  cua tôi ");
 }
+
+#[test]
+fn a_late_read_after_an_app_typed_space_keeps_the_sentence() {
+    // The app may report the text before it shows the Space it typed.
+    let s = store("composed-late-read");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut out = type_composed(&mut w, "nha ");
+    w.app_typed_end(' ');
+    w.sync_text(&out);
+    out.push(' ');
+    w.sync_text(&out);
+    out.push_str(&type_composed(&mut w, "cua toi "));
+    assert_eq!(out, "nha  cửa tôi ");
+}

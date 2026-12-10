@@ -570,9 +570,13 @@ impl TextService_Impl {
         let here = {
             let inner = self.inner.borrow();
             inner.guess_marks && !inner.as_keys && !(inner.console_del && inner.console)
-        } && (!self.uses_composition(ctx)
-            || self.composition_route_gives_back(ctx)
-            || (self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx))));
+        } && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
+            // Only Scintilla on messagechars writes and takes back a guess
+            // (`imm_end_safe`).
+            self.inner.borrow().transitory == Transitory::MessageChars && imm::focus().is_some_and(imm::is_scintilla)
+        } else {
+            !self.uses_composition(ctx) || self.composition_route_gives_back(ctx)
+        };
         let mut inner = self.inner.borrow_mut();
         if here != inner.guess_here {
             inner.guess_here = here;
@@ -3305,7 +3309,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     })
                 }
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
-                Plan::TakeBack if self.uses_composition(ctx) => self.take_back_in_composition(ctx),
+                Plan::TakeBack if self.uses_composition(ctx) => {
+                    let done = self.take_back_in_composition(ctx);
+                    if !done {
+                        // The app deletes the word end: the sentence no
+                        // longer ends there.
+                        self.inner.borrow_mut().word.moved();
+                    }
+                    done
+                }
                 Plan::TakeBack => {
                     // A claimed Backspace handed back is dropped by an IMM32
                     // app: send it again, it comes back with nothing to take
