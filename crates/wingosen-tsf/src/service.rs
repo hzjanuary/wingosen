@@ -913,6 +913,7 @@ impl TextService_Impl {
         let shifted = key_down(VK_SHIFT.0);
         self.inner.borrow_mut().word.set_drop_tail(!shifted);
         self.inner.borrow_mut().word.set_gives_back(!(shifted && c == ' '));
+        self.inner.borrow_mut().word.set_guess_writes(!(shifted && c == ' '));
         // Claimed, the key must be written: IMM32 hosts may drop a key given
         // back. So the caret is checked here too, not only at the edit.
         let changes = self.inner.borrow_mut().word.end_changes(c);
@@ -1650,6 +1651,9 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         let watched = check_clicks(&mut inner);
         sync_word(&mut inner, &text);
+        // A queued Backspace deletes one character: a guess written here
+        // could not be taken back.
+        inner.word.set_guess_writes(false);
         if !watched || !inner.word.end_changes(c) {
             return Ok(None);
         }

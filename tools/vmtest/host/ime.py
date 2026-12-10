@@ -111,14 +111,19 @@ def lock_word_key():
     return u('(Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).LockWordKey').strip()
 
 
-def clear_input_method():
-    """Removes InputMethod and reads it back in the same request: a second
-    request would replace this one if the agent were still busy. Returns
-    True once it reads as unset; TIMEOUT or a value means unverified."""
-    use_method(None)
-    left = u('Remove-ItemProperty HKCU:\\Software\\NgoSen InputMethod -ea 0; '
-             '"[" + (Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).InputMethod + "]"')
+def clear_setting(name):
+    """Removes the value `name` and reads it back in the same request: a
+    second request would replace this one if the agent were still busy.
+    Returns True once it reads as unset; TIMEOUT or a value means unverified."""
+    left = u(f'Remove-ItemProperty HKCU:\\Software\\NgoSen {name} -ea 0; '
+             f'"[" + (Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).{name} + "]"')
     return left == '[]'
+
+
+def clear_input_method():
+    """Removes InputMethod, see `clear_setting`."""
+    use_method(None)
+    return clear_setting('InputMethod')
 
 
 def parse_settings(pairs):

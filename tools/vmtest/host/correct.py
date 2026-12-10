@@ -273,9 +273,12 @@ def main():
         if settings.get('GuessMarks') == 0:
             # Other suites run with Đoán dấu as installed.
             try:
-                ime.settings(GuessMarks=None)
+                cleared = ime.clear_setting('GuessMarks')
             except Exception as e:  # noqa: BLE001
-                lines.append(f'VM may still have GuessMarks=0: {e}')
+                cleared = False
+                lines.append(f'GuessMarks not cleared: {e}')
+            if not cleared:
+                lines.append('VM may still have GuessMarks=0')
                 status = status or 2
         if want_method:
             # Other tools probe with Telex keys: leave the VM on Telex. A

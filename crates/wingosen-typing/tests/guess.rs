@@ -36,7 +36,8 @@ fn type_in_place(w: &mut Word, doc: &mut String, keys: &str) {
         let end = ch == ' ' || ch.is_ascii_punctuation();
         w.set_drop_tail(end);
         w.set_gives_back(end);
-        let rewrite = if end { !before.is_empty() && w.end_changes(ch) } else { w.would_change(ch) };
+        // As the service: every word end is peeked, even with no word open.
+        let rewrite = if end { w.end_changes(ch) && !before.is_empty() } else { w.would_change(ch) };
         if rewrite {
             let new = w.type_key(ch, &before).to_string();
             doc.truncate(doc.len() - before.len());
@@ -122,4 +123,53 @@ fn a_word_typed_before_a_caret_move_is_not_restored() {
         type_in_place(&mut w, &mut doc, " ");
         assert_eq!(doc, "isue ", "guess: {}", guess.is_some());
     }
+}
+
+#[test]
+fn a_second_space_keeps_the_sentence() {
+    let s = store("spaces");
+    assert_eq!(typed(Some(&s), "nha  cua toi "), "nha  cửa tôi ");
+    assert_eq!(typed(Some(&s), "nha cua  toi "), "nha cửa  tôi ");
+}
+
+#[test]
+fn backspace_erasing_a_one_letter_word_keeps_the_sentence() {
+    let s = store("one-letter");
+    assert_eq!(typed(Some(&s), "nha z<cua toi "), "nha cửa tôi ");
+    // Control: a longer word erased letter by letter keeps it too.
+    assert_eq!(typed(Some(&s), "nha zz<<cua toi "), "nha cửa tôi ");
+}
+
+#[test]
+fn backspace_inside_a_word_keeps_its_keys_for_the_lock_key() {
+    let s = store("lock");
+    for guess in [None, Some(&s)] {
+        let mut w = Word::new();
+        w.set_guess(guess);
+        let mut doc = String::new();
+        type_in_place(&mut w, &mut doc, "tieengsk<");
+        assert_eq!(doc, "tiếng", "guess: {}", guess.is_some());
+        w.sync_text(&doc);
+        // The first tap keeps the word as shown, the second shows its keys.
+        assert_eq!(w.tap_lock(), None);
+        let (del, insert) = w.tap_lock().expect("the lock key shows the keys");
+        let keep: String = doc.chars().take(doc.chars().count() - del).collect();
+        assert_eq!(format!("{keep}{insert}"), "tieengs", "guess: {}", guess.is_some());
+    }
+}
+
+#[test]
+fn a_word_end_that_may_not_write_keeps_the_word_and_the_sentence() {
+    let s = store("no-write");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut doc = String::new();
+    type_in_place(&mut w, &mut doc, "nha cua");
+    // Shift+Space, or a Space queued behind an edit: left to the app.
+    w.set_guess_writes(false);
+    type_in_place(&mut w, &mut doc, " ");
+    assert_eq!(doc, "nha cua ");
+    w.set_guess_writes(true);
+    type_in_place(&mut w, &mut doc, "toi ");
+    assert_eq!(doc, "nha cua tôi ");
 }

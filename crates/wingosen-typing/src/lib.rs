@@ -127,6 +127,9 @@ pub struct Word {
     lead_note: &'static str,
     /// What the last word end peeked found Đoán dấu would do, for the log.
     end_note: &'static str,
+    /// The next word end may be rewritten with Đoán dấu's marks, see
+    /// `set_guess_writes`.
+    guess_writes: bool,
 }
 
 /// A word kept by the lock key in both its forms, see `Word::tap_lock`.
@@ -203,6 +206,7 @@ impl Word {
             fixed: false,
             lead_note: "",
             end_note: "",
+            guess_writes: true,
         }
     }
 
@@ -256,6 +260,14 @@ impl Word {
         self.guess.is_some()
     }
 
+    /// Whether the word end about to be peeked or typed may take Đoán dấu's
+    /// marks: not where Backspace cannot take them back (a key queued
+    /// behind an edit) or the key may be a command (Shift+Space). The
+    /// sentence goes on either way. Set before each word end.
+    pub fn set_guess_writes(&mut self, on: bool) {
+        self.guess_writes = on;
+    }
+
     /// Takes up the settings last given to `set_settings`, forgetting the word.
     pub fn reload(&mut self) {
         self.reset();
@@ -300,7 +312,7 @@ impl Word {
     fn app_ended_word(&mut self, lead: &str) -> bool {
         self.lead_note = "other text before the word";
         let Some(end) = self.end_peeked.take() else { return false };
-        if !self.guessing() || self.literal || self.shown.is_empty() {
+        if !self.guessing() || self.literal {
             self.lead_note = "word end not followed";
             return false;
         }
@@ -683,6 +695,12 @@ impl Word {
         self.fixed = false;
         self.locked = None;
         let plain = format!("{}{end}", self.shown);
+        if self.shown.is_empty() && !self.literal && self.is_word_end(end) {
+            // Another Space or mark after a word end: the sentence goes on
+            // once the field shows it.
+            self.end_peeked = Some(end);
+            return plain;
+        }
         if self.literal || self.rebuilt || self.shown.is_empty() || !self.is_word_end(end) {
             return plain;
         }
@@ -698,7 +716,7 @@ impl Word {
             (Some(_), Some(_)) => "word end: guessing changes the word",
         };
         let out = format!("{}{}{}", self.committed, peek.commit, peek.preedit);
-        with_change(out, peek.change.as_ref())
+        with_change(out, peek.change.as_ref().filter(|_| self.guess_writes))
     }
 
     /// Whether ending the word with `end` changes it beyond adding `end`.
@@ -760,7 +778,9 @@ impl Word {
         // The field changed: the word locked is no longer the one shown.
         self.locked = None;
         if before.is_empty() {
-            self.reset();
+            if !self.erased_word() {
+                self.reset();
+            }
             return;
         }
         if let Some(ch) = single_appended(&self.shown, before) {
@@ -791,6 +811,26 @@ impl Word {
         self.resync(before);
     }
 
+    /// Backspace took the last letter of a word the engine holds alone: the
+    /// engine's Backspace empties it, which keeps the sentence being guessed.
+    /// False where there is no sentence to keep or the engine shows more.
+    fn erased_word(&mut self) -> bool {
+        if !self.guessing() || self.literal || !self.committed.is_empty() || self.shown.chars().count() != 1 {
+            return false;
+        }
+        let t = self.typing();
+        t.key(Key::Backspace);
+        if !t.take_commit().is_empty() || !t.preedit().is_empty() {
+            return false;
+        }
+        self.shown.clear();
+        self.rebuilt = false;
+        self.found_start = false;
+        self.steps = 0;
+        self.keys = Some(Vec::new());
+        true
+    }
+
     /// Backspace: the engine is given the keys typed so far less the ones
     /// that made the deleted character, the longest run of them that shows
     /// `before`. A Backspace key would leave a key behind where two made one
@@ -813,23 +853,16 @@ impl Word {
             self.shown.push_str(before);
             return true;
         };
-        if self.guessing() {
-            // Replaying keys starts from a reset, which ends the sentence
-            // Đoán dấu guesses: the word is rebuilt from the field instead.
-            self.keys = None;
-            self.steps += 1;
-            let t = self.typing();
-            t.rebuild(&part);
-            if t.preedit() != part {
-                return false;
-            }
-            self.shown.clear();
-            self.shown.push_str(before);
-            return true;
-        }
+        let guessing = self.guessing();
         let t = self.typing();
         let mut replay = |keys: &[Key]| {
-            t.reset();
+            // Emptying the word keeps the sentence Đoán dấu guesses, which a
+            // reset would end.
+            if guessing && !t.preedit().is_empty() {
+                t.rebuild("");
+            } else {
+                t.reset();
+            }
             let mut commit = String::new();
             for &k in keys {
                 t.key(k);
@@ -973,7 +1006,7 @@ impl Word {
                 }
                 self.committed.push_str(&commit);
                 if let Some((old, new)) = &change {
-                    if self.out.ends_with(old.as_str()) {
+                    if self.guess_writes && self.out.ends_with(old.as_str()) {
                         self.out.truncate(self.out.len() - old.len());
                         self.out.push_str(new);
                         self.fixed = true;
