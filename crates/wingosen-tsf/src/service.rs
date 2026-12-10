@@ -12,7 +12,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
-    VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
     GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, IEnumTfDisplayAttributeInfo,
@@ -61,6 +61,12 @@ enum Plan {
     Back,
     /// Finish the open composition, then let the app handle the key.
     EndComposition,
+    /// Enter in an open composition: finish it with the word as Enter ends
+    /// it (a macro expands), then let the app handle the key.
+    EndCompositionLine,
+    /// Enter in a context that takes in-place edits: rewrite the word as
+    /// Enter ends it, then let the app handle the key.
+    EndLine,
     /// Add this character to the open composition and finish it, so the key
     /// that ends a word reaches the app with the word.
     CommitWith(char),
@@ -231,6 +237,9 @@ struct Inner {
     /// caret and the caret itself: Backspace brings the keys back only there,
     /// with the caret where the Space left it.
     back_at: Option<(usize, String, ITfRange)>,
+    /// The context and caret the lock key last left a word at in place: a
+    /// further tap swaps that word only with the caret still there.
+    lock_at: Option<(usize, ITfRange)>,
     /// The same for a window-route app: its window, the editor's document
     /// and caret, and the end of the text the Space left before the caret.
     window_back_at: Option<(usize, Option<(isize, isize)>, String)>,
@@ -353,6 +362,7 @@ impl TextService {
                 dropped_at: None,
                 swallow: None,
                 back_at: None,
+                lock_at: None,
                 window_back_at: None,
                 back_lock: false,
                 back_prefix: String::new(),
@@ -466,6 +476,13 @@ fn take_back_caret(inner: &Inner, ctx: &ITfContext, ec: u32) -> Result<Option<(I
 
 /// Keeps the word before the caret as shown, if one is being typed; true
 /// if one was.
+/// The caret of `sel`, collapsed, to compare with a later one.
+fn caret_at(ctx: &ITfContext, sel: &ITfRange, ec: u32) -> Option<(usize, ITfRange)> {
+    let caret = unsafe { sel.Clone() }.ok()?;
+    unsafe { caret.Collapse(ec, TF_ANCHOR_START) }.ok()?;
+    Some((ctx_id(ctx), caret))
+}
+
 fn lock_shown_word(inner: &mut Inner) -> bool {
     if !inner.word.shown().chars().last().is_some_and(is_word_char) {
         return false;
@@ -660,7 +677,9 @@ impl TextService_Impl {
                 _ if composing && is_printable(vk) => match typed_char(vk) {
                     Some(c) => {
                         // Here Backspace can take dropped keys back (`take_back_in_composition`).
-                        let gives_back = self.composition_drops_tail(ctx);
+                        // Not at Shift+Space, which may be an editor command.
+                        let shifted_space = c == ' ' && key_down(VK_SHIFT.0);
+                        let gives_back = !shifted_space && self.composition_gives_back(ctx);
                         if c == ' ' && gives_back {
                             self.inner.borrow_mut().word.set_drop_tail(true);
                         }
@@ -669,6 +688,7 @@ impl TextService_Impl {
                     }
                     None => Plan::EndComposition,
                 },
+                _ if composing && vk == VK_RETURN.0 as usize => Plan::EndCompositionLine,
                 _ if composing => Plan::EndComposition,
                 _ if vk == VK_BACK.0 as usize && self.inner.borrow().back_at.is_some() => self.plan_take_back(ctx),
                 _ => Plan::Pass,
@@ -802,7 +822,7 @@ impl TextService_Impl {
                 Ok(end) => end,
                 Err(e) => {
                     config::log(&format!("take back failed: {e:?}"));
-                    this.inner.borrow_mut().word.moved();
+                    this.inner.borrow_mut().word.take_back_failed();
                     return Ok(());
                 }
             };
@@ -827,11 +847,14 @@ impl TextService_Impl {
         matches!(granted, Granted::Ran) && eaten.get()
     }
 
-    /// Space or punctuation in a context that takes in-place edits: rewritten
-    /// when ending the word changes it (an English word comes back),
-    /// otherwise left to the app as before.
+    /// Space, punctuation or Enter in a context that takes in-place edits:
+    /// rewritten when ending the word changes it (an English word comes
+    /// back, a macro expands), otherwise left to the app as before.
     fn plan_word_end(&self, ctx: &ITfContext, vk: usize) -> Plan {
-        let Some(c) = word_end_char(vk) else { return Plan::Pass };
+        let end = word_end_char(vk);
+        if end.is_none() && vk != VK_RETURN.0 as usize {
+            return Plan::Pass;
+        }
         {
             let inner = self.inner.borrow();
             if inner.as_keys || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace) {
@@ -848,11 +871,21 @@ impl TextService_Impl {
             // A queued key could land after a caret move: left to the app.
             return Plan::Pass;
         }
+        let Some(c) = end else {
+            // Enter drops no keys. Chat abbreviations expand as at Space
+            // here, as on Linux, though Enter cannot be taken back.
+            self.inner.borrow_mut().word.set_gives_back(true);
+            if self.inner.borrow_mut().word.line_end_changes() && self.caret_ends_word(ctx) {
+                config::detail("line end: changes the word");
+                return Plan::EndLine;
+            }
+            return Plan::Pass;
+        };
         // Here Backspace can take dropped keys back (`plan_take_back`). Not
         // at Shift+Space, which may be an editor command.
         let shifted = key_down(VK_SHIFT.0);
         self.inner.borrow_mut().word.set_drop_tail(!shifted);
-        self.inner.borrow_mut().word.set_gives_back(true);
+        self.inner.borrow_mut().word.set_gives_back(!(shifted && c == ' '));
         // Claimed, the key must be written: IMM32 hosts may drop a key given
         // back. So the caret is checked here too, not only at the edit.
         if self.inner.borrow_mut().word.end_changes(c) && self.caret_ends_word(ctx) {
@@ -1256,7 +1289,7 @@ impl TextService_Impl {
             // keys would land after what is left.
             if !imm::scintilla_changeable(hwnd, del_chars) {
                 // The word was reopened for an edit that is not made.
-                self.inner.borrow_mut().word.moved();
+                self.inner.borrow_mut().word.take_back_failed();
                 return None;
             }
             Some((hwnd, del_chars, insert))
@@ -1383,6 +1416,15 @@ impl TextService_Impl {
                 before[start..].to_owned()
             });
         self.inner.borrow_mut().window_back_at = tail.map(|t| (hwnd.0 as usize, caret_after, t));
+        // A word end nothing can take back is final, as when a composition
+        // ends: the engine learns now that an abbreviation was used, not at
+        // a next key that may come after a focus change.
+        if done && rewrite {
+            let mut inner = self.inner.borrow_mut();
+            if !inner.word.can_take_back() && inner.word.is_word_end(ch) {
+                inner.word.reset();
+            }
+        }
         // Counts and times only: never the text.
         config::detail(&format!(
             "imm {variant:?}: delete {delete}, insert {} units, {}, read {read_us} us, total {} us",
@@ -1493,6 +1535,10 @@ impl TextService_Impl {
             return Ok(());
         };
         if matches!(key, Queued::Lock) {
+            // A tap the app kept waiting is a plain lock: it never swaps the
+            // word. A swap must stay in order with every key around it, and
+            // keys the app gets (Esc, shortcuts) are not queued.
+            self.inner.borrow_mut().word.forget_lock();
             if edit::is_empty(&sel, ec)?
                 && let Ok(text) = edit::text_before(&sel, ec, LEAD_READ)
             {
@@ -1647,8 +1693,9 @@ impl TextService_Impl {
                 let mut inner = this.inner.borrow_mut();
                 let watched = check_clicks(&mut inner);
                 sync_word(&mut inner, &text);
-                inner.word.set_drop_tail(!key_down(VK_SHIFT.0));
-                inner.word.set_gives_back(true);
+                let shifted = key_down(VK_SHIFT.0);
+                inner.word.set_drop_tail(!shifted);
+                inner.word.set_gives_back(!(shifted && ch == ' '));
                 if !watched || !inner.word.end_changes(ch) {
                     config::detail("word end: no change here, left to the app");
                     return Ok(());
@@ -1711,6 +1758,67 @@ impl TextService_Impl {
             Granted::Busy => self.queue_key(ctx, Queued::Letter(ch)),
             Granted::Refused => false,
         }
+    }
+
+    /// Enter in a context that takes in-place edits: the word is rewritten as
+    /// Enter ends it, if it still is one that changes. The key itself is
+    /// left to the app either way, so nothing here can lose it.
+    fn end_line_in_place(&self, ctx: &ITfContext) {
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let granted = self.request(ctx, sync_flags(true), move |ec| {
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            let ignore_after = this.inner.borrow().ignore_after_caret;
+            if !edit::is_empty(&sel, ec)? || (!ignore_after && edit::char_after(&sel, ec)?.is_some_and(is_word_char)) {
+                return Ok(());
+            }
+            let Ok(text) = edit::text_before(&sel, ec, LEAD_READ) else { return Ok(()) };
+            let Some(before) = trailing_word(&text) else { return Ok(()) };
+            let new = {
+                // Planned on an earlier read: the word here must still be one
+                // Enter changes.
+                let mut inner = this.inner.borrow_mut();
+                let watched = check_clicks(&mut inner);
+                sync_word(&mut inner, &text);
+                inner.word.set_drop_tail(false);
+                inner.word.set_gives_back(true);
+                if !watched || !inner.word.line_end_changes() {
+                    config::detail("line end: no change here, left to the app");
+                    return Ok(());
+                }
+                // Previewed: typed into the engine only once the field shows
+                // it, or a rejected edit would count an abbreviation as used.
+                inner.word.end_line()
+            };
+            let (del_chars, insert) = suffix_edit(before, &new);
+            let delete = utf16_len_of_last_chars(before, del_chars);
+            if let Err(e) = edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION) {
+                config::log(&format!("line end: edit failed: {e:?}"));
+                return Ok(());
+            }
+            // Read back, as in place: an app may take the edit and ignore it.
+            let read = READ_BACK.max(new.encode_utf16().count());
+            let back = match edit::selection(&ctx2, ec)? {
+                Some(sel) => edit::text_before(&sel, ec, read).unwrap_or_default(),
+                None => String::new(),
+            };
+            if back.ends_with(&new) {
+                this.inner.borrow_mut().word.type_line_end(before);
+                config::detail("line end: word rewritten");
+            } else {
+                config::detail("line end: rewrite not read back");
+            }
+            Ok(())
+        });
+        if !matches!(granted, Granted::Ran) {
+            config::detail("line end: no edit session, left to the app");
+        }
+        // The line break moves the caret to a new line.
+        let mut inner = self.inner.borrow_mut();
+        inner.word.moved();
+        inner.set_lock_boundary(false);
+        inner.back_at = None;
+        inner.expect = None;
     }
 
     /// Starts watching a letter typed in place, so that `OnEndEdit` can see
@@ -1786,6 +1894,11 @@ impl TextService_Impl {
         let types_text = is_printable(vk) || letter_for(vk).is_some() || matches!(vk, 0x08 | 0xE5 | 0xE7);
         // Num Lock, Scroll Lock, volume and media keys leave the caret alone.
         let still = matches!(vk, 0x90 | 0x91 | 0xAD..=0xB3);
+        // Enter that ends the word first needs it, and its lock boundary, as
+        // they are: `OnKeyDown` forgets them once the word is written.
+        if matches!(plan, Plan::EndLine | Plan::EndCompositionLine) {
+            return;
+        }
         if !types_text && !still && !is_toggle_or_shift(vk) {
             // A key that may move the caret ends a lock's hold on the next
             // composition, the composition it ends too.
@@ -2299,8 +2412,16 @@ impl TextService_Impl {
             };
             // Not written, the word stays as the composition shows it.
             set_composition_text(&ctx2, ec, &comp, &text)?;
-            if drops {
-                this.inner.borrow_mut().word.type_key(c, &shown);
+            // A changed word is typed once written too: the engine then knows
+            // an abbreviation it expanded at punctuation was used, so a
+            // take-back before it and one after are not in a row. Only a
+            // Space that may drop keys is taken back.
+            if changed {
+                let mut inner = this.inner.borrow_mut();
+                inner.word.type_key(c, &shown);
+                if !drops {
+                    inner.word.forget_take_back();
+                }
             }
             {
                 // A word the ending changed is not what its keys type again.
@@ -2342,17 +2463,18 @@ impl TextService_Impl {
         })
     }
 
-    /// Whether Space ending a composition here may drop keys: Chromium
-    /// fields (transitory, not IMM32), where a composition can be started
-    /// again over the word to bring them back. Not in fields that hide
-    /// their text, nor in IMM32 windows (Excel's cell editor).
-    fn composition_drops_tail(&self, ctx: &ITfContext) -> bool {
+    /// Whether Backspace right after a word end could take it back here,
+    /// so Space may drop keys: Chromium fields (transitory, not IMM32),
+    /// where a composition can be started again over the word to bring
+    /// them back. Not in fields that hide their text, nor in IMM32 windows
+    /// (Excel's cell editor). Shift is the caller's: only Shift+Space is
+    /// left to the app.
+    fn composition_gives_back(&self, ctx: &ITfContext) -> bool {
         // A word longer than the text read back at Backspace could not be
         // found there again.
         let short = self.inner.borrow().word.shown().chars().count() < MAX_WORD_CHARS;
         // As-keys apps take nothing back (`plan_take_back`).
-        !key_down(VK_SHIFT.0)
-            && short
+        short
             && !self.inner.borrow().as_keys
             && !self.inner.borrow().hidden.contains(&ctx_id(ctx))
             && is_transitory(ctx)
@@ -2371,6 +2493,8 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
         let eaten2 = eaten.clone();
+        let reopened = Rc::new(Cell::new(false));
+        let reopened2 = reopened.clone();
         let ran = self.edit(ctx, true, move |ec| {
             if this.inner.borrow().composition.is_some() {
                 return Ok(());
@@ -2384,6 +2508,7 @@ impl TextService_Impl {
                 config::detail("take back: field changed, left to the app");
                 return Ok(());
             };
+            reopened2.set(true);
             // The composition holds the engine's whole word again, not only
             // the part that changes: Backspaces after it then stay in the
             // word as typed, a locked start with them.
@@ -2413,7 +2538,6 @@ impl TextService_Impl {
             let started = range.and_then(|r| unsafe { cc.StartComposition(ec, &r, &sink) }.ok());
             let Some(comp) = started else {
                 config::detail("take back: no composition over the word, left to the app");
-                this.inner.borrow_mut().word.moved();
                 return Ok(());
             };
             {
@@ -2442,7 +2566,6 @@ impl TextService_Impl {
                     // the word, and the Backspace goes to the app.
                     config::log(&format!("take back failed: {e:?}"));
                     this.finish_composition(ec);
-                    this.inner.borrow_mut().word.moved();
                     return Ok(());
                 }
             };
@@ -2464,6 +2587,11 @@ impl TextService_Impl {
         inner.word.forget_take_back();
         inner.back_at = None;
         let eaten = ran && eaten.get();
+        if reopened.get() && !eaten {
+            // Reopened for an edit that was not made, by any of the failures
+            // above: nothing was taken back.
+            inner.word.take_back_failed();
+        }
         if !eaten {
             // The app deletes as for a Backspace passed on (`note_caret_key`):
             // the next letter may go on the word now before the caret.
@@ -2480,6 +2608,55 @@ impl TextService_Impl {
             this.finish_composition(ec);
             Ok(())
         });
+    }
+
+    /// Enter in a composition: it ends with the word as Enter ends it (a
+    /// macro expands, as `commit_with` does for Space), and the key goes on
+    /// to the app. Chat abbreviations expand where a Space could be taken
+    /// back, as on Linux, though Enter cannot be.
+    fn end_composition_at_line_end(&self, ctx: &ITfContext) {
+        let gives_back = self.composition_gives_back(ctx);
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let ran = self.edit(ctx, true, move |ec| {
+            let comp = this.inner.borrow().composition.clone();
+            if let Some(comp) = comp {
+                let text = {
+                    // A letter before the composition that the word does not
+                    // hold makes it part of a longer word.
+                    let prefix = this.inner.borrow().prefix.clone();
+                    let joined = this.inner.borrow().lock_boundary
+                        || composition_joins_letters(ec, &comp, &prefix).unwrap_or(false);
+                    let mut inner = this.inner.borrow_mut();
+                    inner.word.set_joined(joined);
+                    inner.word.set_drop_tail(false);
+                    inner.word.set_gives_back(gives_back);
+                    let shown = inner.word.shown().to_owned();
+                    let ended = inner.word.end_line();
+                    // Only the composition's range is rewritten: a change to
+                    // the text before it (the prefix) is not made.
+                    let text = ended.strip_prefix(inner.prefix.as_str()).map(str::to_owned);
+                    text.filter(|_| ended != shown).map(|text| (text, shown))
+                };
+                if let Some((text, shown)) = text {
+                    match set_composition_text(&ctx2, ec, &comp, &text) {
+                        Ok(()) => {
+                            // Typed too, so an abbreviation kept counts as kept.
+                            this.inner.borrow_mut().word.type_line_end(&shown);
+                            config::detail("composition: line end changes the word");
+                        }
+                        Err(e) => config::log(&format!("composition: line end not written: {e:?}")),
+                    }
+                }
+            }
+            this.finish_composition(ec);
+            Ok(())
+        });
+        if !ran {
+            config::detail("composition: line end, no edit session");
+        }
+        // As `note_caret_key` does for other keys that end a composition.
+        self.inner.borrow_mut().set_lock_boundary(false);
     }
 
     /// Keeps the word of the composition a Left key ends, for a tone typed
@@ -3050,6 +3227,17 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                         }
                     }
                 }
+                Plan::EndLine | Plan::EndCompositionLine => {
+                    if plan == Plan::EndLine {
+                        self.end_line_in_place(ctx);
+                    } else {
+                        self.end_composition_at_line_end(ctx);
+                    }
+                    // Enter always goes on to the app, behind the word: sent
+                    // again where an IMM32 app drops a key claimed and handed
+                    // back, as for `EndComposition`.
+                    is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
+                }
                 Plan::EndComposition => {
                     // Only where the Left key is sent again below and so
                     // comes back through `recall_plan` to be counted.
@@ -3361,6 +3549,11 @@ impl TextService_Impl {
     fn tap_down(&self, vk: usize) {
         let key = tap_key(vk);
         let mut inner = self.inner.borrow_mut();
+        // Any key but a modifier ends the lock's hold on the word, as on
+        // Linux: the next tap no longer swaps it (Ctrl+C ends it at C).
+        if !is_toggle_or_shift(vk) && !matches!(vk, 0x5B | 0x5C) {
+            inner.word.forget_lock();
+        }
         let starts = key != TapKey::Other && !inner.tap.held();
         if starts {
             inner.tap_clicks = if clickwatch::start() { clickwatch::count() } else { u32::MAX };
@@ -3394,20 +3587,20 @@ impl TextService_Impl {
     /// back, no keys dropped at its end) and the next key starts a new word,
     /// as on Linux. A tap between words changes nothing.
     fn lock_word(&self, ctx: Option<&ITfContext>) {
-        let (had_comp, seeded) = {
+        let (had_comp, seeded, watched) = {
             let mut inner = self.inner.borrow_mut();
             let had_comp = std::mem::take(&mut inner.lock_had_comp);
             if inner.english {
                 return;
             }
             // A click before the tap moved the caret then, not after the lock.
-            check_clicks(&mut inner);
+            let watched = check_clicks(&mut inner);
             clickwatch::take();
             // A word just rewritten outside its composition, for the next
             // letter to compose over (`seed_next`), or one Excel moved into a
             // new context, for the next letter to carry on (`carry`).
             let carried = inner.carry.take().is_some() | inner.adopt.take().is_some();
-            (had_comp, inner.seed_next.take().is_some() || carried)
+            (had_comp, inner.seed_next.take().is_some() || carried, watched)
         };
         // A composition still open (Shift taps pass to the app) is committed
         // as shown; one that ended at the press already is.
@@ -3432,6 +3625,23 @@ impl TextService_Impl {
             self.queue_key(ctx, Queued::Lock);
             return;
         }
+        // Without the click watch the caret may have moved to another word
+        // that reads the same: the word is kept, never swapped.
+        if watched && self.swaps_in_place(ctx) {
+            let this = self.to_object();
+            let ctx2 = ctx.clone();
+            let done = Rc::new(Cell::new(false));
+            let done2 = done.clone();
+            match self.request(ctx, sync_flags(true), move |ec| {
+                done2.set(this.lock_or_swap_here(&ctx2, ec)?);
+                Ok(())
+            }) {
+                Granted::Ran if done.get() => return,
+                // Busy: a queued tap would only lock, at the caret it finds
+                // then. The plain lock below reads the word now.
+                _ => {}
+            }
+        }
         if !self.refresh_word(ctx) {
             // The field could not be read now: lock once it can, before the
             // keys that follow.
@@ -3446,6 +3656,105 @@ impl TextService_Impl {
             inner.after_commit = true;
             inner.set_lock_boundary(true);
         }
+    }
+
+    /// Whether a tap of the lock key may swap the word in place: the route
+    /// that rewrites words with TSF edits (Notepad, Word). Compositions are
+    /// committed by the tap, as Linux's preedit is; the window, console and
+    /// as-keys routes would rewrite with keys sent while Ctrl may still look
+    /// held (Ctrl+Backspace deletes a word).
+    fn swaps_in_place(&self, ctx: &ITfContext) -> bool {
+        {
+            let inner = self.inner.borrow();
+            if inner.as_keys
+                || !matches!(inner.mode, EditMode::Auto | EditMode::InPlace)
+                || !inner.verified.contains(&ctx_id(ctx))
+            {
+                return false;
+            }
+        }
+        !self.console_on()
+            && !self.uses_composition(ctx)
+            && !read_only(ctx)
+            && !(self.wants_window(ctx) && imm::focus().and_then(imm::document_feed).is_some())
+    }
+
+    /// In a read/write session: locks the word before the caret, or swaps
+    /// one locked already between its keys and its marks (`Word::tap_lock`).
+    /// False when the caret is not right after a word it can see, which
+    /// leaves the tap to the plain lock.
+    fn lock_or_swap_here(&self, ctx: &ITfContext, ec: u32) -> Result<bool> {
+        let Some(sel) = edit::selection(ctx, ec)? else { return Ok(false) };
+        if !edit::is_empty(&sel, ec)? {
+            return Ok(false);
+        }
+        // Mid-word a swap would rewrite only part of the word, or leave a
+        // combining mark after it on another letter.
+        let ignore_after = self.inner.borrow().ignore_after_caret;
+        if !ignore_after && edit::char_after(&sel, ec)?.is_some_and(wingosen_typing::joins_word) {
+            return Ok(false);
+        }
+        let Ok(text) = edit::text_before(&sel, ec, LEAD_READ) else { return Ok(false) };
+        let (del_chars, insert, shown) = {
+            let mut inner = self.inner.borrow_mut();
+            // A tap queued by a busy app runs late: a click since then put
+            // the caret after another word, which the lock must not swap.
+            check_clicks(&mut inner);
+            // Nor an identical word the app moved the caret to.
+            let here = inner.lock_at.take().is_some_and(|(id, caret)| {
+                id == ctx_id(ctx) && unsafe { sel.IsEqualStart(ec, &caret, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
+            });
+            if !here {
+                inner.word.forget_lock();
+            }
+            sync_word(&mut inner, &text);
+            if !inner.word.shown().chars().last().is_some_and(is_word_char) {
+                return Ok(true);
+            }
+            let Some((del_chars, insert)) = inner.word.tap_lock() else {
+                config::detail("lock key: word kept as shown");
+                inner.lock_at = caret_at(ctx, &sel, ec);
+                return Ok(true);
+            };
+            (del_chars, insert, inner.word.shown().to_owned())
+        };
+        let delete = utf16_len_of_last_chars(&text, del_chars);
+        if let Err(e) = edit::replace_before(ctx, ec, &sel, delete, &insert, TF_ST_CORRECTION) {
+            config::log(&format!("lock key: swap failed: {e:?}"));
+            self.keep_word_as_shown(ctx, ec)?;
+            return Ok(true);
+        }
+        let read = READ_BACK.max(shown.encode_utf16().count());
+        let back = match edit::selection(ctx, ec)? {
+            Some(sel) => edit::text_before(&sel, ec, read).unwrap_or_default(),
+            None => String::new(),
+        };
+        if back.ends_with(&shown) {
+            config::detail("lock key: word swapped");
+            let caret = edit::selection(ctx, ec)?.and_then(|sel| caret_at(ctx, &sel, ec));
+            let mut inner = self.inner.borrow_mut();
+            inner.expect = Some(shown);
+            inner.lock_at = caret;
+        } else {
+            // Counts only: never the text.
+            config::log(&format!("lock key: swap read back {} chars", back.chars().count()));
+            self.keep_word_as_shown(ctx, ec)?;
+        }
+        Ok(true)
+    }
+
+    /// After a swap that did not land: the tap still keeps the word the
+    /// field shows, as a plain lock does.
+    fn keep_word_as_shown(&self, ctx: &ITfContext, ec: u32) -> Result<()> {
+        let mut inner = self.inner.borrow_mut();
+        inner.word.moved();
+        if let Some(sel) = edit::selection(ctx, ec)?
+            && let Ok(text) = edit::text_before(&sel, ec, LEAD_READ)
+        {
+            sync_word(&mut inner, &text);
+            lock_shown_word(&mut inner);
+        }
+        Ok(())
     }
 
     /// Brings the word in step with the field before a tap of the lock key:

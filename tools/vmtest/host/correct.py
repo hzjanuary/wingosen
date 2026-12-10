@@ -19,24 +19,32 @@ import apps
 import ime
 import probe
 import runlog
-from cases import (CARET_SENTENCES, DROP_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES, LINE_SENTENCES, LOCK_SENTENCES, SENTENCES,
+from cases import (CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES, LINE_SENTENCES, LOCK_SENTENCES, SENTENCES,
                    VNI_SENTENCES, WORDS)
 from vm import caret_blink, click, press, read_all, roll, shot
 
 
 # Suites whose cases count only next to a control that restored (case 0, or
 # the case before a click case).
-GATED = ('caret', 'lines', 'lock', 'dropkeys')
+GATED = ('caret', 'lines', 'lock', 'dropkeys', 'enter')
 # Multiline editors the lines suite was checked in.
 LINE_APPS = {'notepad', 'npp', 'vscode'}
+# Multiline fields on the routes where Enter ends the word: in place (Notepad,
+# WPF) and Chromium compositions (textareas).
+ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta'}
+
+# Apps whose words are rewritten in place: a case may expect other text there
+# ({'in_place': ..., 'else': ...}).
+IN_PLACE_APPS = {'notepad', 'wpf'}
 
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
 
 
 def same_text(got, want):
-    # Some apps end the copied text with a line break; the typed text never does.
-    return got.rstrip('\r\n') == want
+    # Some apps end the copied text with a line break; the typed text never
+    # does. Line breaks within it are copied as CRLF.
+    return got.replace('\r\n', '\n').rstrip('\r\n') == want
 
 
 def rescore(run):
@@ -77,7 +85,7 @@ def main():
     ap.add_argument('--apps', required=True)
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
-    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret', 'lines', 'lock', 'dropkeys', 'shorthand'],
+    ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret', 'lines', 'lock', 'dropkeys', 'shorthand', 'enter'],
                     default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
@@ -92,14 +100,18 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases in ('lines', 'lock', 'dropkeys') and a.roll:
+    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter') and a.roll:
         # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
         # down into the next key (Ctrl+D) where lock and dropkeys tap it alone.
+        # Nor chords (SHIFT+SPACE in shorthand).
         ap.error(f'--cases {a.cases} does not take --roll')
     if a.cases == 'lines' and not set(a.apps.split(',')) <= LINE_APPS:
         # Its cases cross lines with Enter: a shell would run the line, a
         # single-line field (swingfield, an address bar) would drop it.
         ap.error(f'--cases lines takes multiline editors only: {",".join(sorted(LINE_APPS))}')
+    if a.cases == 'enter' and not set(a.apps.split(',')) <= ENTER_APPS:
+        # As for lines; and only the routes Enter expands on.
+        ap.error(f'--cases enter takes these apps only: {",".join(sorted(ENTER_APPS))}')
     if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
         # Rows are paired with their control by app and case.
         ap.error('--cases caret runs each app once')
@@ -110,7 +122,11 @@ def main():
         left = sorted(ime.route_settings().split())
         if left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
             ap.error(f'--cases caret runs on the installed routes only; the VM has {left}')
-    if a.cases in ('lock', 'dropkeys') and ime.lock_word_key().lower() not in ('', 'ctrl'):
+    if a.cases in ('shorthand', 'enter') and ime.chat_shorthand() not in ('', '1'):
+        # Their cases expand chat abbreviations: switched off, a working
+        # build would fail them.
+        ap.error(f'--cases {a.cases} needs ChatShorthand unset or 1 on the VM')
+    if a.cases in ('lock', 'dropkeys', 'lines') and ime.lock_word_key().lower() not in ('', 'ctrl'):
         # Its cases tap Ctrl: another lock key (or none) fails a working build.
         ap.error(f'--cases {a.cases} needs LockWordKey unset or ctrl on the VM')
     settings = ime.parse_settings(a.set)
@@ -131,7 +147,7 @@ def main():
         type_keys = lambda keys: press(keys, a.gap)  # noqa: E731
     cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES,
              'lines': LINE_SENTENCES, 'lock': LOCK_SENTENCES, 'dropkeys': DROP_SENTENCES,
-             'shorthand': SHORTHAND_SENTENCES}.get(a.cases, SENTENCES)
+             'shorthand': SHORTHAND_SENTENCES, 'enter': ENTER_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label, 'set': settings})
     print(run, flush=True)
@@ -143,6 +159,12 @@ def main():
     caret_failed = False
     # Stays nonzero unless every app ran through.
     status = 1
+    # The suite learns and empties the counts the VM's user shares: as found
+    # afterwards, for the runs that follow.
+    learns = a.cases in ('shorthand', 'enter')
+    saved_counts = learns and ime.save_shorthand_counts() == 'saved'
+    if learns and not saved_counts:
+        raise RuntimeError('shorthand counts not saved')
     try:
         caret_blink(False)
         out = open(run / 'results.jsonl', 'w')
@@ -157,10 +179,14 @@ def main():
             # without it.
             ime_on = a.cases not in GATED or 'â' in probe_text
             probe.cmd('band 0 0 1 1')
+            if learns and ime.empty_shorthand_counts() != 'emptied':
+                raise RuntimeError('shorthand counts not emptied')
             good = 0
             oks = []
             controls_failed = False
             for i, (keys, want) in enumerate(cases):
+                if isinstance(want, dict):
+                    want = want['in_place' if name in IN_PLACE_APPS else 'else']
                 apps.clear(app)
                 probe.cmd('start')
                 # 'CLICK' clicks the app's field between runs of keys; 'PAUSE'
@@ -218,12 +244,18 @@ def main():
                 # Without a word end that restores, a click has nothing to stop.
                 note = ' (a control failed: its click case is inconclusive)'
                 inconclusive.append(name)
+            if a.cases == 'shorthand':
+                # Each app learns on its own: both cases taken back are kept.
+                note += f' (counts: {ime.shorthand_counts() or "none"})'
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
             apps.kill_all()
         # Caret runs gate on their result: a failure exits 4, a failed
         # control (nothing proven) exits 3.
         status = 4 if caret_failed else 3 if inconclusive else 0
     finally:
+        if saved_counts and ime.restore_shorthand_counts() != 'restored':
+            lines.append('shorthand counts not restored')
+            status = status or 2
         if want_method:
             # Other tools probe with Telex keys: leave the VM on Telex. A
             # failure here must not keep the run from being recorded.

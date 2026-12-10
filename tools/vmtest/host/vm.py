@@ -43,7 +43,7 @@ def key(*names, hold=15):
 
 
 # Characters typed with Shift on a US layout, and the key under them.
-SHIFTED = {':': ';', '!': '1', '?': '/'}
+SHIFTED = {':': ';', '!': '1', '?': '/', '@': '2'}
 
 
 def type_(text, gap=0.06):
@@ -60,12 +60,17 @@ def type_(text, gap=0.06):
 
 
 def press(keys, gap=0.06):
-    """Type a mix of text and named keys: ['vieetj', 'BS', 't']."""
+    """Type a mix of text and named keys: ['vieetj', 'BS', 't'], and
+    chords of named keys ('SHIFT+SPACE')."""
     if isinstance(keys, str):
         keys = [keys]
     for k in keys:
+        chord = [' ' if n == 'SPACE' else n for n in k.split('+')] if '+' in k[1:] else []
         if len(k) > 1 and k in K:
             key(k)
+            time.sleep(gap)
+        elif chord and all(n in K for n in chord):
+            key(*chord)
             time.sleep(gap)
         else:
             type_(k, gap)
