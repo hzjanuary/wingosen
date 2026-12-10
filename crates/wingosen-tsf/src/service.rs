@@ -2453,7 +2453,15 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         inner.word.forget_take_back();
         inner.back_at = None;
-        ran && eaten.get()
+        let eaten = ran && eaten.get();
+        if !eaten {
+            // The app deletes as for a Backspace passed on (`note_caret_key`):
+            // the next letter may go on the word now before the caret.
+            inner.after_commit = false;
+            inner.set_lock_boundary(false);
+            inner.seed_next = None;
+        }
+        eaten
     }
 
     fn end_composition(&self, ctx: &ITfContext) {
