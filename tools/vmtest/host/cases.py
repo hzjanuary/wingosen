@@ -70,6 +70,37 @@ DROP_SENTENCES = [
     (['d', 'CTRL', 'coongty ', 'BS', 'BS', 'BS', 'BS', 'BS', 'BS', 'BS', 'd', ' '], 'dd '),
 ]
 
+# Chat abbreviations (ChatShorthand on). Their counts are shared by every app
+# through one file, and by the cases: correct.py empties it before each app
+# and shows it after (it should hold bme 2 and ko 2). Case 0 is the control:
+# abbreviations expand at all.
+SHORTHAND_SENTENCES = [
+    ('ko ', 'không '),
+    # Shift+Space may be an editor command: left to the app. Before 'ko' is
+    # taken back, so the case above is its control.
+    (['ko', 'SHIFT+SPACE'], 'ko '),
+    # Not inside an address: 'ae' is "anh em" at a Space.
+    ('ae@x ', 'ae@x '),
+    ('Ko ', 'Không '),
+    ('KO ', 'KO '),
+    ('dc, ', 'được, '),
+    (['ko ', 'BS'], 'ko'),
+    (['ko ', 'BS', ' '], 'ko '),
+    # Taken back twice in a row, it stays as typed: the last case differs
+    # from the first only by the counts. Each starts on an empty field, since
+    # Notepad++ leaves a word end alone while its completion list is open, as
+    # it is when the abbreviation is already in the document.
+    ('bme ', 'bố mẹ '),
+    (['bme ', 'BS'], 'bme'),
+    (['bme ', 'BS'], 'bme'),
+    ('bme ', 'bme '),
+    # Used once with punctuation between two take-backs: not in a row, so
+    # it still expands (Chromium typed the punctuation from a preview).
+    # Notepad++ fails it: 'dc' is in the document after the take-back, so
+    # its completion list is open at the word ends.
+    (['dc ', 'BS', ' ', 'dc, ', 'dc ', 'BS', ' ', 'dc '], 'dc được, dc được '),
+]
+
 # A tap of Ctrl keeps the word as shown and starts a new one. Case 0 is the
 # control: Space brings an English word back here at all.
 LOCK_SENTENCES = [
@@ -109,9 +140,11 @@ KEYS = [
     ('tone-long', 'nguwowi', 'f', 'người'),
     # Keys that end a word: they finish a composition where one is used.
     ('end', 'ban', ' ', 'ban '),
+    # A chat abbreviation: the Space reads the shared counts file.
+    ('end-shorthand', 'ko', ' ', 'không '),
     ('enter', 'ban', '\n', 'ban\n'),
     # Backspace alone, for the cost of the deletes a rewrite sends.
     ('back', 'bann', 'BS', 'ban'),
 ]
 # Enter runs a command in a terminal: measured only when asked for.
-DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back')]
+DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back', 'end-shorthand')]

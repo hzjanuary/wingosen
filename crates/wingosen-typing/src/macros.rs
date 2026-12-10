@@ -124,6 +124,11 @@ pub fn set_macros(on: bool, capitalize: bool, lines: Vec<String>) {
     GENERATION.fetch_add(1, Ordering::SeqCst);
 }
 
+/// Tells every word to give its engine the expansions again.
+pub(crate) fn bump() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
 pub(crate) fn generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
 }

@@ -44,6 +44,20 @@ namespace NgoSen.Settings
             InitializeComponent();
             Pages.Attach(this);
             Reload();
+            // Apps keep abbreviations while the window is in the background:
+            // show them on coming back.
+            Window window = null;
+            EventHandler activated = (_, _) => ShowChat();
+            Loaded += (_, _) =>
+            {
+                window = Window.GetWindow(this);
+                if (window != null) window.Activated += activated;
+            };
+            Unloaded += (_, _) =>
+            {
+                if (window != null) window.Activated -= activated;
+                window = null;
+            };
         }
 
         public void Reload()
@@ -51,12 +65,52 @@ namespace NgoSen.Settings
             loading = true;
             On.IsChecked = Store.Get("Macros") == "1";
             Capitalize.IsChecked = Store.Get("CapitalizeMacros") == "1";
+            ChatOn.IsChecked = Store.Get("ChatShorthand") == "1";
             entries = Parse(Store.GetMacroLines());
             if (editing != null && Find(editing) < 0) StopEditing();
             ShowExample();
             ShowList();
             ShowEditState();
+            ShowChat();
             loading = false;
+        }
+
+        /// The line on what is kept as typed, and the list when it is open:
+        /// read from the counts file each time, since apps change it.
+        void ShowChat()
+        {
+            var list = ChatShorthand.Entries(out var error);
+            var kept = list.Where(e => e.Kept).Select(e => e.Key).ToList();
+            KeptLine.Text = error ?? (kept.Count == 0
+                ? "Chưa có chữ nào để nguyên."
+                : $"Đang để nguyên: {string.Join(", ", kept)}.");
+            if (ChatList.Visibility == Visibility.Visible) ChatList.ItemsSource = list;
+        }
+
+        void OnToggleChatList(object sender, RoutedEventArgs e)
+        {
+            bool open = ChatList.Visibility != Visibility.Visible;
+            ChatList.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            ChatViewButton.Content = open ? "Ẩn danh sách" : "Xem danh sách";
+            ChatList.ItemsSource = null;
+            if (open) ShowChat();
+        }
+
+        void OnExpandAgain(object sender, RoutedEventArgs e)
+        {
+            if (!((sender as FrameworkElement)?.DataContext is ShorthandEntry entry)) return;
+            // The button goes with the row.
+            ChatViewButton.Focus();
+            try
+            {
+                ChatShorthand.ExpandAgain(entry.Key);
+                MainWindow.ShowNote($"“{entry.Key}” bung lại từ giờ.");
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                MainWindow.ShowError($"Không bung lại được “{entry.Key}”: tệp đang bận hoặc không ghi được. Thử lại sau.");
+            }
+            ShowChat();
         }
 
         public void SetNarrow(bool narrow) => Pages.Fit(Body, narrow);
@@ -156,7 +210,8 @@ namespace NgoSen.Settings
             if (sender == Capitalize) ShowExample();
             if (loading) return;
             if (sender == On) Pages.Save(this, "Macros", On.IsChecked == true ? "1" : "0", "Gõ tắt");
-            else Pages.Save(this, "CapitalizeMacros", Capitalize.IsChecked == true ? "1" : "0", "Viết hoa theo chữ tắt");
+            else if (sender == Capitalize) Pages.Save(this, "CapitalizeMacros", Capitalize.IsChecked == true ? "1" : "0", "Viết hoa theo chữ tắt");
+            else Pages.Save(this, "ChatShorthand", ChatOn.IsChecked == true ? "1" : "0", "Bung chữ viết tắt khi chat");
         }
 
         void OnEditChanged(object sender, TextChangedEventArgs e) => ShowEditState();

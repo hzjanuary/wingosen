@@ -54,10 +54,17 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 - Pages: Gõ chữ, Gõ tắt, Phím, Giao diện, Kiểm tra máy, Giới thiệu.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
-- Gõ tắt: the two switches as cards, then a card to add or edit one line (Chữ tắt, Thay bằng,
-  Thêm/Thay/Lưu) with a hint that says why a key is refused, then the table with search, import
-  and export. Abbreviations and texts show at the typed size. Each add, edit, delete or import
-  saves the whole table at once, with Undo.
+- Gõ tắt: the two macro switches as cards, then the chat abbreviations: a switch card ("Bung chữ
+  viết tắt khi chat", on by default, two examples at the typed size) and a card with one line
+  naming the abbreviations kept as typed and a "Xem danh sách" button that opens the whole list
+  (kept ones first, "Bung lại" on each; the button keeps its place on every row so the columns
+  line up). The list is the table the input method is built with, embedded in the window; which
+  are kept is read from `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand` each time the page shows, as
+  apps change it. "Bung lại" edits that file the way the input method does (opened alone, written
+  in place) and has no Undo: taking the abbreviation back twice keeps it again. Then a card to add
+  or edit one macro line (Chữ tắt, Thay bằng, Thêm/Thay/Lưu) with a hint that says why a key is
+  refused, then the table with search, import and export. Abbreviations and texts show at the
+  typed size. Each add, edit, delete or import saves the whole table at once, with Undo.
 - Kiểm tra máy: one card with what the installer set up, read each time the page shows (Kiểm tra
   lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
   system's success colour, error circle in its critical colour; shape and words carry the state,
@@ -71,8 +78,9 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 ## Keyboard
 
 - Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ thử;
-  Gõ tắt: the two switches, Chữ tắt, Thay bằng, the button, search, import, export, then each
-  line's Sửa and Xoá; Phím: Phím chốt chữ; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
+  Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
+  Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
+  Xoá; Phím: Phím chốt chữ; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
   tra lại, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Mở website, Chép thông tin
   máy, Mở Messenger). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.

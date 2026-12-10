@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+
+namespace NgoSen.Settings
+{
+    /// One chat abbreviation, as the list shows it.
+    sealed class ShorthandEntry
+    {
+        public string Key { get; set; }
+        public string Text { get; set; }
+        public bool Kept { get; set; }
+        public string ExpandName => $"Bung lại {Key}";
+    }
+
+    /// The chat abbreviations the input method expands ("ko" for "không"),
+    /// and the ones the user keeps as typed. The table is the one the input
+    /// method is built with (a Linux test checks the copy); the counts are
+    /// in the file every app shares, which this window opens the way the
+    /// input method does: alone, waiting a little for another program, and
+    /// written in place, never replaced, so packaged apps keep reaching it.
+    static class ChatShorthand
+    {
+        // Taken back this many times in a row, an abbreviation stays as typed.
+        const int KeepAfter = 2;
+        const int ErrorSharingViolation = 32;
+        static readonly Encoding Utf8 = new UTF8Encoding(false);
+
+        static string CountsPath => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NgoSen", "kept-chat-shorthand");
+
+        static readonly List<KeyValuePair<string, string>> table = LoadTable();
+
+        static List<KeyValuePair<string, string>> LoadTable()
+        {
+            using (var s = typeof(ChatShorthand).Assembly.GetManifestResourceStream("chat-shorthand.tsv"))
+            using (var r = new StreamReader(s, Utf8))
+            {
+                var all = new List<KeyValuePair<string, string>>();
+                string line;
+                while ((line = r.ReadLine()) != null)
+                {
+                    var tab = line.IndexOf('\t');
+                    if (tab > 0) all.Add(new KeyValuePair<string, string>(line.Substring(0, tab), line.Substring(tab + 1)));
+                }
+                return all;
+            }
+        }
+
+        /// Every abbreviation, those kept as typed first. When the counts
+        /// cannot be read, none shows as kept and `error` says so.
+        public static List<ShorthandEntry> Entries(out string error)
+        {
+            error = null;
+            var kept = new HashSet<string>();
+            try { kept = Kept(); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                error = "Không đọc được chữ nào đang để nguyên: tệp đang bận hoặc không mở được.";
+            }
+            return table
+                .Select(p => new ShorthandEntry { Key = p.Key, Text = p.Value, Kept = kept.Contains(p.Key.ToLowerInvariant()) })
+                .OrderBy(e => !e.Kept)
+                .ThenBy(e => e.Key, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        static HashSet<string> Kept()
+        {
+            var kept = new HashSet<string>();
+            string text;
+            try
+            {
+                using (var f = OpenAlone(FileAccess.Read))
+                    text = ReadAll(f);
+            }
+            // No file: nothing taken back yet.
+            catch (FileNotFoundException) { return kept; }
+            catch (DirectoryNotFoundException) { return kept; }
+            foreach (var line in text.Split('\n'))
+            {
+                var tab = line.IndexOf('\t');
+                if (tab <= 0) continue;
+                if (int.TryParse(line.Substring(tab + 1).Trim(), out var n) && n >= KeepAfter)
+                    kept.Add(line.Substring(0, tab).ToLowerInvariant());
+            }
+            return kept;
+        }
+
+        /// Expands `key` again in every app: its count goes from the file.
+        /// Throws IOException or UnauthorizedAccessException when the file
+        /// cannot be changed.
+        public static void ExpandAgain(string key)
+        {
+            var lower = key.ToLowerInvariant();
+            FileStream f;
+            try { f = OpenAlone(FileAccess.ReadWrite); }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) { return; }
+            using (f)
+            {
+                var lines = ReadAll(f).Split('\n').Where(l => l.Length > 0).ToList();
+                var left = lines.Where(l => l.Split('\t')[0].ToLowerInvariant() != lower).ToList();
+                if (left.Count == lines.Count) return;
+                var bytes = Utf8.GetBytes(string.Concat(left.Select(l => l + "\n")));
+                f.Position = 0;
+                f.SetLength(0);
+                f.Write(bytes, 0, bytes.Length);
+            }
+        }
+
+        static string ReadAll(FileStream f)
+        {
+            using (var m = new MemoryStream())
+            {
+                f.CopyTo(m);
+                return Utf8.GetString(m.ToArray());
+            }
+        }
+
+        // Another program holds the file only to change a line.
+        static FileStream OpenAlone(FileAccess access)
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                try { return new FileStream(CountsPath, FileMode.Open, access, FileShare.None); }
+                catch (IOException e) when ((e.HResult & 0xFFFF) == ErrorSharingViolation) { Thread.Sleep(5); }
+            }
+            return new FileStream(CountsPath, FileMode.Open, access, FileShare.None);
+        }
+    }
+}

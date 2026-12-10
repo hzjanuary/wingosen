@@ -9,6 +9,7 @@ use ngosen_bamboo::typing::{Key, Typing};
 
 mod lists;
 mod macros;
+mod shorthand;
 mod tap;
 pub use lists::{lists, preload_lists};
 pub use macros::{
@@ -16,6 +17,7 @@ pub use macros::{
     valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
+pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_letters};
 
 static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);
@@ -43,9 +45,10 @@ pub struct Word {
     typing: Option<Typing>,
     /// The settings `typing` was made with.
     built_with: Option<TypingSettings>,
-    /// The macros generation `typing` was last given, and whether they were
-    /// on: a locked start turns them off, see `typing`.
-    macros_given: Option<(u64, bool)>,
+    /// The macros generation `typing` was last given, whether they were on
+    /// (a locked start turns them off, see `typing`), and whether the chat
+    /// abbreviations were.
+    macros_given: Option<(u64, bool, bool)>,
     /// Text of the current word as it stands before the caret. Never drops
     /// text the field shows: a composition ends with it.
     shown: String,
@@ -88,9 +91,24 @@ pub struct Word {
     /// Space may drop keys typed after a word or split a kept word: only
     /// where the host can rewrite the word, and bring it back on Backspace.
     drop_tail: bool,
+    /// Backspace right after a word end here brings the word back, see
+    /// `set_gives_back`.
+    gives_back: bool,
+    /// Whether chat abbreviations expand, as `gives_back` was at the last
+    /// word end. Kept until the next one: changing it counts an expansion
+    /// waiting to be taken back as kept.
+    chat: bool,
     /// What the last word end dropped, until the next key. Kept here: the
     /// host syncs with the field after the word end, which resets the engine.
     back: Option<TakeBack>,
+    /// `reset` left the engine as the word end left it, for `take_back`:
+    /// resetting it counts an abbreviation it expanded as kept, so two
+    /// take-backs in a row would never keep it as typed. Its next other use
+    /// resets it first.
+    held: bool,
+    /// The abbreviation the last `take_back` counted as taken back, until
+    /// the host has written it (`take_back_failed`).
+    retracted: Option<String>,
 }
 
 /// What Backspace right after a word end brings back.
@@ -142,7 +160,11 @@ impl Word {
             lead: String::new(),
             keys: Some(Vec::new()),
             drop_tail: false,
+            gives_back: false,
+            chat: false,
             back: None,
+            held: false,
+            retracted: None,
         }
     }
 
@@ -152,17 +174,25 @@ impl Word {
             self.typing = Some(Typing::new(&settings, lists()));
             self.built_with = Some(settings);
             self.macros_given = None;
+            self.held = false;
+        }
+        if std::mem::take(&mut self.held) {
+            self.typing.as_mut().expect("made above").reset();
         }
         // After a lock the field shows more than the engine's word ("a" then
         // "vn" shows "avn"): an abbreviation there is not what was typed. A
         // start the engine committed at a non-letter ("file[") is a boundary.
         let whole = !self.committed.chars().next_back().is_some_and(is_word_char)
             && !self.lead.chars().next().is_some_and(joins_word);
-        let want = (macros::generation(), whole && !self.found_start && !self.joined);
+        let want = (macros::generation(), whole && !self.found_start && !self.joined, self.chat);
         let typing = self.typing.as_mut().expect("made above");
         if self.macros_given != Some(want) {
             let current = if want.1 { macros::current() } else { None };
             typing.set_macros(current.as_ref());
+            // The chat abbreviations go by the same rule as the user's
+            // macros, and only where Backspace can take them back.
+            let chat = if want.1 && want.2 { shorthand::current() } else { None };
+            typing.set_shorthand(chat.as_ref());
             self.macros_given = Some(want);
         }
         typing
@@ -233,7 +263,11 @@ impl Word {
 
     pub fn reset(&mut self) {
         if let Some(t) = &mut self.typing {
-            t.reset();
+            if self.back.is_some() {
+                self.held = true;
+            } else {
+                t.reset();
+            }
         }
         self.shown.clear();
         self.committed.clear();
@@ -270,6 +304,15 @@ impl Word {
         self.drop_tail = on;
     }
 
+    /// Says whether the host brings the word back on the Backspace right
+    /// after the word end being typed (`take_back`), as Space can. Chat
+    /// abbreviations expand only there, as on Linux: a terminal or an app
+    /// typed into with keys keeps "ko". Set before each word end; taken up
+    /// when the word end is peeked or typed.
+    pub fn set_gives_back(&mut self, on: bool) {
+        self.gives_back = on;
+    }
+
     /// The start of the word the engine no longer holds (`committed`): the
     /// rest is the part a composition shows.
     pub fn committed(&self) -> &str {
@@ -284,6 +327,9 @@ impl Word {
     /// Tells the engine whether the word end `end` about to be peeked or
     /// typed may drop keys.
     fn arm_end(&mut self, end: char) {
+        // Not inside an address or a name ("ae@x", "ko_x"): only where a
+        // chat sentence goes on or ends. The user's own macros expand at any.
+        self.chat = self.gives_back && (end == ' ' || ",.!?;:)]}\"'".contains(end));
         let on = self.drop_tail;
         self.typing().set_drop_kept_tail(on && end == ' ');
     }
@@ -299,6 +345,16 @@ impl Word {
         if dropped.is_empty() || !before.ends_with(&format!("{start}{left}")) {
             return None;
         }
+        // The engine counts the take-back of an abbreviation it expanded as
+        // it reopens the word, before the host has made the edit.
+        let key = dropped.to_lowercase();
+        self.retracted = shorthand::current()
+            .filter(|s| {
+                // The word end follows the text: "không " or "không,".
+                let shown = left.trim_end_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+                s.list().iter().any(|(k, t, _)| *k == key && shown == t.to_lowercase())
+            })
+            .map(|_| dropped.clone());
         let (delete, insert) = suffix_edit(&left, &dropped);
         let insert = insert.to_owned();
         // The text before the word as the field will read after the edit, so
@@ -320,8 +376,9 @@ impl Word {
         self.rebuilt = false;
         self.steps = keys.as_ref().map_or(1, Vec::len);
         self.keys = keys;
+        // As the word end left it, so an abbreviation taken back counts.
+        self.held = false;
         let t = self.typing();
-        t.reset();
         t.reopen_committed(&dropped);
         // The engine may reopen the word in another form ("vàpb" as "vapb"):
         // Backspace still brings back what was shown, then typed as it is.
@@ -335,10 +392,31 @@ impl Word {
         Some((delete, insert))
     }
 
+    /// After `take_back`, when the host could not make its edit: the field
+    /// still shows the word end, so an abbreviation was not taken back. Its
+    /// count starts again (the core cannot take one step back), which errs
+    /// towards expanding it.
+    pub fn take_back_failed(&mut self) {
+        if let Some(word) = self.retracted.take()
+            && let Some(set) = shorthand::current()
+        {
+            let _ = set.expand_again(&word);
+        }
+        self.moved();
+    }
+
     /// Forgets what the last word end dropped: Backspace no longer brings it
     /// back (focus moved to another field).
     pub fn forget_take_back(&mut self) {
-        self.back = None;
+        // An abbreviation it expanded is kept now: left until the next key,
+        // a focus change would never count it. Held by a sync or not (a
+        // window route syncs only before the next key).
+        let pending = self.back.take().is_some();
+        if (std::mem::take(&mut self.held) || pending)
+            && let Some(t) = &mut self.typing
+        {
+            t.reset();
+        }
     }
 
     /// Whether `take_back` may have something to bring back: the last key

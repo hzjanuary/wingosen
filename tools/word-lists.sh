@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Copies the word lists the typing core takes as text (English words, words kept on Space)
+# and the chat abbreviations the settings window lists
 # from ngosen/ngosen at the commit wingosen-typing pins. Run after bumping that pin.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 rev=$(sed -n 's/^ngosen-bamboo = .*rev = "\([0-9a-f]*\)".*/\1/p' "$root/crates/wingosen-typing/Cargo.toml")
 dir="$root/crates/wingosen-typing/data"
-files="english-common.txt english-common.txt.license keep-words.txt keep-words.txt.license"
+files="english-common.txt english-common.txt.license keep-words.txt keep-words.txt.license chat-shorthand.tsv chat-shorthand.tsv.license"
 # Fetch all of them first: a failed download must not leave an empty or mixed set,
 # which include_str! would build in without complaint.
 tmp=$(mktemp -d)

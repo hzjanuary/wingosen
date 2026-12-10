@@ -25,6 +25,7 @@ try {
     Set-TestSettings
     Grant-AppPackagesRead
     New-ModeFile
+    New-ShorthandFile
     Remove-LegacyLogs
 
     $hadVietnamese = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -eq 'vi' }).Count -gt 0

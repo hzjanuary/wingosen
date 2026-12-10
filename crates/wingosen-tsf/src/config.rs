@@ -217,12 +217,13 @@ const MAX_TABLE_UNITS: usize = 4 * 1024 * 1024;
 /// read them, the one that read last publishes last.
 static MACROS_LOADING: Mutex<()> = Mutex::new(());
 
-/// Gives the typing core the user's macros: the Macros and CapitalizeMacros
-/// switches, and the table in the subkey Macros (value Table, lines of
-/// "abbreviation<TAB>text"). The subkey is not readable from app containers
-/// (Start search), where macros then stay off. Read on each activation and
-/// each save: a save while no service in the process was active reaches it
-/// at the next activation. Unchanged, it costs one registry read.
+/// Gives the typing core the user's macros and the chat abbreviations: the
+/// Macros, CapitalizeMacros and ChatShorthand switches, and the table in the
+/// subkey Macros (value Table, lines of "abbreviation<TAB>text"). The subkey
+/// is not readable from app containers (Start search), where macros then stay
+/// off. Read on each activation and each save: a save while no service in the
+/// process was active reaches it at the next activation. Unchanged, it costs
+/// a few registry reads.
 pub fn load_macros() {
     let _loading = MACROS_LOADING.lock().unwrap_or_else(PoisonError::into_inner);
     let on = wingosen_typing::macros_on(dword_value(&w!("Macros")));
@@ -230,6 +231,10 @@ pub fn load_macros() {
     let lines = if on { macro_lines() } else { Vec::new() };
     log(&format!("macros: {}, {} lines", if on { "on" } else { "off" }, lines.len()));
     wingosen_typing::set_macros(on, capitalize, lines);
+    let chat = wingosen_typing::chat_shorthand_on(dword_value(&w!("ChatShorthand")));
+    let file = if chat { kept_shorthand_file() } else { None };
+    log(&format!("chat shorthand: {}, counts {}", if chat { "on" } else { "off" }, if file.is_some() { "in file" } else { "in memory" }));
+    wingosen_typing::set_chat_shorthand(chat, file.as_deref());
 }
 
 /// The table's lines; none when the subkey is missing, unreadable or too
@@ -277,7 +282,22 @@ pub fn tray_letters() -> bool {
 /// real file. The installer creates it; a packaged app never creates it, as
 /// a new file would also be private.
 fn mode_file() -> Option<std::path::PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|d| std::path::Path::new(&d).join("NgoSen").join("mode"))
+    data_dir().map(|d| d.join("mode"))
+}
+
+/// %LOCALAPPDATA%\NgoSen, which the installer creates.
+fn data_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| std::path::Path::new(&d).join("NgoSen"))
+}
+
+/// Where the chat abbreviations the user keeps as typed are counted, the
+/// same file for every app and the settings window. The core writes it in
+/// place, which reaches the real file from a packaged app; a file a packaged
+/// app created would be its own copy, so there it counts in memory until the
+/// installer has made the file.
+fn kept_shorthand_file() -> Option<std::path::PathBuf> {
+    let file = data_dir()?.join("kept-chat-shorthand");
+    (!packaged() || file.exists()).then_some(file)
 }
 
 /// Whether typing starts in Vietnamese after sign-in. No file (a new

@@ -44,6 +44,31 @@ def ensure(app, state, tries=4):
     raise RuntimeError(f'{app.name}: cannot reach {state!r}; probe typed {got!r}')
 
 
+KEPT_SHORTHAND = r'$env:LOCALAPPDATA\NgoSen\kept-chat-shorthand'
+
+
+def empty_shorthand_counts():
+    """Empties the chat abbreviation counts every app shares, in place: a
+    packaged app reaches the installer's file only."""
+    return u(f'[IO.File]::WriteAllText("{KEPT_SHORTHAND}", ""); "emptied"')
+
+
+def save_shorthand_counts():
+    """Copies the counts aside, for `restore_shorthand_counts`."""
+    return u(f'Copy-Item "{KEPT_SHORTHAND}" "{KEPT_SHORTHAND}.vmtest" -Force; "saved"')
+
+
+def restore_shorthand_counts():
+    """Puts back the counts `save_shorthand_counts` copied, in place."""
+    return u(f'$s = "{KEPT_SHORTHAND}.vmtest"; [IO.File]::WriteAllText("{KEPT_SHORTHAND}", [IO.File]::ReadAllText($s)); '
+             'Remove-Item $s; "restored"')
+
+
+def shorthand_counts():
+    """The counts file as one line, tabs and line ends shown."""
+    return u(f'[IO.File]::ReadAllText("{KEPT_SHORTHAND}")').replace('\t', ' ').replace('\r', '').replace('\n', '; ')
+
+
 def settings(**values):
     """HKCU\\Software\\NgoSen values, read when the service activates in an app:
     set them before opening the app. Strings are REG_SZ, ints DWORD."""

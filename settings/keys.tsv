@@ -1,4 +1,4 @@
-# Settings the settings window edits, under HKCU\Software\wingosen.
+# Settings the settings window edits, under HKCU\Software\NgoSen.
 # The window and the input method both follow this table; a Linux test
 # (crates/wingosen-typing/tests/settings_keys.rs) checks the input method
 # reads each key and uses the same default.
@@ -12,4 +12,5 @@ LockWordKey	string	ctrl	ctrl|shift|off
 TrayIcon	string	colour	colour|letters
 Macros	dword	1	1|0
 CapitalizeMacros	dword	1	1|0
+ChatShorthand	dword	1	1|0
 Log	dword	0	0|1|2
