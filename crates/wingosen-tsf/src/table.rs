@@ -1,6 +1,7 @@
 //! The installed Đoán dấu files. The table is mapped, not read: every app on
 //! the system then shares one copy of its 12 MB instead of holding its own.
 
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,26 +12,38 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, PAGE_READONLY,
+    UnmapViewOfFile,
 };
 use windows_core::HSTRING;
 
 use wingosen_typing::{SharedTable, StoreFiles};
 
-/// A read-only view of a whole file, kept for the life of the process: the
-/// store that reads it is never dropped.
+/// A read-only view of a whole file and the handle that keeps writers out.
+/// The store that reads it lives as long as the process; a view the store
+/// refused is released.
 struct View {
     ptr: *const u8,
     len: usize,
+    file: HANDLE,
 }
 
-// The view is read-only and never unmapped, so any thread may read it.
+impl Drop for View {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.ptr as *mut c_void });
+            let _ = CloseHandle(self.file);
+        }
+    }
+}
+
+// The view is read-only and stays mapped while anyone holds it, so any thread may read it.
 unsafe impl Send for View {}
 unsafe impl Sync for View {}
 
 impl AsRef<[u8]> for View {
     fn as_ref(&self) -> &[u8] {
-        // SAFETY: ptr points at `len` mapped bytes that stay mapped and unchanged: the file stays
-        // open without write sharing for the life of the process, so no one can change it.
+        // SAFETY: ptr points at `len` mapped bytes that stay mapped and unchanged while the view
+        // lives: its file stays open without write sharing, so no one can change it.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 }
@@ -81,15 +94,16 @@ unsafe fn map_file(file: HANDLE) -> windows_core::Result<View> {
     if view.Value.is_null() {
         return Err(windows_core::Error::from_thread());
     }
-    Ok(View { ptr: view.Value as *const u8, len: size as usize })
+    Ok(View { ptr: view.Value as *const u8, len: size as usize, file })
 }
 
 /// The table mapped, the names list read, and where learning goes.
 pub fn store_files() -> Result<StoreFiles, String> {
     let dir = install_dir().ok_or("no Program Files folder")?;
     let table: SharedTable = Arc::new(map(&dir.join("diacritics.timsen"))?);
-    // A missing names list only means names get no marks.
-    let extras = std::fs::read(dir.join("diacritics.names")).unwrap_or_default();
+    // Missing while the installer swaps the files: the open fails and is tried again later.
+    let names = dir.join("diacritics.names");
+    let extras = std::fs::read(&names).map_err(|e| format!("cannot read {}: {e}", names.display()))?;
     let learned = crate::config::learned_diacritics_file().ok_or("no LOCALAPPDATA")?;
     Ok(StoreFiles { table, extras, learned })
 }

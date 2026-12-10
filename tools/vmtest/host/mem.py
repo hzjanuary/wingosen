@@ -18,12 +18,13 @@ import ime
 from vm import u
 
 DEFAULT = ['notepad', 'npp', 'chrome', 'vscode']
+# Invariant culture: the guest may write decimal commas.
 COMMIT = (r"$p = Get-Process {proc} -ea 0 | ?{{ $_.MainWindowHandle -ne 0 }} | select -First 1; "
-          r"'{{0}} {{1:N2}}' -f $p.Id, ($p.PrivateMemorySize64/1MB)")
+          r"[string]::Format([Globalization.CultureInfo]::InvariantCulture, '{{0}} {{1:F2}}', $p.Id, $p.PrivateMemorySize64/1MB)")
 
 
 def commit(proc):
-    pid, mib = u(COMMIT.format(proc=proc)).replace(',', '').split()
+    pid, mib = u(COMMIT.format(proc=proc)).split()
     return pid, float(mib)
 
 

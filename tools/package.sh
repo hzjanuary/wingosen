@@ -17,11 +17,18 @@ cp "$root"/installer/*.cmd "$root"/installer/*.ps1 "$out/"
 rm -rf "$out/settings"
 cp -r "$root/dist/settings" "$out/settings"
 # Doan dau's table and lists, from the core at the pinned commit; the DLL maps the table.
-core_data=$(cd "$root" && cargo metadata --format-version 1 | python3 -c 'import json, sys, pathlib
-m = [p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "ngosen-bamboo"]
-print(pathlib.Path(m[0]).parent.parent / "data")')
+# Copied inside the build container, from the checkout the DLLs were built with.
+docker run --rm --user "$(id -u):$(id -g)" -v "$root:/src" -w /src -v "$out:/out" \
+  -v "$HOME/.cache/wingosen-cargo:/cargo-home" -e CARGO_HOME=/cargo-home wingosen-build:1 bash -c '
+    set -e
+    # The image has no JSON tool; the core is the one package whose manifest is bamboo-rs/Cargo.toml.
+    manifest=$(cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-gnullvm |
+      grep -o "\"manifest_path\":\"[^\"]*/bamboo-rs/Cargo.toml\"" | head -1 | cut -d\" -f4)
+    test -n "$manifest"
+    data=$(dirname "$(dirname "$manifest")")/data
+    for f in diacritics.timsen diacritics.names diacritics.sayings; do cp "$data/$f" "$data/$f.license" /out/; done'
 for f in diacritics.timsen diacritics.names diacritics.sayings; do
-  cp "$core_data/$f" "$core_data/$f.license" "$out/"
+  test -s "$out/$f" || { echo "$f missing from the package" >&2; exit 1; }
 done
 # The DLLs embed these word lists; their notices must travel with them.
 cp "$root"/crates/wingosen-typing/data/*.license "$out/"

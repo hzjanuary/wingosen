@@ -5,6 +5,7 @@
 
 use std::panic::RefUnwindSafe;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -36,30 +37,39 @@ pub fn store() -> Option<&'static Store> {
     STORE.get().and_then(Option::as_ref)
 }
 
+/// A thread is opening the store, or one has.
+static STARTED: AtomicBool = AtomicBool::new(false);
+
 /// Opens the store on a thread of its own, once per process: `files` maps the
-/// table and reads the rest, and `done` hears how it went.
+/// table and reads the rest, and `done` hears how it went. When it fails, as
+/// while the installer swaps the files, the next call tries again.
 pub fn preload_store(
     files: impl FnOnce() -> Result<StoreFiles, String> + Send + 'static,
     done: impl FnOnce(Opened) + Send + 'static,
 ) {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    if STARTED.set(()).is_err() {
+    if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    let _ = std::thread::Builder::new().name("wingosen-store".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("wingosen-store".into()).spawn(move || {
         let start = Instant::now();
-        let result = files().and_then(|f| open(f));
+        let result = files().and_then(open);
         let ms = start.elapsed().as_secs_f64() * 1e3;
-        let (store, result) = match result {
+        let result = match result {
             Ok(store) => {
                 let problem = store.problem();
-                (Some(store), Ok(problem))
+                let _ = STORE.set(Some(store));
+                Ok(problem)
             }
-            Err(e) => (None, Err(e)),
+            Err(e) => {
+                STARTED.store(false, Ordering::Release);
+                Err(e)
+            }
         };
-        let _ = STORE.set(store);
         done(Opened { ms, result });
     });
+    if spawned.is_err() {
+        STARTED.store(false, Ordering::Release);
+    }
 }
 
 /// The store `files` describe, learning off until the user's setting turns it on.
@@ -71,32 +81,21 @@ pub fn open(files: StoreFiles) -> Result<Store, String> {
 mod tests {
     use super::*;
 
-    /// A file of the core's data/ at the pinned commit, found through cargo.
-    fn core_data(name: &str) -> PathBuf {
-        let out = std::process::Command::new(env!("CARGO"))
-            .args(["metadata", "--format-version", "1"])
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .output()
-            .expect("cargo metadata");
-        let text = String::from_utf8(out.stdout).expect("utf-8");
-        // The bamboo-rs manifest sits in the core's bamboo-rs/; data/ is beside it.
-        let manifest = text
-            .split("\"manifest_path\":\"")
-            .skip(1)
-            .map(|s| &s[..s.find('"').unwrap()])
-            .find(|p| p.ends_with("bamboo-rs/Cargo.toml"))
-            .expect("ngosen-bamboo in cargo metadata");
-        PathBuf::from(manifest).parent().unwrap().parent().unwrap().join("data").join(name)
+    /// timsen's test table (GPL-3.0-or-later), tests/fixtures/tiny.timsen.
+    const TINY: &[u8] = include_bytes!("../tests/data/tiny.timsen");
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("wingosen-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]
-    fn opens_with_a_shared_table_and_writes_nothing() {
-        let dir = std::env::temp_dir().join(format!("wingosen-guess-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn opens_with_a_shared_table() {
+        let dir = temp("guess");
         let learned = dir.join("learned-diacritics");
-        let table: SharedTable = Arc::new(std::fs::read(core_data("diacritics.timsen")).unwrap());
-        let extras = std::fs::read(core_data("diacritics.names")).unwrap();
-        let store = open(StoreFiles { table, extras, learned: learned.clone() }).expect("store opens");
+        let table: SharedTable = Arc::new(TINY.to_vec());
+        let store = open(StoreFiles { table, extras: Vec::new(), learned: learned.clone() }).expect("store opens");
         assert_eq!(store.problem(), None);
         // Learning starts off, so saving writes no file.
         store.save_and_wait().unwrap();
@@ -107,7 +106,23 @@ mod tests {
     #[test]
     fn a_table_that_does_not_load_fails() {
         let table: SharedTable = Arc::new(vec![0u8; 64]);
-        let files = StoreFiles { table, extras: Vec::new(), learned: std::env::temp_dir().join("wingosen-none") };
+        let files = StoreFiles { table, extras: Vec::new(), learned: temp("none").join("learned") };
         assert!(open(files).is_err());
+    }
+
+    #[test]
+    fn a_failed_open_is_tried_again() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx2 = tx.clone();
+        preload_store(|| Err("files missing".into()), move |o| tx.send(o.result.is_err()).unwrap());
+        assert!(rx.recv().unwrap());
+        assert!(store().is_none());
+        let learned = temp("retry").join("learned-diacritics");
+        preload_store(
+            move || Ok(StoreFiles { table: Arc::new(TINY.to_vec()), extras: Vec::new(), learned }),
+            move |o| tx2.send(o.result.is_err()).unwrap(),
+        );
+        assert!(!rx.recv().unwrap());
+        assert!(store().is_some());
     }
 }

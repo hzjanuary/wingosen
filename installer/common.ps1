@@ -484,13 +484,25 @@ function Test-SettingsWindowReady([string]$from) {
 # copied in its place. Copying over it in place would fail.
 $DiacriticsFiles = @('diacritics.timsen', 'diacritics.names', 'diacritics.sayings')
 
+# Every new file is staged first, then the swaps run back to back; an app that
+# opens the files in between fails and tries again at its next activation.
 function Install-DiacriticsFiles([string]$from) {
+    $pending = Get-PendingRestartPaths
+    $changed = @()
     foreach ($name in $DiacriticsFiles) {
         $src = Join-Path $from $name
         if (-not (Test-Path $src)) { throw "$name not found in $from" }
         $target = Join-Path $Dest $name
+        # A path queued for deletion at restart would take the new copy with it.
+        if ($pending -contains $target) {
+            throw "$name is waiting for a restart to be deleted; restart Windows, then install again"
+        }
         if ((Test-Path $target) -and ((Get-FileHash $target).Hash -eq (Get-FileHash $src).Hash)) { continue }
         Copy-Item $src "$target.new" -Force
+        $changed += $name
+    }
+    foreach ($name in $changed) {
+        $target = Join-Path $Dest $name
         if (Test-Path $target) { Remove-Item $target -Force -ErrorAction Stop }
         Move-Item "$target.new" $target
     }
