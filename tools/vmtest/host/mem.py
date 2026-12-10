@@ -1,6 +1,6 @@
 """Private memory of each app with wingosen typing in it.
 
-  PYTHONPATH=tools/vmtest/host python3 tools/vmtest/host/mem.py [--topic T] [--label L] [app ...]
+  PYTHONPATH=tools/vmtest/host python3 tools/vmtest/host/mem.py [--topic T] [--label L] [--no-store] [app ...]
 
 Opens each app, makes sure wingosen types there, waits for the background
 loads, and records the private commit (PrivateMemorySize64) of the process that
@@ -10,9 +10,14 @@ working set moves by a few MiB between two reads of the same idle process.
 A probe that read a 12 MB file into memory showed +11.7 MiB here; one that
 mapped it, +0.02. Commit still moves between launches of the same app (up to
 24 MiB for Notepad), so compare medians of several runs.
+
+A reading counts only once the app's log says the Đoán dấu store opened (Log
+is set to 1 for that); --no-store measures a build from before the store.
+Exits 1 when any app has no reading.
 """
 import argparse
 import json
+import sys
 import time
 
 import apps
@@ -26,9 +31,18 @@ COMMIT = (r"$p = Get-Process {proc} -ea 0 | ?{{ $_.MainWindowHandle -ne 0 }} | s
           r"[string]::Format([Globalization.CultureInfo]::InvariantCulture, '{{0}} {{1:F2}}', $p.Id, $p.PrivateMemorySize64/1MB)")
 
 
+LOG = r'$env:LOCALAPPDATA\NgoSen\ime.log'
+
+
 def commit(proc):
     pid, mib = u(COMMIT.format(proc=proc)).split()
     return pid, float(mib)
+
+
+def store_opened(pid):
+    """Whether process `pid` logged that it opened the store."""
+    found = u(rf"if (Test-Path {LOG}) {{ (Select-String -Path {LOG} -SimpleMatch ':{pid}] diacritics store: opened' | measure).Count }}")
+    return found.strip() not in ('', '0')
 
 
 def main():
@@ -36,8 +50,11 @@ def main():
     ap.add_argument('apps', nargs='*', default=DEFAULT)
     ap.add_argument('--topic', default='wingosen-mem')
     ap.add_argument('--label', default='')
+    ap.add_argument('--no-store', action='store_true', help='the build has no Đoán dấu store')
     a = ap.parse_args()
     ime.use_method(ime.input_method())
+    if not a.no_store:
+        ime.settings(Log=1)
     run = runlog.new_run(a.topic, f'mem-{a.label or "run"}', {'label': a.label})
     print(run, flush=True)
     lines = [f'installed DLL: {ime.installed_dll()}']
@@ -52,17 +69,23 @@ def main():
                 pid, first = commit(app.proc)
                 time.sleep(2)
                 pid2, second = commit(app.proc)
+                if not a.no_store and not store_opened(pid):
+                    raise LookupError('no "store opened" line for this process')
                 row.update(pid=pid, commit_mib=[first, second], same_pid=pid == pid2)
                 lines.append(f'{name:8} commit MiB {first:.2f} {second:.2f}' + ('' if pid == pid2 else ' (pid changed)'))
             except Exception as e:
                 failed += 1
-                row['error'] = str(e)
-                lines.append(f'{name:8} FAILED {e}')
+                # Only the kind: a probe's message may quote text read from the field.
+                reason = str(e) if isinstance(e, LookupError) else type(e).__name__
+                row['error'] = reason
+                lines.append(f'{name:8} FAILED {reason}')
             out.write(json.dumps(row) + '\n')
             print(lines[-1], flush=True)
     apps.kill_all()
-    runlog.finish(run, '\n'.join(lines) + '\n', 1 if failed else 0)
+    status = 1 if failed else 0
+    runlog.finish(run, '\n'.join(lines) + '\n', status)
+    return status
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
