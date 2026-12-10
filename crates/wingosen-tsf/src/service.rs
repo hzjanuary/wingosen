@@ -560,14 +560,16 @@ impl TextService_Impl {
     /// Đoán dấu only where the word end is written in place: a word end that
     /// changes the word is written over it and Backspace right after takes
     /// the change back. Not in a composition, through a window (Notepad++
-    /// types its words there), as keys or in a console. Decided once per key:
-    /// removing the store, even for a moment, ends the sentence it guesses.
+    /// types its words there), as keys or in a console. A context the window
+    /// route may take but that falls back to TSF (no document feed) guesses.
+    /// Decided once per key: removing the store, even for a moment, ends the
+    /// sentence it guesses.
     fn set_guess_here(&self, ctx: &ITfContext) {
         let here = {
             let inner = self.inner.borrow();
             inner.guess_marks && !inner.as_keys && !(inner.console_del && inner.console)
         } && !self.uses_composition(ctx)
-            && !self.wants_window(ctx);
+            && !(self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)));
         let mut inner = self.inner.borrow_mut();
         if here != inner.guess_here {
             inner.guess_here = here;
@@ -1276,9 +1278,11 @@ impl TextService_Impl {
             return Some(Plan::Pass);
         }
         sync_word(&mut inner, &before);
-        // Backspace right after can bring dropped keys back (`plan_window_take_back`).
+        // Backspace right after can bring dropped keys back (`plan_window_take_back`),
+        // not a guess: none is written through the window.
         inner.word.set_drop_tail(true);
         inner.word.set_gives_back(true);
+        inner.word.set_guess_writes(false);
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
     }
 

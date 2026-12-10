@@ -190,7 +190,11 @@ def main():
         raise RuntimeError('shorthand counts not saved')
     try:
         if guess_set:
-            ime.settings(**guess_set)
+            want = guess_set['GuessMarks']
+            # Read back before any case runs: a run with the wrong value
+            # would score the other suite.
+            if not ime.restore_setting('GuessMarks', '' if want is None else str(want)):
+                raise RuntimeError(f'GuessMarks not set to {want}')
         caret_blink(False)
         out = open(run / 'results.jsonl', 'w')
         # The input method is global: set it where it is known to work.
