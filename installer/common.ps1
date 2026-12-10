@@ -508,11 +508,29 @@ function Install-DiacriticsFiles([string]$from) {
         foreach ($name in $DiacriticsFiles) { Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue }
         throw
     }
-    foreach ($name in $changed) {
-        $target = Join-Path $Dest $name
-        if (Test-Path $target) { Remove-Item $target -Force -ErrorAction Stop }
-        Move-Item "$target.new" $target
+    # The old files are moved aside, not deleted, until every new one is in
+    # place: a swap that fails puts them all back.
+    $swapped = @()
+    try {
+        foreach ($name in $changed) {
+            $target = Join-Path $Dest $name
+            Remove-Item "$target.old" -Force -ErrorAction SilentlyContinue
+            if (Test-Path $target) { Move-Item $target "$target.old" -ErrorAction Stop }
+            $swapped += $name
+            Move-Item "$target.new" $target -ErrorAction Stop
+        }
+    } catch {
+        foreach ($name in $swapped) {
+            $target = Join-Path $Dest $name
+            if (Test-Path "$target.old") {
+                Remove-Item $target -Force -ErrorAction SilentlyContinue
+                Move-Item "$target.old" $target -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item "$target.new" -Force -ErrorAction SilentlyContinue
+        }
+        throw
     }
+    foreach ($name in $swapped) { [void](Remove-FileOrLater (Join-Path $Dest "$name.old")) }
 }
 
 # The number left for a restart.
@@ -520,6 +538,7 @@ function Remove-DiacriticsFiles {
     $left = 0
     foreach ($name in $DiacriticsFiles) {
         Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
+        [void](Remove-FileOrLater (Join-Path $Dest "$name.old"))
         $path = Join-Path $Dest $name
         if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
     }

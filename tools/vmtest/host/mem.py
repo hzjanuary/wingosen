@@ -23,20 +23,28 @@ import time
 import apps
 import ime
 import runlog
-from vm import u
+from vm import _WIN32, u
 
 DEFAULT = ['notepad', 'npp', 'chrome', 'vscode']
 # Invariant culture: the guest may write decimal commas.
-COMMIT = (r"$p = Get-Process {proc} -ea 0 | ?{{ $_.MainWindowHandle -ne 0 }} | select -First 1; "
-          r"[string]::Format([Globalization.CultureInfo]::InvariantCulture, '{{0}} {{1:F2}}', $p.Id, $p.PrivateMemorySize64/1MB)")
+COMMIT = (r"$p = Get-Process -Id {pid} -ea Stop; "
+          r"[string]::Format([Globalization.CultureInfo]::InvariantCulture, '{{0:F2}}', $p.PrivateMemorySize64/1MB)")
+FOREGROUND_PID = _WIN32 + r'$p=0;[void][VmW]::GetWindowThreadProcessId([VmW]::GetForegroundWindow(),[ref]$p);$p'
 
 
 LOG = r'$env:LOCALAPPDATA\NgoSen\ime.log'
 
 
-def commit(proc):
-    pid, mib = u(COMMIT.format(proc=proc)).split()
-    return pid, float(mib)
+def foreground_pid():
+    """The process whose window has the keyboard: the one the probe typed into."""
+    pid = u(FOREGROUND_PID).strip()
+    if not pid.isdigit() or pid == '0':
+        raise LookupError('no foreground process')
+    return pid
+
+
+def commit(pid):
+    return float(u(COMMIT.format(pid=pid)))
 
 
 def log_lines():
@@ -47,16 +55,17 @@ def log_lines():
     return int(n)
 
 
-def store_opened(pid, after):
+def store_opened(pid, after, timeout):
     """Whether process `pid` logged, after line `after`, that it opened the store."""
-    found = u(rf"(Get-Content {LOG} | select -Skip {after} | ?{{ $_ -like '*:{pid}] diacritics store: opened*' }} | measure).Count").strip()
+    found = u(rf"(Get-Content {LOG} | select -Skip {after} | ?{{ $_ -like '*:{pid}] diacritics store: opened*' }} | measure).Count",
+              timeout=timeout).strip()
     return found.isdigit() and int(found) > 0
 
 
 def wait_store(pid, after, seconds=15):
-    end = time.time() + seconds
-    while time.time() < end:
-        if store_opened(pid, after):
+    end = time.monotonic() + seconds
+    while (left := end - time.monotonic()) > 0:
+        if store_opened(pid, after, max(1, left)):
             return
         time.sleep(1)
     raise LookupError('no "store opened" line for this process')
@@ -83,15 +92,15 @@ def main():
                 after = 0 if a.no_store else log_lines()
                 app = apps.ready(name)
                 ime.ensure(app, 'wingosen')
-                pid, _ = commit(app.proc)
+                pid = foreground_pid()
                 if not a.no_store:
                     wait_store(pid, after)
                 # Other background loads settle too.
                 time.sleep(4)
-                pid1, first = commit(app.proc)
+                first = commit(pid)
                 time.sleep(2)
-                pid2, second = commit(app.proc)
-                if not pid == pid1 == pid2:
+                second = commit(pid)
+                if foreground_pid() != pid:
                     raise LookupError('the window moved to another process while measuring')
                 row.update(pid=pid, commit_mib=[first, second])
                 lines.append(f'{name:8} commit MiB {first:.2f} {second:.2f}')
