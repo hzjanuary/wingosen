@@ -1,9 +1,10 @@
 """The places the kit types into: how to open each one, focus its text field
 and empty it. `ready()` returns only when the field's process has the keys."""
+import os
 import time
 from pathlib import Path
 
-from vm import click, foreground, gput, key, maximize, u
+from vm import click, foreground, gput, key, maximize, read_all, u
 
 PAGE = r'C:\t\p.html'
 PAGE_HTML = (b'<!doctype html><meta charset="utf-8"><title>probe</title>'
@@ -165,7 +166,7 @@ APPS = {a.name: a for a in [
 ]}
 
 # Zalo starts with Windows and raises its window over the app under test.
-ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,slack,Zalo,WindowsTerminal,alacritty,warp,javaw,idea64'
+ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,javaw,idea64'
 
 
 def kill_all():
@@ -191,6 +192,9 @@ def ready(name, chat=False):
     if app.chat and not chat:
         raise RuntimeError(f'{name} is signed in to the user\'s account: only correct.py --cases enter types there')
     kill_all()
+    if app.chat:
+        # Left out of kill_all: only a run that asked for it closes it.
+        stop(app)
     if 'p.html' in app.launch:
         gput(PAGE, PAGE_HTML)
     if app.setup:
@@ -206,5 +210,24 @@ def ready(name, chat=False):
     fg = foreground()
     if fg != app.proc:
         raise RuntimeError(f'{name}: keys go to {fg!r}, not {app.proc!r}')
+    if app.chat:
+        check_chat(app)
     clear(app)
     return app
+
+
+def stop(app):
+    u(f'Get-Process {app.proc} -ea 0 | Stop-Process -Force -ea 0')
+    time.sleep(1.5)
+
+
+def check_chat(app):
+    """A chat app is typed into only in the conversation named on this host
+    (VMTEST_CHAT_TITLE_<APP>, its window title: the user's own DM, which no
+    one else reads), and only while its message box holds no draft."""
+    want = os.environ.get(f'VMTEST_CHAT_TITLE_{app.name.upper()}')
+    title = u(f'(Get-Process {app.proc} | Where-Object MainWindowTitle | Select-Object -First 1).MainWindowTitle')
+    if not want or title != want:
+        raise RuntimeError(f'{app.name}: not on the conversation VMTEST_CHAT_TITLE_{app.name.upper()} names')
+    if read_all() not in ('NOCOPY', ''):
+        raise RuntimeError(f'{app.name}: the message box holds a draft, left as it is')

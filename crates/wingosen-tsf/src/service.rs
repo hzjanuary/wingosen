@@ -1771,12 +1771,17 @@ impl TextService_Impl {
                     config::detail("line end: no change here, left to the app");
                     return Ok(());
                 }
-                inner.word.type_line_end(before).to_owned()
+                // Previewed: typed into the engine only once the field shows
+                // it, or a rejected edit would count an abbreviation as used.
+                inner.word.end_line()
             };
             let (del_chars, insert) = suffix_edit(before, &new);
             let delete = utf16_len_of_last_chars(before, del_chars);
             match edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION) {
-                Ok(_) => config::detail("line end: word rewritten"),
+                Ok(_) => {
+                    this.inner.borrow_mut().word.type_line_end(before);
+                    config::detail("line end: word rewritten");
+                }
                 Err(e) => config::log(&format!("line end: edit failed: {e:?}")),
             }
             Ok(())

@@ -123,7 +123,7 @@ def main():
         left = sorted(ime.route_settings().split())
         if left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
             ap.error(f'--cases caret runs on the installed routes only; the VM has {left}')
-    if a.cases in ('lock', 'dropkeys') and ime.lock_word_key().lower() not in ('', 'ctrl'):
+    if a.cases in ('lock', 'dropkeys', 'lines') and ime.lock_word_key().lower() not in ('', 'ctrl'):
         # Its cases tap Ctrl: another lock key (or none) fails a working build.
         ap.error(f'--cases {a.cases} needs LockWordKey unset or ctrl on the VM')
     settings = ime.parse_settings(a.set)
@@ -165,6 +165,10 @@ def main():
     try:
         caret_blink(False)
         out = open(run / 'results.jsonl', 'w')
+        # A chat app this run types into is the run's to close: open, it
+        # keeps the keys from the other windows.
+        for name in set(a.apps.split(',')) & CHAT_APPS:
+            apps.stop(apps.APPS[name])
         # The input method is global: set it where it is known to work.
         ime.ensure(apps.ready('notepad'), 'wingosen')
         for name in a.apps.split(','):
@@ -246,6 +250,10 @@ def main():
                 # Each app learns on its own: both cases taken back are kept.
                 note += f' (counts: {ime.shorthand_counts() or "none"})'
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
+            if app.chat:
+                # No test text left as a draft in the user's conversation.
+                apps.clear(app)
+                apps.stop(app)
             apps.kill_all()
         # Caret runs gate on their result: a failure exits 4, a failed
         # control (nothing proven) exits 3.
