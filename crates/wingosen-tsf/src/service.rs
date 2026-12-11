@@ -622,12 +622,24 @@ impl TextService_Impl {
     /// field keeps the focus.
     fn keyboard_off(&self, ctx: &ITfContext) -> bool {
         let off = keyboard_disabled(ctx);
-        let mut inner = self.inner.borrow_mut();
-        if off != std::mem::replace(&mut inner.keyboard_off, off) {
+        let changed = off != std::mem::replace(&mut self.inner.borrow_mut().keyboard_off, off);
+        if changed {
             config::log(if off { "keys: the field turned the keyboard off, passed as typed" } else { "keys: the field turned the keyboard on" });
-            // A word begun elsewhere must not join the keys typed here.
+            // As at a focus change: the word as shown stays, and nothing typed
+            // before the switch is joined, rewritten or taken back after it.
+            self.end_any_composition(Some(ctx));
+            let mut inner = self.inner.borrow_mut();
+            inner.word.forget_take_back();
+            inner.back_at = None;
+            inner.window_back_at = None;
             inner.word.reset();
             inner.tail.reset();
+            inner.composition = None;
+            inner.adopt = None;
+            if inner.recall.as_ref().is_some_and(|r| r.hwnd == 0) {
+                inner.recall = None;
+            }
+            own_forget(&mut inner);
         }
         off
     }
@@ -3745,7 +3757,9 @@ impl TextService_Impl {
         };
         match tap {
             Tap::CtrlShift => self.switch_mode(ctx, "Ctrl+Shift"),
-            Tap::Single(key) if Some(key) == lock_key => self.lock_word(ctx),
+            // The lock rewrites the word: never in a field that turned the
+            // keyboard off. Ctrl+Shift still switches the mode there.
+            Tap::Single(key) if Some(key) == lock_key && !ctx.is_some_and(keyboard_disabled) => self.lock_word(ctx),
             _ => {}
         }
     }
