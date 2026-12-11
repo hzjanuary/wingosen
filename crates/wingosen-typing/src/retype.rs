@@ -87,8 +87,11 @@ pub fn retyped(keys: &str) -> Option<String> {
 
 fn retyped_with(keys: &str, settings: &TypingSettings) -> Option<String> {
     let viqr = settings.input_method.contains("VIQR");
-    let english = runs(keys, |c| c.is_ascii_alphanumeric() || viqr && VIQR_MARKS.contains(c)).any(|w| {
-        let bare: String = w.chars().filter(|c| !(viqr && VIQR_MARKS.contains(*c))).collect();
+    // VIQR's marks are looked up without (`no?` is `no`), and its dot splits
+    // too, as in a file name (`cat.txt` holds `cat`), though `ca.t` is lost.
+    let mark = |c: char| viqr && c != '.' && VIQR_MARKS.contains(c);
+    let english = runs(keys, |c| c.is_ascii_alphanumeric() || mark(c)).any(|w| {
+        let bare: String = w.chars().filter(|c| !mark(*c)).collect();
         common_english().contains(bare.to_ascii_lowercase().as_str())
     });
     if english {
@@ -163,6 +166,8 @@ mod tests {
         let viqr = TypingSettings { input_method: "VIQR".into(), ..settings() };
         assert_eq!(retyped_with("no?", &viqr), None);
         assert_eq!(retyped_with("to^i", &viqr).as_deref(), Some("tôi"));
+        assert_eq!(retyped_with("cat.txt", &viqr), None);
+        assert_eq!(retyped_with("vie^.t", &viqr).as_deref(), Some("việt"));
         let ms = TypingSettings { input_method: "Microsoft layout".into(), ..settings() };
         assert_eq!(retyped_with("c]m", &ms).as_deref(), Some("cơm"));
         let all = TypingSettings { input_method: "Telex + VNI + VIQR".into(), ..settings() };

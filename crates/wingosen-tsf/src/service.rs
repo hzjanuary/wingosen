@@ -3536,6 +3536,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.word.forget_take_back();
                 inner.back_at = None;
                 inner.window_back_at = None;
+                forget_rescue(&mut inner);
             }
             if foreground.as_bool() {
                 let mut inner = self.inner.borrow_mut();
@@ -3548,11 +3549,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyDown", || {
             self.tap_down(wparam.0);
             if self.inner.borrow().english {
-                self.keep_key_while_off(pic.as_ref(), wparam.0);
+                self.keep_key_while_off(pic.as_ref(), wparam.0, lparam.0);
                 self.inner.borrow_mut().kept_tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
                 return Ok(false.into());
             }
@@ -3594,7 +3595,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 // Some apps send keys here without OnTestKeyDown (Notepad).
                 let tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
                 if tested.is_none() || self.inner.borrow_mut().kept_tested.take() != tested {
-                    self.keep_key_while_off(pic.as_ref(), wparam.0);
+                    self.keep_key_while_off(pic.as_ref(), wparam.0, lparam.0);
                 }
                 return Ok(false.into());
             }
@@ -4360,8 +4361,14 @@ impl TextService_Impl {
     /// while the text before the caret is known to be those keys: a click,
     /// a shortcut or a key that types no character starts over. Never in a
     /// password field or a code editor, never logged.
-    fn keep_key_while_off(&self, ctx: Option<&ITfContext>, vk: usize) {
+    fn keep_key_while_off(&self, ctx: Option<&ITfContext>, vk: usize, lparam: isize) {
         if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
+            return;
+        }
+        // A held key's repeats may come one or several to a message, through
+        // either sink: the keys typed can no longer be counted.
+        if lparam & 0x4000_0000 != 0 || lparam & 0xFFFF != 1 {
+            self.inner.borrow_mut().kept.clear();
             return;
         }
         // A code editor's terminal cannot always be told apart: in a screen
@@ -4413,6 +4420,9 @@ impl TextService_Impl {
         let n = typed.chars().count();
         if clicks.is_none() || click_mark() != clicks {
             config::detail("retype: a click since the last key, left as typed");
+            return;
+        }
+        if read_only(ctx) {
             return;
         }
         // Read again: "show password" may have changed it.
@@ -4475,6 +4485,7 @@ impl TextService_Impl {
         let Some(r) = r else { return false };
         // Checked before the key is claimed: a WPF control does not get it back.
         let claim = self.rescue_undo_key(ctx, vk, &r)
+            && !read_only(ctx)
             && self.password_field(ctx) == Some(false)
             && !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret.clone()), false), Replaced::No);
         if claim {
@@ -4492,7 +4503,7 @@ impl TextService_Impl {
         }
         let r = self.inner.borrow_mut().rescued.take();
         let Some(r) = r else { return false };
-        if !self.rescue_undo_key(ctx, vk, &r) || self.password_field(ctx) != Some(false) {
+        if !self.rescue_undo_key(ctx, vk, &r) || read_only(ctx) || self.password_field(ctx) != Some(false) {
             return false;
         }
         let back = !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret), true), Replaced::No);
