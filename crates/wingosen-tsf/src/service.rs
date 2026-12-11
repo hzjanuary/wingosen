@@ -639,9 +639,8 @@ impl TextService_Impl {
             inner.tail.reset();
             inner.composition = None;
             inner.adopt = None;
-            if inner.recall.as_ref().is_some_and(|r| r.hwnd == 0) {
-                inner.recall = None;
-            }
+            // Keys passed through moved the caret where it cannot be followed.
+            inner.recall = None;
             // A letter watched before the switch is not replayed after it.
             inner.watch_letter = None;
             inner.watch_raw.clear();
