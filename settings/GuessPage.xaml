@@ -13,7 +13,7 @@
           <StackPanel>
             <TextBlock x:Name="MarksLabel" Text="Thêm dấu cho chữ gõ không dấu (Đoán dấu)" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Nó cũng đổi cả chữ bạn cố ý gõ không dấu, như mac, nên được tắt sẵn. Bấm Backspace ngay sau chữ thì trả lại chữ như đã gõ."
+            <TextBlock Text="Nó cũng đổi cả chữ bạn cố ý gõ không dấu, như mac, nên được tắt sẵn. Bấm Backspace ngay sau dấu cách thì trả lại chữ như đã gõ."
                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <TextBlock Text="toi di hoc → toi đi học" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -28,7 +28,7 @@
           <StackPanel>
             <TextBlock x:Name="FixLabel" Text="Sửa chữ gõ sai" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Sửa chữ gõ trượt phím, giữ đúng dấu bạn gõ. Bấm Backspace ngay sau chữ bị sửa thì trả lại chữ như đã gõ."
+            <TextBlock Text="Sửa chữ gõ trượt phím, giữ đúng dấu bạn gõ. Bấm Backspace ngay sau dấu cách thì trả lại chữ như đã gõ."
                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <TextBlock Text="xem phmi → xem phim" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
