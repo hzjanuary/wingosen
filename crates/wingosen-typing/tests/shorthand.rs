@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-use wingosen_typing::{Word, forget_all, set_chat_shorthand, set_macros, set_shorthand_file_created, trailing_word};
+use wingosen_typing::{Word, forget_all, set_chat_shorthand, set_macros, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -360,24 +360,36 @@ fn no_abbreviation_in_a_private_field() {
 }
 
 #[test]
-fn forgetting_reaches_counts_a_packaged_app_keeps_in_memory() {
+fn forgetting_drops_counts_that_could_not_be_written() {
+    use std::os::unix::fs::PermissionsExt;
     let _turn = turn();
-    let dir = std::env::temp_dir().join(format!("ngosen-shorthand-packaged-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ngosen-shorthand-unwritten-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("kept-chat-shorthand");
-    set_shorthand_file_created(false);
+    std::fs::write(&file, "").unwrap();
     set_chat_shorthand(true, true, Some(&file));
     let mut doc = String::new();
-    type_through_window(&mut Word::new(), &mut doc, "bme < bme < bme ");
+    type_through_window(&mut Word::new(), &mut doc, "bme < ");
+    // The second take-back cannot be written: it stays in memory.
+    let lock = |file_mode, dir_mode| {
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(file_mode)).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(dir_mode)).unwrap();
+    };
+    lock(0o444, 0o555);
+    type_through_window(&mut Word::new(), &mut doc, "bme < ");
+    let unwritten = std::fs::read_to_string(&file).unwrap();
     let kept = typed("bme ");
-    let made = file.exists();
+    lock(0o644, 0o755);
     let forgot = forget_all(&dir.join("learned-diacritics"), &file);
+    // An unrelated take-back writes the counts again.
+    type_through_window(&mut Word::new(), &mut doc, "ko < ");
+    let written = std::fs::read_to_string(&file).unwrap();
     let after = typed("bme ");
-    set_shorthand_file_created(true);
     set_chat_shorthand(true, true, None);
     std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(unwritten, "bme\t1\n", "the second take-back was not written");
     assert_eq!(kept, "bme ", "kept as typed after two take-backs");
-    assert!(!made, "a packaged app does not make the file");
     assert_eq!(forgot, Ok(()));
+    assert!(!written.contains("bme"), "not written back: {written:?}");
     assert_ne!(after, "bme ", "expands again once forgotten");
 }

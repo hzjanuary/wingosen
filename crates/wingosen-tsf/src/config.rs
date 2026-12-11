@@ -345,10 +345,11 @@ fn data_dir() -> Option<std::path::PathBuf> {
 /// same file for every app and the settings window. The core writes it in
 /// place, which reaches the real file from a packaged app; a file a packaged
 /// app created would be its own copy, so there it counts in memory until the
-/// installer has made the file, and a forget still reaches those counts.
+/// installer has made the file. Those counts never join the shared file:
+/// they could bring back an abbreviation set to expand again meanwhile.
 fn kept_shorthand_file() -> Option<std::path::PathBuf> {
-    wingosen_typing::set_shorthand_file_created(!packaged());
-    Some(data_dir()?.join("kept-chat-shorthand"))
+    let file = data_dir()?.join("kept-chat-shorthand");
+    (!packaged() || file.exists()).then_some(file)
 }
 
 /// Forgets what every app learned, for the settings window (`forget_all`).
