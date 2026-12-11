@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::guess::{Store, store};
+use ngosen_bamboo::typing::LearningMode;
 
 /// Whether `LearnDiacritics` (a DWORD, unset meaning on, as on Linux) lets
 /// Đoán dấu learn.
@@ -44,10 +45,6 @@ pub struct Saver {
     want: bool,
     keep_after: u8,
     learning: bool,
-    /// Learning was turned off after it ran: the core then drops the counts
-    /// it held, and a save would take them out of the shared files too. Such
-    /// a store never saves again; the next start of the app learns.
-    stopped: bool,
     last_save: Option<Instant>,
 }
 
@@ -56,9 +53,8 @@ pub struct Saver {
 pub enum Applied {
     Same,
     On,
+    /// Frozen: what was learned still applies, nothing more is learned.
     Off,
-    /// Asked to learn again after being stopped: left off until the app restarts.
-    StaysOff,
 }
 
 impl Saver {
@@ -68,23 +64,18 @@ impl Saver {
         self.keep_after = keep_after;
     }
 
-    /// Passes the wanted state to `store`.
+    /// Passes the wanted state to `store`. Every app has its own store on the
+    /// same files, so learning off is the core's Frozen, never its Off: Off
+    /// drops this store's pending counts, which its next save would take out
+    /// of every app's files.
     pub fn apply(&mut self, store: &Store) -> Applied {
         store.set_kept_after(self.keep_after);
         if self.want == self.learning {
             return Applied::Same;
         }
-        if self.want && self.stopped {
-            return Applied::StaysOff;
-        }
-        store.set_learning(self.want);
+        store.set_learning_mode(if self.want { LearningMode::Learn } else { LearningMode::Frozen });
         self.learning = self.want;
-        if self.want {
-            Applied::On
-        } else {
-            self.stopped = true;
-            Applied::Off
-        }
+        if self.want { Applied::On } else { Applied::Off }
     }
 
     /// Whether a save is due at `now`; it is counted as done.
@@ -120,13 +111,7 @@ impl Saver {
     }
 }
 
-static SAVER: Mutex<Saver> = Mutex::new(Saver {
-    want: false,
-    keep_after: 2,
-    learning: false,
-    stopped: false,
-    last_save: None,
-});
+static SAVER: Mutex<Saver> = Mutex::new(Saver { want: false, keep_after: 2, learning: false, last_save: None });
 static RELOADING: AtomicBool = AtomicBool::new(false);
 
 fn saver() -> std::sync::MutexGuard<'static, Saver> {
@@ -156,6 +141,8 @@ pub fn learning_on() -> bool {
 pub(crate) fn opened(store: &Store) -> Applied {
     store.set_creating_dir(false);
     store.set_saving_recency(false);
+    // A store opens with learning off in the core's sense, see `Saver::apply`.
+    store.set_learning_mode(LearningMode::Frozen);
     saver().apply(store)
 }
 
@@ -258,18 +245,18 @@ mod tests {
     }
 
     #[test]
-    fn learning_turned_off_stays_off_until_the_app_restarts() {
+    fn learning_switches_any_number_of_times() {
         let (store, dir) = tiny_store("cycle");
         let mut s = Saver::default();
-        s.want(true, 2);
-        assert_eq!(s.apply(&store), Applied::On);
-        assert_eq!(s.apply(&store), Applied::Same);
-        s.want(false, 2);
-        assert_eq!(s.apply(&store), Applied::Off);
-        assert!(!s.save_now(Instant::now()), "a stopped store never saves");
-        s.want(true, 3);
-        assert_eq!(s.apply(&store), Applied::StaysOff);
-        assert!(!s.save_now(Instant::now()));
+        for _ in 0..3 {
+            s.want(true, 2);
+            assert_eq!(s.apply(&store), Applied::On);
+            assert_eq!(s.apply(&store), Applied::Same);
+            assert!(s.save_now(Instant::now()));
+            s.want(false, 3);
+            assert_eq!(s.apply(&store), Applied::Off);
+            assert!(!s.save_now(Instant::now()), "a frozen store has nothing to save");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
