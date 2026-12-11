@@ -430,13 +430,32 @@ function Remove-DataFile([string]$path) {
 
 # What Doan dau learned and the chat abbreviations kept as typed, with the
 # files the core keeps beside them (.kept, .corrections, .put-back, .recent,
-# .forgets, .lock, set-aside .broken copies) and its temporary ".<name>.tmp"
-# files. Only this account's: other accounts keep theirs.
+# .lock, set-aside .broken copies) and its temporary ".<name>.tmp" files.
+# Only this account's: other accounts keep theirs. Done as the core forgets:
+# the .forgets mark counts one more forget, "pending" until the files are
+# gone, so apps still running drop what they learned instead of writing it
+# back. The mark holds no text and stays.
 function Remove-LearnedFiles {
     if (-not (Test-Path -LiteralPath $DataDir)) { return }
+    $mark = Join-Path $DataDir 'learned-diacritics.forgets'
+    $count = [uint64]0
+    if (Test-NoLinks $mark) {
+        $text = Get-Content -LiteralPath $mark -Raw -ErrorAction SilentlyContinue
+        if ($text) { [void][uint64]::TryParse(($text -split '\s+')[0], [ref]$count) }
+    }
+    $count++
+    Set-ForgetMark $mark "$count pending"
     foreach ($pattern in 'learned-diacritics*', '.learned-diacritics*', 'kept-chat-shorthand*', '.kept-chat-shorthand*') {
         Get-ChildItem -LiteralPath $DataDir -Filter $pattern -Force -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne 'learned-diacritics.forgets' } |
             ForEach-Object { Remove-DataFile $_.FullName }
+    }
+    Set-ForgetMark $mark "$count"
+}
+
+function Set-ForgetMark([string]$path, [string]$text) {
+    if (Test-NoLinks $path) {
+        try { [IO.File]::WriteAllText($path, "$text`n", [Text.Encoding]::ASCII) } catch { }
     }
 }
 
