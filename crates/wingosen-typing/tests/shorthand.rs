@@ -361,7 +361,6 @@ fn no_abbreviation_in_a_private_field() {
 
 #[test]
 fn forgetting_drops_counts_that_could_not_be_written() {
-    use std::os::unix::fs::PermissionsExt;
     let _turn = turn();
     let dir = std::env::temp_dir().join(format!("ngosen-shorthand-unwritten-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -370,16 +369,15 @@ fn forgetting_drops_counts_that_could_not_be_written() {
     set_chat_shorthand(true, true, Some(&file));
     let mut doc = String::new();
     type_through_window(&mut Word::new(), &mut doc, "bme < ");
-    // The second take-back cannot be written: it stays in memory.
-    let lock = |file_mode, dir_mode| {
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(file_mode)).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(dir_mode)).unwrap();
-    };
-    lock(0o444, 0o555);
+    // A folder where the file was: the second take-back cannot be written,
+    // on any system and for any user, and stays in memory.
+    let saved = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
     type_through_window(&mut Word::new(), &mut doc, "bme < ");
-    let unwritten = std::fs::read_to_string(&file).unwrap();
     let kept = typed("bme ");
-    lock(0o644, 0o755);
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, &saved).unwrap();
     let forgot = forget_all(&dir.join("learned-diacritics"), &file);
     // An unrelated take-back writes the counts again.
     type_through_window(&mut Word::new(), &mut doc, "ko < ");
@@ -387,7 +385,7 @@ fn forgetting_drops_counts_that_could_not_be_written() {
     let after = typed("bme ");
     set_chat_shorthand(true, true, None);
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(unwritten, "bme\t1\n", "the second take-back was not written");
+    assert_eq!(saved, "bme\t1\n");
     assert_eq!(kept, "bme ", "kept as typed after two take-backs");
     assert_eq!(forgot, Ok(()));
     assert!(!written.contains("bme"), "not written back: {written:?}");
