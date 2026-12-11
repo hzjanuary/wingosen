@@ -144,10 +144,31 @@ def main():
     a = ap.parse_args()
 
     cases = [k for k in KEYS if k[0] in a.cases.split(',')]
-    if any(k[0] == 'end-guess' for k in cases) and not set(a.apps.split(',')) <= GUESS_APPS:
+    if any(k[0] in ('end-guess', 'end-fix') for k in cases) and not set(a.apps.split(',')) <= GUESS_APPS:
         # Terminals and apps typed as keys keep the word as typed.
-        ap.error(f'--cases end-guess takes these apps only: {",".join(sorted(GUESS_APPS))}')
+        ap.error(f'--cases end-guess and end-fix take these apps only: {",".join(sorted(GUESS_APPS))}')
     settings = ime.parse_settings(a.set)
+    # A plain keyboard ignores the Đoán dấu settings.
+    names = {k[0] for k in cases} if a.state == 'wingosen' else set()
+    if names:
+        # Đoán dấu adds marks only with GuessDiacritics on; with it on, end-fix
+        # would get marks as well. Checked before anything is written, on what
+        # the service will read: --set, else the VM's value and type. The
+        # service reads the switches as DWORDs only.
+        will = {}
+        for name in ime.CHECKED_NAMES:
+            if name in settings:
+                v = settings[name]
+                will[name] = ('', '') if v is None else (str(v), 'DWord' if isinstance(v, int) else 'String')
+            else:
+                will[name] = (ime.setting(name), ime.setting_kind(name))
+        marks = will['GuessDiacritics'] == ('1', 'DWord')
+        fixing = will['FixTypos'] != ('0', 'DWord')
+        cautious = will['GuessFixStrength'][0].lower() in ('', 'cautious')
+        if 'end-guess' in names and not marks:
+            ap.error(f'--cases end-guess needs GuessDiacritics=1 (DWORD); it would be {will["GuessDiacritics"]}')
+        if 'end-fix' in names and (marks or not fixing or not cautious):
+            ap.error(f'--cases end-fix needs marks off and cautious fixing on; it would be {will}')
     if settings:
         ime.settings(**settings)
     run = runlog.new_run(a.topic, f'latency-{a.label or a.state}',

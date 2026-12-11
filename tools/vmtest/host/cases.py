@@ -171,8 +171,10 @@ KEYS = [
     ('tone-long', 'nguwowi', 'f', 'người'),
     # Keys that end a word: they finish a composition where one is used.
     ('end', 'ban', ' ', 'ban '),
-    # Đoán dấu gives the word its marks at the Space, in place.
+    # Đoán dấu gives the word its marks at the Space (GuessDiacritics=1).
     ('end-guess', 'toi di', ' ', 'toi đi '),
+    # Sửa chữ gõ sai fixes the word at the Space (the defaults).
+    ('end-fix', 'xem phmi', ' ', 'xem phim '),
     # A chat abbreviation: the Space reads the shared counts file.
     ('end-shorthand', 'ko', ' ', 'không '),
     ('enter', 'ban', '\n', 'ban\n'),
@@ -180,7 +182,7 @@ KEYS = [
     ('back', 'bann', 'BS', 'ban'),
 ]
 # Enter runs a command in a terminal: measured only when asked for.
-DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back', 'end-shorthand', 'end-guess')]
+DEFAULT_KEYS = [k[0] for k in KEYS if k[0] not in ('enter', 'back', 'end-shorthand', 'end-guess', 'end-fix')]
 
 # Đoán dấu: keys, the text where it guesses (in place, compositions,
 # Notepad++), and the text as typed. Expected text comes from the shipped
@@ -215,5 +217,24 @@ _GUESS = [
     ('issue office ', 'issue office ', 'issue office '),
 ]
 GUESS_SENTENCES = [(k, g) for k, g, _ in _GUESS]
-# With GuessMarks=0: as typed everywhere.
+# With GuessDiacritics=0 and FixTypos=0: as typed everywhere.
 GUESS_OFF_SENTENCES = [(k, p) for k, _, p in _GUESS]
+
+# Sửa chữ gõ sai alone, the default: mistyped words are fixed, no marks are
+# added. Expected text from the shipped table through the typing layer on
+# Linux. At the cautious level a typo needs a word before it.
+FIX_SENTENCES = [
+    ('xem phmi ', 'xem phim '),
+    ('di xem phmi ', 'di xem phim '),
+    ('xem phmi, ', 'xem phim, '),
+    ('toi dang lma viec ', 'toi dang lam viec '),
+    ('tooi xem phmi ', 'tôi xem phim '),
+    # Backspace right after brings back the word as typed.
+    (['xem phmi ', 'BS'], 'xem phmi'),
+    (['xem phmi ', 'BS', ' '], 'xem phmi '),
+    # No marks are added: these change only with Đoán dấu on.
+    ('toi di hoc ', 'toi di hoc '),
+    ('hom nay troi dep qua ', 'hom nay troi dep qua '),
+    # Only Medium and Strong fix these.
+    ('xem lma ', 'xem lma '),
+]

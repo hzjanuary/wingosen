@@ -140,8 +140,8 @@ struct Inner {
     settings_watch: Option<(ITfCompartment, u32)>,
     edit_sink: Option<(ITfSource, u32)>,
     word: Word,
-    /// Đoán dấu is on in the settings, see `config::guess_marks`.
-    guess_marks: bool,
+    /// What Đoán dấu does, from the settings, see `config::guess_options`.
+    guess: wingosen_typing::GuessOptions,
     /// The last key's context guesses, see `set_guess_here`.
     guess_here: bool,
     mode: EditMode,
@@ -325,7 +325,7 @@ impl TextService {
                 settings_watch: None,
                 edit_sink: None,
                 word: Word::new(),
-                guess_marks: false,
+                guess: wingosen_typing::GuessOptions { marks: false, fixing: wingosen_typing::Fixing::Off },
                 guess_here: false,
                 mode: EditMode::Auto,
                 transitory: Transitory::Off,
@@ -518,6 +518,24 @@ fn utf16_len_of_last_chars(s: &str, chars: usize) -> usize {
     s.chars().rev().take(chars).map(char::len_utf16).sum()
 }
 
+/// Opens the Đoán dấu store when the settings use it, on a thread of its own,
+/// once per process. With both switches off it is not opened, saving its
+/// memory; turned on later, the next settings read opens it. Once open it
+/// stays open.
+fn preload_store_if_used(options: wingosen_typing::GuessOptions) {
+    if !options.any() {
+        return;
+    }
+    wingosen_typing::preload_store(crate::table::store_files, |o| match o.result {
+        Ok(problem) => config::log(&format!(
+            "diacritics store: opened in {:.1} ms{}",
+            o.ms,
+            problem.map(|p| format!(", learned file: {p}")).unwrap_or_default()
+        )),
+        Err(e) => config::log(&format!("diacritics store: not opened ({:.1} ms): {e}", o.ms)),
+    });
+}
+
 /// Composition mode for this thread: the word being typed is drawn like the
 /// rest of the text, and a click is noticed so the word under it can be
 /// picked up.
@@ -569,7 +587,7 @@ impl TextService_Impl {
     fn set_guess_here(&self, ctx: &ITfContext) {
         let here = {
             let inner = self.inner.borrow();
-            inner.guess_marks && !inner.as_keys && !(inner.console_del && inner.console)
+            inner.guess.any() && !inner.as_keys && !(inner.console_del && inner.console)
         } && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
             // Only Scintilla on messagechars writes and takes back a guess
             // (`imm_end_safe`).
@@ -583,7 +601,9 @@ impl TextService_Impl {
             config::detail(if here { "guessing: on here" } else { "guessing: off here" });
         }
         let store = if here { wingosen_typing::store() } else { None };
+        let options = inner.guess;
         inner.word.set_guess(store);
+        inner.word.set_guess_options(options);
     }
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
@@ -3154,19 +3174,12 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.console_del = config::console_del();
                     inner.force_console = config::listed_console();
                     inner.lock_key = config::lock_word_key();
-                    inner.guess_marks = config::guess_marks();
+                    inner.guess = config::guess_options();
                     inner.logging = config::reload_log_level() >= 1;
                     wingosen_typing::set_settings(config::typing_settings());
                     config::load_macros();
                     wingosen_typing::preload_lists();
-                    wingosen_typing::preload_store(crate::table::store_files, |o| match o.result {
-                        Ok(problem) => config::log(&format!(
-                            "diacritics store: opened in {:.1} ms{}",
-                            o.ms,
-                            problem.map(|p| format!(", learned file: {p}")).unwrap_or_default()
-                        )),
-                        Err(e) => config::log(&format!("diacritics store: not opened ({:.1} ms): {e}", o.ms)),
-                    });
+                    preload_store_if_used(inner.guess);
                     inner.word.reload();
                 }
                 if self.inner.borrow().mode == EditMode::Composition {
@@ -3526,7 +3539,13 @@ impl TextService_Impl {
         // A save that leaves typing as it was (the taskbar icon, the lock
         // key) keeps the word being typed. Compared with this thread's word:
         // another thread of the process may have taken up the settings.
-        let changed = self.inner.borrow().word.built_for_other(&typing);
+        // The engine keeps a sentence's fixing level to its end: a new level
+        // ends the word as new typing settings do.
+        let guess = config::guess_options();
+        let changed = {
+            let inner = self.inner.borrow();
+            inner.word.built_for_other(&typing) || inner.guess.fixing != guess.fixing
+        };
         wingosen_typing::set_settings(typing);
         if changed {
             // The word is forgotten below: a composition left open would be
@@ -3541,7 +3560,8 @@ impl TextService_Impl {
         config::load_macros();
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
-        inner.guess_marks = config::guess_marks();
+        inner.guess = guess;
+        preload_store_if_used(inner.guess);
         let button = inner.button.clone();
         drop(inner);
         // The taskbar keeps the icon it last asked for.

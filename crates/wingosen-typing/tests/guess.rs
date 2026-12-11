@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use wingosen_typing::{Store, Word, trailing_word};
+use wingosen_typing::{Fixing, GuessOptions, Store, Word, trailing_word};
 
 const TINY: &[u8] = include_bytes!("data/tiny.timsen");
 
@@ -51,11 +51,74 @@ fn type_in_place(w: &mut Word, doc: &mut String, keys: &str) {
 }
 
 fn typed(store: Option<&Store>, keys: &str) -> String {
+    typed_with(store, GuessOptions::MARKS, keys)
+}
+
+fn typed_with(store: Option<&Store>, options: GuessOptions, keys: &str) -> String {
     let mut w = Word::new();
     w.set_guess(store);
+    w.set_guess_options(options);
     let mut doc = String::new();
     type_in_place(&mut w, &mut doc, keys);
     doc
+}
+
+#[test]
+fn with_marks_off_mistyped_words_are_still_fixed() {
+    let s = store("fix-only");
+    // The defaults, as on Linux: no marks added, cautious fixing.
+    let fix = GuessOptions::default();
+    assert_eq!(typed_with(Some(&s), fix, "xem phmi "), "xem phim ");
+    assert_eq!(typed_with(Some(&s), fix, "nha cua tio "), "nha cua toi ");
+    assert_eq!(typed_with(Some(&s), fix, "nha cua toi "), "nha cua toi ");
+    // Control: with fixing off as well, nothing changes.
+    let none = GuessOptions { marks: false, fixing: Fixing::Off };
+    assert!(!none.any());
+    assert_eq!(typed_with(Some(&s), none, "xem phmi "), "xem phmi ");
+}
+
+#[test]
+fn with_fixing_off_marks_are_still_added() {
+    let s = store("marks-only");
+    let marks = GuessOptions { marks: true, fixing: Fixing::Off };
+    assert_eq!(typed_with(Some(&s), marks, "nha cua toi "), "nha cửa tôi ");
+    assert_eq!(typed_with(Some(&s), marks, "xem phmi "), "xem phmi ");
+}
+
+#[test]
+fn a_new_fixing_level_needs_a_reload_mid_sentence() {
+    let s = store("level");
+    let off = GuessOptions { marks: true, fixing: Fixing::Off };
+    let typed = |reload: bool| {
+        let mut w = Word::new();
+        w.set_guess(Some(&s));
+        w.set_guess_options(GuessOptions::MARKS);
+        let mut doc = String::new();
+        type_in_place(&mut w, &mut doc, "nha cua ");
+        w.set_guess_options(off);
+        if reload {
+            w.reload();
+        }
+        type_in_place(&mut w, &mut doc, "tio ");
+        doc
+    };
+    // The engine keeps the level the sentence started with: turned off after
+    // "nha cua ", fixing still applies to "tio".
+    assert_eq!(typed(false), "nha cửa tôi ");
+    // So the service reloads the word when the level changes.
+    assert!(typed(true).ends_with(" tio "), "{}", typed(true));
+}
+
+#[test]
+fn new_options_reach_the_next_sentence() {
+    let s = store("options");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    let mut doc = String::new();
+    type_in_place(&mut w, &mut doc, "nha cua toi. ");
+    w.set_guess_options(GuessOptions::MARKS);
+    type_in_place(&mut w, &mut doc, "nha cua toi ");
+    assert_eq!(doc, "nha cua toi. nha cửa tôi ");
 }
 
 #[test]
@@ -89,6 +152,7 @@ fn a_moved_caret_ends_the_sentence() {
     let s = store("moved");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     let mut doc = String::new();
     type_in_place(&mut w, &mut doc, "nha cua ");
     w.moved();
@@ -107,6 +171,7 @@ fn a_store_ready_after_the_first_words_still_guesses() {
     w.moved();
     doc.clear();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     type_in_place(&mut w, &mut doc, "nha cua toi ");
     assert_eq!(doc, "nha cửa tôi ");
 }
@@ -117,6 +182,7 @@ fn a_word_typed_before_a_caret_move_is_not_restored() {
     for guess in [None, Some(&s)] {
         let mut w = Word::new();
         w.set_guess(guess);
+        w.set_guess_options(GuessOptions::MARKS);
         let mut doc = String::new();
         type_in_place(&mut w, &mut doc, "issue");
         assert_eq!(doc, "isue");
@@ -148,6 +214,7 @@ fn backspace_inside_a_word_keeps_its_keys_for_the_lock_key() {
     for guess in [None, Some(&s)] {
         let mut w = Word::new();
         w.set_guess(guess);
+        w.set_guess_options(GuessOptions::MARKS);
         let mut doc = String::new();
         type_in_place(&mut w, &mut doc, "tieengsk<");
         assert_eq!(doc, "tiếng", "guess: {}", guess.is_some());
@@ -165,6 +232,7 @@ fn a_word_end_that_may_not_write_keeps_the_word_and_the_sentence() {
     let s = store("no-write");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     let mut doc = String::new();
     type_in_place(&mut w, &mut doc, "nha cua");
     // Shift+Space, or a Space queued behind an edit: left to the app.
@@ -181,6 +249,7 @@ fn the_lock_key_works_on_a_word_brought_back_as_typed() {
     let s = store("undo-lock");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     let mut doc = String::new();
     type_in_place(&mut w, &mut doc, "nha cua toi <f");
     assert_eq!(doc, "nha cửa tòi");
@@ -281,6 +350,7 @@ fn a_sentence_is_guessed_word_by_word_in_compositions() {
     let s = store("composed");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     assert_eq!(type_composed(&mut w, "nha cua toi "), "nha cửa tôi ");
     // Control: without the store the words stay as typed.
     let mut w = Word::new();
@@ -288,6 +358,7 @@ fn a_sentence_is_guessed_word_by_word_in_compositions() {
     // A reset between words (a click, a caret key) ends the sentence.
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     assert_eq!(type_composed(&mut w, "nha "), "nha ");
     w.reset();
     assert_eq!(type_composed(&mut w, "cua toi "), "cua tôi ");
@@ -298,6 +369,7 @@ fn a_mark_the_app_typed_between_compositions_ends_the_sentence() {
     let s = store("composed-mark");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     assert_eq!(type_composed(&mut w, "nha . cua toi "), "nha . cua tôi ");
 }
 
@@ -306,9 +378,11 @@ fn backspace_after_punctuation_takes_a_composed_guess_back() {
     let s = store("composed-comma");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     assert_eq!(type_composed(&mut w, "nha cua,"), "nha cửa,");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     assert_eq!(type_composed(&mut w, "nha cua,<"), "nha cua");
 }
 
@@ -318,6 +392,7 @@ fn enter_writes_a_guess_only_where_allowed() {
     for writes in [true, false] {
         let mut w = Word::new();
         w.set_guess(Some(&s));
+        w.set_guess_options(GuessOptions::MARKS);
         let mut doc = String::new();
         type_in_place(&mut w, &mut doc, "nha cua");
         w.set_guess_writes(writes);
@@ -332,6 +407,7 @@ fn a_digit_the_app_typed_between_compositions_ends_the_sentence() {
     let s = store("composed-digit");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     assert_eq!(type_composed(&mut w, "nha 1 cua toi "), "nha 1 cua tôi ");
 }
 
@@ -341,6 +417,7 @@ fn a_second_space_keeps_the_sentence_where_the_field_reads_back() {
     for reads in [false, true] {
         let mut w = Word::new();
         w.set_guess(Some(&s));
+        w.set_guess_options(GuessOptions::MARKS);
         assert_eq!(type_composed_reading(&mut w, "nha  cua toi ", reads), "nha  cửa tôi ", "reads: {reads}");
     }
 }
@@ -350,6 +427,7 @@ fn enter_the_app_typed_between_compositions_ends_the_sentence() {
     let s = store("composed-enter");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     assert_eq!(type_composed(&mut w, "nha \ncua toi "), "nha \ncua tôi ");
 }
 
@@ -361,6 +439,7 @@ fn a_read_after_an_app_typed_space_keeps_the_sentence() {
     let s = store("composed-first-read");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     let mut out = type_composed(&mut w, "nha ");
     w.app_typed_end(' ');
     out.push(' ');
@@ -370,6 +449,7 @@ fn a_read_after_an_app_typed_space_keeps_the_sentence() {
     // Control: a read that does not end with that Space ends the sentence.
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     let mut out = type_composed(&mut w, "nha ");
     w.app_typed_end(' ');
     out.push(' ');
@@ -384,6 +464,7 @@ fn a_late_read_after_an_app_typed_space_keeps_the_sentence() {
     let s = store("composed-late-read");
     let mut w = Word::new();
     w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::MARKS);
     let mut out = type_composed(&mut w, "nha ");
     w.app_typed_end(' ');
     w.sync_text(&out);
