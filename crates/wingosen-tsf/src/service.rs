@@ -221,6 +221,8 @@ struct Inner {
     tap_clicks: u32,
     /// English: every key goes to the app untouched.
     english: bool,
+    /// The focused field turned the keyboard off, see `keyboard_off`.
+    keyboard_off: bool,
     /// The mode shared by every process, and the cookie of our sink on it.
     shared: Option<(ITfCompartment, u32)>,
     /// The V/E button in the taskbar.
@@ -360,6 +362,7 @@ impl TextService {
                 lock_boundary: false,
                 tap_clicks: 0,
                 english: false,
+                keyboard_off: false,
                 shared: None,
                 button: None,
                 carry: None,
@@ -514,6 +517,12 @@ fn at_word_end(sel: &ITfRange, ec: u32) -> Result<bool> {
     Ok(edit::is_empty(sel, ec)? || edit::char_after(sel, ec)?.is_none())
 }
 
+/// Whether the field set the keyboard-disabled compartment, as browsers do
+/// for password fields.
+fn keyboard_disabled(ctx: &ITfContext) -> bool {
+    ctx.cast().ok().and_then(|c| compartment(&c, &GUID_COMPARTMENT_KEYBOARD_DISABLED)).is_some_and(|v| v != 0)
+}
+
 fn utf16_len_of_last_chars(s: &str, chars: usize) -> usize {
     s.chars().rev().take(chars).map(char::len_utf16).sum()
 }
@@ -604,6 +613,23 @@ impl TextService_Impl {
         let options = inner.guess;
         inner.word.set_guess(store);
         inner.word.set_guess_options(options);
+    }
+
+    /// Whether the field turned the keyboard off, as browsers do for
+    /// password fields: keys then reach it as typed, as Microsoft's input
+    /// methods leave them, so a password is never changed into Vietnamese
+    /// letters. Read at each key: "show password" switches it while the
+    /// field keeps the focus.
+    fn keyboard_off(&self, ctx: &ITfContext) -> bool {
+        let off = keyboard_disabled(ctx);
+        let mut inner = self.inner.borrow_mut();
+        if off != std::mem::replace(&mut inner.keyboard_off, off) {
+            config::log(if off { "keys: the field turned the keyboard off, passed as typed" } else { "keys: the field turned the keyboard on" });
+            // A word begun elsewhere must not join the keys typed here.
+            inner.word.reset();
+            inner.tail.reset();
+        }
+        off
     }
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
@@ -3253,6 +3279,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 return Ok(false.into());
             };
+            if self.keyboard_off(ctx) {
+                return Ok(false.into());
+            }
             if self.confirm_vanished(ctx, wparam.0) {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
                 return Ok(true.into());
@@ -3276,6 +3305,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(false.into());
             }
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
+            if self.keyboard_off(ctx) {
+                return Ok(false.into());
+            }
             if self.inner.borrow_mut().swallow.take() == Some(wparam.0) {
                 return Ok(true.into());
             }
