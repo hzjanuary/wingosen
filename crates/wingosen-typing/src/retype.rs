@@ -77,36 +77,40 @@ impl KeptKeys {
     }
 }
 
-/// What `keys` become typed with the current settings, when every word
-/// gains marks, even once the word ends (the engine brings English words
-/// back then), and none is a common English word. No macros, chat
-/// abbreviations or Đoán dấu: only the keys as typed.
+/// What `keys` become typed with the current settings, when every word of
+/// the result has marks, even once the word ends (the engine brings English
+/// words back then), and no word typed is a common English word. No macros,
+/// chat abbreviations or Đoán dấu: only the keys as typed.
 pub fn retyped(keys: &str) -> Option<String> {
     retyped_with(keys, &settings())
 }
 
 fn retyped_with(keys: &str, settings: &TypingSettings) -> Option<String> {
-    let mut words = words(keys, settings.input_method.contains("VIQR")).peekable();
-    words.peek()?;
-    let surely = words.all(|w| {
-        let typed = type_keys(w, settings);
-        !typed.is_ascii() && !common_english().contains(w.to_ascii_lowercase().as_str())
+    let viqr = settings.input_method.contains("VIQR");
+    let english = runs(keys, |c| c.is_ascii_alphanumeric() || viqr && VIQR_MARKS.contains(c)).any(|w| {
+        let bare: String = w.chars().filter(|c| !(viqr && VIQR_MARKS.contains(*c))).collect();
+        common_english().contains(bare.to_ascii_lowercase().as_str())
     });
-    if !surely {
+    if english {
         return None;
     }
+    // The words as the engine typed them, split where it split them: a word
+    // left without marks (`vieetj` after a `\` that VIQR escapes) fails.
     let out = type_keys(keys, settings);
-    (out != keys).then_some(out)
+    let marked = {
+        let mut words = runs(&out, char::is_alphanumeric).peekable();
+        words.peek().is_some() && words.all(|w| !w.is_ascii())
+    };
+    marked.then_some(out)
 }
 
 /// VIQR's mark keys, part of a word where the input method has them.
 const VIQR_MARKS: &str = "'`?~.^(+*";
 
-/// The words of `keys`: letters and digits (VNI's marks), and VIQR's marks
-/// when it is on. Punctuation between them separates words the engine types
-/// one by one, so each is checked (`http://test.com` holds `test`).
-fn words(keys: &str, viqr: bool) -> impl Iterator<Item = &str> {
-    keys.split(move |c: char| !(c.is_ascii_alphanumeric() || viqr && VIQR_MARKS.contains(c))).filter(|w| !w.is_empty())
+/// The runs of `text` made of characters that are `in_word`: punctuation
+/// between words is checked on each side (`http://test.com` holds `test`).
+fn runs(text: &str, in_word: impl Fn(char) -> bool) -> impl Iterator<Item = &str> {
+    text.split(move |c: char| !in_word(c)).filter(|w| !w.is_empty())
 }
 
 /// `keys` typed into an empty field, the last word ended as at a Space.
@@ -152,6 +156,17 @@ mod tests {
         assert_eq!(telex("this/tieengs"), None);
         assert_eq!(telex("vieetj/nam"), None);
         assert_eq!(telex("vieetj/nawm").as_deref(), Some("việt/năm"));
+    }
+
+    #[test]
+    fn words_are_split_where_the_engine_splits_them() {
+        let viqr = TypingSettings { input_method: "VIQR".into(), ..settings() };
+        assert_eq!(retyped_with("no?", &viqr), None);
+        assert_eq!(retyped_with("to^i", &viqr).as_deref(), Some("tôi"));
+        let ms = TypingSettings { input_method: "Microsoft layout".into(), ..settings() };
+        assert_eq!(retyped_with("c]m", &ms).as_deref(), Some("cơm"));
+        let all = TypingSettings { input_method: "Telex + VNI + VIQR".into(), ..settings() };
+        assert_eq!(retyped_with("tieengs\\vieetj", &all), None);
     }
 
     #[test]

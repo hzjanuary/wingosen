@@ -239,8 +239,9 @@ struct Inner {
     kept: wingosen_typing::KeptKeys,
     /// Clicks seen when a key was last kept (`click_mark`).
     kept_clicks: Option<(u32, u32)>,
-    /// The key OnTestKeyDown kept, so OnKeyDown does not keep it again.
-    kept_tested: Option<usize>,
+    /// The key OnTestKeyDown kept and its field, so OnKeyDown does not keep
+    /// it again.
+    kept_tested: Option<(usize, usize)>,
     /// Whether the field keys were last kept for is no password field.
     kept_scope: Option<(usize, bool)>,
     /// The text Cứu chữ just changed: Tab or Esc right after puts it back.
@@ -3552,7 +3553,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             self.tap_down(wparam.0);
             if self.inner.borrow().english {
                 self.keep_key_while_off(pic.as_ref(), wparam.0);
-                self.inner.borrow_mut().kept_tested = Some(wparam.0);
+                self.inner.borrow_mut().kept_tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
                 return Ok(false.into());
             }
             if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
@@ -3591,7 +3592,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             self.tap_down(wparam.0);
             if self.inner.borrow().english {
                 // Some apps send keys here without OnTestKeyDown (Notepad).
-                if self.inner.borrow_mut().kept_tested.take() != Some(wparam.0) {
+                let tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
+                if tested.is_none() || self.inner.borrow_mut().kept_tested.take() != tested {
                     self.keep_key_while_off(pic.as_ref(), wparam.0);
                 }
                 return Ok(false.into());
@@ -4364,7 +4366,7 @@ impl TextService_Impl {
         }
         // A code editor's terminal cannot always be told apart: in a screen
         // reader's mode it shows the keys it sends to the shell.
-        let ctx = ctx.filter(|c| self.inner.borrow().retype && !config::code_editor() && !keyboard_disabled(c));
+        let ctx = ctx.filter(|c| self.inner.borrow().retype && self.retype_route(c) && !keyboard_disabled(c));
         let Some(ctx) = ctx else {
             self.inner.borrow_mut().kept.clear();
             return;
@@ -4400,26 +4402,17 @@ impl TextService_Impl {
 
     /// Cứu chữ, as Vietnamese is switched on: the keys typed while English,
     /// typed again with marks in place of what they typed, when they are
-    /// surely Vietnamese (`wingosen_typing::retyped`). Only in fields whose
-    /// text can be read and checked first: not in consoles, Notepad++ (read
-    /// through its window), IMM32 apps or apps typed as keys.
+    /// surely Vietnamese (`wingosen_typing::retyped`), where
+    /// `retype_route` allows.
     fn retype_kept(&self, ctx: &ITfContext, mut kept: wingosen_typing::KeptKeys, clicks: Option<(u32, u32)>) {
         let id = ctx_id(ctx);
         let Some(typed) = kept.take(id) else { return };
-        if !self.inner.borrow().retype || config::code_editor() {
+        if !self.inner.borrow().retype || !self.retype_route(ctx) {
             return;
         }
         let n = typed.chars().count();
         if clicks.is_none() || click_mark() != clicks {
             config::detail("retype: a click since the last key, left as typed");
-            return;
-        }
-        let route_reads = {
-            let inner = self.inner.borrow();
-            !inner.console && !inner.as_keys && !inner.via_window.contains(&id) && !is_imm_emulated(ctx)
-        };
-        if !route_reads {
-            config::detail("retype: not in this field");
             return;
         }
         // Read again: "show password" may have changed it.
@@ -4431,7 +4424,7 @@ impl TextService_Impl {
             config::detail(&format!("retype: {n} keys left as typed"));
             return;
         };
-        match self.replace_typed(ctx, &typed, &marked, None) {
+        match self.replace_typed(ctx, &typed, &marked, None, true) {
             Replaced::Checked(caret) => {
                 config::log(&format!("retype: {n} keys typed again with marks"));
                 let mut inner = self.inner.borrow_mut();
@@ -4444,6 +4437,19 @@ impl TextService_Impl {
             }
             Replaced::No => config::log(&format!("retype: {n} keys not found as a word before the caret, left as typed")),
         }
+    }
+
+    /// Whether Cứu chữ works in this field: one whose text can be read and
+    /// checked first, so not consoles, code editors (a terminal in a screen
+    /// reader's mode shows the keys it sends), Notepad++ (read through its
+    /// window), IMM32 apps or apps typed as keys.
+    fn retype_route(&self, ctx: &ITfContext) -> bool {
+        let inner = self.inner.borrow();
+        !inner.console
+            && !inner.as_keys
+            && !config::code_editor()
+            && !inner.via_window.contains(&ctx_id(ctx))
+            && !is_imm_emulated(ctx)
     }
 
     /// Whether Tab or Esc may put back what Cứu chữ changed: right after it,
@@ -4467,7 +4473,10 @@ impl TextService_Impl {
         }
         let r = self.inner.borrow_mut().rescued.take();
         let Some(r) = r else { return false };
-        let claim = self.rescue_undo_key(ctx, vk, &r);
+        // Checked before the key is claimed: a WPF control does not get it back.
+        let claim = self.rescue_undo_key(ctx, vk, &r)
+            && self.password_field(ctx) == Some(false)
+            && !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret.clone()), false), Replaced::No);
         if claim {
             self.inner.borrow_mut().rescued = Some(r);
         }
@@ -4483,10 +4492,10 @@ impl TextService_Impl {
         }
         let r = self.inner.borrow_mut().rescued.take();
         let Some(r) = r else { return false };
-        if !self.rescue_undo_key(ctx, vk, &r) {
+        if !self.rescue_undo_key(ctx, vk, &r) || self.password_field(ctx) != Some(false) {
             return false;
         }
-        let back = !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret)), Replaced::No);
+        let back = !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret), true), Replaced::No);
         config::log(if back { "retype: put back as typed" } else { "retype: not put back, the text changed" });
         if back {
             self.inner.borrow_mut().word.moved();
@@ -4497,12 +4506,13 @@ impl TextService_Impl {
     /// Replaces `from` before the caret with `to`, when the field has one
     /// selection, empty, at `at` if given, and `from` starts a word there:
     /// after whitespace, ASCII punctuation or nothing, not joined to text
-    /// typed before the keys were kept.
-    fn replace_typed(&self, ctx: &ITfContext, from: &str, to: &str, at: Option<ITfRange>) -> Replaced {
+    /// typed before the keys were kept. With `write` false, only says
+    /// whether it would (`Written`).
+    fn replace_typed(&self, ctx: &ITfContext, from: &str, to: &str, at: Option<ITfRange>, write: bool) -> Replaced {
         let done = Rc::new(RefCell::new(Replaced::No));
         let out = done.clone();
         let (ctx2, from, mut to) = (ctx.clone(), from.to_owned(), to.to_owned());
-        let ran = self.edit(ctx, true, move |ec| {
+        self.edit(ctx, write, move |ec| {
             if edit::selection_count(&ctx2, ec)? != 1 {
                 return Ok(());
             }
@@ -4524,7 +4534,9 @@ impl TextService_Impl {
             let read = if nbsp { format!("{} ", &before[..before.len() - '\u{a0}'.len_utf8()]) } else { before };
             let Some(lead) = read.strip_suffix(from.as_str()) else { return Ok(()) };
             // A lone half of a surrogate pair reads as U+FFFD: not a word start.
-            if lead.chars().next_back().is_some_and(|c| !c.is_whitespace() && !c.is_ascii_punctuation()) {
+            let joined = !from.starts_with(char::is_whitespace)
+                && lead.chars().next_back().is_some_and(|c| !c.is_whitespace() && !c.is_ascii_punctuation());
+            if joined {
                 config::detail("retype: joined to the text before it");
                 return Ok(());
             }
@@ -4532,21 +4544,27 @@ impl TextService_Impl {
                 to.pop();
                 to.push('\u{a0}');
             }
+            if !write {
+                *out.borrow_mut() = Replaced::Written;
+                return Ok(());
+            }
             let r = edit::write_before(ec, &sel, units, &to, 0)?;
             *out.borrow_mut() = Replaced::Written;
-            let Some(r) = r else { return Ok(()) };
-            edit::set_caret(&ctx2, ec, &r)?;
-            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
-            if edit::text_before(&sel, ec, to.encode_utf16().count())? == to
-                && let Some((_, caret)) = caret_at(&ctx2, &sel, ec)
-            {
+            // Written: a failure from here on must not say it was not.
+            let checked = (|| -> Result<Option<ITfRange>> {
+                let Some(r) = r else { return Ok(None) };
+                edit::set_caret(&ctx2, ec, &r)?;
+                let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(None) };
+                if edit::text_before(&sel, ec, to.encode_utf16().count())? != to {
+                    return Ok(None);
+                }
+                Ok(caret_at(&ctx2, &sel, ec).map(|(_, caret)| caret))
+            })();
+            if let Ok(Some(caret)) = checked {
                 *out.borrow_mut() = Replaced::Checked(caret);
             }
             Ok(())
         });
-        if !ran {
-            return Replaced::No;
-        }
         done.replace(Replaced::No)
     }
 }
