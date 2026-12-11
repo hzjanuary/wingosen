@@ -177,6 +177,16 @@ fn the_guess_page_reads_and_writes_what_the_input_method_does() {
     for value in key("GuessFixStrength").values {
         assert!(xaml.contains(&format!("Tag=\"{value}\"")), "the level list offers {value}");
     }
+    // Only 0 turns learning off, as `learn_on`.
+    assert!(code.contains(r#"Store.Get("LearnDiacritics") != "0""#));
+    for value in key("KeepAfter").values {
+        assert!(xaml.contains(&format!("Tag=\"{value}\"")), "the count list offers {value}");
+    }
+    // The window forgets through the DLL's export, not by writing the files.
+    let lib = include_str!("../../wingosen-tsf/src/lib.rs");
+    let learned = include_str!("../../../settings/Learned.cs");
+    assert!(lib.contains("extern \"system\" fn NgoSenForgetLearned() -> i32"));
+    assert!(learned.contains("\"NgoSenForgetLearned\""));
 }
 
 #[test]

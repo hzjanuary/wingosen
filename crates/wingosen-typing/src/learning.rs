@@ -201,6 +201,22 @@ pub fn reload_soon(done: impl FnOnce(Result<bool, String>) + Send + 'static) {
     }
 }
 
+/// Forgets everything Đoán dấu learned into `learned` and the chat
+/// abbreviations counted in `shorthand`, for the settings window. Apps that
+/// have them open drop what they learned when they next read or save. The
+/// folder must exist: one made here by a packaged app would be its own.
+/// Returns what failed, in words for the log.
+pub fn forget_all(learned: &std::path::Path, shorthand: &std::path::Path) -> Result<(), String> {
+    let diacritics = Store::forget_files_in_existing_dir(learned).map_err(|e| format!("learned words: {e}"));
+    let chat = ngosen_bamboo::typing::ChatShorthand::forget_file(shorthand)
+        .map_err(|e| format!("chat abbreviations: {e}"));
+    match (diacritics, chat) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(a), Err(b)) => Err(format!("{a}; {b}")),
+        (Err(e), Ok(())) | (Ok(()), Err(e)) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +266,25 @@ mod tests {
         assert_eq!(s.apply(&store), Applied::StaysOff);
         assert!(!s.save_now(Instant::now()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn forgetting_empties_both_files_and_needs_the_folder() {
+        let dir = std::env::temp_dir().join(format!("wingosen-forget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let learned = dir.join("learned-diacritics");
+        let shorthand = dir.join("kept-chat-shorthand");
+        std::fs::write(&learned, "x").unwrap();
+        std::fs::write(dir.join("learned-diacritics.kept"), "x").unwrap();
+        std::fs::write(&shorthand, "ko\t3\n").unwrap();
+        forget_all(&learned, &shorthand).unwrap();
+        assert!(!learned.exists());
+        assert!(!dir.join("learned-diacritics.kept").exists());
+        assert_eq!(std::fs::read_to_string(&shorthand).unwrap(), "");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let err = forget_all(&dir.join("learned-diacritics"), &dir.join("kept-chat-shorthand")).unwrap_err();
+        assert!(err.contains("learned words"), "{err}");
+        assert!(!dir.exists(), "no folder is made");
     }
 
     #[test]

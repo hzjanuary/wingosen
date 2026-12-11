@@ -338,6 +338,12 @@ fn kept_shorthand_file() -> Option<std::path::PathBuf> {
     (!packaged() || file.exists()).then_some(file)
 }
 
+/// Forgets what every app learned, for the settings window (`forget_all`).
+pub fn forget_learned() -> Result<(), String> {
+    let dir = data_dir().ok_or("no LOCALAPPDATA")?;
+    wingosen_typing::forget_all(&dir.join("learned-diacritics"), &dir.join("kept-chat-shorthand"))
+}
+
 /// Whether typing starts in Vietnamese after sign-in. No file (a new
 /// install) means Vietnamese.
 pub fn saved_vietnamese() -> bool {
