@@ -131,7 +131,7 @@ extern "system" fn DllUnregisterServer() -> HRESULT {
 extern "system" fn NgoSenForgetLearned() -> i32 {
     match catch_unwind(config::forget_learned) {
         Ok(Ok(())) => {
-            config::log("learned: forgotten from the settings window");
+            config::log("learned: forgotten on request");
             0
         }
         Ok(Err(e)) => {

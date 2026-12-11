@@ -711,24 +711,18 @@ impl TextService_Impl {
         let private = Rc::new(Cell::new(false));
         let out = private.clone();
         let ctx2 = ctx.clone();
-        // Answered at one place at least.
-        let read = Rc::new(Cell::new(false));
-        let read_out = read.clone();
+        // A scope given and not read at any place leaves it unknown.
+        let failed = Rc::new(Cell::new(false));
+        let failed_out = failed.clone();
         let body = move |ec| {
-            let Ok(prop) = (unsafe { ctx2.GetAppProperty(&GUID_PROP_INPUTSCOPE) }) else {
-                read_out.set(true);
-                return Ok(());
-            };
+            let Ok(prop) = (unsafe { ctx2.GetAppProperty(&GUID_PROP_INPUTSCOPE) }) else { return Ok(()) };
             // Hosts put the scope on the text at the caret or on the whole
             // document (Chromium's IS_PRIVATE): both are read.
             let ranges = [edit::selection(&ctx2, ec).ok().flatten(), unsafe { ctx2.GetStart(ec) }.ok()];
             let mut found = Vec::new();
             for range in ranges.iter().flatten() {
                 // Notepad fails here every time: it keeps no scope.
-                let Ok(mut value) = (unsafe { prop.GetValue(ec, range) }) else {
-                    read_out.set(true);
-                    continue;
-                };
+                let Ok(mut value) = (unsafe { prop.GetValue(ec, range) }) else { continue };
                 let unknown = unsafe {
                     let v = &value.Anonymous.Anonymous;
                     if v.vt == VT_UNKNOWN { (*v.Anonymous.punkVal).clone() } else { None }
@@ -736,16 +730,13 @@ impl TextService_Impl {
                 unsafe {
                     let _ = VariantClear(&mut value);
                 }
-                let Some(scope) = unknown.and_then(|u| u.cast::<ITfInputScope>().ok()) else {
-                    read_out.set(true);
-                    continue;
-                };
+                let Some(scope) = unknown.and_then(|u| u.cast::<ITfInputScope>().ok()) else { continue };
                 let mut list: *mut InputScope = std::ptr::null_mut();
                 let mut count = 0u32;
                 if unsafe { scope.GetInputScopes(&mut list, &mut count) }.is_err() {
+                    failed_out.set(true);
                     continue;
                 }
-                read_out.set(true);
                 if !list.is_null() {
                     found.extend_from_slice(unsafe { std::slice::from_raw_parts(list, count as usize) });
                     unsafe { CoTaskMemFree(Some(list as *const _)) };
@@ -757,7 +748,7 @@ impl TextService_Impl {
         };
         match self.request(ctx, sync_flags(false), body) {
             // A private scope found counts even when another read failed.
-            Granted::Ran if private.get() || read.get() => Some(private.get()),
+            Granted::Ran if private.get() || !failed.get() => Some(private.get()),
             Granted::Ran => {
                 config::detail("input scopes: could not be read");
                 None

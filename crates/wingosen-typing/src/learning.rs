@@ -188,10 +188,20 @@ pub fn save_now() -> bool {
 /// method go; an error says what was not saved.
 pub fn save_and_wait() -> Result<bool, String> {
     let Some(store) = store() else { return Ok(false) };
-    if !saver().save_at_exit(Instant::now()) {
-        return Ok(false);
+    let owed = {
+        let mut saver = saver();
+        let owed = saver.owed;
+        if !saver.save_at_exit(Instant::now()) {
+            return Ok(false);
+        }
+        owed
+    };
+    let saved = store.save_and_wait();
+    if saved.is_err() && owed {
+        // Tried again at the next focus change or deactivation.
+        saver().owed = true;
     }
-    store.save_and_wait().map(|()| true)
+    saved.map(|()| true)
 }
 
 /// Takes in what other apps saved or forgot, on a thread of its own: reading
