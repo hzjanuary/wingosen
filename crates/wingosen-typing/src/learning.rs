@@ -144,6 +144,11 @@ pub fn set_learning(learn: bool, keep_after: u8) -> Applied {
     }
 }
 
+/// Whether the store learns now.
+pub fn learning_on() -> bool {
+    saver().learning
+}
+
 /// Sets up a store just opened: it writes only into the folder the installer
 /// made (a packaged app's new folder would be its own copy), and keeps no
 /// recency, which only the suggestion box reads and which processes would

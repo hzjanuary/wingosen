@@ -528,17 +528,23 @@ fn utf16_len_of_last_chars(s: &str, chars: usize) -> usize {
 }
 
 /// Opens the Đoán dấu store when the settings use it, on a thread of its own,
-/// once per process. With both switches off it is not opened, saving its
-/// memory; turned on later, the next settings read opens it. Once open it
-/// stays open.
+/// once per process, and tells it whether to learn, now or once it opens.
+/// With both switches off it is not opened, saving its memory; turned on
+/// later, the next settings read opens it. Once open it stays open.
 fn preload_store_if_used(options: wingosen_typing::GuessOptions) {
+    let (learn, keep_after) = config::learning(options);
+    match wingosen_typing::set_learning(learn, keep_after) {
+        wingosen_typing::Applied::Same => {}
+        applied => config::log(&format!("learning: {applied:?}, keep after {keep_after}")),
+    }
     if !options.any() {
         return;
     }
     wingosen_typing::preload_store(crate::table::store_files, |o| match o.result {
         Ok(problem) => config::log(&format!(
-            "diacritics store: opened in {:.1} ms{}",
+            "diacritics store: opened in {:.1} ms, learning {}{}",
             o.ms,
+            yes_no(wingosen_typing::learning_on()),
             problem.map(|p| format!(", learned file: {p}")).unwrap_or_default()
         )),
         Err(e) => config::log(&format!("diacritics store: not opened ({:.1} ms): {e}", o.ms)),
@@ -2921,6 +2927,21 @@ impl TextService_Impl {
         drop(inner);
         config::log(&line);
         self.attach_edit_sink(ctx);
+        // No document: the user went to another app (measured on Windows 11
+        // Notepad; the key sink's OnSetFocus is not called then). The word
+        // was reset above, so the run it ended is learned before the save.
+        if doc.is_none() {
+            if wingosen_typing::save_now() {
+                config::detail("learned: saving on focus out");
+            }
+        } else {
+            // Another app may have learned or forgotten meanwhile.
+            wingosen_typing::reload_soon(|r| match r {
+                Ok(true) => config::detail("learned: read again"),
+                Ok(false) => {}
+                Err(e) => config::log(&format!("learned: not read again: {e}")),
+            });
+        }
     }
 
     /// The focus line for the log, text-free, and whether the thread is a
@@ -3300,15 +3321,6 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.tail.reset();
                 inner.recall = None;
                 own_forget(&mut inner);
-                drop(inner);
-                // Another app may have learned or forgotten meanwhile.
-                wingosen_typing::reload_soon(|r| match r {
-                    Ok(true) => config::detail("learned: read again"),
-                    Ok(false) => {}
-                    Err(e) => config::log(&format!("learned: not read again: {e}")),
-                });
-            } else if wingosen_typing::save_now() {
-                config::detail("learned: saving on focus out");
             }
             Ok(())
         })
@@ -3644,11 +3656,6 @@ impl TextService_Impl {
         inner.lock_key = config::lock_word_key();
         inner.guess = guess;
         preload_store_if_used(inner.guess);
-        let (learn, keep_after) = config::learning(guess);
-        match wingosen_typing::set_learning(learn, keep_after) {
-            wingosen_typing::Applied::Same => {}
-            applied => config::log(&format!("learning: {applied:?}, keep after {keep_after}")),
-        }
         let button = inner.button.clone();
         drop(inner);
         // The taskbar keeps the icon it last asked for.
