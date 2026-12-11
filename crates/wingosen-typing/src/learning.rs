@@ -40,10 +40,12 @@ const CODE_EDITORS: [&str; 7] = [
 ];
 
 /// Whether the app run from `exe` (its full path) is VS Code or an editor
-/// built from it (Cursor, Windsurf, Antigravity, Kiro, Trae…).
-pub fn is_code_editor(exe: &Path) -> bool {
+/// built from it (Cursor, Windsurf, Antigravity, Kiro, Trae…). Without
+/// `look_at_files`, only by its name: the caller decides whether reading
+/// the folder may hold up the app (a network share).
+pub fn is_code_editor(exe: &Path, look_at_files: bool) -> bool {
     let named = exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| CODE_EDITORS.iter().any(|e| e.eq_ignore_ascii_case(n)));
-    named || exe.parent().is_some_and(vscode_files)
+    named || look_at_files && exe.parent().is_some_and(vscode_files)
 }
 
 /// Whether `dir` holds VS Code's workbench next to its executable: in
@@ -66,11 +68,6 @@ fn vscode_files(dir: &Path) -> bool {
         let commit = name.to_str().is_some_and(|n| (7..=40).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_hexdigit()));
         commit && workbench(&e.path())
     })
-}
-
-/// Whether the app run from `exe` (its full path) may learn.
-pub fn learns_in_app(exe: &Path) -> bool {
-    !is_code_editor(exe)
 }
 
 /// While typing, what was learned is saved at most this often.
@@ -324,10 +321,10 @@ mod tests {
     #[test]
     fn code_editors_do_not_learn() {
         for exe in ["Code.exe", "Code - Insiders.exe", "VSCodium.exe", "Cursor.exe", "windsurf.exe", "Antigravity IDE.exe"] {
-            assert!(!learns_in_app(Path::new(exe)), "{exe}");
+            assert!(is_code_editor(Path::new(exe), false), "{exe}");
         }
         for exe in ["notepad.exe", "chrome.exe", "Codeblocks.exe", ""] {
-            assert!(learns_in_app(Path::new(exe)), "{exe}");
+            assert!(!is_code_editor(Path::new(exe), true), "{exe}");
         }
     }
 
@@ -345,16 +342,18 @@ mod tests {
     fn editors_built_from_vscode_are_known_by_their_files() {
         // Kiro, Trae: workbench next to the executable.
         let dir = editor_dir("flat", "");
-        assert!(is_code_editor(&dir.join("Kiro.exe")));
+        assert!(is_code_editor(&dir.join("Kiro.exe"), true));
         // VS Code 1.10x: in a folder named after the commit.
         let dir2 = editor_dir("commit", "fd90a6deb0");
-        assert!(is_code_editor(&dir2.join("Trae.exe")));
+        assert!(is_code_editor(&dir2.join("Trae.exe"), true));
+        // On a share, by name only.
+        assert!(!is_code_editor(&dir2.join("Trae.exe"), false));
         // Not in any other folder, nor without product.json.
         let dir3 = editor_dir("other", "plugins");
-        assert!(!is_code_editor(&dir3.join("App.exe")));
+        assert!(!is_code_editor(&dir3.join("App.exe"), true));
         std::fs::remove_file(dir.join("resources").join("app").join("product.json")).unwrap();
-        assert!(!is_code_editor(&dir.join("Kiro.exe")));
-        assert!(!is_code_editor(Path::new("/nonexistent/x/app.exe")));
+        assert!(!is_code_editor(&dir.join("Kiro.exe"), true));
+        assert!(!is_code_editor(Path::new("/nonexistent/x/app.exe"), true));
         for d in [dir, dir2, dir3] {
             std::fs::remove_dir_all(d).unwrap();
         }

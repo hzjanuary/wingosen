@@ -63,8 +63,8 @@ impl TerminalCheck {
     pub fn edited(&mut self, before: &str, text_after: bool) -> bool {
         let shows = text_after
             || match &self.watch {
-                Some(Watch::Typed(ch, at_key)) => before.ends_with(*ch) && at_key.as_deref() != Some(before),
-                Some(Watch::Back(at_key)) => at_key != before,
+                Some(Watch::Typed(ch, at_key)) => typed_shown(*ch, at_key.as_deref(), before),
+                Some(Watch::Back(at_key)) => deleted(at_key, before),
                 None => false,
             };
         self.last = Some(before.to_owned());
@@ -75,6 +75,26 @@ impl TerminalCheck {
         self.normal |= shows;
         now
     }
+}
+
+/// Whether `before` is `at_key` with `ch` added at the caret. A read holds
+/// only the end of a long text, so it may also have lost its first character.
+/// A paste or a word committed after the key is not taken for it.
+fn typed_shown(ch: char, at_key: Option<&str>, before: &str) -> bool {
+    let Some(at_key) = at_key else {
+        return before.chars().eq([ch]);
+    };
+    let expect = format!("{at_key}{ch}");
+    !before.is_empty() && expect.ends_with(before) && before.chars().count() >= at_key.chars().count()
+}
+
+/// Whether `before` is `at_key` less its last character. A field emptied by
+/// a paste or by Enter is not taken for a Backspace.
+fn deleted(at_key: &str, before: &str) -> bool {
+    let mut shrunk = at_key.chars();
+    shrunk.next_back();
+    let shrunk = shrunk.as_str();
+    !shrunk.is_empty() && before != at_key && before.ends_with(shrunk)
 }
 
 #[cfg(test)]
@@ -179,6 +199,49 @@ mod tests {
         t.key();
         assert!(!t.edited("abcd", false));
         assert!(!t.normal());
+    }
+
+    #[test]
+    fn a_paste_that_empties_the_field_is_no_backspace() {
+        // xterm.js empties its field on a paste: a Backspace it took before
+        // must not count.
+        let mut t = TerminalCheck::default();
+        t.edited("ab ", false);
+        t.key();
+        t.back();
+        assert!(!t.edited("", false));
+        assert!(!t.normal());
+    }
+
+    #[test]
+    fn backspace_counts_on_a_long_text_read_in_part() {
+        let long: String = "x".repeat(60) + "abcd";
+        let mut t = TerminalCheck::default();
+        t.edited(&long[1..], false);
+        t.key();
+        t.back();
+        // The read starts one character earlier once the last one is gone.
+        assert!(t.edited(&long[..long.len() - 1], false));
+    }
+
+    #[test]
+    fn a_paste_ending_in_the_typed_key_shows_nothing() {
+        let mut t = TerminalCheck::default();
+        t.edited("ab", false);
+        t.key();
+        t.typed('#');
+        assert!(!t.edited("abcd#", false));
+        assert!(!t.normal());
+    }
+
+    #[test]
+    fn a_typed_key_counts_on_a_long_text_read_in_part() {
+        let long: String = "x".repeat(64);
+        let mut t = TerminalCheck::default();
+        t.edited(&long, false);
+        t.key();
+        t.typed('#');
+        assert!(t.edited(&(long[1..].to_owned() + "#"), false));
     }
 
     #[test]
