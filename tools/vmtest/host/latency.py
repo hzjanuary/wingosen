@@ -150,17 +150,27 @@ def main():
     settings = ime.parse_settings(a.set)
     # A plain keyboard ignores the Đoán dấu settings.
     names = {k[0] for k in cases} if a.state == 'wingosen' else set()
+    if names:
+        # Đoán dấu adds marks only with GuessDiacritics on; with it on, end-fix
+        # would get marks as well. Checked before anything is written, on what
+        # the service will read: --set, else the VM's value and type. The
+        # service reads the switches as DWORDs only.
+        will = {}
+        for name in ime.CHECKED_NAMES:
+            if name in settings:
+                v = settings[name]
+                will[name] = ('', '') if v is None else (str(v), 'DWord' if isinstance(v, int) else 'String')
+            else:
+                will[name] = (ime.setting(name), ime.setting_kind(name))
+        marks = will['GuessDiacritics'] == ('1', 'DWord')
+        fixing = will['FixTypos'] != ('0', 'DWord')
+        cautious = will['GuessFixStrength'][0].lower() in ('', 'cautious')
+        if 'end-guess' in names and not marks:
+            ap.error(f'--cases end-guess needs GuessDiacritics=1 (DWORD); it would be {will["GuessDiacritics"]}')
+        if 'end-fix' in names and (marks or not fixing or not cautious):
+            ap.error(f'--cases end-fix needs marks off and cautious fixing on; it would be {will}')
     if settings:
         ime.settings(**settings)
-    # Đoán dấu adds marks only with GuessDiacritics on; with it on, end-fix
-    # would get marks as well. Checked on what the service will read, values
-    # left on the VM included.
-    on = {name: ime.setting(name) for name in ('GuessDiacritics', 'FixTypos', 'GuessFixStrength')} if names else {}
-    if 'end-guess' in names and on['GuessDiacritics'] != '1':
-        ap.error(f'--cases end-guess: GuessDiacritics reads {on["GuessDiacritics"]!r} on the VM')
-    if 'end-fix' in names and (on['GuessDiacritics'] not in ('', '0') or on['FixTypos'] not in ('', '1')
-                               or on['GuessFixStrength'].lower() not in ('', 'cautious')):
-        ap.error(f'--cases end-fix needs marks off and cautious fixing on; the VM has {on}')
     run = runlog.new_run(a.topic, f'latency-{a.label or a.state}',
                          {'state': a.state, 'label': a.label, 'set': settings})
     print(run, flush=True)

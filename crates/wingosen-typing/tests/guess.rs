@@ -86,6 +86,30 @@ fn with_fixing_off_marks_are_still_added() {
 }
 
 #[test]
+fn a_new_fixing_level_needs_a_reload_mid_sentence() {
+    let s = store("level");
+    let off = GuessOptions { marks: true, fixing: Fixing::Off };
+    let typed = |reload: bool| {
+        let mut w = Word::new();
+        w.set_guess(Some(&s));
+        w.set_guess_options(GuessOptions::MARKS);
+        let mut doc = String::new();
+        type_in_place(&mut w, &mut doc, "nha cua ");
+        w.set_guess_options(off);
+        if reload {
+            w.reload();
+        }
+        type_in_place(&mut w, &mut doc, "tio ");
+        doc
+    };
+    // The engine keeps the level the sentence started with: turned off after
+    // "nha cua ", fixing still applies to "tio".
+    assert_eq!(typed(false), "nha cửa tôi ");
+    // So the service reloads the word when the level changes.
+    assert!(typed(true).ends_with(" tio "), "{}", typed(true));
+}
+
+#[test]
 fn new_options_reach_the_next_sentence() {
     let s = store("options");
     let mut w = Word::new();

@@ -149,11 +149,17 @@ def clear_input_method():
     return clear_setting('InputMethod')
 
 
+# Names the tools check: written as given they would slip past the checks,
+# while the registry matches names without case.
+CHECKED_NAMES = ('GuessDiacritics', 'FixTypos', 'GuessFixStrength')
+
+
 def parse_settings(pairs):
     """['Transitory=message', 'Log=2'] -> {'Transitory': 'message', 'Log': 2}."""
     out = {}
     for pair in pairs or []:
         name, _, value = pair.partition('=')
+        name = next((n for n in CHECKED_NAMES if n.lower() == name.lower()), name)
         out[name] = int(value) if value.isdigit() else (value or None)
     return out
 

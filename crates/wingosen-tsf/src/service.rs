@@ -3539,7 +3539,13 @@ impl TextService_Impl {
         // A save that leaves typing as it was (the taskbar icon, the lock
         // key) keeps the word being typed. Compared with this thread's word:
         // another thread of the process may have taken up the settings.
-        let changed = self.inner.borrow().word.built_for_other(&typing);
+        // The engine keeps a sentence's fixing level to its end: a new level
+        // ends the word as new typing settings do.
+        let guess = config::guess_options();
+        let changed = {
+            let inner = self.inner.borrow();
+            inner.word.built_for_other(&typing) || inner.guess.fixing != guess.fixing
+        };
         wingosen_typing::set_settings(typing);
         if changed {
             // The word is forgotten below: a composition left open would be
@@ -3554,7 +3560,7 @@ impl TextService_Impl {
         config::load_macros();
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
-        inner.guess = config::guess_options();
+        inner.guess = guess;
         preload_store_if_used(inner.guess);
         let button = inner.button.clone();
         drop(inner);
