@@ -59,10 +59,11 @@ fn vscode_files(dir: &Path) -> bool {
         let resources = d.join("resources");
         let app = resources.join("app");
         let out = app.join("out");
-        let product = std::fs::symlink_metadata(app.join("product.json"));
+        // In this order: each part is looked at only once the one above it
+        // is known to be no link.
         real_dir(&resources)
             && real_dir(&app)
-            && product.is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+            && std::fs::symlink_metadata(app.join("product.json")).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
             && real_dir(&out)
             && real_dir(&out.join("vs"))
             && real_dir(&out.join("vs").join("workbench"))

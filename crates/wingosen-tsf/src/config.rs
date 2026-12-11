@@ -234,15 +234,19 @@ pub fn code_editor() -> bool {
     *CODE_EDITOR.get_or_init(|| std::env::current_exe().is_ok_and(|e| wingosen_typing::is_code_editor(&e, on_local_disk(&e))))
 }
 
-/// Whether `path` is on a local fixed disk. Every app asks at activation, on
-/// its input thread: a folder on a share that is slow or gone would hold it
-/// up, so apps there are known by name only.
+/// Whether `path` is on a local fixed disk, reached through no link. Every
+/// app asks at activation, on its input thread: a folder on a share that is
+/// slow or gone would hold it up, so apps there are known by name only.
 fn on_local_disk(path: &std::path::Path) -> bool {
     // DRIVE_FIXED, from WindowsProgramming, a feature not otherwise needed.
     const DRIVE_FIXED: u32 = 3;
-    let Some(root) = path.ancestors().last() else { return false };
-    let root = HSTRING::from(root.as_os_str());
-    unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&root) == DRIVE_FIXED }
+    let mut folders: Vec<_> = path.ancestors().skip(1).collect();
+    let Some(root) = folders.pop() else { return false };
+    if unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&HSTRING::from(root.as_os_str())) } != DRIVE_FIXED {
+        return false;
+    }
+    // From the root down, so no folder is looked at through a link above it.
+    folders.iter().rev().all(|f| std::fs::symlink_metadata(f).is_ok_and(|m| !m.file_type().is_symlink()))
 }
 
 pub fn learning(guess: wingosen_typing::GuessOptions) -> (bool, u8) {
