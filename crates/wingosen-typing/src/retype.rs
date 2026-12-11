@@ -78,7 +78,7 @@ impl KeptKeys {
 }
 
 /// What `keys` become typed with the current settings, when every word
-/// takes marks, even once the word ends (the engine brings English words
+/// gains marks, even once the word ends (the engine brings English words
 /// back then), and none is a common English word. No macros, chat
 /// abbreviations or Đoán dấu: only the keys as typed.
 pub fn retyped(keys: &str) -> Option<String> {
@@ -86,9 +86,12 @@ pub fn retyped(keys: &str) -> Option<String> {
 }
 
 fn retyped_with(keys: &str, settings: &TypingSettings) -> Option<String> {
-    let mut words = keys.split(' ').filter(|w| !w.is_empty()).peekable();
+    let mut words = words(keys, settings.input_method.contains("VIQR")).peekable();
     words.peek()?;
-    let surely = words.all(|w| type_keys(w, settings) != w && !common_english().contains(bare(w).as_str()));
+    let surely = words.all(|w| {
+        let typed = type_keys(w, settings);
+        !typed.is_ascii() && !common_english().contains(w.to_ascii_lowercase().as_str())
+    });
     if !surely {
         return None;
     }
@@ -96,10 +99,14 @@ fn retyped_with(keys: &str, settings: &TypingSettings) -> Option<String> {
     (out != keys).then_some(out)
 }
 
-/// `word` lower-cased, without the punctuation around it. VNI's digits stay:
-/// a word with one is no English word.
-fn bare(word: &str) -> String {
-    word.trim_matches(|c: char| c.is_ascii_punctuation()).to_ascii_lowercase()
+/// VIQR's mark keys, part of a word where the input method has them.
+const VIQR_MARKS: &str = "'`?~.^(+*";
+
+/// The words of `keys`: letters and digits (VNI's marks), and VIQR's marks
+/// when it is on. Punctuation between them separates words the engine types
+/// one by one, so each is checked (`http://test.com` holds `test`).
+fn words(keys: &str, viqr: bool) -> impl Iterator<Item = &str> {
+    keys.split(move |c: char| !(c.is_ascii_alphanumeric() || viqr && VIQR_MARKS.contains(c))).filter(|w| !w.is_empty())
 }
 
 /// `keys` typed into an empty field, the last word ended as at a Space.
@@ -137,6 +144,20 @@ mod tests {
         assert_eq!(telex("Tieengs Vieetj").as_deref(), Some("Tiếng Việt"));
         assert_eq!(telex("ddi ddaau, vieetj.").as_deref(), Some("đi đâu, việt."));
         assert_eq!(vni("tie61ng vie65t").as_deref(), Some("tiếng việt"));
+    }
+
+    #[test]
+    fn words_inside_punctuation_are_checked_too() {
+        assert_eq!(telex("http://test.com"), None);
+        assert_eq!(telex("this/tieengs"), None);
+        assert_eq!(telex("vieetj/nam"), None);
+        assert_eq!(telex("vieetj/nawm").as_deref(), Some("việt/năm"));
+    }
+
+    #[test]
+    fn a_change_without_marks_is_no_rescue() {
+        // Telex takes the second `s` as undoing the first: `tiengs`, no mark.
+        assert_eq!(telex("tiesngs"), None);
     }
 
     #[test]

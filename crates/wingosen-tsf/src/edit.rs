@@ -42,6 +42,17 @@ pub fn selection(ctx: &ITfContext, ec: u32) -> Result<Option<ITfRange>> {
     Ok(unsafe { ManuallyDrop::take(&mut sel[0].range) })
 }
 
+/// How many selections the field has, counting up to two.
+pub fn selection_count(ctx: &ITfContext, ec: u32) -> Result<u32> {
+    let mut sel = [TF_SELECTION::default(), TF_SELECTION::default()];
+    let mut fetched = 0u32;
+    unsafe { ctx.GetSelection(ec, 0, &mut sel, &mut fetched)? };
+    for s in &mut sel[..fetched as usize] {
+        drop(unsafe { ManuallyDrop::take(&mut s.range) });
+    }
+    Ok(fetched)
+}
+
 pub fn is_empty(range: &ITfRange, ec: u32) -> Result<bool> {
     Ok(unsafe { range.IsEmpty(ec)? }.as_bool())
 }

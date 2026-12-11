@@ -4,7 +4,7 @@
 //! after every edit the word left of the caret is read back (`OnEndEdit`) and
 //! the engine is brought in step with it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -241,6 +241,8 @@ struct Inner {
     kept_clicks: Option<(u32, u32)>,
     /// The key OnTestKeyDown kept, so OnKeyDown does not keep it again.
     kept_tested: Option<usize>,
+    /// Whether the field keys were last kept for is no password field.
+    kept_scope: Option<(usize, bool)>,
     /// The text Cứu chữ just changed: Tab or Esc right after puts it back.
     rescued: Option<Rescued>,
     /// RetypeAfterSwitch.
@@ -395,6 +397,7 @@ impl TextService {
                 kept: wingosen_typing::KeptKeys::default(),
                 kept_clicks: None,
                 kept_tested: None,
+                kept_scope: None,
                 rescued: None,
                 retype: true,
                 keyboard_off: false,
@@ -3130,8 +3133,7 @@ impl TextService_Impl {
             inner.tail.reset();
             inner.queued = None;
             inner.terminal.focus();
-            inner.kept.clear();
-            inner.rescued = None;
+            forget_rescue(&mut inner);
             // A word kept for its window is checked at the next key instead.
             if inner.recall.as_ref().is_some_and(|r| r.hwnd == 0) {
                 inner.recall = None;
@@ -3419,6 +3421,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             repost::close();
             clickwatch::stop();
             self.inner.borrow_mut().own_watch = false;
+            forget_rescue(&mut self.inner.borrow_mut());
             let (tm, tid, cookie) = {
                 let mut inner = self.inner.borrow_mut();
                 inner.composition = None;
@@ -3564,8 +3567,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if self.keyboard_off(ctx) {
                 return Ok(false.into());
             }
-            if self.take_back_rescue(ctx, wparam.0) {
-                self.inner.borrow_mut().swallow = Some(wparam.0);
+            if self.rescue_key(ctx, wparam.0) {
                 return Ok(true.into());
             }
             if self.confirm_vanished(ctx, wparam.0) {
@@ -3733,6 +3735,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyUp", || {
             self.tap_up(pic.as_ref(), w.0);
+            // Its down went by: the next one is another key.
+            self.inner.borrow_mut().kept_tested = None;
             Ok(false.into())
         })
     }
@@ -3740,6 +3744,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnKeyUp", || {
             self.tap_up(pic.as_ref(), w.0);
+            // Its down went by: the next one is another key.
+            self.inner.borrow_mut().kept_tested = None;
             Ok(false.into())
         })
     }
@@ -3904,6 +3910,10 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
         inner.retype = config::retype_after_switch();
+        if !inner.retype {
+            inner.kept.clear();
+            inner.rescued = None;
+        }
         inner.guess = guess;
         preload_store_if_used(inner.guess);
         let button = inner.button.clone();
@@ -4346,40 +4356,44 @@ impl TextService_Impl {
 
     /// Keeps a key typed while English for Cứu chữ (`retype_kept`). Only
     /// while the text before the caret is known to be those keys: a click,
-    /// a shortcut or a key that types no character starts over. Never
-    /// logged.
+    /// a shortcut or a key that types no character starts over. Never in a
+    /// password field or a code editor, never logged.
     fn keep_key_while_off(&self, ctx: Option<&ITfContext>, vk: usize) {
         if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
             return;
         }
-        let clicks = click_mark();
-        let mut inner = self.inner.borrow_mut();
-        if !inner.retype {
-            return;
-        }
-        let Some(ctx) = ctx.filter(|c| !keyboard_disabled(c)) else {
-            inner.kept.clear();
+        // A code editor's terminal cannot always be told apart: in a screen
+        // reader's mode it shows the keys it sends to the shell.
+        let ctx = ctx.filter(|c| self.inner.borrow().retype && !config::code_editor() && !keyboard_disabled(c));
+        let Some(ctx) = ctx else {
+            self.inner.borrow_mut().kept.clear();
             return;
         };
         let id = ctx_id(ctx);
-        if clicks.is_none() || clicks != std::mem::replace(&mut inner.kept_clicks, clicks) || modifier_down() {
+        // Asked once per field: reading the scope takes an edit session.
+        let known = self.inner.borrow().kept_scope.filter(|(f, _)| *f == id).map(|(_, ok)| ok);
+        let not_password = known.or_else(|| {
+            let ok = self.password_field(ctx).map(|p| !p);
+            if let Some(ok) = ok {
+                self.inner.borrow_mut().kept_scope = Some((id, ok));
+            }
+            ok
+        });
+        let clicks = click_mark();
+        let mut inner = self.inner.borrow_mut();
+        let moved = clicks.is_none() || clicks != std::mem::replace(&mut inner.kept_clicks, clicks);
+        if not_password != Some(true) || moved || modifier_down() {
             inner.kept.clear();
         }
-        if modifier_down() || clicks.is_none() {
+        if not_password != Some(true) || clicks.is_none() || modifier_down() {
             return;
         }
-        // A code editor's terminal shows none of these keys (`TerminalCheck`).
-        inner.terminal.key();
         if vk == VK_BACK.0 as usize {
             inner.kept.back(id);
-            inner.terminal.back();
             return;
         }
         match typed_char(vk) {
-            Some(c) => {
-                inner.kept.typed(id, c);
-                inner.terminal.typed(c);
-            }
+            Some(c) => inner.kept.typed(id, c),
             None => inner.kept.clear(),
         }
     }
@@ -4387,13 +4401,12 @@ impl TextService_Impl {
     /// Cứu chữ, as Vietnamese is switched on: the keys typed while English,
     /// typed again with marks in place of what they typed, when they are
     /// surely Vietnamese (`wingosen_typing::retyped`). Only in fields whose
-    /// text can be read and checked first: not in consoles, terminals,
-    /// Notepad++ (read through its window), IMM32 apps or apps typed as keys,
-    /// nor in password fields.
+    /// text can be read and checked first: not in consoles, Notepad++ (read
+    /// through its window), IMM32 apps or apps typed as keys.
     fn retype_kept(&self, ctx: &ITfContext, mut kept: wingosen_typing::KeptKeys, clicks: Option<(u32, u32)>) {
         let id = ctx_id(ctx);
         let Some(typed) = kept.take(id) else { return };
-        if !self.inner.borrow().retype {
+        if !self.inner.borrow().retype || config::code_editor() {
             return;
         }
         let n = typed.chars().count();
@@ -4403,16 +4416,13 @@ impl TextService_Impl {
         }
         let route_reads = {
             let inner = self.inner.borrow();
-            !inner.console
-                && !inner.as_keys
-                && !inner.via_window.contains(&id)
-                && !is_imm_emulated(ctx)
-                && !(config::code_editor() && !inner.terminal.normal())
+            !inner.console && !inner.as_keys && !inner.via_window.contains(&id) && !is_imm_emulated(ctx)
         };
         if !route_reads {
             config::detail("retype: not in this field");
             return;
         }
+        // Read again: "show password" may have changed it.
         if keyboard_disabled(ctx) || self.password_field(ctx) != Some(false) {
             config::log("retype: not in a password field");
             return;
@@ -4421,29 +4431,62 @@ impl TextService_Impl {
             config::detail(&format!("retype: {n} keys left as typed"));
             return;
         };
-        if self.replace_typed(ctx, &typed, &marked) {
-            config::log(&format!("retype: {n} keys typed again with marks"));
-            let mut inner = self.inner.borrow_mut();
-            inner.word.moved();
-            inner.rescued = Some(Rescued { field: id, typed, marked, at: std::time::Instant::now(), clicks });
-        } else {
-            config::log(&format!("retype: {n} keys not found as a word before the caret, left as typed"));
+        match self.replace_typed(ctx, &typed, &marked, None) {
+            Replaced::Checked(caret) => {
+                config::log(&format!("retype: {n} keys typed again with marks"));
+                let mut inner = self.inner.borrow_mut();
+                inner.word.moved();
+                inner.rescued = Some(Rescued { field: id, typed, marked, at: std::time::Instant::now(), clicks, caret });
+            }
+            Replaced::Written => {
+                config::log(&format!("retype: {n} keys typed again, not read back: nothing to put back"));
+                self.inner.borrow_mut().word.moved();
+            }
+            Replaced::No => config::log(&format!("retype: {n} keys not found as a word before the caret, left as typed")),
         }
     }
 
-    /// Tab or Esc right after Cứu chữ puts back the keys as typed, in the same
-    /// field, with no click between and the new text still before the caret.
-    /// Otherwise the key goes to the app; any other key keeps the new text.
+    /// Whether Tab or Esc may put back what Cứu chữ changed: right after it,
+    /// within `RESCUE_TAKE_BACK`, in the same field, with no click between.
+    fn rescue_undo_key(&self, ctx: &ITfContext, vk: usize, r: &Rescued) -> bool {
+        (vk == VK_TAB.0 as usize || vk == VK_ESCAPE.0 as usize)
+            && !modifier_down()
+            && !key_down(VK_SHIFT.0)
+            && self.inner.borrow().retype
+            && r.field == ctx_id(ctx)
+            && r.at.elapsed() <= RESCUE_TAKE_BACK
+            && click_mark() == r.clicks
+    }
+
+    /// OnTestKeyDown's part of `take_back_rescue`: whether to claim the key.
+    /// The text changes only when the key is dispatched: a WPF handler may
+    /// take it between the two. Any other key keeps the new text.
+    fn rescue_key(&self, ctx: &ITfContext, vk: usize) -> bool {
+        if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
+            return false;
+        }
+        let r = self.inner.borrow_mut().rescued.take();
+        let Some(r) = r else { return false };
+        let claim = self.rescue_undo_key(ctx, vk, &r);
+        if claim {
+            self.inner.borrow_mut().rescued = Some(r);
+        }
+        claim
+    }
+
+    /// Tab or Esc right after Cứu chữ puts back the keys as typed, with the
+    /// caret where Cứu chữ left it and the new text still before it.
+    /// Otherwise the key goes to the app.
     fn take_back_rescue(&self, ctx: &ITfContext, vk: usize) -> bool {
         if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
             return false;
         }
-        let Some(r) = self.inner.borrow_mut().rescued.take() else { return false };
-        let undo_key = (vk == VK_TAB.0 as usize || vk == VK_ESCAPE.0 as usize) && !modifier_down() && !key_down(VK_SHIFT.0);
-        if !undo_key || r.field != ctx_id(ctx) || r.at.elapsed() > RESCUE_TAKE_BACK || click_mark() != r.clicks {
+        let r = self.inner.borrow_mut().rescued.take();
+        let Some(r) = r else { return false };
+        if !self.rescue_undo_key(ctx, vk, &r) {
             return false;
         }
-        let back = self.replace_typed(ctx, &r.marked, &r.typed);
+        let back = !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret)), Replaced::No);
         config::log(if back { "retype: put back as typed" } else { "retype: not put back, the text changed" });
         if back {
             self.inner.borrow_mut().word.moved();
@@ -4451,35 +4494,70 @@ impl TextService_Impl {
         back
     }
 
-    /// Replaces `from` before the caret with `to`, when nothing is selected
-    /// and `from` starts a word there: not joined to a letter or digit typed
-    /// before the keys were kept. True once the field reads `to` back.
-    fn replace_typed(&self, ctx: &ITfContext, from: &str, to: &str) -> bool {
-        let done = Rc::new(Cell::new(false));
+    /// Replaces `from` before the caret with `to`, when the field has one
+    /// selection, empty, at `at` if given, and `from` starts a word there:
+    /// after whitespace, ASCII punctuation or nothing, not joined to text
+    /// typed before the keys were kept.
+    fn replace_typed(&self, ctx: &ITfContext, from: &str, to: &str, at: Option<ITfRange>) -> Replaced {
+        let done = Rc::new(RefCell::new(Replaced::No));
         let out = done.clone();
-        let (ctx2, from, to) = (ctx.clone(), from.to_owned(), to.to_owned());
+        let (ctx2, from, mut to) = (ctx.clone(), from.to_owned(), to.to_owned());
         let ran = self.edit(ctx, true, move |ec| {
+            if edit::selection_count(&ctx2, ec)? != 1 {
+                return Ok(());
+            }
             let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
             if !edit::is_empty(&sel, ec)? {
                 config::detail("retype: text is selected");
                 return Ok(());
             }
-            let units = from.encode_utf16().count();
-            // Chromium's contenteditable reports a trailing space as U+00A0.
-            let before = edit::text_before(&sel, ec, units + 1)?.replace('\u{a0}', " ");
-            let Some(lead) = before.strip_suffix(from.as_str()) else { return Ok(()) };
-            if lead.chars().next_back().is_some_and(char::is_alphanumeric) {
-                config::detail("retype: joined to a word before it");
+            if let Some(at) = &at
+                && !unsafe { sel.IsEqualStart(ec, at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
+            {
                 return Ok(());
             }
-            edit::replace_before(&ctx2, ec, &sel, units, &to, 0)?;
+            let units = from.encode_utf16().count();
+            let before = edit::text_before(&sel, ec, units + 1)?;
+            // Chromium's contenteditable reports a trailing space as U+00A0;
+            // it is written back as it was.
+            let nbsp = from.ends_with(' ') && before.ends_with('\u{a0}');
+            let read = if nbsp { format!("{} ", &before[..before.len() - '\u{a0}'.len_utf8()]) } else { before };
+            let Some(lead) = read.strip_suffix(from.as_str()) else { return Ok(()) };
+            // A lone half of a surrogate pair reads as U+FFFD: not a word start.
+            if lead.chars().next_back().is_some_and(|c| !c.is_whitespace() && !c.is_ascii_punctuation()) {
+                config::detail("retype: joined to the text before it");
+                return Ok(());
+            }
+            if nbsp && to.ends_with(' ') {
+                to.pop();
+                to.push('\u{a0}');
+            }
+            let r = edit::write_before(ec, &sel, units, &to, 0)?;
+            *out.borrow_mut() = Replaced::Written;
+            let Some(r) = r else { return Ok(()) };
+            edit::set_caret(&ctx2, ec, &r)?;
             let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
-            let after = edit::text_before(&sel, ec, to.encode_utf16().count())?.replace('\u{a0}', " ");
-            out.set(after == to);
+            if edit::text_before(&sel, ec, to.encode_utf16().count())? == to
+                && let Some((_, caret)) = caret_at(&ctx2, &sel, ec)
+            {
+                *out.borrow_mut() = Replaced::Checked(caret);
+            }
             Ok(())
         });
-        ran && done.get()
+        if !ran {
+            return Replaced::No;
+        }
+        done.replace(Replaced::No)
     }
+}
+
+/// What `replace_typed` did.
+enum Replaced {
+    No,
+    /// Written, but the caret or the text after it could not be read.
+    Written,
+    /// Written and read back, the caret after it.
+    Checked(ITfRange),
 }
 
 /// How long after Cứu chữ Tab or Esc still puts the keys back.
@@ -4492,6 +4570,14 @@ struct Rescued {
     marked: String,
     at: std::time::Instant,
     clicks: Option<(u32, u32)>,
+    caret: ITfRange,
+}
+
+/// Cứu chữ starts over in another field or context.
+fn forget_rescue(inner: &mut Inner) {
+    inner.kept.clear();
+    inner.kept_scope = None;
+    inner.rescued = None;
 }
 
 /// The clicks seen on this thread, to tell whether one came between two
@@ -4517,11 +4603,23 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
     }
 
     fn OnPushContext(&self, _pic: Ref<ITfContext>) -> Result<()> {
-        Ok(())
+        guard("OnPushContext", || {
+            // Called back while a key holds the state: left to the next focus change.
+            if let Ok(mut inner) = self.inner.try_borrow_mut() {
+                forget_rescue(&mut inner);
+            }
+            Ok(())
+        })
     }
 
     fn OnPopContext(&self, _pic: Ref<ITfContext>) -> Result<()> {
-        Ok(())
+        guard("OnPopContext", || {
+            // Called back while a key holds the state: left to the next focus change.
+            if let Ok(mut inner) = self.inner.try_borrow_mut() {
+                forget_rescue(&mut inner);
+            }
+            Ok(())
+        })
     }
 }
 
