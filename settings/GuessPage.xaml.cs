@@ -17,6 +17,8 @@ namespace NgoSen.Settings
             Reload();
         }
 
+        bool chat;
+
         /// Shows the saved values without saving them again.
         public void Reload()
         {
@@ -29,6 +31,7 @@ namespace NgoSen.Settings
             Level.SelectedItem = Level.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == level)
                 ?? Level.Items[0];
             Learn.IsChecked = Store.Get("LearnDiacritics") != "0";
+            chat = Store.Get("ChatShorthand") == "1";
             var keep = Store.Get("KeepAfter");
             Keep.SelectedItem = Keep.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == keep)
                 ?? Keep.Items[1];
@@ -49,12 +52,13 @@ namespace NgoSen.Settings
             LevelHelp.SetResourceReference(TextBlock.ForegroundProperty, on ? "TextFillColorSecondaryBrush" : "TextFillColorDisabledBrush");
         }
 
-        // Nothing learns while nothing guesses, and the count only matters
-        // while learning.
+        // Nothing learns while nothing guesses, except the chat abbreviations
+        // taken back (Gõ tắt page), which the same switch stops. The count
+        // only matters while Đoán chữ learns.
         void ShowLearn()
         {
             var guessing = Marks.IsChecked == true || Fix.IsChecked == true;
-            Dim(LearnCard, LearnLabel, LearnHelp, guessing);
+            Dim(LearnCard, LearnLabel, LearnHelp, guessing || chat);
             Dim(KeepCard, KeepLabel, KeepHelp, guessing && Learn.IsChecked == true);
         }
 

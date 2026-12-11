@@ -33,6 +33,9 @@ pub fn learns_in_app(exe: &str) -> bool {
 }
 
 /// While typing, what was learned is saved at most this often.
+/// How long a save started on its own thread may still be writing.
+const SAVE_RUNS: Duration = Duration::from_secs(10);
+
 pub const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// What a store in this process has been told and when it last saved.
@@ -101,7 +104,20 @@ impl Saver {
     /// Whether to save now, as when the field loses focus: while learning,
     /// or once after it stopped for what was learned before; counted as done.
     pub fn save_now(&mut self, now: Instant) -> bool {
-        let due = self.learning || std::mem::take(&mut self.owed);
+        let due = self.learning || self.owed;
+        if due {
+            self.last_save = Some(now);
+        }
+        due
+    }
+
+    /// Whether to wait for a save as the app may close: while learning, while
+    /// owed, or within `SAVE_RUNS` of a save that may still be writing.
+    /// Otherwise there is nothing to write, and waiting for the files' lock
+    /// could hold up the app. Counted as done.
+    pub fn save_at_exit(&mut self, now: Instant) -> bool {
+        let running = self.last_save.is_some_and(|at| now.duration_since(at) < SAVE_RUNS);
+        let due = self.learning || std::mem::take(&mut self.owed) || running;
         if due {
             self.last_save = Some(now);
         }
@@ -172,9 +188,9 @@ pub fn save_now() -> bool {
 /// method go; an error says what was not saved.
 pub fn save_and_wait() -> Result<bool, String> {
     let Some(store) = store() else { return Ok(false) };
-    // Whatever the switch says now: a save may still be owed, or running on
-    // its thread. With nothing learned, the core writes nothing.
-    saver().save_now(Instant::now());
+    if !saver().save_at_exit(Instant::now()) {
+        return Ok(false);
+    }
     store.save_and_wait().map(|()| true)
 }
 
@@ -258,8 +274,9 @@ mod tests {
             assert!(s.save_now(Instant::now()));
             s.want(false, 3);
             assert_eq!(s.apply(&store), Applied::Off);
-            assert!(s.save_now(Instant::now()), "once, for what was learned before the switch");
-            assert!(!s.save_now(Instant::now()), "a frozen store has nothing more to save");
+            assert!(s.save_now(Instant::now()), "for what was learned before the switch");
+            assert!(s.save_at_exit(Instant::now()), "owed until the app may close");
+            assert!(!s.save_at_exit(Instant::now() + SAVE_RUNS), "a frozen store has nothing more to save");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -310,8 +327,10 @@ mod tests {
         s.want(false, 2);
         s.apply(&store);
         let t = Instant::now();
-        assert!(s.save_now(t));
-        assert!(!s.save_now(t));
+        assert!(s.save_now(t), "at a focus change");
+        assert!(s.save_now(t), "still owed: that save may not have started");
+        assert!(s.save_at_exit(t), "as the app may close");
+        assert!(!s.save_at_exit(t + SAVE_RUNS), "nothing left");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -16,7 +16,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
-    GUID_PROP_INPUTSCOPE, IS_PASSWORD, IS_PRIVATE, ITfInputScope, InputScope,
+    GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN,
+    IS_PASSWORD, IS_PRIVATE, ITfInputScope, InputScope,
     GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, IEnumTfDisplayAttributeInfo,
     ITfCompartment, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfDisplayAttributeInfo,
     ITfLangBarItemButton, ITfLangBarItemMgr,
@@ -523,6 +524,10 @@ fn at_word_end(sel: &ITfRange, ec: u32) -> Result<bool> {
     Ok(edit::is_empty(sel, ec)? || edit::char_after(sel, ec)?.is_none())
 }
 
+/// Input scopes that ask not to be learned from.
+const PRIVATE_SCOPES: [InputScope; 6] =
+    [IS_PRIVATE, IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
+
 /// Whether the field set the keyboard-disabled compartment, as browsers do
 /// for password fields.
 fn keyboard_disabled(ctx: &ITfContext) -> bool {
@@ -673,44 +678,57 @@ impl TextService_Impl {
         off
     }
 
-    /// `private_field` for `ctx`, read at its first key after a focus. Kept
-    /// for the context: Chromium gives IS_PRIVATE to a whole window, and
-    /// password fields also turn the keyboard off, read at each key.
+    /// `private_field` for `ctx`, kept through a word. Only a change is
+    /// logged.
     fn private_here(&self, ctx: &ITfContext) -> bool {
         let id = ctx_id(ctx);
-        if let Some((seen, private)) = self.inner.borrow().private
-            && seen == id
+        // Read again at each word's first key: a host may change the scope
+        // without a new context.
+        let word_start = self.inner.borrow().word.shown().is_empty();
+        let known = self.inner.borrow().private.filter(|(seen, _)| *seen == id).map(|(_, private)| private);
+        if let Some(private) = known
+            && !word_start
         {
             return private;
         }
-        let Some(private) = self.private_field(ctx) else {
-            // Unknown is taken as private, for this key only.
-            config::detail("input scopes: not read, the app is busy");
-            return true;
-        };
-        if private {
+        // A busy app may not answer at a word's first key: what it said last
+        // stands. Never read is taken as private, for this key only.
+        let Some(private) = self.private_field(ctx) else { return known.unwrap_or(true) };
+        let before = self.inner.borrow_mut().private.replace((id, private));
+        if private && before != Some((id, true)) {
             config::log("guessing: off, the field asks not to be learned from");
         }
-        self.inner.borrow_mut().private = Some((id, private));
         private
     }
 
     /// Whether the field asks not to be learned from: input scope
-    /// IS_PRIVATE (Chromium's Incognito and Guest fields) or IS_PASSWORD.
-    /// Đoán dấu does not run there, so nothing typed there is learned.
-    /// None when the app was busy: asked again at the next key.
+    /// IS_PRIVATE (Chromium's Incognito and Guest fields), a password or a
+    /// PIN. Đoán dấu does not run there, so nothing typed there is learned.
+    /// None when the app was busy or a scope it gave could not be read:
+    /// asked again at the next key. An app that keeps no scope is not
+    /// private.
     fn private_field(&self, ctx: &ITfContext) -> Option<bool> {
         let private = Rc::new(Cell::new(false));
         let out = private.clone();
         let ctx2 = ctx.clone();
+        // Answered at one place at least.
+        let read = Rc::new(Cell::new(false));
+        let read_out = read.clone();
         let body = move |ec| {
-            let prop = unsafe { ctx2.GetAppProperty(&GUID_PROP_INPUTSCOPE)? };
+            let Ok(prop) = (unsafe { ctx2.GetAppProperty(&GUID_PROP_INPUTSCOPE) }) else {
+                read_out.set(true);
+                return Ok(());
+            };
             // Hosts put the scope on the text at the caret or on the whole
             // document (Chromium's IS_PRIVATE): both are read.
             let ranges = [edit::selection(&ctx2, ec).ok().flatten(), unsafe { ctx2.GetStart(ec) }.ok()];
             let mut found = Vec::new();
             for range in ranges.iter().flatten() {
-                let Ok(mut value) = (unsafe { prop.GetValue(ec, range) }) else { continue };
+                // Notepad fails here every time: it keeps no scope.
+                let Ok(mut value) = (unsafe { prop.GetValue(ec, range) }) else {
+                    read_out.set(true);
+                    continue;
+                };
                 let unknown = unsafe {
                     let v = &value.Anonymous.Anonymous;
                     if v.vt == VT_UNKNOWN { (*v.Anonymous.punkVal).clone() } else { None }
@@ -718,21 +736,36 @@ impl TextService_Impl {
                 unsafe {
                     let _ = VariantClear(&mut value);
                 }
-                let Some(scope) = unknown.and_then(|u| u.cast::<ITfInputScope>().ok()) else { continue };
+                let Some(scope) = unknown.and_then(|u| u.cast::<ITfInputScope>().ok()) else {
+                    read_out.set(true);
+                    continue;
+                };
                 let mut list: *mut InputScope = std::ptr::null_mut();
                 let mut count = 0u32;
-                if unsafe { scope.GetInputScopes(&mut list, &mut count) }.is_ok() && !list.is_null() {
+                if unsafe { scope.GetInputScopes(&mut list, &mut count) }.is_err() {
+                    continue;
+                }
+                read_out.set(true);
+                if !list.is_null() {
                     found.extend_from_slice(unsafe { std::slice::from_raw_parts(list, count as usize) });
                     unsafe { CoTaskMemFree(Some(list as *const _)) };
                 }
             }
             config::detail(&format!("input scopes: {:?}", found.iter().map(|s| s.0).collect::<Vec<_>>()));
-            out.set(found.iter().any(|s| *s == IS_PRIVATE || *s == IS_PASSWORD));
+            out.set(found.iter().any(|s| PRIVATE_SCOPES.contains(s)));
             Ok(())
         };
         match self.request(ctx, sync_flags(false), body) {
-            Granted::Ran => Some(private.get()),
-            _ => None,
+            // A private scope found counts even when another read failed.
+            Granted::Ran if private.get() || read.get() => Some(private.get()),
+            Granted::Ran => {
+                config::detail("input scopes: could not be read");
+                None
+            }
+            _ => {
+                config::detail("input scopes: not read, the app is busy");
+                None
+            }
         }
     }
 

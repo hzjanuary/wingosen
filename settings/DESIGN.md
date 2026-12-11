@@ -58,7 +58,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   default), one for fixing mistyped words ("Sửa chữ gõ sai", on by default), each with an example at
   the typed size, then "Sửa mạnh tay đến đâu" (Thận trọng, Vừa, Mạnh), disabled rather than hidden
   while fixing is off. A secondary line names where guessing does not run. Then a "Học" heading:
-  "Học từ chữ bạn gõ" (on by default, disabled while both switches above are off), "Giữ chữ như
+  "Học từ chữ bạn gõ" (on by default, disabled while both switches above and the chat abbreviations
+  on Gõ tắt are off: it also stops counting their take-backs), "Giữ chữ như
   đã gõ khi trả về" (Một, Hai, Ba lần; disabled while not learning), a card with "Quên hết…", and a
   closed expander "Học thế nào, lưu ở đâu" with what is kept, when and where. Then Gõ thử. The
   switches read as the input method does: only 1 turns marks on, only 0 turns fixing or learning
