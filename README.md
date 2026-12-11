@@ -18,6 +18,13 @@ apps such as WPS Office load the x86 one.
 - Ctrl+Shift tapped on their own switches between Vietnamese and English, as does a click
   on the taskbar icon (V / E). The installer turns off Windows' own Ctrl+Shift layout
   hotkey and the uninstaller puts it back. The mode is remembered across sign-ins.
+- Cứu chữ: text typed in English by mistake (`tieengs vieetj`) is typed again with marks
+  (`tiếng việt`) when Ctrl+Shift switches to Vietnamese; Tab or Esc within 5 seconds puts
+  it back. Only when every word takes marks and none is a common English word (`check
+  this` stays), only up to a click, a shortcut or a key such as an arrow or Enter, and only
+  where the text can be read back (Notepad, browsers, VS Code's editor): not in terminals,
+  Notepad++, Zalo, Java apps or password fields, nor after a switch from the taskbar. Off
+  with the DWORD `RetypeAfterSwitch` = 0. The keys are kept in memory only.
 - Lock key: a tap of Ctrl alone (or Shift, or off) keeps the word being typed as shown,
   so the next keys do not combine with it. Where words are rewritten in place (Notepad,
   WPF apps), taps in a row swap a word typed with letters only between its keys and its

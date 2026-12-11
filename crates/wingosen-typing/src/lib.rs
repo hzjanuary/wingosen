@@ -11,6 +11,7 @@ mod guess;
 mod learning;
 mod lists;
 mod macros;
+mod retype;
 mod shorthand;
 mod tap;
 mod terminal;
@@ -22,6 +23,7 @@ pub use macros::{
     valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
+pub use retype::{KeptKeys, MAX_KEPT, retyped};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_letters};
 pub use terminal::{TERMINAL_READ, TerminalCheck};

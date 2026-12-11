@@ -13,7 +13,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
-    VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::TextServices::{
     GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN,
@@ -235,6 +235,16 @@ struct Inner {
     tap_clicks: u32,
     /// English: every key goes to the app untouched.
     english: bool,
+    /// Cứu chữ: the keys typed while English, for the field they went to.
+    kept: wingosen_typing::KeptKeys,
+    /// Clicks seen when a key was last kept (`click_mark`).
+    kept_clicks: Option<(u32, u32)>,
+    /// The key OnTestKeyDown kept, so OnKeyDown does not keep it again.
+    kept_tested: Option<usize>,
+    /// The text Cứu chữ just changed: Tab or Esc right after puts it back.
+    rescued: Option<Rescued>,
+    /// RetypeAfterSwitch.
+    retype: bool,
     /// The focused field turned the keyboard off, see `keyboard_off`.
     keyboard_off: bool,
     /// Whether the context asks not to be learned from, read once per
@@ -382,6 +392,11 @@ impl TextService {
                 lock_boundary: false,
                 tap_clicks: 0,
                 english: false,
+                kept: wingosen_typing::KeptKeys::default(),
+                kept_clicks: None,
+                kept_tested: None,
+                rescued: None,
+                retype: true,
                 keyboard_off: false,
                 private: None,
                 shared: None,
@@ -549,7 +564,7 @@ fn reload_learned() {
 }
 
 /// Input scopes that ask not to be learned from.
-const PRIVATE_SCOPES: [InputScope; 6] =
+static PRIVATE_SCOPES: [InputScope; 6] =
     [IS_PRIVATE, IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
 
 /// Whether the field set the keyboard-disabled compartment, as browsers do
@@ -732,6 +747,17 @@ impl TextService_Impl {
     /// asked again at the next key. An app that keeps no scope is not
     /// private.
     fn private_field(&self, ctx: &ITfContext) -> Option<bool> {
+        self.field_has_scope(ctx, &PRIVATE_SCOPES)
+    }
+
+    /// Whether the field is for a password or a PIN, by its input scope;
+    /// None when that could not be read. An Incognito field is not one.
+    fn password_field(&self, ctx: &ITfContext) -> Option<bool> {
+        self.field_has_scope(ctx, &PRIVATE_SCOPES[1..])
+    }
+
+    /// Whether the field's input scope is one of `scopes`, see `private_field`.
+    fn field_has_scope(&self, ctx: &ITfContext, scopes: &'static [InputScope]) -> Option<bool> {
         let private = Rc::new(Cell::new(false));
         let out = private.clone();
         let ctx2 = ctx.clone();
@@ -767,7 +793,7 @@ impl TextService_Impl {
                 }
             }
             config::detail(&format!("input scopes: {:?}", found.iter().map(|s| s.0).collect::<Vec<_>>()));
-            out.set(found.iter().any(|s| PRIVATE_SCOPES.contains(s)));
+            out.set(found.iter().any(|s| scopes.contains(s)));
             Ok(())
         };
         match self.request(ctx, sync_flags(false), body) {
@@ -3104,6 +3130,8 @@ impl TextService_Impl {
             inner.tail.reset();
             inner.queued = None;
             inner.terminal.focus();
+            inner.kept.clear();
+            inner.rescued = None;
             // A word kept for its window is checked at the next key instead.
             if inner.recall.as_ref().is_some_and(|r| r.hwnd == 0) {
                 inner.recall = None;
@@ -3451,6 +3479,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.console_del = config::console_del();
                     inner.force_console = config::listed_console();
                     inner.lock_key = config::lock_word_key();
+                    inner.retype = config::retype_after_switch();
                     inner.guess = config::guess_options();
                     inner.logging = config::reload_log_level() >= 1;
                     wingosen_typing::set_settings(config::typing_settings());
@@ -3519,6 +3548,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard("OnTestKeyDown", || {
             self.tap_down(wparam.0);
             if self.inner.borrow().english {
+                self.keep_key_while_off(pic.as_ref(), wparam.0);
+                self.inner.borrow_mut().kept_tested = Some(wparam.0);
                 return Ok(false.into());
             }
             if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
@@ -3532,6 +3563,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             };
             if self.keyboard_off(ctx) {
                 return Ok(false.into());
+            }
+            if self.take_back_rescue(ctx, wparam.0) {
+                self.inner.borrow_mut().swallow = Some(wparam.0);
+                return Ok(true.into());
             }
             if self.confirm_vanished(ctx, wparam.0) {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
@@ -3553,6 +3588,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             // Ctrl and Shift come here without OnTestKeyDown.
             self.tap_down(wparam.0);
             if self.inner.borrow().english {
+                // Some apps send keys here without OnTestKeyDown (Notepad).
+                if self.inner.borrow_mut().kept_tested.take() != Some(wparam.0) {
+                    self.keep_key_while_off(pic.as_ref(), wparam.0);
+                }
                 return Ok(false.into());
             }
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
@@ -3560,6 +3599,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(false.into());
             }
             if self.inner.borrow_mut().swallow.take() == Some(wparam.0) {
+                return Ok(true.into());
+            }
+            if self.take_back_rescue(ctx, wparam.0) {
                 return Ok(true.into());
             }
             let tested = self.inner.borrow_mut().tested.take();
@@ -3748,6 +3790,8 @@ const SETTINGS_COMPARTMENT: GUID = GUID::from_u128(0xe4c81f5d_fcd7_439d_b220_ae2
 fn forget_for_mode(inner: &mut Inner) {
     // Keys typed in the other mode were not seen: the caret may be anywhere.
     inner.word.moved();
+    inner.kept.clear();
+    inner.rescued = None;
     inner.tail.reset();
     inner.recall = None;
     inner.replay = None;
@@ -3859,6 +3903,7 @@ impl TextService_Impl {
         config::load_macros();
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
+        inner.retype = config::retype_after_switch();
         inner.guess = guess;
         preload_store_if_used(inner.guess);
         let button = inner.button.clone();
@@ -4281,6 +4326,10 @@ impl TextService_Impl {
 
     fn switch_mode(&self, ctx: Option<&ITfContext>, how: &str) {
         let vietnamese = self.inner.borrow().english;
+        let (kept, clicks) = {
+            let mut inner = self.inner.borrow_mut();
+            (std::mem::take(&mut inner.kept), inner.kept_clicks)
+        };
         // The word typed so far stays as it is.
         self.end_any_composition(ctx);
         self.inner.borrow_mut().english = !vietnamese;
@@ -4289,7 +4338,166 @@ impl TextService_Impl {
         self.set_shared_mode(vietnamese);
         config::save_vietnamese(vietnamese);
         config::log(&format!("mode: {} ({how})", mode_name(vietnamese)));
+        // Not from the taskbar: the field the keys went to is not known.
+        if vietnamese && let Some(ctx) = ctx {
+            self.retype_kept(ctx, kept, clicks);
+        }
     }
+
+    /// Keeps a key typed while English for Cứu chữ (`retype_kept`). Only
+    /// while the text before the caret is known to be those keys: a click,
+    /// a shortcut or a key that types no character starts over. Never
+    /// logged.
+    fn keep_key_while_off(&self, ctx: Option<&ITfContext>, vk: usize) {
+        if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
+            return;
+        }
+        let clicks = click_mark();
+        let mut inner = self.inner.borrow_mut();
+        if !inner.retype {
+            return;
+        }
+        let Some(ctx) = ctx.filter(|c| !keyboard_disabled(c)) else {
+            inner.kept.clear();
+            return;
+        };
+        let id = ctx_id(ctx);
+        if clicks.is_none() || clicks != std::mem::replace(&mut inner.kept_clicks, clicks) || modifier_down() {
+            inner.kept.clear();
+        }
+        if modifier_down() || clicks.is_none() {
+            return;
+        }
+        // A code editor's terminal shows none of these keys (`TerminalCheck`).
+        inner.terminal.key();
+        if vk == VK_BACK.0 as usize {
+            inner.kept.back(id);
+            inner.terminal.back();
+            return;
+        }
+        match typed_char(vk) {
+            Some(c) => {
+                inner.kept.typed(id, c);
+                inner.terminal.typed(c);
+            }
+            None => inner.kept.clear(),
+        }
+    }
+
+    /// Cứu chữ, as Vietnamese is switched on: the keys typed while English,
+    /// typed again with marks in place of what they typed, when they are
+    /// surely Vietnamese (`wingosen_typing::retyped`). Only in fields whose
+    /// text can be read and checked first: not in consoles, terminals,
+    /// Notepad++ (read through its window), IMM32 apps or apps typed as keys,
+    /// nor in password fields.
+    fn retype_kept(&self, ctx: &ITfContext, mut kept: wingosen_typing::KeptKeys, clicks: Option<(u32, u32)>) {
+        let id = ctx_id(ctx);
+        let Some(typed) = kept.take(id) else { return };
+        if !self.inner.borrow().retype {
+            return;
+        }
+        let n = typed.chars().count();
+        if clicks.is_none() || click_mark() != clicks {
+            config::detail("retype: a click since the last key, left as typed");
+            return;
+        }
+        let route_reads = {
+            let inner = self.inner.borrow();
+            !inner.console
+                && !inner.as_keys
+                && !inner.via_window.contains(&id)
+                && !is_imm_emulated(ctx)
+                && !(config::code_editor() && !inner.terminal.normal())
+        };
+        if !route_reads {
+            config::detail("retype: not in this field");
+            return;
+        }
+        if keyboard_disabled(ctx) || self.password_field(ctx) != Some(false) {
+            config::log("retype: not in a password field");
+            return;
+        }
+        let Some(marked) = wingosen_typing::retyped(&typed) else {
+            config::detail(&format!("retype: {n} keys left as typed"));
+            return;
+        };
+        if self.replace_typed(ctx, &typed, &marked) {
+            config::log(&format!("retype: {n} keys typed again with marks"));
+            let mut inner = self.inner.borrow_mut();
+            inner.word.moved();
+            inner.rescued = Some(Rescued { field: id, typed, marked, at: std::time::Instant::now(), clicks });
+        } else {
+            config::log(&format!("retype: {n} keys not found before the caret, left as typed"));
+        }
+    }
+
+    /// Tab or Esc right after Cứu chữ puts back the keys as typed, in the same
+    /// field, with no click between and the new text still before the caret.
+    /// Otherwise the key goes to the app; any other key keeps the new text.
+    fn take_back_rescue(&self, ctx: &ITfContext, vk: usize) -> bool {
+        if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
+            return false;
+        }
+        let Some(r) = self.inner.borrow_mut().rescued.take() else { return false };
+        let undo_key = (vk == VK_TAB.0 as usize || vk == VK_ESCAPE.0 as usize) && !modifier_down() && !key_down(VK_SHIFT.0);
+        if !undo_key || r.field != ctx_id(ctx) || r.at.elapsed() > RESCUE_TAKE_BACK || click_mark() != r.clicks {
+            return false;
+        }
+        let back = self.replace_typed(ctx, &r.marked, &r.typed);
+        config::log(if back { "retype: put back as typed" } else { "retype: not put back, the text changed" });
+        if back {
+            self.inner.borrow_mut().word.moved();
+        }
+        back
+    }
+
+    /// Replaces `from` before the caret with `to`, when nothing is selected
+    /// and `from` starts a word there: not joined to a letter or digit typed
+    /// before the keys were kept. True once the field reads `to` back.
+    fn replace_typed(&self, ctx: &ITfContext, from: &str, to: &str) -> bool {
+        let done = Rc::new(Cell::new(false));
+        let out = done.clone();
+        let (ctx2, from, to) = (ctx.clone(), from.to_owned(), to.to_owned());
+        let ran = self.edit(ctx, true, move |ec| {
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            if !edit::is_empty(&sel, ec)? {
+                config::detail("retype: text is selected");
+                return Ok(());
+            }
+            let units = from.encode_utf16().count();
+            // Chromium's contenteditable reports a trailing space as U+00A0.
+            let before = edit::text_before(&sel, ec, units + 1)?.replace('\u{a0}', " ");
+            let Some(lead) = before.strip_suffix(from.as_str()) else { return Ok(()) };
+            if lead.chars().next_back().is_some_and(char::is_alphanumeric) {
+                config::detail("retype: joined to a word before it");
+                return Ok(());
+            }
+            edit::replace_before(&ctx2, ec, &sel, units, &to, 0)?;
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            let after = edit::text_before(&sel, ec, to.encode_utf16().count())?.replace('\u{a0}', " ");
+            out.set(after == to);
+            Ok(())
+        });
+        ran && done.get()
+    }
+}
+
+/// How long after Cứu chữ Tab or Esc still puts the keys back.
+const RESCUE_TAKE_BACK: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What Cứu chữ changed, for Tab or Esc right after (`take_back_rescue`).
+struct Rescued {
+    field: usize,
+    typed: String,
+    marked: String,
+    at: std::time::Instant,
+    clicks: Option<(u32, u32)>,
+}
+
+/// The clicks seen on this thread, to tell whether one came between two
+/// looks; None when they cannot be watched.
+fn click_mark() -> Option<(u32, u32)> {
+    clickwatch::start().then(|| (clickwatch::starts(), clickwatch::presses()))
 }
 
 impl ITfThreadMgrEventSink_Impl for TextService_Impl {
