@@ -24,14 +24,15 @@ apps such as WPS Office load the x86 one.
   marks (`tiếng`, `tieengs`, `tiếng`); a word shown as its keys (`tunx`) gets its marks
   at the first tap. Any other key ends the swapping.
 - Space and punctuation that types no mark end a word, and an English word the keys
-  turned Vietnamese comes back (`issue`, not `isue`). Where Backspace can take it back
+  turned Vietnamese comes back (`issue`, not `isue`). In terminals Enter brings it back
+  too (`less`, not `les`), with no macro or abbreviation. Where Backspace can take it back
   (not in terminals or Zalo, for example), Space also drops extra keys (`dduowjcd` gives
   `được `) and splits a kept word (`coongty` gives `công ty `); Backspace right after
   that Space brings back the word as it was shown before the Space (`đượcd`, `côngty`).
 - Macros (Gõ tắt): an abbreviation followed by Space or punctuation becomes its text,
   by default in the case the abbreviation was typed in. Enter expands it too where the
   word is rewritten in place or in a composition (Notepad, browsers, Electron apps), not in
-  Notepad++ or other apps rewritten through their window.
+  terminals, Notepad++ or other apps rewritten through their window.
   Macros do not reach Start search and other app-container apps, which may not read the
   table.
 - Chat abbreviations: common ones such as `ko` → `không` and `dc` → `được` expand,
