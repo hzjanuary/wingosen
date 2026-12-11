@@ -51,9 +51,14 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   288px. Below 900 wide the pane folds to its icons and the wordmark hides.
-- Pages: Gõ chữ, Gõ tắt, Phím, Giao diện, Kiểm tra máy, Giới thiệu.
+- Pages: Gõ chữ, Đoán chữ, Gõ tắt, Phím, Giao diện, Kiểm tra máy, Giới thiệu.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
+- Đoán chữ: a switch card for adding marks ("Thêm dấu cho chữ gõ không dấu (Đoán dấu)", off by
+  default), one for fixing mistyped words ("Sửa chữ gõ sai", on by default), each with an example at
+  the typed size, then "Sửa mạnh tay đến đâu" (Thận trọng, Vừa, Mạnh), disabled rather than hidden
+  while fixing is off. A secondary line names where guessing does not run, then Gõ thử. The
+  switches read as the input method does: only 1 turns marks on, only 0 turns fixing off.
 - Gõ tắt: the two macro switches as cards, then the chat abbreviations: a switch card ("Bung chữ
   viết tắt khi chat", on by default, two examples at the typed size) and a card with one line
   naming the abbreviations kept as typed and a "Xem danh sách" button that opens the whole list
@@ -78,6 +83,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 ## Keyboard
 
 - Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ thử;
+  Đoán chữ: the two switches, Sửa mạnh tay đến đâu, Gõ thử;
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
   Xoá; Phím: Phím chốt chữ; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm

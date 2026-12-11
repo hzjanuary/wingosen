@@ -150,6 +150,18 @@ fn guess_settings_mean_what_the_window_says() {
 }
 
 #[test]
+fn the_guess_page_reads_and_writes_what_the_input_method_does() {
+    let code = include_str!("../../../settings/GuessPage.xaml.cs");
+    let xaml = include_str!("../../../settings/GuessPage.xaml");
+    // Only 1 turns marks on and only 0 turns fixing off, as `guess_options`.
+    assert!(code.contains(r#"Store.Get("GuessDiacritics") == "1""#));
+    assert!(code.contains(r#"Store.Get("FixTypos") != "0""#));
+    for value in key("GuessFixStrength").values {
+        assert!(xaml.contains(&format!("Tag=\"{value}\"")), "the level list offers {value}");
+    }
+}
+
+#[test]
 fn the_check_page_reads_the_focus_line_the_input_method_writes() {
     // settings/Machine.cs takes each app's last "focus: document yes|no, ..."
     // line from the log for the copied report.
