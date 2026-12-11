@@ -102,6 +102,8 @@ pub struct Word {
     /// word end. Kept until the next one: changing it counts an expansion
     /// waiting to be taken back as kept.
     chat: bool,
+    /// The field asks not to be learned from, see `set_private`.
+    private: bool,
     /// What the last word end dropped, until the next key. Kept here: the
     /// host syncs with the field after the word end, which resets the engine.
     back: Option<TakeBack>,
@@ -206,6 +208,7 @@ impl Word {
             drop_tail: false,
             gives_back: false,
             chat: false,
+            private: false,
             back: None,
             held: false,
             locked: None,
@@ -266,6 +269,13 @@ impl Word {
             self.macros_given = Some(want);
         }
         typing
+    }
+
+    /// Says whether the field asks not to be learned from, as an Incognito
+    /// window's: chat abbreviations do not expand there, so their counts,
+    /// kept in a file, learn nothing from it. Taken up at the next word end.
+    pub fn set_private(&mut self, on: bool) {
+        self.private = on;
     }
 
     /// Lets Đoán dấu give marks to words ended here, with `store`; None stops
@@ -552,7 +562,7 @@ impl Word {
     /// typed may drop keys.
     fn arm_end(&mut self, end: Key) {
         // Which word ends expand a chat abbreviation is the engine's rule.
-        self.chat = self.gives_back;
+        self.chat = self.gives_back && !self.private;
         let on = self.drop_tail;
         self.typing().set_drop_kept_tail(on && end == Key::Char(' '));
     }

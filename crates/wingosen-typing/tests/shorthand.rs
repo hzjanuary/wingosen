@@ -344,3 +344,17 @@ fn a_users_macro_still_expands_at_any_punctuation() {
     set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
     assert_eq!(typed("vn@"), "việt nam@");
 }
+
+#[test]
+fn no_abbreviation_in_a_private_field() {
+    let _turn = turn();
+    let mut w = Word::new();
+    w.set_private(true);
+    let mut doc = String::new();
+    type_into(&mut w, &mut doc, "ko ", false);
+    assert_eq!(doc, "ko ");
+    w.set_private(false);
+    doc.clear();
+    type_into(&mut w, &mut doc, "ko ", false);
+    assert_eq!(doc, "không ");
+}

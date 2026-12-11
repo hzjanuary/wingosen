@@ -608,11 +608,13 @@ impl TextService_Impl {
     /// password fields): the store would learn what is typed there. Read at
     /// each key, as "show password" can switch it while focused.
     fn set_guess_here(&self, ctx: &ITfContext) {
+        let private = self.private_here(ctx);
+        self.inner.borrow_mut().word.set_private(private);
         let here = {
             let inner = self.inner.borrow();
             inner.guess.any() && !inner.as_keys && !(inner.console_del && inner.console)
         } && !keyboard_disabled(ctx)
-            && !self.private_here(ctx)
+            && !private
             && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
             // Only Scintilla on messagechars writes and takes back a guess
             // (`imm_end_safe`).
@@ -671,7 +673,9 @@ impl TextService_Impl {
         off
     }
 
-    /// `private_field` for `ctx`, read at its first key after a focus.
+    /// `private_field` for `ctx`, read at its first key after a focus. Kept
+    /// for the context: Chromium gives IS_PRIVATE to a whole window, and
+    /// password fields also turn the keyboard off, read at each key.
     fn private_here(&self, ctx: &ITfContext) -> bool {
         let id = ctx_id(ctx);
         if let Some((seen, private)) = self.inner.borrow().private
@@ -679,7 +683,11 @@ impl TextService_Impl {
         {
             return private;
         }
-        let Some(private) = self.private_field(ctx) else { return false };
+        let Some(private) = self.private_field(ctx) else {
+            // Unknown is taken as private, for this key only.
+            config::detail("input scopes: not read, the app is busy");
+            return true;
+        };
         if private {
             config::log("guessing: off, the field asks not to be learned from");
         }
@@ -3273,6 +3281,9 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let (tm, tid, cookie) = {
                 let mut inner = self.inner.borrow_mut();
                 inner.composition = None;
+                // As at a focus change: a pending take-back would keep the
+                // run open, and the save below would miss it.
+                inner.word.forget_take_back();
                 inner.word.reset();
                 (inner.thread_mgr.take(), inner.tid, inner.thread_mgr_cookie.take())
             };

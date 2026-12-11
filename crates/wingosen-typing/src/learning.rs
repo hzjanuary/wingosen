@@ -172,9 +172,9 @@ pub fn save_now() -> bool {
 /// method go; an error says what was not saved.
 pub fn save_and_wait() -> Result<bool, String> {
     let Some(store) = store() else { return Ok(false) };
-    if !saver().save_now(Instant::now()) {
-        return Ok(false);
-    }
+    // Whatever the switch says now: a save may still be owed, or running on
+    // its thread. With nothing learned, the core writes nothing.
+    saver().save_now(Instant::now());
     store.save_and_wait().map(|()| true)
 }
 
