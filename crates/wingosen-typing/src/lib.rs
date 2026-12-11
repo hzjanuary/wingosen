@@ -12,7 +12,7 @@ mod lists;
 mod macros;
 mod shorthand;
 mod tap;
-pub use guess::{Opened, SharedTable, Store, StoreFiles, preload_store, store};
+pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_strength, guess_options, preload_store, store};
 pub use lists::{lists, preload_lists};
 pub use macros::{
     MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz,
@@ -116,6 +116,10 @@ pub struct Word {
     retracted: Option<String>,
     /// The Đoán dấu store the host wants here, see `set_guess`.
     guess: Option<Store>,
+    /// What Đoán dấu does with that store, see `set_guess_options`.
+    options: GuessOptions,
+    /// The options the engine was last given.
+    options_given: Option<GuessOptions>,
     /// The word end last peeked for this word: when the field then shows it
     /// after the word, the app typed it and the engine takes it too.
     end_peeked: Option<char>,
@@ -212,21 +216,18 @@ impl Word {
             app_typed: None,
             end_note: "",
             guess_writes: true,
+            options: GuessOptions::default(),
+            options_given: None,
         }
     }
 
     fn typing(&mut self) -> &mut Typing {
         if self.typing.is_none() {
             let settings = settings();
-            let mut typing = Typing::new(&settings, lists());
-            // Punctuation or Enter after a word's Space leaves the word as the
-            // Space did: only the key right after a word is written over it.
-            let mut guessing = Guessing::default();
-            guessing.space_settles = true;
-            typing.set_guessing(guessing);
-            self.typing = Some(typing);
+            self.typing = Some(Typing::new(&settings, lists()));
             self.built_with = Some(settings);
             self.macros_given = None;
+            self.options_given = None;
             self.held = false;
         }
         if std::mem::take(&mut self.held) {
@@ -239,6 +240,18 @@ impl Word {
             && !self.lead.chars().next().is_some_and(joins_word);
         let want = (macros::generation(), whole && !self.found_start && !self.joined, self.chat);
         let typing = self.typing.as_mut().expect("made above");
+        if self.options_given != Some(self.options) {
+            // Punctuation or Enter after a word's Space leaves the word as the
+            // Space did: only the key right after a word is written over it.
+            // New options do not end the sentence being guessed.
+            typing.set_guessing(Guessing {
+                adds_marks: self.options.marks,
+                fixing: self.options.fixing,
+                space_settles: true,
+                ..Guessing::default()
+            });
+            self.options_given = Some(self.options);
+        }
         // The same store again keeps the sentence being guessed.
         typing.set_store(self.guess.as_ref());
         if self.macros_given != Some(want) {
@@ -259,6 +272,12 @@ impl Word {
     /// the sentence being guessed.
     pub fn set_guess(&mut self, store: Option<&Store>) {
         self.guess = store.cloned();
+    }
+
+    /// What Đoán dấu does where `set_guess` gives it a store: add marks, fix
+    /// mistyped words, or both. Taken up at the next key.
+    pub fn set_guess_options(&mut self, options: GuessOptions) {
+        self.options = options;
     }
 
     fn guessing(&self) -> bool {

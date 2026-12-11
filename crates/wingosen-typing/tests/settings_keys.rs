@@ -126,6 +126,28 @@ fn macro_switches_mean_what_the_window_says() {
 }
 
 #[test]
+fn guess_settings_mean_what_the_window_says() {
+    use wingosen_typing::{Fixing, GuessOptions, fix_strength, guess_options};
+    let marks = key("GuessDiacritics");
+    let fix = key("FixTypos");
+    let level = key("GuessFixStrength");
+    assert_eq!(marks.values, ["1", "0"]);
+    assert_eq!(fix.values, ["1", "0"]);
+    assert_eq!(level.values, ["cautious", "medium", "strong"]);
+    let table_level = fix_strength(Some(&level.default)).unwrap();
+    let table = guess_options(Some(marks.default.parse().unwrap()), Some(fix.default.parse().unwrap()), table_level);
+    // Unset reads as the table's defaults, which are the core's: marks off,
+    // fixing cautious, as on Linux.
+    assert_eq!(guess_options(None, None, fix_strength(None).unwrap()), table);
+    assert_eq!(table, GuessOptions::default());
+    assert_eq!(table.fixing, Fixing::default());
+    assert_eq!(guess_options(Some(1), Some(0), Fixing::Strong), GuessOptions { marks: true, fixing: Fixing::Off });
+    assert_eq!(fix_strength(Some("Medium")), Some(Fixing::Medium));
+    assert_eq!(fix_strength(Some("strong")), Some(Fixing::Strong));
+    assert_eq!(fix_strength(Some("bold")), None);
+}
+
+#[test]
 fn the_check_page_reads_the_focus_line_the_input_method_writes() {
     // settings/Machine.cs takes each app's last "focus: document yes|no, ..."
     // line from the log for the copied report.

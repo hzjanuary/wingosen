@@ -144,10 +144,17 @@ def main():
     a = ap.parse_args()
 
     cases = [k for k in KEYS if k[0] in a.cases.split(',')]
-    if any(k[0] == 'end-guess' for k in cases) and not set(a.apps.split(',')) <= GUESS_APPS:
+    if any(k[0] in ('end-guess', 'end-fix') for k in cases) and not set(a.apps.split(',')) <= GUESS_APPS:
         # Terminals and apps typed as keys keep the word as typed.
-        ap.error(f'--cases end-guess takes these apps only: {",".join(sorted(GUESS_APPS))}')
+        ap.error(f'--cases end-guess and end-fix take these apps only: {",".join(sorted(GUESS_APPS))}')
     settings = ime.parse_settings(a.set)
+    names = {k[0] for k in cases}
+    # Đoán dấu adds marks only with GuessDiacritics on; with it on, end-fix
+    # would get marks as well.
+    if 'end-guess' in names and settings.get('GuessDiacritics') != 1:
+        ap.error('--cases end-guess needs --set GuessDiacritics=1')
+    if 'end-fix' in names and settings.get('GuessDiacritics', 0) != 0:
+        ap.error('--cases end-fix runs with GuessDiacritics off')
     if settings:
         ime.settings(**settings)
     run = runlog.new_run(a.topic, f'latency-{a.label or a.state}',

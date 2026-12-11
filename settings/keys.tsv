@@ -13,4 +13,7 @@ TrayIcon	string	colour	colour|letters
 Macros	dword	1	1|0
 CapitalizeMacros	dword	1	1|0
 ChatShorthand	dword	1	1|0
+GuessDiacritics	dword	0	1|0
+FixTypos	dword	1	1|0
+GuessFixStrength	string	cautious	cautious|medium|strong
 Log	dword	0	0|1|2

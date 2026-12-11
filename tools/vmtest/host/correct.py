@@ -19,7 +19,7 @@ import apps
 import ime
 import probe
 import runlog
-from cases import (CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, GUESS_OFF_SENTENCES, GUESS_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES,
+from cases import (CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, FIX_SENTENCES, GUESS_OFF_SENTENCES, GUESS_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES,
                    LINE_SENTENCES, LOCK_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS)
 from vm import caret_blink, click, press, read_all, roll, shot
 
@@ -37,6 +37,10 @@ GUESS_APPS = ENTER_APPS | {'vscode', 'npp'}
 # Multiline fields on a route Đoán dấu stays off on (IMM32 compositions): the
 # guess suite expects the text as typed there.
 NO_GUESS_APPS = {'swingarea'}
+# The Đoán dấu switches, DWORDs, and the suites that set them:
+# (GuessDiacritics, FixTypos). Every other suite runs on the defaults.
+GUESS_KEYS = ('GuessDiacritics', 'FixTypos')
+GUESS_SUITES = {'guess': (1, 1), 'fixtypos': (0, 1), 'guess-off': (0, 0)}
 
 # Apps whose words are rewritten in place: a case may expect other text there
 # ({'in_place': ..., 'else': ...}), or in one app ({'npp': ..., 'else': ...}).
@@ -91,7 +95,7 @@ def main():
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
     ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret', 'lines', 'lock', 'dropkeys', 'shorthand', 'enter',
-                                        'guess', 'guess-off'],
+                                        'guess', 'guess-off', 'fixtypos'],
                     default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
@@ -106,7 +110,7 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter', 'guess', 'guess-off') and a.roll:
+    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter', *GUESS_SUITES) and a.roll:
         # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
         # down into the next key (Ctrl+D) where lock and dropkeys tap it alone.
         # Nor chords (SHIFT+SPACE in shorthand).
@@ -118,7 +122,7 @@ def main():
     if a.cases == 'enter' and not set(a.apps.split(',')) <= ENTER_APPS:
         # As for lines; and only the routes Enter ends the word on.
         ap.error(f'--cases enter takes these apps only: {",".join(sorted(ENTER_APPS))}')
-    if a.cases in ('guess', 'guess-off') and not set(a.apps.split(',')) <= GUESS_APPS | NO_GUESS_APPS:
+    if a.cases in GUESS_SUITES and not set(a.apps.split(',')) <= GUESS_APPS | NO_GUESS_APPS:
         # A case presses Enter: multiline editors only.
         ap.error(f'--cases {a.cases} takes these apps only: {",".join(sorted(GUESS_APPS | NO_GUESS_APPS))}')
     if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
@@ -139,35 +143,40 @@ def main():
         # Its cases tap Ctrl: another lock key (or none) fails a working build.
         ap.error(f'--cases {a.cases} needs LockWordKey unset or ctrl on the VM')
     settings = ime.parse_settings(a.set)
-    # The guess suites are the same keys with Đoán dấu on and off: the run
-    # with it off is the control.
-    if a.cases in ('guess', 'guess-off'):
-        want_guess = None if a.cases == 'guess' else 0
-        if settings.get('GuessMarks', want_guess) != want_guess:
-            ap.error(f'--cases {a.cases} sets GuessMarks itself')
-        settings['GuessMarks'] = want_guess
-    if a.cases in GATED:
-        # Their cases rely on words shown as typed while the keys go on
-        # ("issue" shows "isue"); Đoán dấu keeps a word that may be English
-        # as its keys at the start of a sentence. Run without it.
-        settings['GuessMarks'] = 0
-    # Put back as found, absent or not: the operator may have turned it off.
-    saved_guess = None
-    if 'GuessMarks' in settings:
-        saved_guess = ime.setting('GuessMarks')
-        kind = ime.setting_kind('GuessMarks')
+    # The guess suites are the same keys with Đoán dấu's switches on and off:
+    # guess-off is the control of guess. GATED suites rely on words shown as
+    # typed while the keys go on ("issue" shows "isue"); Đoán dấu keeps a word
+    # that may be English as its keys at the start of a sentence. They run
+    # with both switches off.
+    want_guess = GUESS_SUITES.get(a.cases) or ((0, 0) if a.cases in GATED else None)
+    if want_guess:
+        for name, value in zip(GUESS_KEYS, want_guess):
+            if settings.get(name, value) != value:
+                ap.error(f'--cases {a.cases} sets {name} itself')
+            settings[name] = value
+        # Their cases are for the cautious level.
+        if 'GuessFixStrength' in settings or ime.setting('GuessFixStrength') != '':
+            ap.error(f'--cases {a.cases} needs GuessFixStrength unset')
+    # Put back as found, absent or not: the operator may have set them.
+    saved_guess = {}
+    for name in GUESS_KEYS:
+        if name not in settings:
+            continue
+        saved = ime.setting(name)
+        kind = ime.setting_kind(name)
         # Put back as a DWORD: another type (which the service ignores) or
         # value would come back changed.
-        if saved_guess not in ('', '0', '1') or kind not in ('', 'DWord') or (saved_guess == '') != (kind == ''):
-            ap.error(f'GuessMarks on the VM reads {saved_guess!r} ({kind or "unset"}): cannot put it back after the run')
+        if saved not in ('', '0', '1') or kind not in ('', 'DWord') or (saved == '') != (kind == ''):
+            ap.error(f'{name} on the VM reads {saved!r} ({kind or "unset"}): cannot put it back after the run')
+        saved_guess[name] = saved
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.
     want_method = 'VNI' if a.cases == 'vni' else None
     if settings.get('InputMethod', want_method) != want_method:
         ap.error(f'--cases {a.cases} needs InputMethod={want_method or "(unset)"}')
     settings['InputMethod'] = want_method
-    # GuessMarks is set where the cleanup that puts it back runs.
-    guess_set = {'GuessMarks': settings.pop('GuessMarks')} if 'GuessMarks' in settings else {}
+    # The switches are set where the cleanup that puts them back runs.
+    guess_set = {name: settings.pop(name) for name in GUESS_KEYS if name in settings}
     if settings:
         ime.settings(**settings)
     if a.roll:
@@ -180,7 +189,7 @@ def main():
     cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES,
              'lines': LINE_SENTENCES, 'lock': LOCK_SENTENCES, 'dropkeys': DROP_SENTENCES,
              'shorthand': SHORTHAND_SENTENCES, 'enter': ENTER_SENTENCES, 'guess': GUESS_SENTENCES,
-             'guess-off': GUESS_OFF_SENTENCES}.get(a.cases, SENTENCES)
+             'guess-off': GUESS_OFF_SENTENCES, 'fixtypos': FIX_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label,
                           'set': {**settings, **guess_set}})
@@ -200,12 +209,11 @@ def main():
     if learns and not saved_counts:
         raise RuntimeError('shorthand counts not saved')
     try:
-        if guess_set:
-            want = guess_set['GuessMarks']
+        for name, want in guess_set.items():
             # Read back before any case runs: a run with the wrong value
-            # would score the other suite.
-            if not ime.restore_setting('GuessMarks', '' if want is None else str(want)):
-                raise RuntimeError(f'GuessMarks not set to {want}')
+            # would score another suite.
+            if not ime.restore_setting(name, '' if want is None else str(want)):
+                raise RuntimeError(f'{name} not set to {want}')
         caret_blink(False)
         out = open(run / 'results.jsonl', 'w')
         # The input method is global: set it where it is known to work.
@@ -299,14 +307,14 @@ def main():
         if saved_counts and ime.restore_shorthand_counts() != 'restored':
             lines.append('shorthand counts not restored')
             status = status or 2
-        if saved_guess is not None:
+        for name, saved in saved_guess.items():
             try:
-                restored = ime.restore_setting('GuessMarks', saved_guess)
+                restored = ime.restore_setting(name, saved)
             except Exception as e:  # noqa: BLE001
                 restored = False
-                lines.append(f'GuessMarks not restored: {e}')
+                lines.append(f'{name} not restored: {e}')
             if not restored:
-                lines.append(f'GuessMarks not put back to {saved_guess or "(unset)"}')
+                lines.append(f'{name} not put back to {saved or "(unset)"}')
                 status = status or 2
         if want_method:
             # Other tools probe with Telex keys: leave the VM on Telex. A
