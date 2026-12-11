@@ -642,7 +642,9 @@ impl TextService_Impl {
             // A letter watched before the switch is not replayed after it.
             inner.watch_letter = None;
             inner.watch_raw.clear();
+            inner.vanished = None;
             inner.vanished_word = None;
+            inner.seed_next = None;
             own_forget(&mut inner);
         }
         off
@@ -1663,6 +1665,10 @@ impl TextService_Impl {
             config::log("queued key dropped: no selection");
             return Ok(());
         };
+        if matches!(key, Queued::Lock) && keyboard_disabled(ctx) {
+            // A tap the field turned the keyboard off before: nothing to lock.
+            return Ok(());
+        }
         if matches!(key, Queued::Lock) {
             // A tap the app kept waiting is a plain lock: it never swaps the
             // word. A swap must stay in order with every key around it, and
