@@ -4427,7 +4427,7 @@ impl TextService_Impl {
             inner.word.moved();
             inner.rescued = Some(Rescued { field: id, typed, marked, at: std::time::Instant::now(), clicks });
         } else {
-            config::log(&format!("retype: {n} keys not found before the caret, left as typed"));
+            config::log(&format!("retype: {n} keys not found as a word before the caret, left as typed"));
         }
     }
 
