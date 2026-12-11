@@ -165,7 +165,23 @@ pub(crate) fn opened(store: &Store) -> Applied {
 }
 
 /// Saves in the background when one is due; costs a clock read otherwise.
+/// Set in a process that must not write the user's learned files (run as
+/// administrator): saves and reads again are skipped. It may still guess
+/// with what the files held when they opened.
+static FILES_LEFT_ALONE: AtomicBool = AtomicBool::new(false);
+
+pub fn leave_files_alone() {
+    FILES_LEFT_ALONE.store(true, Ordering::Release);
+}
+
+fn files_left_alone() -> bool {
+    FILES_LEFT_ALONE.load(Ordering::Acquire)
+}
+
 pub fn save_if_due() -> bool {
+    if files_left_alone() {
+        return false;
+    }
     let Some(store) = store() else { return false };
     if !saver().save_due(Instant::now()) {
         return false;
@@ -176,6 +192,9 @@ pub fn save_if_due() -> bool {
 
 /// Saves in the background, as when the user leaves a field.
 pub fn save_now() -> bool {
+    if files_left_alone() {
+        return false;
+    }
     let Some(store) = store() else { return false };
     if !saver().save_now(Instant::now()) {
         return false;
@@ -187,6 +206,9 @@ pub fn save_now() -> bool {
 /// Saves and waits until it is written, as when the app lets the input
 /// method go; an error says what was not saved.
 pub fn save_and_wait() -> Result<bool, String> {
+    if files_left_alone() {
+        return Ok(false);
+    }
     let Some(store) = store() else { return Ok(false) };
     let owed = {
         let mut saver = saver();
@@ -208,6 +230,9 @@ pub fn save_and_wait() -> Result<bool, String> {
 /// waits for the files' lock and for this app's save. `done` hears whether it
 /// read them, or why it failed.
 pub fn reload_soon(done: impl FnOnce(Result<bool, String>) + Send + 'static) {
+    if files_left_alone() {
+        return;
+    }
     let Some(store) = store() else { return };
     if RELOADING.swap(true, Ordering::AcqRel) {
         return;

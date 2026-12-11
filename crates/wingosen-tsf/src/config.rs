@@ -214,11 +214,24 @@ pub fn lock_word_key() -> Option<wingosen_typing::TapKey> {
 /// default 2). Code editors and app containers never learn: identifiers and
 /// commands are not Vietnamese, and a sandboxed app cannot write the shared
 /// file. Learning also needs Đoán dấu to run.
+/// `langbar::elevated`, read once: such a process writes no learned file.
+pub fn elevated() -> bool {
+    static ELEVATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ELEVATED.get_or_init(|| {
+        let elevated = crate::langbar::elevated();
+        if elevated {
+            // Saves and reads that would take the files' lock are skipped.
+            wingosen_typing::leave_files_alone();
+        }
+        elevated
+    })
+}
+
 pub fn learning(guess: wingosen_typing::GuessOptions) -> (bool, u8) {
     static APP_LEARNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let app = *APP_LEARNS.get_or_init(|| {
         let exe = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
-        exe.is_some_and(|e| wingosen_typing::learns_in_app(&e)) && !crate::langbar::sandboxed()
+        exe.is_some_and(|e| wingosen_typing::learns_in_app(&e)) && !crate::langbar::sandboxed() && !elevated()
     });
     let learn = wingosen_typing::learn_on(dword_value(&w!("LearnDiacritics")));
     (learn && app && guess.any(), wingosen_typing::keep_after(dword_value(&w!("KeepAfter"))))
@@ -251,7 +264,7 @@ pub fn load_macros() {
     log(&format!("chat shorthand: {}, counts {}", if chat { "on" } else { "off" }, if file.is_some() { "in file" } else { "in memory" }));
     // Counting kept abbreviations writes only keys the built-in table has, so
     // code editors count too; the learning switch stops it everywhere.
-    let learn = wingosen_typing::learn_on(dword_value(&w!("LearnDiacritics")));
+    let learn = wingosen_typing::learn_on(dword_value(&w!("LearnDiacritics"))) && !elevated();
     wingosen_typing::set_chat_shorthand(chat, learn, file.as_deref());
 }
 

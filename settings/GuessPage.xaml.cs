@@ -111,6 +111,9 @@ namespace NgoSen.Settings
             // Waits for the files' lock, which an app saving holds.
             var result = await Task.Run(Learned.ForgetAll);
             Forget.IsEnabled = true;
+            // Apps already open read the files again now, not at their next
+            // focus change.
+            if (result == Learned.Result.Done) Tsf.NotifySettingsChanged();
             if (result == Learned.Result.Done) MainWindow.ShowNote("Đã quên hết những gì Đoán dấu đã học.");
             else if (result == Learned.Result.NotInstalled) MainWindow.ShowError("Không quên được: chưa thấy Ngó Sen được cài trên máy này.");
             else MainWindow.ShowError("Không quên hết được. Thử lại sau, hoặc gửi “Chép thông tin máy” ở trang Kiểm tra máy.");

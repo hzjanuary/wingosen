@@ -524,6 +524,15 @@ fn at_word_end(sel: &ITfRange, ec: u32) -> Result<bool> {
     Ok(edit::is_empty(sel, ec)? || edit::char_after(sel, ec)?.is_none())
 }
 
+/// Takes in what other apps learned or forgot, on a thread of its own.
+fn reload_learned() {
+    wingosen_typing::reload_soon(|r| match r {
+        Ok(true) => config::detail("learned: read again"),
+        Ok(false) => {}
+        Err(e) => config::log(&format!("learned: not read again: {e}")),
+    });
+}
+
 /// Input scopes that ask not to be learned from.
 const PRIVATE_SCOPES: [InputScope; 6] =
     [IS_PRIVATE, IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
@@ -3033,11 +3042,7 @@ impl TextService_Impl {
             }
         } else {
             // Another app may have learned or forgotten meanwhile.
-            wingosen_typing::reload_soon(|r| match r {
-                Ok(true) => config::detail("learned: read again"),
-                Ok(false) => {}
-                Err(e) => config::log(&format!("learned: not read again: {e}")),
-            });
+            reload_learned();
         }
     }
 
@@ -3758,6 +3763,8 @@ impl TextService_Impl {
         preload_store_if_used(inner.guess);
         let button = inner.button.clone();
         drop(inner);
+        // Quên hết rings this too, once the files are forgotten.
+        reload_learned();
         // The taskbar keeps the icon it last asked for.
         if let Some(button) = button {
             button.redraw_icon();
