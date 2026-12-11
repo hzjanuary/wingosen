@@ -1,0 +1,193 @@
+//! Tells the integrated terminal of a code editor (VS Code and its forks)
+//! from the editor's other fields. The terminal is xterm.js: its hidden text
+//! field reports only what an input method commits, and the keys xterm.js
+//! takes itself (`#`, digits, Backspace) never change it. Windows reports it
+//! like any other field of the editor, so each field there counts as a
+//! terminal until it shows such a key: words typed as commands are never
+//! changed, and a field of the editor may miss a few words' expansions until
+//! the first Backspace or punctuation.
+
+/// What a field of a code editor has shown since it got the focus.
+#[derive(Debug, Default)]
+pub struct TerminalCheck {
+    normal: bool,
+    /// Text before the caret at the field's last edit.
+    last: Option<String>,
+    watch: Option<Watch>,
+}
+
+/// A key left to the field, and the text before the caret when it went.
+#[derive(Debug)]
+enum Watch {
+    Typed(char, Option<String>),
+    Back(String),
+}
+
+impl TerminalCheck {
+    /// A field just got the focus: nothing is known of it yet.
+    pub fn focus(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether the field has shown a key it was given, as no terminal does.
+    pub fn normal(&self) -> bool {
+        self.normal
+    }
+
+    /// A key arrived: what the field did with the previous one is no
+    /// longer told apart from the edits this one brings.
+    pub fn key(&mut self) {
+        self.watch = None;
+    }
+
+    /// `ch` was left to the field to type, outside a composition. Space is
+    /// not watched: xterm.js lets it into its field.
+    pub fn typed(&mut self, ch: char) {
+        if !self.normal && ch != ' ' {
+            self.watch = Some(Watch::Typed(ch, self.last.clone()));
+        }
+    }
+
+    /// Backspace was left to the field, outside a composition.
+    pub fn back(&mut self) {
+        if !self.normal
+            && let Some(last) = self.last.clone().filter(|t| !t.is_empty())
+        {
+            self.watch = Some(Watch::Back(last));
+        }
+    }
+
+    /// The field reported an edit: `before` is the text before the caret,
+    /// `text_after` whether any follows it (xterm.js keeps its caret at the
+    /// end). True when this edit showed the field is no terminal.
+    pub fn edited(&mut self, before: &str, text_after: bool) -> bool {
+        let shows = text_after
+            || match &self.watch {
+                Some(Watch::Typed(ch, at_key)) => before.ends_with(*ch) && at_key.as_deref() != Some(before),
+                Some(Watch::Back(at_key)) => at_key != before,
+                None => false,
+            };
+        self.last = Some(before.to_owned());
+        if shows {
+            self.watch = None;
+        }
+        let now = shows && !self.normal;
+        self.normal |= shows;
+        now
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_field_counts_as_a_terminal() {
+        let mut t = TerminalCheck::default();
+        assert!(!t.normal());
+        assert!(!t.edited("abc", false));
+        assert!(!t.normal());
+    }
+
+    #[test]
+    fn text_after_the_caret_is_no_terminal() {
+        let mut t = TerminalCheck::default();
+        assert!(t.edited("", true));
+        assert!(t.normal());
+        // Shown once is enough.
+        assert!(!t.edited("", true));
+        assert!(t.normal());
+    }
+
+    #[test]
+    fn a_typed_key_shown_is_no_terminal() {
+        let mut t = TerminalCheck::default();
+        t.edited("", false);
+        t.key();
+        t.typed('#');
+        assert!(t.edited("#", false));
+    }
+
+    #[test]
+    fn a_typed_key_never_shown_stays_a_terminal() {
+        let mut t = TerminalCheck::default();
+        t.edited("", false);
+        t.key();
+        t.typed('#');
+        // The next key's composition commits a word ending in '#'.
+        t.key();
+        assert!(!t.edited("ab#", false));
+        assert!(!t.normal());
+    }
+
+    #[test]
+    fn a_typed_key_already_before_the_caret_shows_nothing() {
+        let mut t = TerminalCheck::default();
+        t.edited("ab#", false);
+        t.key();
+        t.typed('#');
+        assert!(!t.edited("ab#", false));
+        assert!(!t.normal());
+    }
+
+    #[test]
+    fn a_typed_key_counts_without_an_earlier_read() {
+        let mut t = TerminalCheck::default();
+        t.typed('1');
+        assert!(t.edited("1", false));
+    }
+
+    #[test]
+    fn space_is_not_watched() {
+        let mut t = TerminalCheck::default();
+        t.edited("ab", false);
+        t.key();
+        t.typed(' ');
+        assert!(!t.edited("ab ", false));
+        assert!(!t.normal());
+    }
+
+    #[test]
+    fn backspace_that_changes_the_text_is_no_terminal() {
+        let mut t = TerminalCheck::default();
+        t.edited("abc", false);
+        t.key();
+        t.back();
+        // An edit that changes nothing first, then the deletion.
+        assert!(!t.edited("abc", false));
+        assert!(t.edited("ab", false));
+    }
+
+    #[test]
+    fn backspace_needs_text_read_before_it() {
+        let mut t = TerminalCheck::default();
+        t.back();
+        assert!(!t.edited("x", false));
+        t.edited("", false);
+        t.key();
+        t.back();
+        assert!(!t.edited("y", false));
+        assert!(!t.normal());
+    }
+
+    #[test]
+    fn backspace_watch_ends_at_the_next_key() {
+        let mut t = TerminalCheck::default();
+        t.edited("abc", false);
+        t.key();
+        t.back();
+        t.key();
+        assert!(!t.edited("abcd", false));
+        assert!(!t.normal());
+    }
+
+    #[test]
+    fn focus_forgets_the_field() {
+        let mut t = TerminalCheck::default();
+        t.edited("", true);
+        t.focus();
+        assert!(!t.normal());
+        t.back();
+        assert!(!t.edited("x", false));
+    }
+}

@@ -48,6 +48,9 @@ use crate::sta::Sta;
 /// How far back to read for the current word, in UTF-16 units: one more than
 /// the longest word so an over-long run of letters can be recognised.
 const READ_BACK: usize = MAX_WORD_CHARS + 1;
+/// Text read before the caret to see whether a key left to a code editor's
+/// field changed it (`TerminalCheck`).
+const TERMINAL_READ: usize = 64;
 
 
 /// UTF-16 units read to see the word and its lead whole, each character up
@@ -297,6 +300,9 @@ struct Inner {
     /// Context and number of queued edit sessions not yet run. While any is
     /// pending, every text key is queued too, so keys keep their order.
     queued: Option<(usize, u32)>,
+    /// In a code editor, whether the focused field may be its integrated
+    /// terminal, see `web_terminal_here`.
+    terminal: wingosen_typing::TerminalCheck,
 }
 
 impl Inner {
@@ -398,6 +404,7 @@ impl TextService {
                 tail: ConsoleTail::default(),
                 tested: None,
                 queued: None,
+                terminal: wingosen_typing::TerminalCheck::default(),
             }),
         }
     }
@@ -778,6 +785,9 @@ impl TextService_Impl {
             word.set_drop_tail(false);
             word.set_gives_back(false);
         }
+        // What the field does with this key is watched from here on, not
+        // what it did with the last one.
+        self.inner.borrow_mut().terminal.key();
         let plan = self.plan_key(ctx, vk);
         if plan != Plan::TakeBack && !matches!(plan, Plan::WindowTakeBack(..)) {
             // Only a Backspace right after the Space takes the keys back:
@@ -909,7 +919,8 @@ impl TextService_Impl {
                     }
                     None => Plan::EndComposition,
                 },
-                _ if composing && vk == VK_RETURN.0 as usize => Plan::EndCompositionLine,
+                // Not in a terminal, where Enter runs the line as typed.
+                _ if composing && vk == VK_RETURN.0 as usize && !self.web_terminal_here() => Plan::EndCompositionLine,
                 _ if composing => Plan::EndComposition,
                 _ => {
                     // A word end the app types between compositions. Enter
@@ -919,10 +930,15 @@ impl TextService_Impl {
                         && is_printable(vk)
                         && let Some(c) = typed_char(vk)
                     {
-                        self.inner.borrow_mut().word.app_typed_end(c);
+                        let mut inner = self.inner.borrow_mut();
+                        inner.word.app_typed_end(c);
+                        inner.terminal.typed(c);
                     }
                     let back = vk == VK_BACK.0 as usize;
                     let plan = if back && self.inner.borrow().back_at.is_some() { self.plan_take_back(ctx) } else { Plan::Pass };
+                    if back && plan == Plan::Pass {
+                        self.inner.borrow_mut().terminal.back();
+                    }
                     if back && plan == Plan::Pass && self.inner.borrow().word.guesses() {
                         // Deletes text the field may not show: the sentence
                         // Đoán dấu guesses no longer ends there.
@@ -2755,14 +2771,24 @@ impl TextService_Impl {
     /// Whether this composition route can take a word end back at all,
     /// whatever the word.
     fn composition_route_gives_back(&self, ctx: &ITfContext) -> bool {
-        // As-keys apps take nothing back (`plan_take_back`).
-        !self.inner.borrow().as_keys
+        // A terminal is left as a console is: what Backspace could take back
+        // (dropped keys, chat abbreviations, guesses) changes commands.
+        !self.web_terminal_here()
+            // As-keys apps take nothing back (`plan_take_back`).
+            && !self.inner.borrow().as_keys
             && !self.inner.borrow().hidden.contains(&ctx_id(ctx))
             && is_transitory(ctx)
             && !is_imm_emulated(ctx)
             // Without the click watch Backspace cannot tell the caret stayed:
             // keys dropped could not come back.
             && clickwatch::start()
+    }
+
+    /// Whether the focused field of a code editor may be its integrated
+    /// terminal: every field there counts as one until it shows a key it
+    /// was given (`TerminalCheck`). Only composition fields reach here.
+    fn web_terminal_here(&self) -> bool {
+        config::code_editor() && !self.inner.borrow().terminal.normal()
     }
 
     /// Brings back the keys the last Space dropped by composing over what it
@@ -3020,6 +3046,7 @@ impl TextService_Impl {
             inner.key_seen = false;
             inner.tail.reset();
             inner.queued = None;
+            inner.terminal.focus();
             // A word kept for its window is checked at the next key instead.
             if inner.recall.as_ref().is_some_and(|r| r.hwnd == 0) {
                 inner.recall = None;
@@ -4231,6 +4258,17 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 return Ok(());
             }
             let sel = edit::selection(ctx, ec)?;
+            if config::code_editor()
+                && !inner.terminal.normal()
+                && let Some(sel) = &sel
+            {
+                // A read that fails proves nothing: the field stays a terminal.
+                if let (Ok(before), Ok(after)) = (edit::text_before(sel, ec, TERMINAL_READ), edit::char_after(sel, ec))
+                    && inner.terminal.edited(&before, after.is_some())
+                {
+                    config::log("terminal check: the field shows its keys, not a terminal");
+                }
+            }
             let caret = match &sel {
                 Some(sel) => edit::is_empty(sel, ec)?,
                 None => false,

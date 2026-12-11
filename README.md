@@ -42,6 +42,12 @@ apps such as WPS Office load the x86 one.
   only deletes that key. Taken back twice in a row, it stays as typed
   from then on (listed in `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand`, and expanded
   again from the settings window). A macro with the same abbreviation wins.
+- Code editors built from VS Code (VS Code, Cursor, Windsurf, Antigravity and others with
+  its files): their integrated terminal is treated as a console. A field there counts as
+  the terminal until it shows a key it was given (a digit, punctuation, a Backspace that
+  deletes, or text after the caret), so commands never get chat abbreviations, guesses,
+  dropped keys or macros at Enter; the editor's own fields may miss these for their first
+  words.
 
 ## Apps
 

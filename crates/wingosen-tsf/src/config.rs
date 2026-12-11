@@ -227,11 +227,17 @@ pub fn elevated() -> bool {
     })
 }
 
+/// Whether this process is a code editor whose integrated terminal must be
+/// told apart from its other fields (`wingosen_typing::is_code_editor`).
+pub fn code_editor() -> bool {
+    static CODE_EDITOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CODE_EDITOR.get_or_init(|| std::env::current_exe().is_ok_and(|e| wingosen_typing::is_code_editor(&e)))
+}
+
 pub fn learning(guess: wingosen_typing::GuessOptions) -> (bool, u8) {
     static APP_LEARNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let app = *APP_LEARNS.get_or_init(|| {
-        let exe = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
-        exe.is_some_and(|e| wingosen_typing::learns_in_app(&e)) && !crate::langbar::sandboxed() && !elevated()
+        !code_editor() && !crate::langbar::sandboxed() && !elevated()
     });
     let learn = wingosen_typing::learn_on(dword_value(&w!("LearnDiacritics")));
     (learn && app && guess.any(), wingosen_typing::keep_after(dword_value(&w!("KeepAfter"))))

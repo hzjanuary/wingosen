@@ -1,6 +1,7 @@
 //! When Đoán dấu learns in this process, and when what it learned is saved.
 //! Every app has its own store on the same files: the core joins their saves.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,12 +25,52 @@ pub fn keep_after(value: Option<u32>) -> u8 {
 }
 
 /// Editors where people type identifiers and commands: they guess but do
-/// not learn. Names as the executable is called, compared without case.
-const CODE_EDITORS: [&str; 5] = ["code.exe", "code - insiders.exe", "vscodium.exe", "cursor.exe", "windsurf.exe"];
+/// not learn, and their integrated terminal is told apart
+/// (`TerminalCheck`). Names as the executable is called, compared without
+/// case; other editors built from VS Code are known by their files
+/// (`vscode_files`).
+const CODE_EDITORS: [&str; 7] = [
+    "code.exe",
+    "code - insiders.exe",
+    "vscodium.exe",
+    "cursor.exe",
+    "windsurf.exe",
+    "antigravity.exe",
+    "antigravity ide.exe",
+];
 
-/// Whether an app run from `exe` (a file name) may learn.
-pub fn learns_in_app(exe: &str) -> bool {
-    !CODE_EDITORS.iter().any(|e| e.eq_ignore_ascii_case(exe))
+/// Whether the app run from `exe` (its full path) is VS Code or an editor
+/// built from it (Cursor, Windsurf, Antigravity, Kiro, Trae…).
+pub fn is_code_editor(exe: &Path) -> bool {
+    let named = exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| CODE_EDITORS.iter().any(|e| e.eq_ignore_ascii_case(n)));
+    named || exe.parent().is_some_and(vscode_files)
+}
+
+/// Whether `dir` holds VS Code's workbench next to its executable: in
+/// `resources\app`, or in a folder named after the build's commit (VS Code
+/// since 1.10x keeps it in `<commit>\resources\app`).
+fn vscode_files(dir: &Path) -> bool {
+    let workbench = |d: &Path| {
+        let app = d.join("resources").join("app");
+        app.join("product.json").is_file() && app.join("out").join("vs").join("workbench").is_dir()
+    };
+    if workbench(dir) {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    // Only names that look like a commit are looked into, among the first
+    // entries: VS Code's folder holds a handful, and an app in a folder like
+    // System32 is not held up reading thousands.
+    entries.flatten().take(64).any(|e| {
+        let name = e.file_name();
+        let commit = name.to_str().is_some_and(|n| (7..=40).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_hexdigit()));
+        commit && workbench(&e.path())
+    })
+}
+
+/// Whether the app run from `exe` (its full path) may learn.
+pub fn learns_in_app(exe: &Path) -> bool {
+    !is_code_editor(exe)
 }
 
 /// While typing, what was learned is saved at most this often.
@@ -282,11 +323,40 @@ mod tests {
 
     #[test]
     fn code_editors_do_not_learn() {
-        for exe in ["Code.exe", "Code - Insiders.exe", "VSCodium.exe", "Cursor.exe", "windsurf.exe"] {
-            assert!(!learns_in_app(exe), "{exe}");
+        for exe in ["Code.exe", "Code - Insiders.exe", "VSCodium.exe", "Cursor.exe", "windsurf.exe", "Antigravity IDE.exe"] {
+            assert!(!learns_in_app(Path::new(exe)), "{exe}");
         }
         for exe in ["notepad.exe", "chrome.exe", "Codeblocks.exe", ""] {
-            assert!(learns_in_app(exe), "{exe}");
+            assert!(learns_in_app(Path::new(exe)), "{exe}");
+        }
+    }
+
+    /// An editor folder with VS Code's workbench under `inner`.
+    fn editor_dir(name: &str, inner: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("wingosen-editor-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = dir.join(inner).join("resources").join("app");
+        std::fs::create_dir_all(app.join("out").join("vs").join("workbench")).unwrap();
+        std::fs::write(app.join("product.json"), "{}").unwrap();
+        dir
+    }
+
+    #[test]
+    fn editors_built_from_vscode_are_known_by_their_files() {
+        // Kiro, Trae: workbench next to the executable.
+        let dir = editor_dir("flat", "");
+        assert!(is_code_editor(&dir.join("Kiro.exe")));
+        // VS Code 1.10x: in a folder named after the commit.
+        let dir2 = editor_dir("commit", "fd90a6deb0");
+        assert!(is_code_editor(&dir2.join("Trae.exe")));
+        // Not in any other folder, nor without product.json.
+        let dir3 = editor_dir("other", "plugins");
+        assert!(!is_code_editor(&dir3.join("App.exe")));
+        std::fs::remove_file(dir.join("resources").join("app").join("product.json")).unwrap();
+        assert!(!is_code_editor(&dir.join("Kiro.exe")));
+        assert!(!is_code_editor(Path::new("/nonexistent/x/app.exe")));
+        for d in [dir, dir2, dir3] {
+            std::fs::remove_dir_all(d).unwrap();
         }
     }
 
