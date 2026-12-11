@@ -86,29 +86,26 @@ pub fn retyped(keys: &str) -> Option<String> {
 }
 
 fn retyped_with(keys: &str, settings: &TypingSettings) -> Option<String> {
-    let viqr = settings.input_method.contains("VIQR");
-    // VIQR's marks are looked up without (`no?` is `no`), and its dot splits
-    // too, as in a file name (`cat.txt` holds `cat`), though `ca.t` is lost.
-    let mark = |c: char| viqr && c != '.' && VIQR_MARKS.contains(c);
-    let english = runs(keys, |c| c.is_ascii_alphanumeric() || mark(c)).any(|w| {
-        let bare: String = w.chars().filter(|c| !mark(*c)).collect();
-        common_english().contains(bare.to_ascii_lowercase().as_str())
-    });
+    // VIQR's marks are punctuation (`no?yes`, `cat.txt`): English typed with
+    // them cannot be told from Vietnamese.
+    if settings.input_method.contains("VIQR") {
+        return None;
+    }
+    let english = runs(keys, |c| c.is_ascii_alphanumeric())
+        .any(|w| common_english().contains(w.to_ascii_lowercase().as_str()));
     if english {
         return None;
     }
-    // The words as the engine typed them, split where it split them: a word
-    // left without marks (`vieetj` after a `\` that VIQR escapes) fails.
-    let out = type_keys(keys, settings);
+    // The words as the engine typed them, split where it split them and
+    // where it committed them: a word left without marks fails (`#456` in
+    // Microsoft layout commits `Ê4`, then `56` as typed).
+    let commits = type_keys(keys, settings);
     let marked = {
-        let mut words = runs(&out, char::is_alphanumeric).peekable();
+        let mut words = commits.iter().flat_map(|c| runs(c, char::is_alphanumeric)).peekable();
         words.peek().is_some() && words.all(|w| !w.is_ascii())
     };
-    marked.then_some(out)
+    marked.then(|| commits.concat())
 }
-
-/// VIQR's mark keys, part of a word where the input method has them.
-const VIQR_MARKS: &str = "'`?~.^(+*";
 
 /// The runs of `text` made of characters that are `in_word`: punctuation
 /// between words is checked on each side (`http://test.com` holds `test`).
@@ -116,19 +113,22 @@ fn runs(text: &str, in_word: impl Fn(char) -> bool) -> impl Iterator<Item = &str
     text.split(move |c: char| !in_word(c)).filter(|w| !w.is_empty())
 }
 
-/// `keys` typed into an empty field, the last word ended as at a Space.
-fn type_keys(keys: &str, settings: &TypingSettings) -> String {
+/// `keys` typed into an empty field, as the engine commits it, the last
+/// word ended as at a Space.
+fn type_keys(keys: &str, settings: &TypingSettings) -> Vec<String> {
     let mut t = Typing::new(settings, lists());
-    let mut out = String::new();
+    let mut out = Vec::new();
     for ch in keys.chars() {
         t.key(Key::Char(ch));
-        out.push_str(&t.take_commit());
+        out.push(t.take_commit());
     }
     if !keys.ends_with(' ') {
         t.key(Key::Char(' '));
-        out.push_str(&t.take_commit());
-        out.pop();
+        let mut last = t.take_commit();
+        last.pop();
+        out.push(last);
     }
+    out.retain(|c| !c.is_empty());
     out
 }
 
@@ -163,15 +163,21 @@ mod tests {
 
     #[test]
     fn words_are_split_where_the_engine_splits_them() {
-        let viqr = TypingSettings { input_method: "VIQR".into(), ..settings() };
-        assert_eq!(retyped_with("no?", &viqr), None);
-        assert_eq!(retyped_with("to^i", &viqr).as_deref(), Some("tôi"));
-        assert_eq!(retyped_with("cat.txt", &viqr), None);
-        assert_eq!(retyped_with("vie^.t", &viqr).as_deref(), Some("việt"));
         let ms = TypingSettings { input_method: "Microsoft layout".into(), ..settings() };
         assert_eq!(retyped_with("c]m", &ms).as_deref(), Some("cơm"));
-        let all = TypingSettings { input_method: "Telex + VNI + VIQR".into(), ..settings() };
-        assert_eq!(retyped_with("tieengs\\vieetj", &all), None);
+        assert_eq!(retyped_with("#456", &ms), None);
+    }
+
+    #[test]
+    fn viqr_is_left_alone() {
+        for method in ["VIQR", "Telex + VNI + VIQR"] {
+            let viqr = TypingSettings { input_method: method.into(), ..settings() };
+            for keys in ["to^i", "no?yes", "cat.txt", "tieengs\\vieetj"] {
+                assert_eq!(retyped_with(keys, &viqr), None, "{method}: {keys}");
+            }
+        }
+        let both = TypingSettings { input_method: "Telex + VNI".into(), ..settings() };
+        assert_eq!(retyped_with("tieengs vie65t", &both).as_deref(), Some("tiếng việt"));
     }
 
     #[test]

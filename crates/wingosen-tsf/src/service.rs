@@ -244,6 +244,8 @@ struct Inner {
     kept_tested: Option<(usize, usize)>,
     /// Whether the field keys were last kept for is no password field.
     kept_scope: Option<(usize, bool)>,
+    /// The key last kept and not yet let go: another down for it is a repeat.
+    kept_held: Option<usize>,
     /// The text Cứu chữ just changed: Tab or Esc right after puts it back.
     rescued: Option<Rescued>,
     /// RetypeAfterSwitch.
@@ -399,6 +401,7 @@ impl TextService {
                 kept_clicks: None,
                 kept_tested: None,
                 kept_scope: None,
+                kept_held: None,
                 rescued: None,
                 retype: true,
                 keyboard_off: false,
@@ -3739,7 +3742,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard("OnTestKeyUp", || {
             self.tap_up(pic.as_ref(), w.0);
             // Its down went by: the next one is another key.
-            self.inner.borrow_mut().kept_tested = None;
+            let mut inner = self.inner.borrow_mut();
+            inner.kept_tested = None;
+            if inner.kept_held == Some(w.0) {
+                inner.kept_held = None;
+            }
+            drop(inner);
             Ok(false.into())
         })
     }
@@ -3748,7 +3756,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard("OnKeyUp", || {
             self.tap_up(pic.as_ref(), w.0);
             // Its down went by: the next one is another key.
-            self.inner.borrow_mut().kept_tested = None;
+            let mut inner = self.inner.borrow_mut();
+            inner.kept_tested = None;
+            if inner.kept_held == Some(w.0) {
+                inner.kept_held = None;
+            }
+            drop(inner);
             Ok(false.into())
         })
     }
@@ -4366,8 +4379,10 @@ impl TextService_Impl {
             return;
         }
         // A held key's repeats may come one or several to a message, through
-        // either sink: the keys typed can no longer be counted.
-        if lparam & 0x4000_0000 != 0 || lparam & 0xFFFF != 1 {
+        // either sink, and WPF sends each as a new press: the keys typed can
+        // no longer be counted.
+        let held = std::mem::replace(&mut self.inner.borrow_mut().kept_held, Some(vk)) == Some(vk);
+        if held || lparam & 0x4000_0000 != 0 || lparam & 0xFFFF != 1 {
             self.inner.borrow_mut().kept.clear();
             return;
         }
@@ -4489,7 +4504,8 @@ impl TextService_Impl {
             && self.password_field(ctx) == Some(false)
             && !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret.clone()), false), Replaced::No);
         if claim {
-            self.inner.borrow_mut().rescued = Some(r);
+            // Dispatched a moment later: the deadline was met at the test.
+            self.inner.borrow_mut().rescued = Some(Rescued { at: std::time::Instant::now(), ..r });
         }
         claim
     }
@@ -4547,8 +4563,11 @@ impl TextService_Impl {
             // A lone half of a surrogate pair reads as U+FFFD: not a word start.
             let joined = !from.starts_with(char::is_whitespace)
                 && lead.chars().next_back().is_some_and(|c| !c.is_whitespace() && !c.is_ascii_punctuation());
-            if joined {
-                config::detail("retype: joined to the text before it");
+            // Nor to text after the caret: `boo` typed before a `k` is `book`.
+            let continues = !from.ends_with(char::is_whitespace)
+                && edit::char_after(&sel, ec)?.is_some_and(|c| !c.is_whitespace() && !c.is_ascii_punctuation());
+            if joined || continues {
+                config::detail("retype: joined to the text around it");
                 return Ok(());
             }
             if nbsp && to.ends_with(' ') {
