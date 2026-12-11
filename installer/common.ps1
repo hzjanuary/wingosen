@@ -434,7 +434,8 @@ function Remove-DataFile([string]$path) {
 # Run as the user, never elevated: forget-learned.ps1, after uninstall.ps1.
 # A DLL still there is loaded by running apps: its own forget goes first,
 # taking the files' lock and marking the forget, so those apps drop what
-# they learned instead of writing it back. The mark holds no text and stays.
+# they learned instead of writing it back. The marks (.forgets beside each
+# file) hold no text and stay.
 # With no DLL left, nothing runs that could write. Returns what went wrong,
 # or nothing.
 $ForgetSource = @'
@@ -486,7 +487,7 @@ function Remove-LearnedFiles {
     }
     foreach ($pattern in 'learned-diacritics*', '.learned-diacritics*', 'kept-chat-shorthand*', '.kept-chat-shorthand*') {
         Get-ChildItem -LiteralPath $DataDir -Filter $pattern -Force -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -ne 'learned-diacritics.forgets' } |
+            Where-Object { $_.Name -notin 'learned-diacritics.forgets', 'kept-chat-shorthand.forgets' } |
             ForEach-Object {
                 Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
                 if (Test-Path -LiteralPath $_.FullName) { $problem = "$($_.Name) could not be removed" }

@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-use wingosen_typing::{Word, set_chat_shorthand, set_macros, trailing_word};
+use wingosen_typing::{Word, forget_all, set_chat_shorthand, set_macros, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -357,4 +357,37 @@ fn no_abbreviation_in_a_private_field() {
     doc.clear();
     type_into(&mut w, &mut doc, "ko ", false);
     assert_eq!(doc, "không ");
+}
+
+#[test]
+fn forgetting_drops_counts_that_could_not_be_written() {
+    let _turn = turn();
+    let dir = std::env::temp_dir().join(format!("ngosen-shorthand-unwritten-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("kept-chat-shorthand");
+    std::fs::write(&file, "").unwrap();
+    set_chat_shorthand(true, true, Some(&file));
+    let mut doc = String::new();
+    type_through_window(&mut Word::new(), &mut doc, "bme < ");
+    // A folder where the file was: the second take-back cannot be written,
+    // on any system and for any user, and stays in memory.
+    let saved = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    type_through_window(&mut Word::new(), &mut doc, "bme < ");
+    let kept = typed("bme ");
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, &saved).unwrap();
+    let forgot = forget_all(&dir.join("learned-diacritics"), &file);
+    // An unrelated take-back writes the counts again.
+    type_through_window(&mut Word::new(), &mut doc, "ko < ");
+    let written = std::fs::read_to_string(&file).unwrap();
+    let after = typed("bme ");
+    set_chat_shorthand(true, true, None);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, "bme\t1\n");
+    assert_eq!(kept, "bme ", "kept as typed after two take-backs");
+    assert_eq!(forgot, Ok(()));
+    assert!(!written.contains("bme"), "not written back: {written:?}");
+    assert_ne!(after, "bme ", "expands again once forgotten");
 }
