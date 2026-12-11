@@ -123,9 +123,9 @@ def main():
         # As for lines; and only the routes Enter ends the word on.
         ap.error(f'--cases enter takes these apps only: {",".join(sorted(ENTER_APPS))}')
     if a.cases in GUESS_SUITES:
-        # A case presses Enter: multiline editors only. Only the guess suite
-        # knows what NO_GUESS_APPS show.
-        allowed = GUESS_APPS | NO_GUESS_APPS if a.cases == 'guess' else GUESS_APPS
+        # A case presses Enter: multiline editors only. NO_GUESS_APPS show
+        # the text as typed, which only guess and guess-off expect.
+        allowed = GUESS_APPS if a.cases == 'fixtypos' else GUESS_APPS | NO_GUESS_APPS
         if not set(a.apps.split(',')) <= allowed:
             ap.error(f'--cases {a.cases} takes these apps only: {",".join(sorted(allowed))}')
     if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
