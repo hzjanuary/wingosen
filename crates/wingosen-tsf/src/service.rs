@@ -627,8 +627,11 @@ impl TextService_Impl {
             config::log(if off { "keys: the field turned the keyboard off, passed as typed" } else { "keys: the field turned the keyboard on" });
             // As at a focus change: the word as shown stays, and nothing typed
             // before the switch is joined, rewritten or taken back after it.
-            self.end_any_composition(Some(ctx));
+            // The composition may belong to a context under this one.
+            self.end_any_composition(None);
             let mut inner = self.inner.borrow_mut();
+            inner.after_commit = false;
+            inner.set_lock_boundary(false);
             inner.word.forget_take_back();
             inner.back_at = None;
             inner.window_back_at = None;
