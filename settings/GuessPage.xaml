@@ -56,7 +56,7 @@
         </ComboBox>
       </ui:CardControl>
 
-      <TextBlock Text="Chưa chạy trong Terminal, Zalo và app Java." FontSize="12" TextWrapping="Wrap" Margin="2,8,0,0"
+      <TextBlock Text="Chưa chạy trong Word, PowerPoint, Terminal, Zalo, app Java và vài app khác." FontSize="12" TextWrapping="Wrap" Margin="2,8,0,0"
                  Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
 
       <ui:Card Padding="16,12,16,16" Margin="0,20,0,0">
