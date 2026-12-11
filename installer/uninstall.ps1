@@ -30,7 +30,11 @@ try {
         Write-Host "$later file(s) are still loaded by running apps; Windows deletes them at the next restart."
     }
     Write-Host "$AppName removed."
+    $failed = $false
 } catch {
     Write-Host "Uninstall failed: $_" -ForegroundColor Red
+    $failed = $true
 }
 if (-not $env:NGOSEN_QUIET) { Read-Host 'Press Enter to close' }
+# uninstall.cmd forgets what was learned only after a removal that worked.
+if ($failed) { exit 1 }

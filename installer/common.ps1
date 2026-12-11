@@ -453,15 +453,32 @@ public static int Run(string dll) {
 }
 '@
 
+# The input method's DLL for one bitness: the registered one, or, once
+# unregistered, one still in its folder because running apps hold it.
+function Find-ForgetDll([switch]$X86) {
+    $dll = Get-RegisteredDll -X86:$X86
+    if (-not $dll) {
+        $dir = if ($X86) { $Dest32 } else { $Dest }
+        $dll = Get-ChildItem -LiteralPath $dir -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
+    }
+    if ($dll -and (Test-Path -LiteralPath $dll)) { $dll }
+}
+
 function Remove-LearnedFiles {
     if (-not (Test-Path -LiteralPath $DataDir)) { return }
     $problem = $null
-    $dll = Get-RegisteredDll
-    if (-not $dll) {
-        $dll = Get-ChildItem -LiteralPath $Dest -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
+    # One forget marks the files for apps of both bitnesses.
+    $dll = Find-ForgetDll -X86:(-not [Environment]::Is64BitProcess)
+    if (-not $dll -and [Environment]::Is64BitProcess -and (Find-ForgetDll -X86)) {
+        # Only 32-bit apps still run it: its DLL loads in a 32-bit PowerShell.
+        $ps = "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+        $script = Join-Path $PSScriptRoot 'forget-learned.ps1'
+        $p = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"" -Wait -PassThru -NoNewWindow
+        if ($p.ExitCode -ne 0) { return "the 32-bit forget did not finish" }
+        return
     }
-    if ($dll -and [Environment]::Is64BitProcess -and (Test-Path -LiteralPath $dll)) {
+    if ($dll) {
         Add-Type -Namespace NgoSen -Name Forget -MemberDefinition $ForgetSource
         # 0 done, 1 failed (see the input method's log), 2 panic, 3 not callable.
         $code = [NgoSen.Forget]::Run($dll)
