@@ -430,49 +430,12 @@ function Remove-DataFile([string]$path) {
 
 # What Doan dau learned and the chat abbreviations kept as typed, with the
 # files the core keeps beside them (.kept, .corrections, .put-back, .recent,
-# set-aside .broken copies) and its temporary ".<name>.tmp" files. Only this
-# account's: other accounts keep theirs. Forgotten first through the input
-# method, as the settings window does: apps still running with it drop what
-# they learned instead of saving it again. The .forgets marker and the lock,
-# which hold no text, stay for those apps to see the forget.
-$ForgetSource = @'
-[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-public static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
-[DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
-public static extern IntPtr GetProcAddress(IntPtr module, string name);
-[UnmanagedFunctionPointer(CallingConvention.StdCall)]
-public delegate int ForgetFn();
-public static int Run(string dll) {
-    IntPtr module = LoadLibraryExW(dll, IntPtr.Zero, 8);
-    if (module == IntPtr.Zero) return 3;
-    IntPtr proc = GetProcAddress(module, "NgoSenForgetLearned");
-    if (proc == IntPtr.Zero) return 3;
-    return ((ForgetFn)Marshal.GetDelegateForFunctionPointer(proc, typeof(ForgetFn)))();
-}
-'@
-
-# Runs the input method's forget (0 done, 1 failed, 2 panic, 3 not callable)
-# in a 64-bit child: loaded here, the DLL would stay in use and could not be
-# deleted until a restart.
-function Invoke-ForgetLearned([string]$dll) {
-    $quoted = $dll -replace "'", "''"
-    $script = "Add-Type -Namespace NgoSen -Name Forget -MemberDefinition @'`n$ForgetSource`n'@`nexit [NgoSen.Forget]::Run('$quoted')"
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
-    $system = if ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' }
-    $ps = "$env:SystemRoot\$system\WindowsPowerShell\v1.0\powershell.exe"
-    $p = Start-Process $ps -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -Wait -PassThru -WindowStyle Hidden
-    $p.ExitCode
-}
-
+# .forgets, .lock, set-aside .broken copies) and its temporary ".<name>.tmp"
+# files. Only this account's: other accounts keep theirs.
 function Remove-LearnedFiles {
     if (-not (Test-Path -LiteralPath $DataDir)) { return }
-    $dll = Get-RegisteredDll
-    if ($dll -and (Test-Path $dll)) {
-        try { $code = Invoke-ForgetLearned $dll; Write-Verbose "forget: $code" } catch { }
-    }
     foreach ($pattern in 'learned-diacritics*', '.learned-diacritics*', 'kept-chat-shorthand*', '.kept-chat-shorthand*') {
         Get-ChildItem -LiteralPath $DataDir -Filter $pattern -Force -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -notin 'learned-diacritics.forgets', 'learned-diacritics.lock' } |
             ForEach-Object { Remove-DataFile $_.FullName }
     }
 }
