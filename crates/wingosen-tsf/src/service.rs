@@ -9,12 +9,14 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Variant::VT_I4;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
     VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
+    GUID_PROP_INPUTSCOPE, IS_PASSWORD, IS_PRIVATE, ITfInputScope, InputScope,
     GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, IEnumTfDisplayAttributeInfo,
     ITfCompartment, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfDisplayAttributeInfo,
     ITfLangBarItemButton, ITfLangBarItemMgr,
@@ -223,6 +225,9 @@ struct Inner {
     english: bool,
     /// The focused field turned the keyboard off, see `keyboard_off`.
     keyboard_off: bool,
+    /// Whether the context asks not to be learned from, read once per
+    /// focus, see `private_field`.
+    private: Option<(usize, bool)>,
     /// The mode shared by every process, and the cookie of our sink on it.
     shared: Option<(ITfCompartment, u32)>,
     /// The V/E button in the taskbar.
@@ -363,6 +368,7 @@ impl TextService {
                 tap_clicks: 0,
                 english: false,
                 keyboard_off: false,
+                private: None,
                 shared: None,
                 button: None,
                 carry: None,
@@ -606,6 +612,7 @@ impl TextService_Impl {
             let inner = self.inner.borrow();
             inner.guess.any() && !inner.as_keys && !(inner.console_del && inner.console)
         } && !keyboard_disabled(ctx)
+            && !self.private_here(ctx)
             && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
             // Only Scintilla on messagechars writes and takes back a guess
             // (`imm_end_safe`).
@@ -662,6 +669,63 @@ impl TextService_Impl {
             own_forget(&mut inner);
         }
         off
+    }
+
+    /// `private_field` for `ctx`, read at its first key after a focus.
+    fn private_here(&self, ctx: &ITfContext) -> bool {
+        let id = ctx_id(ctx);
+        if let Some((seen, private)) = self.inner.borrow().private
+            && seen == id
+        {
+            return private;
+        }
+        let Some(private) = self.private_field(ctx) else { return false };
+        if private {
+            config::log("guessing: off, the field asks not to be learned from");
+        }
+        self.inner.borrow_mut().private = Some((id, private));
+        private
+    }
+
+    /// Whether the field asks not to be learned from: input scope
+    /// IS_PRIVATE (Chromium's Incognito and Guest fields) or IS_PASSWORD.
+    /// Đoán dấu does not run there, so nothing typed there is learned.
+    /// None when the app was busy: asked again at the next key.
+    fn private_field(&self, ctx: &ITfContext) -> Option<bool> {
+        let private = Rc::new(Cell::new(false));
+        let out = private.clone();
+        let ctx2 = ctx.clone();
+        let body = move |ec| {
+            let prop = unsafe { ctx2.GetAppProperty(&GUID_PROP_INPUTSCOPE)? };
+            // Hosts put the scope on the text at the caret or on the whole
+            // document (Chromium's IS_PRIVATE): both are read.
+            let ranges = [edit::selection(&ctx2, ec).ok().flatten(), unsafe { ctx2.GetStart(ec) }.ok()];
+            let mut found = Vec::new();
+            for range in ranges.iter().flatten() {
+                let Ok(mut value) = (unsafe { prop.GetValue(ec, range) }) else { continue };
+                let unknown = unsafe {
+                    let v = &value.Anonymous.Anonymous;
+                    if v.vt == VT_UNKNOWN { (*v.Anonymous.punkVal).clone() } else { None }
+                };
+                unsafe {
+                    let _ = VariantClear(&mut value);
+                }
+                let Some(scope) = unknown.and_then(|u| u.cast::<ITfInputScope>().ok()) else { continue };
+                let mut list: *mut InputScope = std::ptr::null_mut();
+                let mut count = 0u32;
+                if unsafe { scope.GetInputScopes(&mut list, &mut count) }.is_ok() && !list.is_null() {
+                    found.extend_from_slice(unsafe { std::slice::from_raw_parts(list, count as usize) });
+                    unsafe { CoTaskMemFree(Some(list as *const _)) };
+                }
+            }
+            config::detail(&format!("input scopes: {:?}", found.iter().map(|s| s.0).collect::<Vec<_>>()));
+            out.set(found.iter().any(|s| *s == IS_PRIVATE || *s == IS_PASSWORD));
+            Ok(())
+        };
+        match self.request(ctx, sync_flags(false), body) {
+            Granted::Ran => Some(private.get()),
+            _ => None,
+        }
     }
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
@@ -2906,6 +2970,7 @@ impl TextService_Impl {
             inner.word.forget_take_back();
             inner.back_at = None;
             inner.window_back_at = None;
+            inner.private = None;
             inner.word.reset();
             // A lock in the document left behind does not join words here.
             inner.set_lock_boundary(false);
