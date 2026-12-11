@@ -35,16 +35,14 @@ pub fn learns_in_app(exe: &str) -> bool {
 /// While typing, what was learned is saved at most this often.
 pub const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
-/// After this process saves, the files look changed for a while; reading them
-/// again then would only wait for that save.
-const OWN_SAVE_SETTLES: Duration = Duration::from_secs(3);
-
 /// What a store in this process has been told and when it last saved.
 #[derive(Debug, Default)]
 pub struct Saver {
     want: bool,
     keep_after: u8,
     learning: bool,
+    /// Learned while learning was on and not saved since: frozen keeps it.
+    owed: bool,
     last_save: Option<Instant>,
 }
 
@@ -74,6 +72,9 @@ impl Saver {
             return Applied::Same;
         }
         store.set_learning_mode(if self.want { LearningMode::Learn } else { LearningMode::Frozen });
+        if self.learning {
+            self.owed = true;
+        }
         self.learning = self.want;
         if self.want { Applied::On } else { Applied::Off }
     }
@@ -97,21 +98,18 @@ impl Saver {
         }
     }
 
-    /// Whether to save now, as when the field loses focus; counted as done.
+    /// Whether to save now, as when the field loses focus: while learning,
+    /// or once after it stopped for what was learned before; counted as done.
     pub fn save_now(&mut self, now: Instant) -> bool {
-        if self.learning {
+        let due = self.learning || std::mem::take(&mut self.owed);
+        if due {
             self.last_save = Some(now);
         }
-        self.learning
-    }
-
-    /// Whether reading the files again at `now` can tell anything new.
-    pub fn reload_worth_it(&self, now: Instant) -> bool {
-        self.last_save.is_none_or(|at| now.duration_since(at) >= OWN_SAVE_SETTLES)
+        due
     }
 }
 
-static SAVER: Mutex<Saver> = Mutex::new(Saver { want: false, keep_after: 2, learning: false, last_save: None });
+static SAVER: Mutex<Saver> = Mutex::new(Saver { want: false, keep_after: 2, learning: false, owed: false, last_save: None });
 static RELOADING: AtomicBool = AtomicBool::new(false);
 
 fn saver() -> std::sync::MutexGuard<'static, Saver> {
@@ -142,8 +140,12 @@ pub(crate) fn opened(store: &Store) -> Applied {
     store.set_creating_dir(false);
     store.set_saving_recency(false);
     // A store opens with learning off in the core's sense, see `Saver::apply`.
+    // Under the lock: another thread may have applied the settings to it
+    // since it was published.
+    let mut saver = saver();
     store.set_learning_mode(LearningMode::Frozen);
-    saver().apply(store)
+    saver.learning = false;
+    saver.apply(store)
 }
 
 /// Saves in the background when one is due; costs a clock read otherwise.
@@ -176,11 +178,12 @@ pub fn save_and_wait() -> Result<bool, String> {
     store.save_and_wait().map(|()| true)
 }
 
-/// Takes in what other apps saved, on a thread of its own: reading waits for
-/// the files' lock. `done` hears whether it read them, or why it failed.
+/// Takes in what other apps saved or forgot, on a thread of its own: reading
+/// waits for the files' lock and for this app's save. `done` hears whether it
+/// read them, or why it failed.
 pub fn reload_soon(done: impl FnOnce(Result<bool, String>) + Send + 'static) {
     let Some(store) = store() else { return };
-    if !saver().reload_worth_it(Instant::now()) || RELOADING.swap(true, Ordering::AcqRel) {
+    if RELOADING.swap(true, Ordering::AcqRel) {
         return;
     }
     let spawned = std::thread::Builder::new().name("wingosen-reload".into()).spawn(move || {
@@ -255,7 +258,8 @@ mod tests {
             assert!(s.save_now(Instant::now()));
             s.want(false, 3);
             assert_eq!(s.apply(&store), Applied::Off);
-            assert!(!s.save_now(Instant::now()), "a frozen store has nothing to save");
+            assert!(s.save_now(Instant::now()), "once, for what was learned before the switch");
+            assert!(!s.save_now(Instant::now()), "a frozen store has nothing more to save");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -295,15 +299,19 @@ mod tests {
         let t = Instant::now();
         assert!(!s.save_now(t));
         assert!(!s.save_due(t + SAVE_EVERY * 2));
-        assert!(s.reload_worth_it(t));
     }
 
     #[test]
-    fn reading_again_waits_for_the_own_save_to_settle() {
-        let mut s = Saver { learning: true, ..Saver::default() };
+    fn what_was_learned_before_learning_stopped_is_saved_once() {
+        let (store, dir) = tiny_store("owed");
+        let mut s = Saver::default();
+        s.want(true, 2);
+        s.apply(&store);
+        s.want(false, 2);
+        s.apply(&store);
         let t = Instant::now();
         assert!(s.save_now(t));
-        assert!(!s.reload_worth_it(t + Duration::from_secs(1)));
-        assert!(s.reload_worth_it(t + OWN_SAVE_SETTLES));
+        assert!(!s.save_now(t));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -3199,13 +3199,6 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 
     fn Deactivate(&self) -> Result<()> {
         guard("Deactivate", || {
-            // The app may close next: what it learned since the last save
-            // would be lost.
-            match wingosen_typing::save_and_wait() {
-                Ok(true) => config::detail("learned: saved at deactivate"),
-                Ok(false) => {}
-                Err(e) => config::log(&format!("learned: not saved at deactivate: {e}")),
-            }
             // Needs the thread manager, which is let go further down.
             self.remove_button();
             self.attach_edit_sink(None);
@@ -3218,6 +3211,13 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 inner.word.reset();
                 (inner.thread_mgr.take(), inner.tid, inner.thread_mgr_cookie.take())
             };
+            // The app may close next: what it learned since the last save,
+            // the run just ended above included, would be lost.
+            match wingosen_typing::save_and_wait() {
+                Ok(true) => config::detail("learned: saved at deactivate"),
+                Ok(false) => {}
+                Err(e) => config::log(&format!("learned: not saved at deactivate: {e}")),
+            }
             if let Some(tm) = tm {
                 if let Ok(km) = tm.cast::<ITfKeystrokeMgr>() {
                     let _ = unsafe { km.UnadviseKeyEventSink(tid) };
