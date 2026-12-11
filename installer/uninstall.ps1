@@ -13,7 +13,7 @@ try {
     $settingsLeft += Remove-DiacriticsFiles
     Restore-WindowsCtrlShift
     Remove-DataFile $ModeFile
-    Remove-LearnedFiles
+    # What was learned is removed after this, as the user: forget-learned.ps1.
     Unregister-All
     $later = 0
     foreach ($dir in $Dest, $Dest32) {

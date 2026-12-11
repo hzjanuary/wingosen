@@ -431,32 +431,51 @@ function Remove-DataFile([string]$path) {
 # What Doan dau learned and the chat abbreviations kept as typed, with the
 # files the core keeps beside them (.kept, .corrections, .put-back, .recent,
 # .lock, set-aside .broken copies) and its temporary ".<name>.tmp" files.
-# Only this account's: other accounts keep theirs. Done as the core forgets:
-# the .forgets mark counts one more forget, "pending" until the files are
-# gone, so apps still running drop what they learned instead of writing it
-# back. The mark holds no text and stays.
+# Run as the user, never elevated: forget-learned.ps1, after uninstall.ps1.
+# A DLL still there is loaded by running apps: its own forget goes first,
+# taking the files' lock and marking the forget, so those apps drop what
+# they learned instead of writing it back. The mark holds no text and stays.
+# With no DLL left, nothing runs that could write. Returns what went wrong,
+# or nothing.
+$ForgetSource = @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+[DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
+public static extern IntPtr GetProcAddress(IntPtr module, string name);
+[UnmanagedFunctionPointer(CallingConvention.StdCall)]
+public delegate int ForgetFn();
+public static int Run(string dll) {
+    IntPtr module = LoadLibraryExW(dll, IntPtr.Zero, 8);
+    if (module == IntPtr.Zero) return 3;
+    IntPtr proc = GetProcAddress(module, "NgoSenForgetLearned");
+    if (proc == IntPtr.Zero) return 3;
+    return ((ForgetFn)Marshal.GetDelegateForFunctionPointer(proc, typeof(ForgetFn)))();
+}
+'@
+
 function Remove-LearnedFiles {
     if (-not (Test-Path -LiteralPath $DataDir)) { return }
-    $mark = Join-Path $DataDir 'learned-diacritics.forgets'
-    $count = [uint64]0
-    if (Test-NoLinks $mark) {
-        $text = Get-Content -LiteralPath $mark -Raw -ErrorAction SilentlyContinue
-        if ($text) { [void][uint64]::TryParse(($text -split '\s+')[0], [ref]$count) }
+    $problem = $null
+    $dll = Get-RegisteredDll
+    if (-not $dll) {
+        $dll = Get-ChildItem -LiteralPath $Dest -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
     }
-    $count++
-    Set-ForgetMark $mark "$count pending"
+    if ($dll -and [Environment]::Is64BitProcess -and (Test-Path -LiteralPath $dll)) {
+        Add-Type -Namespace NgoSen -Name Forget -MemberDefinition $ForgetSource
+        # 0 done, 1 failed (see the input method's log), 2 panic, 3 not callable.
+        $code = [NgoSen.Forget]::Run($dll)
+        if ($code -ne 0) { $problem = "the input method's forget returned $code" }
+    }
     foreach ($pattern in 'learned-diacritics*', '.learned-diacritics*', 'kept-chat-shorthand*', '.kept-chat-shorthand*') {
         Get-ChildItem -LiteralPath $DataDir -Filter $pattern -Force -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -ne 'learned-diacritics.forgets' } |
-            ForEach-Object { Remove-DataFile $_.FullName }
+            ForEach-Object {
+                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $_.FullName) { $problem = "$($_.Name) could not be removed" }
+            }
     }
-    Set-ForgetMark $mark "$count"
-}
-
-function Set-ForgetMark([string]$path, [string]$text) {
-    if (Test-NoLinks $path) {
-        try { [IO.File]::WriteAllText($path, "$text`n", [Text.Encoding]::ASCII) } catch { }
-    }
+    $problem
 }
 
 function New-ModeFile {
