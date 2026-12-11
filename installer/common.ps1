@@ -428,6 +428,18 @@ function Remove-DataFile([string]$path) {
     if (Test-NoLinks $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
 }
 
+# What Doan dau learned and the chat abbreviations kept as typed, with the
+# files the core keeps beside them (.kept, .corrections, .put-back, .recent,
+# .forgets, .lock, set-aside .broken copies) and its temporary ".<name>.tmp"
+# files. Only this account's: other accounts keep theirs.
+function Remove-LearnedFiles {
+    if (-not (Test-Path -LiteralPath $DataDir)) { return }
+    foreach ($pattern in 'learned-diacritics*', '.learned-diacritics*', 'kept-chat-shorthand*', '.kept-chat-shorthand*') {
+        Get-ChildItem -LiteralPath $DataDir -Filter $pattern -Force -File -ErrorAction SilentlyContinue |
+            ForEach-Object { Remove-DataFile $_.FullName }
+    }
+}
+
 function New-ModeFile {
     if (Test-Path $ModeFile) { return }
     # An old mode file Move-OldData could not take yet: a default here would

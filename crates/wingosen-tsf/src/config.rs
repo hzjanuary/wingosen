@@ -209,6 +209,21 @@ pub fn lock_word_key() -> Option<wingosen_typing::TapKey> {
     })
 }
 
+/// Whether Đoán dấu learns in this process, and after how many put-backs a
+/// word stays as typed: LearnDiacritics (off only at 0) and KeepAfter (1-3,
+/// default 2). Code editors and app containers never learn: identifiers and
+/// commands are not Vietnamese, and a sandboxed app cannot write the shared
+/// file. Learning also needs Đoán dấu to run.
+pub fn learning(guess: wingosen_typing::GuessOptions) -> (bool, u8) {
+    static APP_LEARNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let app = *APP_LEARNS.get_or_init(|| {
+        let exe = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
+        exe.is_some_and(|e| wingosen_typing::learns_in_app(&e)) && !crate::langbar::sandboxed()
+    });
+    let learn = wingosen_typing::learn_on(dword_value(&w!("LearnDiacritics")));
+    (learn && app && guess.any(), wingosen_typing::keep_after(dword_value(&w!("KeepAfter"))))
+}
+
 /// Largest macro table read, in UTF-16 units: the most lines the table may
 /// hold at their longest, with room to spare.
 const MAX_TABLE_UNITS: usize = 4 * 1024 * 1024;
@@ -234,7 +249,10 @@ pub fn load_macros() {
     let chat = wingosen_typing::chat_shorthand_on(dword_value(&w!("ChatShorthand")));
     let file = if chat { kept_shorthand_file() } else { None };
     log(&format!("chat shorthand: {}, counts {}", if chat { "on" } else { "off" }, if file.is_some() { "in file" } else { "in memory" }));
-    wingosen_typing::set_chat_shorthand(chat, file.as_deref());
+    // Counting kept abbreviations writes only keys the built-in table has, so
+    // code editors count too; the learning switch stops it everywhere.
+    let learn = wingosen_typing::learn_on(dword_value(&w!("LearnDiacritics")));
+    wingosen_typing::set_chat_shorthand(chat, learn, file.as_deref());
 }
 
 /// The table's lines; none when the subkey is missing, unreadable or too

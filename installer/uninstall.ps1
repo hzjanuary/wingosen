@@ -13,7 +13,7 @@ try {
     $settingsLeft += Remove-DiacriticsFiles
     Restore-WindowsCtrlShift
     Remove-DataFile $ModeFile
-    Remove-DataFile $ShorthandFile
+    Remove-LearnedFiles
     Unregister-All
     $later = 0
     foreach ($dir in $Dest, $Dest32) {

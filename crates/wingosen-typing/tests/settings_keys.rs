@@ -150,6 +150,24 @@ fn guess_settings_mean_what_the_window_says() {
 }
 
 #[test]
+fn learning_settings_mean_what_the_window_says() {
+    use wingosen_typing::{keep_after, learn_on};
+    let learn = key("LearnDiacritics");
+    let keep = key("KeepAfter");
+    assert_eq!(learn.values, ["1", "0"]);
+    assert_eq!(keep.values, ["1", "2", "3"]);
+    // Unset reads as the table's defaults, which are Linux's: learning on,
+    // a word stays as typed after it is put back twice.
+    assert_eq!(learn_on(None), learn_on(Some(learn.default.parse().unwrap())));
+    assert!(learn_on(None));
+    assert_eq!(keep_after(None), keep.default.parse::<u8>().unwrap());
+    for v in &keep.values {
+        assert_eq!(keep_after(Some(v.parse().unwrap())), v.parse::<u8>().unwrap());
+    }
+    assert!(!learn_on(Some(0)));
+}
+
+#[test]
 fn the_guess_page_reads_and_writes_what_the_input_method_does() {
     let code = include_str!("../../../settings/GuessPage.xaml.cs");
     let xaml = include_str!("../../../settings/GuessPage.xaml");

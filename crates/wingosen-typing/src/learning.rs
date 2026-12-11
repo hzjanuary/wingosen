@@ -1,0 +1,282 @@
+//! When Đoán dấu learns in this process, and when what it learned is saved.
+//! Every app has its own store on the same files: the core joins their saves.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::guess::{Store, store};
+
+/// Whether `LearnDiacritics` (a DWORD, unset meaning on, as on Linux) lets
+/// Đoán dấu learn.
+pub fn learn_on(value: Option<u32>) -> bool {
+    value != Some(0)
+}
+
+/// How many times a changed word is put back before it stays as typed:
+/// `KeepAfter` 1, 2 or 3; anything else is the default, 2.
+pub fn keep_after(value: Option<u32>) -> u8 {
+    match value {
+        Some(n @ 1..=3) => n as u8,
+        _ => 2,
+    }
+}
+
+/// Editors where people type identifiers and commands: they guess but do
+/// not learn. Names as the executable is called, compared without case.
+const CODE_EDITORS: [&str; 5] = ["code.exe", "code - insiders.exe", "vscodium.exe", "cursor.exe", "windsurf.exe"];
+
+/// Whether an app run from `exe` (a file name) may learn.
+pub fn learns_in_app(exe: &str) -> bool {
+    !CODE_EDITORS.iter().any(|e| e.eq_ignore_ascii_case(exe))
+}
+
+/// While typing, what was learned is saved at most this often.
+pub const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// After this process saves, the files look changed for a while; reading them
+/// again then would only wait for that save.
+const OWN_SAVE_SETTLES: Duration = Duration::from_secs(3);
+
+/// What a store in this process has been told and when it last saved.
+#[derive(Debug, Default)]
+pub struct Saver {
+    want: bool,
+    keep_after: u8,
+    learning: bool,
+    /// Learning was turned off after it ran: the core then drops the counts
+    /// it held, and a save would take them out of the shared files too. Such
+    /// a store never saves again; the next start of the app learns.
+    stopped: bool,
+    last_save: Option<Instant>,
+}
+
+/// What `Saver::apply` did, for the log.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Applied {
+    Same,
+    On,
+    Off,
+    /// Asked to learn again after being stopped: left off until the app restarts.
+    StaysOff,
+}
+
+impl Saver {
+    /// Takes up the settings; `apply` passes them to the store.
+    pub fn want(&mut self, learn: bool, keep_after: u8) {
+        self.want = learn;
+        self.keep_after = keep_after;
+    }
+
+    /// Passes the wanted state to `store`.
+    pub fn apply(&mut self, store: &Store) -> Applied {
+        store.set_kept_after(self.keep_after);
+        if self.want == self.learning {
+            return Applied::Same;
+        }
+        if self.want && self.stopped {
+            return Applied::StaysOff;
+        }
+        store.set_learning(self.want);
+        self.learning = self.want;
+        if self.want {
+            Applied::On
+        } else {
+            self.stopped = true;
+            Applied::Off
+        }
+    }
+
+    /// Whether a save is due at `now`; it is counted as done.
+    pub fn save_due(&mut self, now: Instant) -> bool {
+        if !self.learning {
+            return false;
+        }
+        match self.last_save {
+            Some(at) if now.duration_since(at) < SAVE_EVERY => false,
+            Some(_) => {
+                self.last_save = Some(now);
+                true
+            }
+            // The first key after the store opened starts the clock.
+            None => {
+                self.last_save = Some(now);
+                false
+            }
+        }
+    }
+
+    /// Whether to save now, as when the field loses focus; counted as done.
+    pub fn save_now(&mut self, now: Instant) -> bool {
+        if self.learning {
+            self.last_save = Some(now);
+        }
+        self.learning
+    }
+
+    /// Whether reading the files again at `now` can tell anything new.
+    pub fn reload_worth_it(&self, now: Instant) -> bool {
+        self.last_save.is_none_or(|at| now.duration_since(at) >= OWN_SAVE_SETTLES)
+    }
+}
+
+static SAVER: Mutex<Saver> = Mutex::new(Saver {
+    want: false,
+    keep_after: 2,
+    learning: false,
+    stopped: false,
+    last_save: None,
+});
+static RELOADING: AtomicBool = AtomicBool::new(false);
+
+fn saver() -> std::sync::MutexGuard<'static, Saver> {
+    SAVER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Takes up the learning settings for this process, now or once the store
+/// opens. `learn` already holds whether this app may learn at all.
+pub fn set_learning(learn: bool, keep_after: u8) -> Applied {
+    let mut saver = saver();
+    saver.want(learn, keep_after);
+    match store() {
+        Some(store) => saver.apply(store),
+        None => Applied::Same,
+    }
+}
+
+/// Sets up a store just opened: it writes only into the folder the installer
+/// made (a packaged app's new folder would be its own copy), and keeps no
+/// recency, which only the suggestion box reads and which processes would
+/// write over each other.
+pub(crate) fn opened(store: &Store) -> Applied {
+    store.set_creating_dir(false);
+    store.set_saving_recency(false);
+    saver().apply(store)
+}
+
+/// Saves in the background when one is due; costs a clock read otherwise.
+pub fn save_if_due() -> bool {
+    let Some(store) = store() else { return false };
+    if !saver().save_due(Instant::now()) {
+        return false;
+    }
+    store.save();
+    true
+}
+
+/// Saves in the background, as when the user leaves a field.
+pub fn save_now() -> bool {
+    let Some(store) = store() else { return false };
+    if !saver().save_now(Instant::now()) {
+        return false;
+    }
+    store.save();
+    true
+}
+
+/// Saves and waits until it is written, as when the app lets the input
+/// method go; an error says what was not saved.
+pub fn save_and_wait() -> Result<bool, String> {
+    let Some(store) = store() else { return Ok(false) };
+    if !saver().save_now(Instant::now()) {
+        return Ok(false);
+    }
+    store.save_and_wait().map(|()| true)
+}
+
+/// Takes in what other apps saved, on a thread of its own: reading waits for
+/// the files' lock. `done` hears whether it read them, or why it failed.
+pub fn reload_soon(done: impl FnOnce(Result<bool, String>) + Send + 'static) {
+    let Some(store) = store() else { return };
+    if !saver().reload_worth_it(Instant::now()) || RELOADING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("wingosen-reload".into()).spawn(move || {
+        let result = store.reload_if_changed();
+        RELOADING.store(false, Ordering::Release);
+        done(result);
+    });
+    if spawned.is_err() {
+        RELOADING.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_read_as_on_linux() {
+        assert!(learn_on(None));
+        assert!(learn_on(Some(1)));
+        assert!(learn_on(Some(7)));
+        assert!(!learn_on(Some(0)));
+        assert_eq!(keep_after(None), 2);
+        assert_eq!(keep_after(Some(1)), 1);
+        assert_eq!(keep_after(Some(3)), 3);
+        assert_eq!(keep_after(Some(0)), 2);
+        assert_eq!(keep_after(Some(5)), 2);
+    }
+
+    #[test]
+    fn code_editors_do_not_learn() {
+        for exe in ["Code.exe", "Code - Insiders.exe", "VSCodium.exe", "Cursor.exe", "windsurf.exe"] {
+            assert!(!learns_in_app(exe), "{exe}");
+        }
+        for exe in ["notepad.exe", "chrome.exe", "Codeblocks.exe", ""] {
+            assert!(learns_in_app(exe), "{exe}");
+        }
+    }
+
+    fn tiny_store(name: &str) -> (Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("wingosen-learning-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let table: crate::guess::SharedTable = std::sync::Arc::new(include_bytes!("../tests/data/tiny.timsen").to_vec());
+        let files = crate::guess::StoreFiles { table, extras: Vec::new(), learned: dir.join("learned-diacritics") };
+        (crate::guess::open(files).unwrap(), dir)
+    }
+
+    #[test]
+    fn learning_turned_off_stays_off_until_the_app_restarts() {
+        let (store, dir) = tiny_store("cycle");
+        let mut s = Saver::default();
+        s.want(true, 2);
+        assert_eq!(s.apply(&store), Applied::On);
+        assert_eq!(s.apply(&store), Applied::Same);
+        s.want(false, 2);
+        assert_eq!(s.apply(&store), Applied::Off);
+        assert!(!s.save_now(Instant::now()), "a stopped store never saves");
+        s.want(true, 3);
+        assert_eq!(s.apply(&store), Applied::StaysOff);
+        assert!(!s.save_now(Instant::now()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saves_are_spaced_while_typing() {
+        let mut s = Saver { learning: true, ..Saver::default() };
+        let t = Instant::now();
+        assert!(!s.save_due(t), "the first key starts the clock");
+        assert!(!s.save_due(t + Duration::from_secs(60)));
+        assert!(s.save_due(t + SAVE_EVERY));
+        assert!(!s.save_due(t + SAVE_EVERY + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn nothing_is_saved_or_due_while_not_learning() {
+        let mut s = Saver::default();
+        let t = Instant::now();
+        assert!(!s.save_now(t));
+        assert!(!s.save_due(t + SAVE_EVERY * 2));
+        assert!(s.reload_worth_it(t));
+    }
+
+    #[test]
+    fn reading_again_waits_for_the_own_save_to_settle() {
+        let mut s = Saver { learning: true, ..Saver::default() };
+        let t = Instant::now();
+        assert!(s.save_now(t));
+        assert!(!s.reload_worth_it(t + Duration::from_secs(1)));
+        assert!(s.reload_worth_it(t + OWN_SAVE_SETTLES));
+    }
+}

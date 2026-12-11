@@ -592,12 +592,15 @@ impl TextService_Impl {
     /// composition Backspace cannot take a guess back from (IMM32 apps):
     /// the store also changes the word while it is typed. Decided once per
     /// key: removing the store, even for a moment, ends the sentence it
-    /// guesses.
+    /// guesses. Never in a field that turned the keyboard off (browser
+    /// password fields): the store would learn what is typed there. Read at
+    /// each key, as "show password" can switch it while focused.
     fn set_guess_here(&self, ctx: &ITfContext) {
         let here = {
             let inner = self.inner.borrow();
             inner.guess.any() && !inner.as_keys && !(inner.console_del && inner.console)
-        } && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
+        } && !keyboard_disabled(ctx)
+            && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
             // Only Scintilla on messagechars writes and takes back a guess
             // (`imm_end_safe`).
             self.inner.borrow().transitory == Transitory::MessageChars && imm::focus().is_some_and(imm::is_scintilla)
@@ -610,6 +613,9 @@ impl TextService_Impl {
             config::detail(if here { "guessing: on here" } else { "guessing: off here" });
         }
         let store = if here { wingosen_typing::store() } else { None };
+        if here && wingosen_typing::save_if_due() {
+            config::detail("learned: saving while typing");
+        }
         let options = inner.guess;
         inner.word.set_guess(store);
         inner.word.set_guess_options(options);
@@ -3172,6 +3178,13 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 
     fn Deactivate(&self) -> Result<()> {
         guard("Deactivate", || {
+            // The app may close next: what it learned since the last save
+            // would be lost.
+            match wingosen_typing::save_and_wait() {
+                Ok(true) => config::detail("learned: saved at deactivate"),
+                Ok(false) => {}
+                Err(e) => config::log(&format!("learned: not saved at deactivate: {e}")),
+            }
             // Needs the thread manager, which is let go further down.
             self.remove_button();
             self.attach_edit_sink(None);
@@ -3287,6 +3300,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.tail.reset();
                 inner.recall = None;
                 own_forget(&mut inner);
+                drop(inner);
+                // Another app may have learned or forgotten meanwhile.
+                wingosen_typing::reload_soon(|r| match r {
+                    Ok(true) => config::detail("learned: read again"),
+                    Ok(false) => {}
+                    Err(e) => config::log(&format!("learned: not read again: {e}")),
+                });
+            } else if wingosen_typing::save_now() {
+                config::detail("learned: saving on focus out");
             }
             Ok(())
         })
@@ -3622,6 +3644,11 @@ impl TextService_Impl {
         inner.lock_key = config::lock_word_key();
         inner.guess = guess;
         preload_store_if_used(inner.guess);
+        let (learn, keep_after) = config::learning(guess);
+        match wingosen_typing::set_learning(learn, keep_after) {
+            wingosen_typing::Applied::Same => {}
+            applied => config::log(&format!("learning: {applied:?}, keep after {keep_after}")),
+        }
         let button = inner.button.clone();
         drop(inner);
         // The taskbar keeps the icon it last asked for.

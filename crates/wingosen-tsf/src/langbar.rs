@@ -375,7 +375,7 @@ fn highest_own_window(mut hwnd: HWND) -> HWND {
 /// Whether this process runs in an app container (Start search): it may
 /// not start another program, so the menu leaves the settings out there
 /// (measured 2026-12-09).
-fn sandboxed() -> bool {
+pub(crate) fn sandboxed() -> bool {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenIsAppContainer};
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
