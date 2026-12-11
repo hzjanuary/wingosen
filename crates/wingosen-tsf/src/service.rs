@@ -639,6 +639,10 @@ impl TextService_Impl {
             if inner.recall.as_ref().is_some_and(|r| r.hwnd == 0) {
                 inner.recall = None;
             }
+            // A letter watched before the switch is not replayed after it.
+            inner.watch_letter = None;
+            inner.watch_raw.clear();
+            inner.vanished_word = None;
             own_forget(&mut inner);
         }
         off
@@ -1681,7 +1685,11 @@ impl TextService_Impl {
         if !empty {
             edit::clear(&sel, ec)?;
         }
+        let off = keyboard_disabled(ctx);
         let (delete, insert) = match key {
+            // The field turned the keyboard off before the app let this key
+            // in: it goes in as typed, rewriting nothing.
+            Queued::Text(c) | Queued::Letter(c) if off => (0, c.to_string()),
             Queued::Back if empty => {
                 let before = edit::text_before(&sel, ec, 2)?;
                 (before.chars().last().map_or(0, char::len_utf16), String::new())
