@@ -122,9 +122,12 @@ def main():
     if a.cases == 'enter' and not set(a.apps.split(',')) <= ENTER_APPS:
         # As for lines; and only the routes Enter ends the word on.
         ap.error(f'--cases enter takes these apps only: {",".join(sorted(ENTER_APPS))}')
-    if a.cases in GUESS_SUITES and not set(a.apps.split(',')) <= GUESS_APPS | NO_GUESS_APPS:
-        # A case presses Enter: multiline editors only.
-        ap.error(f'--cases {a.cases} takes these apps only: {",".join(sorted(GUESS_APPS | NO_GUESS_APPS))}')
+    if a.cases in GUESS_SUITES:
+        # A case presses Enter: multiline editors only. Only the guess suite
+        # knows what NO_GUESS_APPS show.
+        allowed = GUESS_APPS | NO_GUESS_APPS if a.cases == 'guess' else GUESS_APPS
+        if not set(a.apps.split(',')) <= allowed:
+            ap.error(f'--cases {a.cases} takes these apps only: {",".join(sorted(allowed))}')
     if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
         # Rows are paired with their control by app and case.
         ap.error('--cases caret runs each app once')
@@ -154,9 +157,10 @@ def main():
             if settings.get(name, value) != value:
                 ap.error(f'--cases {a.cases} sets {name} itself')
             settings[name] = value
-        # Their cases are for the cautious level.
-        if 'GuessFixStrength' in settings or ime.setting('GuessFixStrength') != '':
-            ap.error(f'--cases {a.cases} needs GuessFixStrength unset')
+        # Where fixing is on, the cases are for the cautious level.
+        if want_guess[1] and (settings.get('GuessFixStrength', 'cautious') != 'cautious'
+                              or ime.setting('GuessFixStrength').lower() not in ('', 'cautious')):
+            ap.error(f'--cases {a.cases} needs GuessFixStrength unset or cautious')
     # Put back as found, absent or not: the operator may have set them.
     saved_guess = {}
     for name in GUESS_KEYS:

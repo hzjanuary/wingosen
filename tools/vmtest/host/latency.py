@@ -153,10 +153,17 @@ def main():
     # would get marks as well.
     if 'end-guess' in names and settings.get('GuessDiacritics') != 1:
         ap.error('--cases end-guess needs --set GuessDiacritics=1')
-    if 'end-fix' in names and settings.get('GuessDiacritics', 0) != 0:
-        ap.error('--cases end-fix runs with GuessDiacritics off')
+    if 'end-fix' in names and (settings.get('GuessDiacritics', 0) != 0 or settings.get('FixTypos', 1) != 1):
+        ap.error('--cases end-fix runs with GuessDiacritics off and FixTypos on')
     if settings:
         ime.settings(**settings)
+    # What the service will read, values left on the VM included.
+    on = {name: ime.setting(name) for name in ('GuessDiacritics', 'FixTypos', 'GuessFixStrength')}
+    if 'end-guess' in names and on['GuessDiacritics'] != '1':
+        ap.error(f'--cases end-guess: GuessDiacritics reads {on["GuessDiacritics"]!r} on the VM')
+    if 'end-fix' in names and (on['GuessDiacritics'] not in ('', '0') or on['FixTypos'] not in ('', '1')
+                               or on['GuessFixStrength'].lower() not in ('', 'cautious')):
+        ap.error(f'--cases end-fix needs marks off and cautious fixing on; the VM has {on}')
     run = runlog.new_run(a.topic, f'latency-{a.label or a.state}',
                          {'state': a.state, 'label': a.label, 'set': settings})
     print(run, flush=True)
