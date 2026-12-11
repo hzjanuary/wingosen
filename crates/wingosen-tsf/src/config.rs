@@ -227,11 +227,33 @@ pub fn elevated() -> bool {
     })
 }
 
+/// Whether this process is a code editor whose integrated terminal must be
+/// told apart from its other fields (`wingosen_typing::is_code_editor`).
+pub fn code_editor() -> bool {
+    static CODE_EDITOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CODE_EDITOR.get_or_init(|| std::env::current_exe().is_ok_and(|e| wingosen_typing::is_code_editor(&e, on_local_disk(&e))))
+}
+
+/// Whether `path` is on a local fixed disk, reached through no link. Every
+/// app asks at activation, on its input thread: a folder on a share that is
+/// slow or gone would hold it up, so apps there are known by name only.
+fn on_local_disk(path: &std::path::Path) -> bool {
+    // DRIVE_FIXED, from WindowsProgramming, a feature not otherwise needed.
+    const DRIVE_FIXED: u32 = 3;
+    let mut folders: Vec<_> = path.ancestors().skip(1).collect();
+    let Some(root) = folders.pop() else { return false };
+    if unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&HSTRING::from(root.as_os_str())) } != DRIVE_FIXED {
+        return false;
+    }
+    // From the root down, so no folder is looked at through a link above it.
+    folders.iter().rev().all(|f| std::fs::symlink_metadata(f).is_ok_and(|m| !m.file_type().is_symlink()))
+}
+
 pub fn learning(guess: wingosen_typing::GuessOptions) -> (bool, u8) {
     static APP_LEARNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let app = *APP_LEARNS.get_or_init(|| {
-        let exe = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
-        exe.is_some_and(|e| wingosen_typing::learns_in_app(&e)) && !crate::langbar::sandboxed() && !elevated()
+        // An app not known for sure (its path unread) learns nothing.
+        std::env::current_exe().is_ok() && !code_editor() && !crate::langbar::sandboxed() && !elevated()
     });
     let learn = wingosen_typing::learn_on(dword_value(&w!("LearnDiacritics")));
     (learn && app && guess.any(), wingosen_typing::keep_after(dword_value(&w!("KeepAfter"))))

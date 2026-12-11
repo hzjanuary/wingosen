@@ -1,6 +1,7 @@
 //! When Đoán dấu learns in this process, and when what it learned is saved.
 //! Every app has its own store on the same files: the core joins their saves.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,12 +25,61 @@ pub fn keep_after(value: Option<u32>) -> u8 {
 }
 
 /// Editors where people type identifiers and commands: they guess but do
-/// not learn. Names as the executable is called, compared without case.
-const CODE_EDITORS: [&str; 5] = ["code.exe", "code - insiders.exe", "vscodium.exe", "cursor.exe", "windsurf.exe"];
+/// not learn, and their integrated terminal is told apart
+/// (`TerminalCheck`). Names as the executable is called, compared without
+/// case; other editors built from VS Code are known by their files
+/// (`vscode_files`).
+const CODE_EDITORS: [&str; 7] = [
+    "code.exe",
+    "code - insiders.exe",
+    "vscodium.exe",
+    "cursor.exe",
+    "windsurf.exe",
+    "antigravity.exe",
+    "antigravity ide.exe",
+];
 
-/// Whether an app run from `exe` (a file name) may learn.
-pub fn learns_in_app(exe: &str) -> bool {
-    !CODE_EDITORS.iter().any(|e| e.eq_ignore_ascii_case(exe))
+/// Whether the app run from `exe` (its full path) is VS Code or an editor
+/// built from it (Cursor, Windsurf, Antigravity, Kiro, Trae…). Without
+/// `look_at_files`, only by its name: the caller decides whether reading
+/// the folder may hold up the app (a network share).
+pub fn is_code_editor(exe: &Path, look_at_files: bool) -> bool {
+    let named = exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| CODE_EDITORS.iter().any(|e| e.eq_ignore_ascii_case(n)));
+    named || look_at_files && exe.parent().is_some_and(vscode_files)
+}
+
+/// Whether `dir` holds VS Code's workbench next to its executable: in
+/// `resources\app`, or in a folder named after the build's commit (VS Code
+/// since 1.10x keeps it in `<commit>\resources\app`).
+fn vscode_files(dir: &Path) -> bool {
+    // Folders that link elsewhere are not followed: a link to a share that
+    // is slow or gone would hold up any app that asks.
+    let real_dir = |d: &Path| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
+    let workbench = |d: &Path| {
+        let resources = d.join("resources");
+        let app = resources.join("app");
+        let out = app.join("out");
+        // In this order: each part is looked at only once the one above it
+        // is known to be no link.
+        real_dir(&resources)
+            && real_dir(&app)
+            && std::fs::symlink_metadata(app.join("product.json")).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+            && real_dir(&out)
+            && real_dir(&out.join("vs"))
+            && real_dir(&out.join("vs").join("workbench"))
+    };
+    if workbench(dir) {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    // Only names that look like a commit are looked into, among the first
+    // entries: VS Code's folder holds a handful, and an app in a folder like
+    // System32 is not held up reading thousands.
+    entries.flatten().take(64).any(|e| {
+        let name = e.file_name();
+        let commit = name.to_str().is_some_and(|n| (7..=40).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_hexdigit()));
+        commit && e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()) && workbench(&e.path())
+    })
 }
 
 /// While typing, what was learned is saved at most this often.
@@ -282,11 +332,61 @@ mod tests {
 
     #[test]
     fn code_editors_do_not_learn() {
-        for exe in ["Code.exe", "Code - Insiders.exe", "VSCodium.exe", "Cursor.exe", "windsurf.exe"] {
-            assert!(!learns_in_app(exe), "{exe}");
+        for exe in ["Code.exe", "Code - Insiders.exe", "VSCodium.exe", "Cursor.exe", "windsurf.exe", "Antigravity IDE.exe"] {
+            assert!(is_code_editor(Path::new(exe), false), "{exe}");
         }
         for exe in ["notepad.exe", "chrome.exe", "Codeblocks.exe", ""] {
-            assert!(learns_in_app(exe), "{exe}");
+            assert!(!is_code_editor(Path::new(exe), true), "{exe}");
+        }
+    }
+
+    /// An editor folder with VS Code's workbench under `inner`.
+    fn editor_dir(name: &str, inner: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("wingosen-editor-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = dir.join(inner).join("resources").join("app");
+        std::fs::create_dir_all(app.join("out").join("vs").join("workbench")).unwrap();
+        std::fs::write(app.join("product.json"), "{}").unwrap();
+        dir
+    }
+
+    #[test]
+    fn editors_built_from_vscode_are_known_by_their_files() {
+        // Kiro, Trae: workbench next to the executable.
+        let dir = editor_dir("flat", "");
+        assert!(is_code_editor(&dir.join("Kiro.exe"), true));
+        // VS Code 1.10x: in a folder named after the commit.
+        let dir2 = editor_dir("commit", "fd90a6deb0");
+        assert!(is_code_editor(&dir2.join("Trae.exe"), true));
+        // On a share, by name only.
+        assert!(!is_code_editor(&dir2.join("Trae.exe"), false));
+        // Not in any other folder, nor without product.json.
+        let dir3 = editor_dir("other", "plugins");
+        assert!(!is_code_editor(&dir3.join("App.exe"), true));
+        std::fs::remove_file(dir.join("resources").join("app").join("product.json")).unwrap();
+        assert!(!is_code_editor(&dir.join("Kiro.exe"), true));
+        assert!(!is_code_editor(Path::new("/nonexistent/x/app.exe"), true));
+        for d in [dir, dir2, dir3] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_folders_are_not_followed() {
+        let real = editor_dir("linked-real", "");
+        let dir = std::env::temp_dir().join(format!("wingosen-editor-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(real.join("resources"), dir.join("resources")).unwrap();
+        assert!(!is_code_editor(&dir.join("Kiro.exe"), true));
+        std::fs::remove_file(dir.join("resources")).unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("fd90a6deb0")).unwrap();
+        assert!(!is_code_editor(&dir.join("Kiro.exe"), true));
+        // The same files, not linked, are found.
+        assert!(is_code_editor(&real.join("Kiro.exe"), true));
+        for d in [dir, real] {
+            std::fs::remove_dir_all(d).unwrap();
         }
     }
 

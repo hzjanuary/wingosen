@@ -13,8 +13,9 @@ mod lists;
 mod macros;
 mod shorthand;
 mod tap;
+mod terminal;
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_strength, guess_options, preload_store, store};
-pub use learning::{Applied, forget_all, keep_after, learn_on, learning_on, learns_in_app, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
+pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
 pub use lists::{lists, preload_lists};
 pub use macros::{
     MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz,
@@ -23,6 +24,7 @@ pub use macros::{
 pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_letters};
+pub use terminal::{TERMINAL_READ, TerminalCheck};
 
 static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);
 
