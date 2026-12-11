@@ -19,7 +19,7 @@ apps such as WPS Office load the x86 one.
   on the taskbar icon (V / E). The installer turns off Windows' own Ctrl+Shift layout
   hotkey and the uninstaller puts it back. The mode is remembered across sign-ins.
 - Cứu chữ: text typed in English by mistake (`tieengs vieetj`) is typed again with marks
-  (`tiếng việt`) when Ctrl+Shift switches to Vietnamese; Tab or Esc within 5 seconds puts
+  (`tiếng việt`) when Ctrl+Shift switches to Vietnamese; Esc within 5 seconds puts
   it back. Only when every word takes marks and none is a common English word (`check
   this` stays), only up to a click, a shortcut or a key such as an arrow or Enter, and only
   where the text can be read back (Notepad, browsers): not in terminals, code editors

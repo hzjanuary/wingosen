@@ -13,7 +13,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
-    VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
+    VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
     GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_DIGITS, IS_EMAIL_SMTPEMAILADDRESS,
@@ -247,7 +247,7 @@ struct Inner {
     kept_scope: Option<(usize, bool)>,
     /// The key last kept and not yet let go: another down for it is a repeat.
     kept_held: Option<usize>,
-    /// The text Cứu chữ just changed: Tab or Esc right after puts it back.
+    /// The text Cứu chữ just changed: Esc right after puts it back.
     rescued: Option<Rescued>,
     /// RetypeAfterSwitch.
     retype: bool,
@@ -4504,11 +4504,12 @@ impl TextService_Impl {
             && !is_imm_emulated(ctx)
     }
 
-    /// Whether Tab or Esc may put back what Cứu chữ changed: right after it,
-    /// within `RESCUE_TAKE_BACK`, in the same field, with no click between.
-    /// A key claimed in time at its test is still in time at its dispatch.
+    /// Whether Esc may put back what Cứu chữ changed: right after it, within
+    /// `RESCUE_TAKE_BACK`, in the same field, with no click between. Not Tab:
+    /// in a form it moves to the next field. A key claimed in time at its
+    /// test is still in time at its dispatch.
     fn rescue_undo_key(&self, ctx: &ITfContext, vk: usize, r: &Rescued) -> bool {
-        (vk == VK_TAB.0 as usize || vk == VK_ESCAPE.0 as usize)
+        vk == VK_ESCAPE.0 as usize
             && !modifier_down()
             && !key_down(VK_SHIFT.0)
             && self.inner.borrow().retype
@@ -4538,7 +4539,7 @@ impl TextService_Impl {
         claim
     }
 
-    /// Tab or Esc right after Cứu chữ puts back the keys as typed, with the
+    /// Esc right after Cứu chữ puts back the keys as typed, with the
     /// caret where Cứu chữ left it and the new text still before it.
     /// Otherwise the key goes to the app.
     fn take_back_rescue(&self, ctx: &ITfContext, vk: usize) -> bool {
@@ -4643,10 +4644,10 @@ enum Replaced {
     Checked(ITfRange),
 }
 
-/// How long after Cứu chữ Tab or Esc still puts the keys back.
+/// How long after Cứu chữ Esc still puts the keys back.
 const RESCUE_TAKE_BACK: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// What Cứu chữ changed, for Tab or Esc right after (`take_back_rescue`).
+/// What Cứu chữ changed, for Esc right after (`take_back_rescue`).
 struct Rescued {
     field: usize,
     typed: String,
@@ -4654,7 +4655,7 @@ struct Rescued {
     at: std::time::Instant,
     clicks: Option<(u32, u32)>,
     caret: ITfRange,
-    /// Tab or Esc claimed at its test, to be taken at its dispatch.
+    /// Esc claimed at its test, to be taken at its dispatch.
     claimed: Option<usize>,
 }
 

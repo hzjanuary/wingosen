@@ -1,6 +1,6 @@
 //! Cứu chữ: the keys typed while Vietnamese was off, typed again with marks
 //! when it is switched on, as on Linux. Windows has no box yet to say that
-//! Tab or Esc puts them back, so only text that is surely Vietnamese
+//! Esc puts them back, so only text that is surely Vietnamese
 //! changes: every word takes marks and none is a common English word. On
 //! 10,000 English words weighted by use, 0.6% would still change (13% with
 //! Linux's rule alone), while 78% of one-word and 63% of two-word runs from
