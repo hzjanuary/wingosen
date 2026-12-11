@@ -332,3 +332,56 @@ fn a_word_taken_back_keeps_letters_joined_before_it() {
     let ended = if w.end_changes(' ') { w.type_key(' ', &before).to_string() } else { format!("{before} ") };
     assert_eq!(ended, "côngty ");
 }
+
+#[test]
+fn a_terminal_line_end_brings_english_back_without_macros() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    let mut w = Word::new();
+    w.set_line_macros(false);
+    assert_eq!(type_keys(&mut w, "less\n"), "less\n");
+    let mut w = Word::new();
+    w.set_line_macros(false);
+    assert_eq!(type_keys(&mut w, "diff\n"), "diff\n");
+    let mut w = Word::new();
+    w.set_line_macros(false);
+    assert_eq!(type_keys(&mut w, "vn\n"), "vn\n");
+    // Space still expands them.
+    let mut w = Word::new();
+    w.set_line_macros(false);
+    assert_eq!(type_keys(&mut w, "vn \n"), "việt nam \n");
+    // Elsewhere Enter expands them as before.
+    assert_eq!(typed("vn\n"), "việt nam\n");
+}
+
+/// Types `keys` as the console route does: the word is synced from the
+/// text before each key, and Enter is planned then typed, with macros off.
+fn console_line(keys: &str) -> (bool, String) {
+    let mut w = Word::new();
+    let mut tail = String::new();
+    for ch in keys.chars() {
+        w.sync(&tail);
+        if w.would_change(ch) {
+            tail = w.type_key(ch, &tail).to_string();
+        } else {
+            tail.push(ch);
+        }
+    }
+    w.sync(&tail);
+    w.set_line_macros(false);
+    let changes = w.line_end_changes();
+    w.set_line_macros(true);
+    w.set_line_macros(false);
+    let new = w.type_line_end(&tail).to_string();
+    w.set_line_macros(true);
+    (changes, new)
+}
+
+#[test]
+fn a_console_line_end_brings_english_back() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, table());
+    assert_eq!(console_line("less"), (true, "less".to_string()));
+    assert_eq!(console_line("diff"), (true, "diff".to_string()));
+    assert_eq!(console_line("vn"), (false, "vn".to_string()));
+}

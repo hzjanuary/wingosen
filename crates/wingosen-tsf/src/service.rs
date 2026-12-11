@@ -48,6 +48,10 @@ use crate::sta::Sta;
 /// How far back to read for the current word, in UTF-16 units: one more than
 /// the longest word so an over-long run of letters can be recognised.
 const READ_BACK: usize = MAX_WORD_CHARS + 1;
+/// How long Enter waits in a code editor's terminal after the word it ends
+/// is rewritten (`Plan::TerminalLine`). Measured on a VM: 13 ms and more
+/// always worked, 3 to 11 ms often did not.
+const TERMINAL_ENTER_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
 
 /// UTF-16 units read to see the word and its lead whole, each character up
@@ -77,6 +81,13 @@ enum Plan {
     Imm(char),
     /// Rewrite the word in a console by sending DEL characters.
     Console(char),
+    /// Enter in a console that brings an English word back: rewritten as
+    /// for `Console`, then Enter goes on to the console.
+    ConsoleLine,
+    /// Enter in a code editor's terminal that brings an English word back:
+    /// finish the composition with it, then wait before Enter goes on, so
+    /// the terminal reads the whole word before it runs the line.
+    TerminalLine,
     /// A key that types text, put behind an edit the app has not taken yet.
     Queue(Queued),
     /// Delete the last word of a field that hides its text and send its keys
@@ -819,7 +830,10 @@ impl TextService_Impl {
         if self.console_on() {
             // Only keys that consult the engine sync it: syncing on Backspace
             // after a Space would drop the keys of the word it brings back.
-            let Some(ch) = letter.or_else(|| word_end_char(vk)) else { return Plan::Pass };
+            // Enter ends the word too, with no macro: the console runs the
+            // line as typed, but an English word comes back (`less`).
+            let enter = vk == VK_RETURN.0 as usize && !modifier_down();
+            let Some(ch) = letter.or_else(|| word_end_char(vk)).or(enter.then_some('\n')) else { return Plan::Pass };
             // A click can paste (right click) or move the caret: the tail
             // kept from the keys no longer ends the line. Without the click
             // watch word ends are left alone.
@@ -840,6 +854,12 @@ impl TextService_Impl {
                 return Plan::Pass;
             }
             inner.word.sync(inner.tail.word());
+            if enter {
+                inner.word.set_line_macros(false);
+                let changes = inner.word.line_end_changes();
+                inner.word.set_line_macros(true);
+                return if changes { Plan::ConsoleLine } else { Plan::Pass };
+            }
             let changes = if letter.is_some() { inner.word.would_change(ch) } else { inner.word.end_changes(ch) };
             return if changes { Plan::Console(ch) } else { Plan::Pass };
         }
@@ -916,8 +936,12 @@ impl TextService_Impl {
                     }
                     None => Plan::EndComposition,
                 },
-                // Not in a terminal, where Enter runs the line as typed.
-                _ if composing && vk == VK_RETURN.0 as usize && !self.web_terminal_here() => Plan::EndCompositionLine,
+                // A terminal runs the line as typed: Enter only brings an
+                // English word back there.
+                _ if composing && vk == VK_RETURN.0 as usize && self.web_terminal_here() => {
+                    if !modifier_down() && self.terminal_line_changes() { Plan::TerminalLine } else { Plan::EndComposition }
+                }
+                _ if composing && vk == VK_RETURN.0 as usize => Plan::EndCompositionLine,
                 _ if composing => Plan::EndComposition,
                 _ => {
                     // A word end the app types between compositions. Enter
@@ -1371,6 +1395,24 @@ impl TextService_Impl {
             // Arrows, Home, Enter, Tab, Escape: the caret may be anywhere now.
             inner.tail.reset();
         }
+    }
+
+    /// Rewrites the word Enter ends in a console; Enter itself goes on.
+    fn end_console_line(&self, ctx: &ITfContext) {
+        let old = self.inner.borrow().tail.word().to_owned();
+        let new = {
+            let mut inner = self.inner.borrow_mut();
+            inner.word.set_line_macros(false);
+            let new = inner.word.type_line_end(&old).to_owned();
+            inner.word.set_line_macros(true);
+            new
+        };
+        let text = console_rewrite(&old, &new);
+        let done = self.commit_text(ctx, &text);
+        // A new line starts, rewritten or not.
+        self.inner.borrow_mut().tail.reset();
+        // Counts only: never the text.
+        config::detail(&format!("console: line end, send {} units, {}", text.encode_utf16().count(), yes_no(done)));
     }
 
     fn type_console(&self, ctx: &ITfContext, ch: char) -> bool {
@@ -2170,7 +2212,7 @@ impl TextService_Impl {
         let still = matches!(vk, 0x90 | 0x91 | 0xAD..=0xB3);
         // Enter that ends the word first needs it, and its lock boundary, as
         // they are: `OnKeyDown` forgets them once the word is written.
-        if matches!(plan, Plan::EndLine | Plan::EndCompositionLine) {
+        if matches!(plan, Plan::EndLine | Plan::EndCompositionLine | Plan::ConsoleLine | Plan::TerminalLine) {
             return;
         }
         if !types_text && !still && !is_toggle_or_shift(vk) {
@@ -2781,6 +2823,20 @@ impl TextService_Impl {
             && clickwatch::start()
     }
 
+    /// Whether Enter in a code editor's terminal brings the word back to
+    /// English (`less`, shown as `les`), with no macro, abbreviation or
+    /// guess.
+    fn terminal_line_changes(&self) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        inner.word.set_drop_tail(false);
+        inner.word.set_gives_back(false);
+        inner.word.set_guess_writes(false);
+        inner.word.set_line_macros(false);
+        let changes = inner.word.line_end_changes();
+        inner.word.set_line_macros(true);
+        changes
+    }
+
     /// Whether the focused field of a code editor may be its integrated
     /// terminal: every field there counts as one until it shows a key it
     /// was given (`TerminalCheck`). Only composition fields reach here.
@@ -2920,6 +2976,9 @@ impl TextService_Impl {
     /// back, as on Linux, though Enter cannot be.
     fn end_composition_at_line_end(&self, ctx: &ITfContext) {
         let gives_back = self.composition_gives_back(ctx);
+        // No macros at Enter in a terminal, see `TerminalLine`.
+        let terminal = self.web_terminal_here();
+        self.inner.borrow_mut().word.set_line_macros(!terminal);
         let this = self.to_object();
         let ctx2 = ctx.clone();
         let ran = self.edit(ctx, true, move |ec| {
@@ -2958,6 +3017,7 @@ impl TextService_Impl {
             this.finish_composition(ec);
             Ok(())
         });
+        self.inner.borrow_mut().word.set_line_macros(true);
         if !ran {
             config::detail("composition: line end, no edit session");
         }
@@ -3523,6 +3583,20 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     false
                 }
                 Plan::Console(ch) => self.type_console(ctx, ch),
+                Plan::ConsoleLine => {
+                    self.end_console_line(ctx);
+                    false
+                }
+                Plan::TerminalLine => {
+                    self.end_composition_at_line_end(ctx);
+                    // xterm.js reads a composition by a length it updates in
+                    // a task of its own after each change: Enter right behind
+                    // the word would run the line without its last letters.
+                    // The page runs in another process, so waiting here lets
+                    // that task run; keys typed meanwhile stay behind Enter.
+                    std::thread::sleep(TERMINAL_ENTER_WAIT);
+                    false
+                }
                 Plan::Letter(ch) if self.uses_composition(ctx) => {
                     let start = std::time::Instant::now();
                     let eaten = self.type_in_composition(ctx, ch);

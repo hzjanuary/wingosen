@@ -106,6 +106,11 @@ pub struct Word {
     chat: bool,
     /// The field asks not to be learned from, see `set_private`.
     private: bool,
+    /// Whether macros expand at Enter, see `set_line_macros`.
+    line_macros: bool,
+    /// Set while Enter ends the word: macros stay off where `line_macros`
+    /// is not set.
+    ending_line: bool,
     /// What the last word end dropped, until the next key. Kept here: the
     /// host syncs with the field after the word end, which resets the engine.
     back: Option<TakeBack>,
@@ -209,6 +214,8 @@ impl Word {
             keys: Some(Vec::new()),
             drop_tail: false,
             gives_back: false,
+            line_macros: true,
+            ending_line: false,
             chat: false,
             private: false,
             back: None,
@@ -245,7 +252,8 @@ impl Word {
         // start the engine committed at a non-letter ("file[") is a boundary.
         let whole = !self.committed.chars().next_back().is_some_and(is_word_char)
             && !self.lead.chars().next().is_some_and(joins_word);
-        let want = (macros::generation(), whole && !self.found_start && !self.joined, self.chat);
+        let line = self.line_macros || !self.ending_line;
+        let want = (macros::generation(), whole && !self.found_start && !self.joined && line, self.chat);
         let typing = self.typing.as_mut().expect("made above");
         if self.options_given != Some(self.options) {
             // Punctuation or Enter after a word's Space leaves the word as the
@@ -547,6 +555,13 @@ impl Word {
     /// when the word end is peeked or typed.
     pub fn set_gives_back(&mut self, on: bool) {
         self.gives_back = on;
+    }
+
+    /// Says whether Enter expands macros here. Terminals run the line as
+    /// typed: there Enter only brings an English word back (`less`, not
+    /// `les`), as Space does. Space and punctuation still expand them.
+    pub fn set_line_macros(&mut self, on: bool) {
+        self.line_macros = on;
     }
 
     /// The start of the word the engine no longer holds (`committed`): the
@@ -870,6 +885,13 @@ impl Word {
     /// app types that. A macro expands as at Space. Leaves the engine as it
     /// was.
     pub fn end_line(&mut self) -> String {
+        self.ending_line = true;
+        let out = self.peek_line_end();
+        self.ending_line = false;
+        out
+    }
+
+    fn peek_line_end(&mut self) -> String {
         self.back = None;
         if self.literal || self.rebuilt || self.shown.is_empty() {
             return self.shown.clone();
@@ -897,7 +919,11 @@ impl Word {
         let new = self.end_line();
         if new != self.shown {
             let writes = self.guess_writes;
-            let t = self.typing();
+            self.ending_line = true;
+            // Takes up the macros as Enter has them.
+            self.typing();
+            self.ending_line = false;
+            let t = self.typing.as_mut().expect("made above");
             // Typed, not only peeked: an abbreviation kept counts as kept.
             t.key(Key::Enter);
             t.take_commit();
