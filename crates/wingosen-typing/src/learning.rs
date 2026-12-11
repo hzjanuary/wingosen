@@ -52,9 +52,16 @@ pub fn is_code_editor(exe: &Path, look_at_files: bool) -> bool {
 /// `resources\app`, or in a folder named after the build's commit (VS Code
 /// since 1.10x keeps it in `<commit>\resources\app`).
 fn vscode_files(dir: &Path) -> bool {
+    // Folders that link elsewhere are not followed: a link to a share that
+    // is slow or gone would hold up any app that asks.
+    let real_dir = |d: &Path| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
     let workbench = |d: &Path| {
-        let app = d.join("resources").join("app");
-        app.join("product.json").is_file() && app.join("out").join("vs").join("workbench").is_dir()
+        let resources = d.join("resources");
+        let app = resources.join("app");
+        real_dir(&resources)
+            && real_dir(&app)
+            && app.join("product.json").is_file()
+            && app.join("out").join("vs").join("workbench").is_dir()
     };
     if workbench(dir) {
         return true;
@@ -66,7 +73,7 @@ fn vscode_files(dir: &Path) -> bool {
     entries.flatten().take(64).any(|e| {
         let name = e.file_name();
         let commit = name.to_str().is_some_and(|n| (7..=40).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_hexdigit()));
-        commit && workbench(&e.path())
+        commit && e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()) && workbench(&e.path())
     })
 }
 
@@ -355,6 +362,25 @@ mod tests {
         assert!(!is_code_editor(&dir.join("Kiro.exe"), true));
         assert!(!is_code_editor(Path::new("/nonexistent/x/app.exe"), true));
         for d in [dir, dir2, dir3] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_folders_are_not_followed() {
+        let real = editor_dir("linked-real", "");
+        let dir = std::env::temp_dir().join(format!("wingosen-editor-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(real.join("resources"), dir.join("resources")).unwrap();
+        assert!(!is_code_editor(&dir.join("Kiro.exe"), true));
+        std::fs::remove_file(dir.join("resources")).unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("fd90a6deb0")).unwrap();
+        assert!(!is_code_editor(&dir.join("Kiro.exe"), true));
+        // The same files, not linked, are found.
+        assert!(is_code_editor(&real.join("Kiro.exe"), true));
+        for d in [dir, real] {
             std::fs::remove_dir_all(d).unwrap();
         }
     }

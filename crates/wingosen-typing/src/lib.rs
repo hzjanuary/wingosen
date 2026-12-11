@@ -24,7 +24,7 @@ pub use macros::{
 pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_letters};
-pub use terminal::TerminalCheck;
+pub use terminal::{TERMINAL_READ, TerminalCheck};
 
 static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);
 

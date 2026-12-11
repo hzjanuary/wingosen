@@ -77,24 +77,45 @@ impl TerminalCheck {
     }
 }
 
-/// Whether `before` is `at_key` with `ch` added at the caret. A read holds
-/// only the end of a long text, so it may also have lost its first character.
-/// A paste or a word committed after the key is not taken for it.
+/// UTF-16 units of text read before the caret at each edit. A read this long
+/// may hold only the end of the text.
+pub const TERMINAL_READ: usize = 64;
+
+/// Whether `text`, as read, may hold only the end of the text before the caret.
+fn cut(text: &str) -> bool {
+    text.encode_utf16().count() >= TERMINAL_READ
+}
+
+/// `text` without its first character.
+fn without_first(text: &str) -> &str {
+    let mut c = text.chars();
+    c.next();
+    c.as_str()
+}
+
+/// Whether `before` is `at_key` with `ch` added at the caret: exactly, or,
+/// when the read at the key was cut, less the first character the longer
+/// text pushed out. A paste, a word committed after the key or a repeated
+/// report is not taken for it.
 fn typed_shown(ch: char, at_key: Option<&str>, before: &str) -> bool {
     let Some(at_key) = at_key else {
         return before.chars().eq([ch]);
     };
-    let expect = format!("{at_key}{ch}");
-    !before.is_empty() && expect.ends_with(before) && before.chars().count() >= at_key.chars().count()
+    let added = |start: &str| before.strip_suffix(ch) == Some(start);
+    added(at_key) || cut(at_key) && added(without_first(at_key))
 }
 
-/// Whether `before` is `at_key` less its last character. A field emptied by
-/// a paste or by Enter is not taken for a Backspace.
+/// Whether `before` is `at_key` less its last character: exactly, or, when
+/// the read at the key was cut, with one more character come into the read.
+/// A field emptied by a paste or by Enter is not taken for a Backspace.
 fn deleted(at_key: &str, before: &str) -> bool {
     let mut shrunk = at_key.chars();
     shrunk.next_back();
     let shrunk = shrunk.as_str();
-    !shrunk.is_empty() && before != at_key && before.ends_with(shrunk)
+    if shrunk.is_empty() {
+        return false;
+    }
+    before == shrunk || cut(at_key) && before.strip_suffix(shrunk).is_some_and(|lead| lead.chars().count() == 1)
 }
 
 #[cfg(test)]
@@ -215,13 +236,33 @@ mod tests {
 
     #[test]
     fn backspace_counts_on_a_long_text_read_in_part() {
-        let long: String = "x".repeat(60) + "abcd";
+        let long: String = "y".to_owned() + &"x".repeat(60) + "abcd";
         let mut t = TerminalCheck::default();
         t.edited(&long[1..], false);
         t.key();
         t.back();
         // The read starts one character earlier once the last one is gone.
         assert!(t.edited(&long[..long.len() - 1], false));
+    }
+
+    #[test]
+    fn a_short_read_must_lose_exactly_the_last_character() {
+        let mut t = TerminalCheck::default();
+        t.edited("abcd", false);
+        t.key();
+        t.back();
+        assert!(!t.edited("zabc", false));
+        assert!(!t.normal());
+    }
+
+    #[test]
+    fn a_repeated_report_shows_no_typed_key() {
+        let mut t = TerminalCheck::default();
+        t.edited("##", false);
+        t.key();
+        t.typed('#');
+        assert!(!t.edited("##", false));
+        assert!(!t.normal());
     }
 
     #[test]

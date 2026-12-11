@@ -48,9 +48,6 @@ use crate::sta::Sta;
 /// How far back to read for the current word, in UTF-16 units: one more than
 /// the longest word so an over-long run of letters can be recognised.
 const READ_BACK: usize = MAX_WORD_CHARS + 1;
-/// Text read before the caret to see whether a key left to a code editor's
-/// field changed it (`TerminalCheck`).
-const TERMINAL_READ: usize = 64;
 
 
 /// UTF-16 units read to see the word and its lead whole, each character up
@@ -4263,7 +4260,7 @@ impl ITfTextEditSink_Impl for TextService_Impl {
                 && let Some(sel) = &sel
             {
                 // A read that fails proves nothing: the field stays a terminal.
-                if let (Ok(before), Ok(after)) = (edit::text_before(sel, ec, TERMINAL_READ), edit::char_after(sel, ec))
+                if let (Ok(before), Ok(after)) = (edit::text_before(sel, ec, wingosen_typing::TERMINAL_READ), edit::char_after(sel, ec))
                     && inner.terminal.edited(&before, after.is_some())
                 {
                     config::log("terminal check: the field shows its keys, not a terminal");
