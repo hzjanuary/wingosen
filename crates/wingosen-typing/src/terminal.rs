@@ -101,8 +101,9 @@ fn typed_shown(ch: char, at_key: Option<&str>, before: &str) -> bool {
     let Some(at_key) = at_key else {
         return before.chars().eq([ch]);
     };
-    let added = |start: &str| before.strip_suffix(ch) == Some(start);
-    added(at_key) || cut(at_key) && added(without_first(at_key))
+    let Some(kept) = before.strip_suffix(ch) else { return false };
+    // When cut, the read lost one UTF-16 unit: half an emoji reads as U+FFFD.
+    kept == at_key || cut(at_key) && kept.strip_suffix(without_first(at_key)).is_some_and(|lead| lead.chars().count() <= 1)
 }
 
 /// Whether `before` is `at_key` less its last character: exactly, or, when
@@ -115,7 +116,8 @@ fn deleted(at_key: &str, before: &str) -> bool {
     if shrunk.is_empty() {
         return false;
     }
-    before == shrunk || cut(at_key) && before.strip_suffix(shrunk).is_some_and(|lead| lead.chars().count() == 1)
+    // When cut, one more unit came into the read, two after an emoji went.
+    before == shrunk || cut(at_key) && before.strip_suffix(shrunk).is_some_and(|lead| (1..=2).contains(&lead.chars().count()))
 }
 
 #[cfg(test)]
@@ -253,6 +255,23 @@ mod tests {
         t.back();
         assert!(!t.edited("zabc", false));
         assert!(!t.normal());
+    }
+
+    #[test]
+    fn a_cut_read_may_start_with_half_an_emoji() {
+        let at = "😀".to_owned() + &"x".repeat(62);
+        let mut t = TerminalCheck::default();
+        t.edited(&at, false);
+        t.key();
+        t.typed('#');
+        assert!(t.edited(&("\u{FFFD}".to_owned() + &"x".repeat(62) + "#"), false));
+
+        let mut t = TerminalCheck::default();
+        let at = "x".repeat(62) + "😀";
+        t.edited(&at, false);
+        t.key();
+        t.back();
+        assert!(t.edited(&("ab".to_owned() + &"x".repeat(62)), false));
     }
 
     #[test]
