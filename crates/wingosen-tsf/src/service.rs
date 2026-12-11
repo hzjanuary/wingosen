@@ -856,9 +856,9 @@ impl TextService_Impl {
             inner.word.sync(inner.tail.word());
             if enter {
                 inner.word.set_line_macros(false);
-                let changes = inner.word.line_end_changes();
+                let restores = inner.word.line_end_restores();
                 inner.word.set_line_macros(true);
-                return if changes { Plan::ConsoleLine } else { Plan::Pass };
+                return if restores { Plan::ConsoleLine } else { Plan::Pass };
             }
             let changes = if letter.is_some() { inner.word.would_change(ch) } else { inner.word.end_changes(ch) };
             return if changes { Plan::Console(ch) } else { Plan::Pass };
@@ -2825,16 +2825,16 @@ impl TextService_Impl {
 
     /// Whether Enter in a code editor's terminal brings the word back to
     /// English (`less`, shown as `les`), with no macro, abbreviation or
-    /// guess.
+    /// guess (`Word::line_end_restores`).
     fn terminal_line_changes(&self) -> bool {
         let mut inner = self.inner.borrow_mut();
         inner.word.set_drop_tail(false);
         inner.word.set_gives_back(false);
         inner.word.set_guess_writes(false);
         inner.word.set_line_macros(false);
-        let changes = inner.word.line_end_changes();
+        let restores = inner.word.line_end_restores();
         inner.word.set_line_macros(true);
-        changes
+        restores
     }
 
     /// Whether the focused field of a code editor may be its integrated
@@ -3585,7 +3585,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Console(ch) => self.type_console(ctx, ch),
                 Plan::ConsoleLine => {
                     self.end_console_line(ctx);
-                    false
+                    // Sent again where an IMM32 app drops a key claimed and
+                    // handed back, as for `EndCompositionLine`.
+                    is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
                 }
                 Plan::TerminalLine => {
                     self.end_composition_at_line_end(ctx);
@@ -3595,7 +3597,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     // The page runs in another process, so waiting here lets
                     // that task run; keys typed meanwhile stay behind Enter.
                     std::thread::sleep(TERMINAL_ENTER_WAIT);
-                    false
+                    is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
                 }
                 Plan::Letter(ch) if self.uses_composition(ctx) => {
                     let start = std::time::Instant::now();

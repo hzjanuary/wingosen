@@ -369,7 +369,7 @@ fn console_line(keys: &str) -> (bool, String) {
     }
     w.sync(&tail);
     w.set_line_macros(false);
-    let changes = w.line_end_changes();
+    let changes = w.line_end_restores();
     w.set_line_macros(true);
     w.set_line_macros(false);
     let new = w.type_line_end(&tail).to_string();
@@ -384,4 +384,7 @@ fn a_console_line_end_brings_english_back() {
     assert_eq!(console_line("less"), (true, "less".to_string()));
     assert_eq!(console_line("diff"), (true, "diff".to_string()));
     assert_eq!(console_line("vn"), (false, "vn".to_string()));
+    // A tone moved to its place at the word end is no English word coming
+    // back: a command keeps `peks` as shown.
+    assert!(!console_line("peks").0);
 }

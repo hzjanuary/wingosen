@@ -911,6 +911,15 @@ impl Word {
         self.end_line() != self.shown
     }
 
+    /// Whether Enter brings an English word back (`less` shown as `les`):
+    /// the only change a terminal gets at Enter. A tone moved to its place
+    /// (`peks` to `pék`) would change a command as shown.
+    pub fn line_end_restores(&mut self) -> bool {
+        // An English word comes back as the letters typed, all ASCII.
+        let new = self.end_line();
+        new != self.shown && new.is_ascii()
+    }
+
     /// Ends the word with Enter before the app gets the key, and returns the
     /// word that should replace `before`. Enter cannot be taken back, and
     /// the line break starts a new word: the engine forgets this one.
