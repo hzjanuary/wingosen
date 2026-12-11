@@ -16,8 +16,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::TextServices::{
-    GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN,
-    IS_PASSWORD, IS_PRIVATE, ITfInputScope, InputScope,
+    GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_DIGITS, IS_EMAIL_SMTPEMAILADDRESS,
+    IS_EMAIL_USERNAME, IS_NUMBER, IS_NUMBER_FULLWIDTH, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_PASSWORD, IS_PRIVATE,
+    IS_TELEPHONE_FULLTELEPHONENUMBER, IS_URL, ITfInputScope, InputScope,
     GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, IEnumTfDisplayAttributeInfo,
     ITfCompartment, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfDisplayAttributeInfo,
     ITfLangBarItemButton, ITfLangBarItemMgr,
@@ -574,6 +575,24 @@ fn reload_learned() {
 static PRIVATE_SCOPES: [InputScope; 6] =
     [IS_PRIVATE, IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
 
+/// Input scopes Cứu chữ keeps out of: passwords and PINs, whose keys are
+/// not kept, and numbers, phone numbers and addresses, where English is
+/// meant and a field may refuse marked text after taking the old text out.
+static NO_RETYPE_SCOPES: [InputScope; 12] = [
+    IS_PASSWORD,
+    IS_NUMERIC_PASSWORD,
+    IS_NUMERIC_PIN,
+    IS_ALPHANUMERIC_PIN,
+    IS_ALPHANUMERIC_PIN_SET,
+    IS_NUMBER,
+    IS_NUMBER_FULLWIDTH,
+    IS_DIGITS,
+    IS_TELEPHONE_FULLTELEPHONENUMBER,
+    IS_URL,
+    IS_EMAIL_SMTPEMAILADDRESS,
+    IS_EMAIL_USERNAME,
+];
+
 /// Whether the field set the keyboard-disabled compartment, as browsers do
 /// for password fields.
 fn keyboard_disabled(ctx: &ITfContext) -> bool {
@@ -757,10 +776,10 @@ impl TextService_Impl {
         self.field_has_scope(ctx, &PRIVATE_SCOPES)
     }
 
-    /// Whether the field is for a password or a PIN, by its input scope;
+    /// Whether the field is one Cứu chữ keeps out of, by its input scope;
     /// None when that could not be read. An Incognito field is not one.
-    fn password_field(&self, ctx: &ITfContext) -> Option<bool> {
-        self.field_has_scope(ctx, &PRIVATE_SCOPES[1..])
+    fn no_retype_field(&self, ctx: &ITfContext) -> Option<bool> {
+        self.field_has_scope(ctx, &NO_RETYPE_SCOPES)
     }
 
     /// Whether the field's input scope is one of `scopes`, see `private_field`.
@@ -4397,7 +4416,7 @@ impl TextService_Impl {
         // Asked once per field: reading the scope takes an edit session.
         let known = self.inner.borrow().kept_scope.filter(|(f, _)| *f == id).map(|(_, ok)| ok);
         let not_password = known.or_else(|| {
-            let ok = self.password_field(ctx).map(|p| !p);
+            let ok = self.no_retype_field(ctx).map(|p| !p);
             if let Some(ok) = ok {
                 self.inner.borrow_mut().kept_scope = Some((id, ok));
             }
@@ -4441,8 +4460,8 @@ impl TextService_Impl {
             return;
         }
         // Read again: "show password" may have changed it.
-        if keyboard_disabled(ctx) || self.password_field(ctx) != Some(false) {
-            config::log("retype: not in a password field");
+        if keyboard_disabled(ctx) || self.no_retype_field(ctx) != Some(false) {
+            config::log("retype: not in a password, number or address field");
             return;
         }
         let Some(marked) = wingosen_typing::retyped(&typed) else {
@@ -4454,7 +4473,15 @@ impl TextService_Impl {
                 config::log(&format!("retype: {n} keys typed again with marks"));
                 let mut inner = self.inner.borrow_mut();
                 inner.word.moved();
-                inner.rescued = Some(Rescued { field: id, typed, marked, at: std::time::Instant::now(), clicks, caret });
+                inner.rescued = Some(Rescued {
+                    field: id,
+                    typed,
+                    marked,
+                    at: std::time::Instant::now(),
+                    clicks,
+                    caret,
+                    claimed: None,
+                });
             }
             Replaced::Written => {
                 config::log(&format!("retype: {n} keys typed again, not read back: nothing to put back"));
@@ -4479,13 +4506,14 @@ impl TextService_Impl {
 
     /// Whether Tab or Esc may put back what Cứu chữ changed: right after it,
     /// within `RESCUE_TAKE_BACK`, in the same field, with no click between.
+    /// A key claimed in time at its test is still in time at its dispatch.
     fn rescue_undo_key(&self, ctx: &ITfContext, vk: usize, r: &Rescued) -> bool {
         (vk == VK_TAB.0 as usize || vk == VK_ESCAPE.0 as usize)
             && !modifier_down()
             && !key_down(VK_SHIFT.0)
             && self.inner.borrow().retype
             && r.field == ctx_id(ctx)
-            && r.at.elapsed() <= RESCUE_TAKE_BACK
+            && (r.at.elapsed() <= RESCUE_TAKE_BACK || r.claimed == Some(vk))
             && click_mark() == r.clicks
     }
 
@@ -4498,14 +4526,14 @@ impl TextService_Impl {
         }
         let r = self.inner.borrow_mut().rescued.take();
         let Some(r) = r else { return false };
+        let r = Rescued { claimed: None, ..r };
         // Checked before the key is claimed: a WPF control does not get it back.
         let claim = self.rescue_undo_key(ctx, vk, &r)
             && !read_only(ctx)
-            && self.password_field(ctx) == Some(false)
+            && self.no_retype_field(ctx) == Some(false)
             && !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret.clone()), false), Replaced::No);
         if claim {
-            // Dispatched a moment later: the deadline was met at the test.
-            self.inner.borrow_mut().rescued = Some(Rescued { at: std::time::Instant::now(), ..r });
+            self.inner.borrow_mut().rescued = Some(Rescued { claimed: Some(vk), ..r });
         }
         claim
     }
@@ -4519,7 +4547,7 @@ impl TextService_Impl {
         }
         let r = self.inner.borrow_mut().rescued.take();
         let Some(r) = r else { return false };
-        if !self.rescue_undo_key(ctx, vk, &r) || read_only(ctx) || self.password_field(ctx) != Some(false) {
+        if !self.rescue_undo_key(ctx, vk, &r) || read_only(ctx) || self.no_retype_field(ctx) != Some(false) {
             return false;
         }
         let back = !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret), true), Replaced::No);
@@ -4562,10 +4590,10 @@ impl TextService_Impl {
             let Some(lead) = read.strip_suffix(from.as_str()) else { return Ok(()) };
             // A lone half of a surrogate pair reads as U+FFFD: not a word start.
             let joined = !from.starts_with(char::is_whitespace)
-                && lead.chars().next_back().is_some_and(|c| !c.is_whitespace() && !c.is_ascii_punctuation());
+                && lead.chars().next_back().is_some_and(joins);
             // Nor to text after the caret: `boo` typed before a `k` is `book`.
             let continues = !from.ends_with(char::is_whitespace)
-                && edit::char_after(&sel, ec)?.is_some_and(|c| !c.is_whitespace() && !c.is_ascii_punctuation());
+                && edit::char_after(&sel, ec)?.is_some_and(joins);
             if joined || continues {
                 config::detail("retype: joined to the text around it");
                 return Ok(());
@@ -4599,6 +4627,13 @@ impl TextService_Impl {
     }
 }
 
+/// Whether `c` next to the kept keys makes them part of a longer word:
+/// anything but whitespace and punctuation, and the brackets that type
+/// ư and ơ in Microsoft layout.
+fn joins(c: char) -> bool {
+    !c.is_whitespace() && (!c.is_ascii_punctuation() || matches!(c, '[' | ']'))
+}
+
 /// What `replace_typed` did.
 enum Replaced {
     No,
@@ -4619,6 +4654,8 @@ struct Rescued {
     at: std::time::Instant,
     clicks: Option<(u32, u32)>,
     caret: ITfRange,
+    /// Tab or Esc claimed at its test, to be taken at its dispatch.
+    claimed: Option<usize>,
 }
 
 /// Cứu chữ starts over in another field or context.

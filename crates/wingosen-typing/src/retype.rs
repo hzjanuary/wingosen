@@ -93,7 +93,9 @@ fn retyped_with(keys: &str, settings: &TypingSettings) -> Option<String> {
     }
     let english = runs(keys, |c| c.is_ascii_alphanumeric())
         .any(|w| common_english().contains(w.to_ascii_lowercase().as_str()));
-    if english {
+    // Microsoft layout types ă â ê ô from the digits: a number is left as typed.
+    let numbers = keys.split_whitespace().any(|w| !w.contains(|c: char| c.is_ascii_alphabetic()));
+    if english || numbers {
         return None;
     }
     // The words as the engine typed them, split where it split them and
@@ -166,6 +168,8 @@ mod tests {
         let ms = TypingSettings { input_method: "Microsoft layout".into(), ..settings() };
         assert_eq!(retyped_with("c]m", &ms).as_deref(), Some("cơm"));
         assert_eq!(retyped_with("#456", &ms), None);
+        assert_eq!(retyped_with("1", &ms), None);
+        assert_eq!(retyped_with("c]m 2026", &ms), None);
     }
 
     #[test]

@@ -23,8 +23,8 @@ apps such as WPS Office load the x86 one.
   it back. Only when every word takes marks and none is a common English word (`check
   this` stays), only up to a click, a shortcut or a key such as an arrow or Enter, and only
   where the text can be read back (Notepad, browsers): not in terminals, code editors
-  such as VS Code, Notepad++, Zalo, Java apps or password fields, nor after a switch from
-  the taskbar. Off
+  such as VS Code, Notepad++, Zalo, Java apps, nor in password, number or address fields,
+  nor with VIQR, nor after a switch from the taskbar. Off
   with the DWORD `RetypeAfterSwitch` = 0. The keys are kept in memory only.
 - Lock key: a tap of Ctrl alone (or Shift, or off) keeps the word being typed as shown,
   so the next keys do not combine with it. Where words are rewritten in place (Notepad,
