@@ -428,6 +428,73 @@ function Remove-DataFile([string]$path) {
     if (Test-NoLinks $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
 }
 
+# What Doan dau learned and the chat abbreviations kept as typed, with the
+# files the core keeps beside them (.kept, .corrections, .put-back, .recent,
+# .lock, set-aside .broken copies) and its temporary ".<name>.tmp" files.
+# Run as the user, never elevated: forget-learned.ps1, after uninstall.ps1.
+# A DLL still there is loaded by running apps: its own forget goes first,
+# taking the files' lock and marking the forget, so those apps drop what
+# they learned instead of writing it back. The mark holds no text and stays.
+# With no DLL left, nothing runs that could write. Returns what went wrong,
+# or nothing.
+$ForgetSource = @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+[DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
+public static extern IntPtr GetProcAddress(IntPtr module, string name);
+[UnmanagedFunctionPointer(CallingConvention.StdCall)]
+public delegate int ForgetFn();
+public static int Run(string dll) {
+    IntPtr module = LoadLibraryExW(dll, IntPtr.Zero, 8);
+    if (module == IntPtr.Zero) return 3;
+    IntPtr proc = GetProcAddress(module, "NgoSenForgetLearned");
+    if (proc == IntPtr.Zero) return 3;
+    return ((ForgetFn)Marshal.GetDelegateForFunctionPointer(proc, typeof(ForgetFn)))();
+}
+'@
+
+# The input method's DLL for one bitness: the registered one, or, once
+# unregistered, one still in its folder because running apps hold it.
+function Find-ForgetDll([switch]$X86) {
+    $dll = Get-RegisteredDll -X86:$X86
+    if (-not $dll) {
+        $dir = if ($X86) { $Dest32 } else { $Dest }
+        $dll = Get-ChildItem -LiteralPath $dir -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
+    }
+    if ($dll -and (Test-Path -LiteralPath $dll)) { $dll }
+}
+
+function Remove-LearnedFiles {
+    if (-not (Test-Path -LiteralPath $DataDir)) { return }
+    $problem = $null
+    # One forget marks the files for apps of both bitnesses.
+    $dll = Find-ForgetDll -X86:(-not [Environment]::Is64BitProcess)
+    if (-not $dll -and [Environment]::Is64BitProcess -and (Find-ForgetDll -X86)) {
+        # Only 32-bit apps still run it: its DLL loads in a 32-bit PowerShell.
+        $ps = "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+        $script = Join-Path $PSScriptRoot 'forget-learned.ps1'
+        $p = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"" -Wait -PassThru -NoNewWindow
+        if ($p.ExitCode -ne 0) { return "the 32-bit forget did not finish" }
+        return
+    }
+    if ($dll) {
+        Add-Type -Namespace NgoSen -Name Forget -MemberDefinition $ForgetSource
+        # 0 done, 1 failed (see the input method's log), 2 panic, 3 not callable.
+        $code = [NgoSen.Forget]::Run($dll)
+        if ($code -ne 0) { $problem = "the input method's forget returned $code" }
+    }
+    foreach ($pattern in 'learned-diacritics*', '.learned-diacritics*', 'kept-chat-shorthand*', '.kept-chat-shorthand*') {
+        Get-ChildItem -LiteralPath $DataDir -Filter $pattern -Force -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne 'learned-diacritics.forgets' } |
+            ForEach-Object {
+                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $_.FullName) { $problem = "$($_.Name) could not be removed" }
+            }
+    }
+    $problem
+}
+
 function New-ModeFile {
     if (Test-Path $ModeFile) { return }
     # An old mode file Move-OldData could not take yet: a default here would

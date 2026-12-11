@@ -106,8 +106,8 @@ fn turn() -> std::sync::MutexGuard<'static, ()> {
     let turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_macros(true, true, Vec::new());
     // A new path opens a new set, with nothing counted yet.
-    set_chat_shorthand(true, Some(std::path::Path::new("/nonexistent/kept")));
-    set_chat_shorthand(true, None);
+    set_chat_shorthand(true, true, Some(std::path::Path::new("/nonexistent/kept")));
+    set_chat_shorthand(true, true, None);
     turn
 }
 
@@ -119,7 +119,7 @@ fn an_abbreviation_expands_when_on() {
     // Shouting stays as typed, as on Linux.
     assert_eq!(typed("KO "), "KO ");
     assert_eq!(typed("ko,"), "không,");
-    set_chat_shorthand(false, None);
+    set_chat_shorthand(false, true, None);
     assert_eq!(typed("ko "), "ko ");
 }
 
@@ -185,11 +185,11 @@ fn kept_after_two_take_backs_with_the_counts_in_a_file() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("kept-chat-shorthand");
     std::fs::write(&file, "").unwrap();
-    set_chat_shorthand(true, Some(&file));
+    set_chat_shorthand(true, true, Some(&file));
     let mut doc = String::new();
     type_through_window(&mut Word::new(), &mut doc, "bme < bme < bme ");
     let counts = std::fs::read_to_string(&file).unwrap();
-    set_chat_shorthand(true, None);
+    set_chat_shorthand(true, true, None);
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(doc, "bme bme bme ");
     assert_eq!(counts, "bme\t2\n");
@@ -343,4 +343,18 @@ fn a_users_macro_still_expands_at_any_punctuation() {
     let _turn = turn();
     set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
     assert_eq!(typed("vn@"), "việt nam@");
+}
+
+#[test]
+fn no_abbreviation_in_a_private_field() {
+    let _turn = turn();
+    let mut w = Word::new();
+    w.set_private(true);
+    let mut doc = String::new();
+    type_into(&mut w, &mut doc, "ko ", false);
+    assert_eq!(doc, "ko ");
+    w.set_private(false);
+    doc.clear();
+    type_into(&mut w, &mut doc, "ko ", false);
+    assert_eq!(doc, "không ");
 }

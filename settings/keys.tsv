@@ -16,4 +16,6 @@ ChatShorthand	dword	1	1|0
 GuessDiacritics	dword	0	1|0
 FixTypos	dword	1	1|0
 GuessFixStrength	string	cautious	cautious|medium|strong
+LearnDiacritics	dword	1	1|0
+KeepAfter	dword	2	1|2|3
 Log	dword	0	0|1|2

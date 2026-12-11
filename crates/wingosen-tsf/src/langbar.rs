@@ -375,7 +375,7 @@ fn highest_own_window(mut hwnd: HWND) -> HWND {
 /// Whether this process runs in an app container (Start search): it may
 /// not start another program, so the menu leaves the settings out there
 /// (measured 2026-12-09).
-fn sandboxed() -> bool {
+pub(crate) fn sandboxed() -> bool {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenIsAppContainer};
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -393,6 +393,31 @@ fn sandboxed() -> bool {
         let _ = CloseHandle(token);
     }
     ok && value != 0
+}
+
+/// Whether this process runs with administrator rights (an app opened with
+/// "Run as administrator"): it then leaves the user's learned files alone,
+/// as an elevated writer in a folder the user controls could be pointed at
+/// other files.
+pub(crate) fn elevated() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenElevation};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        // Unknown: taken as elevated, so nothing is written.
+        return true;
+    }
+    let mut value = 0u32;
+    let mut len = 0u32;
+    let ok = unsafe {
+        GetTokenInformation(token, TokenElevation, Some((&mut value as *mut u32).cast()), 4, &mut len)
+    }
+    .is_ok();
+    unsafe {
+        let _ = CloseHandle(token);
+    }
+    !ok || value != 0
 }
 
 /// The 64-bit Program Files folder, from the machine's registry: a host's

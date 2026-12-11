@@ -123,6 +123,28 @@ extern "system" fn DllUnregisterServer() -> HRESULT {
     to_hresult(guard("DllUnregisterServer", register::unregister))
 }
 
+/// Called by the settings window, which loads this DLL for it: forgets what
+/// Đoán dấu learned and the chat abbreviations kept as typed. 0 when done,
+/// 1 when something was not forgotten (the log says what), 2 on a panic.
+/// It waits for the files' lock: the window calls it off its UI thread.
+#[unsafe(no_mangle)]
+extern "system" fn NgoSenForgetLearned() -> i32 {
+    match catch_unwind(config::forget_learned) {
+        Ok(Ok(())) => {
+            config::log("learned: forgotten on request");
+            0
+        }
+        Ok(Err(e)) => {
+            config::log(&format!("learned: not forgotten: {e}"));
+            1
+        }
+        Err(_) => {
+            config::log("panic in NgoSenForgetLearned");
+            2
+        }
+    }
+}
+
 fn to_hresult(r: Result<()>) -> HRESULT {
     match r {
         Ok(()) => HRESULT(0),

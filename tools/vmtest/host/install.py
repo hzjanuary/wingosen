@@ -31,14 +31,19 @@ def put_package(folder):
                 gput(dest + '\\' + name, f.read())
 
 
-def run_script(which):
+def run_script(which, elevated=True):
     return sysps(r'''$a=New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -Command "$env:NGOSEN_QUIET=1; $env:WINGOSEN_QUIET=1; & C:\t\pkg\%(w)s.ps1 *> C:\t\%(w)s.log"'
-$p=New-ScheduledTaskPrincipal -UserId %(user)s -LogonType Interactive -RunLevel Highest
+$p=New-ScheduledTaskPrincipal -UserId %(user)s -LogonType Interactive -RunLevel %(level)s
 Register-ScheduledTask -Force -TaskName wg-%(w)s -Action $a -Principal $p | Out-Null
 Remove-Item C:\t\%(w)s.log -ea 0; Start-ScheduledTask wg-%(w)s
 $n=0; do { sleep 1; $n++ } while ((Get-ScheduledTask wg-%(w)s).State -eq 'Running' -and $n -lt 120)
 Unregister-ScheduledTask wg-%(w)s -Confirm:$false
-Get-Content C:\t\%(w)s.log''' % {'w': which, 'user': VM_USER})
+Get-Content C:\t\%(w)s.log''' % {'w': which, 'user': VM_USER, 'level': 'Highest' if elevated else 'Limited'})
+
+
+def uninstall():
+    """As uninstall.cmd: the elevated uninstall, then what was learned, as the user."""
+    return run_script('uninstall') + run_script('forget-learned', elevated=False)
 
 
 def reboot():
@@ -58,7 +63,7 @@ def main():
         if not a.package:
             ap.error('install needs the package folder')
         put_package(a.package)
-    print(run_script(a.action))
+    print(run_script(a.action) if a.action == 'install' else uninstall())
     if a.reboot:
         reboot()
 

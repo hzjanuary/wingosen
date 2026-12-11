@@ -40,7 +40,7 @@ namespace NgoSen.Settings
         // Not tsf.log: the first test builds wrote words into that one.
         public static string LogFile => Path.Combine(LogFolder, "ime.log");
 
-        static string RegisteredDll(RegistryView view)
+        internal static string RegisteredDll(RegistryView view)
         {
             try
             {

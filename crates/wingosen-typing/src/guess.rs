@@ -108,6 +108,9 @@ pub fn preload_store(
             Ok(store) => {
                 let problem = store.problem();
                 let _ = STORE.set(Some(store));
+                if let Some(opened) = self::store() {
+                    crate::learning::opened(opened);
+                }
                 Ok(problem)
             }
             Err(e) => {

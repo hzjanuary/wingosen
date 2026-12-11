@@ -57,8 +57,17 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 - Đoán chữ: a switch card for adding marks ("Thêm dấu cho chữ gõ không dấu (Đoán dấu)", off by
   default), one for fixing mistyped words ("Sửa chữ gõ sai", on by default), each with an example at
   the typed size, then "Sửa mạnh tay đến đâu" (Thận trọng, Vừa, Mạnh), disabled rather than hidden
-  while fixing is off. A secondary line names where guessing does not run, then Gõ thử. The
-  switches read as the input method does: only 1 turns marks on, only 0 turns fixing off.
+  while fixing is off. A secondary line names where guessing does not run. Then a "Học" heading:
+  "Học từ chữ bạn gõ" (on by default, disabled while both switches above and the chat abbreviations
+  on Gõ tắt are off: it also stops counting their take-backs), "Giữ chữ như
+  đã gõ khi trả về" (Một, Hai, Ba lần; disabled while not learning), a card with "Quên hết…", and a
+  closed expander "Học thế nào, lưu ở đâu" with what is kept, when and where. Then Gõ thử. The
+  switches read as the input method does: only 1 turns marks on, only 0 turns fixing or learning
+  off. "Quên hết…" asks first and has no Undo: it calls the installed input method's DLL
+  (`NgoSenForgetLearned`), so the window never writes the learned files itself.
+- An action that cannot be undone asks first in a dialog: the question as the title, one line on
+  what it changes and that it cannot be undone, the action as a red primary button named with the
+  same words, and Huỷ. Afterwards a note says it is done, without Undo.
 - Gõ tắt: the two macro switches as cards, then the chat abbreviations: a switch card ("Bung chữ
   viết tắt khi chat", on by default, two examples at the typed size) and a card with one line
   naming the abbreviations kept as typed and a "Xem danh sách" button that opens the whole list
@@ -83,7 +92,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 ## Keyboard
 
 - Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ thử;
-  Đoán chữ: the two switches, Sửa mạnh tay đến đâu, Gõ thử;
+  Đoán chữ: the two switches, Sửa mạnh tay đến đâu, Học từ chữ bạn gõ, Giữ chữ như đã gõ, Quên
+  hết, the expander, Gõ thử;
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
   Xoá; Phím: Phím chốt chữ; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm

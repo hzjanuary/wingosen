@@ -57,6 +57,9 @@ namespace NgoSen.Settings
             }
 
             base.OnStartup(e);
+            // Another Windows account than the installer's has no folder,
+            // and its apps would learn nothing.
+            Learned.EnsureFolder();
             ApplicationThemeManager.ApplySystemTheme(false);
             ApplyAccent();
             ApplicationThemeManager.Changed += (_, _) => ApplyAccent();

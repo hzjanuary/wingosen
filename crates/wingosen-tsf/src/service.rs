@@ -9,12 +9,15 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Variant::VT_I4;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
     VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
+    GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN,
+    IS_PASSWORD, IS_PRIVATE, ITfInputScope, InputScope,
     GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, IEnumTfDisplayAttributeInfo,
     ITfCompartment, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfDisplayAttributeInfo,
     ITfLangBarItemButton, ITfLangBarItemMgr,
@@ -223,6 +226,9 @@ struct Inner {
     english: bool,
     /// The focused field turned the keyboard off, see `keyboard_off`.
     keyboard_off: bool,
+    /// Whether the context asks not to be learned from, read once per
+    /// focus, see `private_field`.
+    private: Option<(usize, bool)>,
     /// The mode shared by every process, and the cookie of our sink on it.
     shared: Option<(ITfCompartment, u32)>,
     /// The V/E button in the taskbar.
@@ -363,6 +369,7 @@ impl TextService {
                 tap_clicks: 0,
                 english: false,
                 keyboard_off: false,
+                private: None,
                 shared: None,
                 button: None,
                 carry: None,
@@ -517,6 +524,19 @@ fn at_word_end(sel: &ITfRange, ec: u32) -> Result<bool> {
     Ok(edit::is_empty(sel, ec)? || edit::char_after(sel, ec)?.is_none())
 }
 
+/// Takes in what other apps learned or forgot, on a thread of its own.
+fn reload_learned() {
+    wingosen_typing::reload_soon(|r| match r {
+        Ok(true) => config::detail("learned: read again"),
+        Ok(false) => {}
+        Err(e) => config::log(&format!("learned: not read again: {e}")),
+    });
+}
+
+/// Input scopes that ask not to be learned from.
+const PRIVATE_SCOPES: [InputScope; 6] =
+    [IS_PRIVATE, IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
+
 /// Whether the field set the keyboard-disabled compartment, as browsers do
 /// for password fields.
 fn keyboard_disabled(ctx: &ITfContext) -> bool {
@@ -528,17 +548,23 @@ fn utf16_len_of_last_chars(s: &str, chars: usize) -> usize {
 }
 
 /// Opens the Đoán dấu store when the settings use it, on a thread of its own,
-/// once per process. With both switches off it is not opened, saving its
-/// memory; turned on later, the next settings read opens it. Once open it
-/// stays open.
+/// once per process, and tells it whether to learn, now or once it opens.
+/// With both switches off it is not opened, saving its memory; turned on
+/// later, the next settings read opens it. Once open it stays open.
 fn preload_store_if_used(options: wingosen_typing::GuessOptions) {
+    let (learn, keep_after) = config::learning(options);
+    match wingosen_typing::set_learning(learn, keep_after) {
+        wingosen_typing::Applied::Same => {}
+        applied => config::log(&format!("learning: {applied:?}, keep after {keep_after}")),
+    }
     if !options.any() {
         return;
     }
     wingosen_typing::preload_store(crate::table::store_files, |o| match o.result {
         Ok(problem) => config::log(&format!(
-            "diacritics store: opened in {:.1} ms{}",
+            "diacritics store: opened in {:.1} ms, learning {}{}",
             o.ms,
+            yes_no(wingosen_typing::learning_on()),
             problem.map(|p| format!(", learned file: {p}")).unwrap_or_default()
         )),
         Err(e) => config::log(&format!("diacritics store: not opened ({:.1} ms): {e}", o.ms)),
@@ -592,12 +618,18 @@ impl TextService_Impl {
     /// composition Backspace cannot take a guess back from (IMM32 apps):
     /// the store also changes the word while it is typed. Decided once per
     /// key: removing the store, even for a moment, ends the sentence it
-    /// guesses.
+    /// guesses. Never in a field that turned the keyboard off (browser
+    /// password fields): the store would learn what is typed there. Read at
+    /// each key, as "show password" can switch it while focused.
     fn set_guess_here(&self, ctx: &ITfContext) {
+        let private = self.private_here(ctx);
+        self.inner.borrow_mut().word.set_private(private);
         let here = {
             let inner = self.inner.borrow();
             inner.guess.any() && !inner.as_keys && !(inner.console_del && inner.console)
-        } && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
+        } && !keyboard_disabled(ctx)
+            && !private
+            && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
             // Only Scintilla on messagechars writes and takes back a guess
             // (`imm_end_safe`).
             self.inner.borrow().transitory == Transitory::MessageChars && imm::focus().is_some_and(imm::is_scintilla)
@@ -610,6 +642,9 @@ impl TextService_Impl {
             config::detail(if here { "guessing: on here" } else { "guessing: off here" });
         }
         let store = if here { wingosen_typing::store() } else { None };
+        if here && wingosen_typing::save_if_due() {
+            config::detail("learned: saving while typing");
+        }
         let options = inner.guess;
         inner.word.set_guess(store);
         inner.word.set_guess_options(options);
@@ -650,6 +685,88 @@ impl TextService_Impl {
             own_forget(&mut inner);
         }
         off
+    }
+
+    /// `private_field` for `ctx`, kept through a word. Only a change is
+    /// logged.
+    fn private_here(&self, ctx: &ITfContext) -> bool {
+        let id = ctx_id(ctx);
+        // Read again at each word's first key: a host may change the scope
+        // without a new context.
+        let word_start = self.inner.borrow().word.shown().is_empty();
+        let known = self.inner.borrow().private.filter(|(seen, _)| *seen == id).map(|(_, private)| private);
+        if let Some(private) = known
+            && !word_start
+        {
+            return private;
+        }
+        // A busy app may not answer at a word's first key: what it said last
+        // stands. Never read is taken as private, for this key only.
+        let Some(private) = self.private_field(ctx) else { return known.unwrap_or(true) };
+        let before = self.inner.borrow_mut().private.replace((id, private));
+        if private && before != Some((id, true)) {
+            config::log("guessing: off, the field asks not to be learned from");
+        }
+        private
+    }
+
+    /// Whether the field asks not to be learned from: input scope
+    /// IS_PRIVATE (Chromium's Incognito and Guest fields), a password or a
+    /// PIN. Đoán dấu does not run there, so nothing typed there is learned.
+    /// None when the app was busy or a scope it gave could not be read:
+    /// asked again at the next key. An app that keeps no scope is not
+    /// private.
+    fn private_field(&self, ctx: &ITfContext) -> Option<bool> {
+        let private = Rc::new(Cell::new(false));
+        let out = private.clone();
+        let ctx2 = ctx.clone();
+        // A scope given and not read at any place leaves it unknown.
+        let failed = Rc::new(Cell::new(false));
+        let failed_out = failed.clone();
+        let body = move |ec| {
+            let Ok(prop) = (unsafe { ctx2.GetAppProperty(&GUID_PROP_INPUTSCOPE) }) else { return Ok(()) };
+            // Hosts put the scope on the text at the caret or on the whole
+            // document (Chromium's IS_PRIVATE): both are read.
+            let ranges = [edit::selection(&ctx2, ec).ok().flatten(), unsafe { ctx2.GetStart(ec) }.ok()];
+            let mut found = Vec::new();
+            for range in ranges.iter().flatten() {
+                // Notepad fails here every time: it keeps no scope.
+                let Ok(mut value) = (unsafe { prop.GetValue(ec, range) }) else { continue };
+                let unknown = unsafe {
+                    let v = &value.Anonymous.Anonymous;
+                    if v.vt == VT_UNKNOWN { (*v.Anonymous.punkVal).clone() } else { None }
+                };
+                unsafe {
+                    let _ = VariantClear(&mut value);
+                }
+                let Some(scope) = unknown.and_then(|u| u.cast::<ITfInputScope>().ok()) else { continue };
+                let mut list: *mut InputScope = std::ptr::null_mut();
+                let mut count = 0u32;
+                if unsafe { scope.GetInputScopes(&mut list, &mut count) }.is_err() {
+                    failed_out.set(true);
+                    continue;
+                }
+                if !list.is_null() {
+                    found.extend_from_slice(unsafe { std::slice::from_raw_parts(list, count as usize) });
+                    unsafe { CoTaskMemFree(Some(list as *const _)) };
+                }
+            }
+            config::detail(&format!("input scopes: {:?}", found.iter().map(|s| s.0).collect::<Vec<_>>()));
+            out.set(found.iter().any(|s| PRIVATE_SCOPES.contains(s)));
+            Ok(())
+        };
+        match self.request(ctx, sync_flags(false), body) {
+            // A private scope found counts even when another read failed.
+            Granted::Ran if private.get() || !failed.get() => Some(private.get()),
+            Granted::Ran => {
+                config::detail("input scopes: could not be read");
+                None
+            }
+            _ => {
+                config::detail("input scopes: not read, the app is busy");
+                None
+            }
+        }
     }
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
@@ -2894,6 +3011,7 @@ impl TextService_Impl {
             inner.word.forget_take_back();
             inner.back_at = None;
             inner.window_back_at = None;
+            inner.private = None;
             inner.word.reset();
             // A lock in the document left behind does not join words here.
             inner.set_lock_boundary(false);
@@ -2915,6 +3033,17 @@ impl TextService_Impl {
         drop(inner);
         config::log(&line);
         self.attach_edit_sink(ctx);
+        // No document: the user went to another app (measured on Windows 11
+        // Notepad; the key sink's OnSetFocus is not called then). The word
+        // was reset above, so the run it ended is learned before the save.
+        if doc.is_none() {
+            if wingosen_typing::save_now() {
+                config::detail("learned: saving on focus out");
+            }
+        } else {
+            // Another app may have learned or forgotten meanwhile.
+            reload_learned();
+        }
     }
 
     /// The focus line for the log, text-free, and whether the thread is a
@@ -3181,9 +3310,19 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let (tm, tid, cookie) = {
                 let mut inner = self.inner.borrow_mut();
                 inner.composition = None;
+                // As at a focus change: a pending take-back would keep the
+                // run open, and the save below would miss it.
+                inner.word.forget_take_back();
                 inner.word.reset();
                 (inner.thread_mgr.take(), inner.tid, inner.thread_mgr_cookie.take())
             };
+            // The app may close next: what it learned since the last save,
+            // the run just ended above included, would be lost.
+            match wingosen_typing::save_and_wait() {
+                Ok(true) => config::detail("learned: saved at deactivate"),
+                Ok(false) => {}
+                Err(e) => config::log(&format!("learned: not saved at deactivate: {e}")),
+            }
             if let Some(tm) = tm {
                 if let Ok(km) = tm.cast::<ITfKeystrokeMgr>() {
                     let _ = unsafe { km.UnadviseKeyEventSink(tid) };
@@ -3624,6 +3763,8 @@ impl TextService_Impl {
         preload_store_if_used(inner.guess);
         let button = inner.button.clone();
         drop(inner);
+        // Quên hết rings this too, once the files are forgotten.
+        reload_learned();
         // The taskbar keeps the icon it last asked for.
         if let Some(button) = button {
             button.redraw_icon();
