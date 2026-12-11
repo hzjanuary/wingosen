@@ -3,6 +3,7 @@
 //! file, which the settings window also reads and changes.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use ngosen_bamboo::typing::ChatShorthand;
@@ -28,6 +29,15 @@ pub fn chat_shorthand_on(value: Option<u32>) -> bool {
 /// memory only). The file is opened once per path: the core reads it again
 /// by itself when another program changes it. The folder is the installer's:
 /// one a packaged app made would be its own copy.
+/// Whether the counts file may be made when missing: not from a packaged
+/// app, whose file would be its own copy. Without it the counts stay in
+/// memory until another program makes the file. Set before the first open.
+static CREATES_FILE: AtomicBool = AtomicBool::new(true);
+
+pub fn set_shorthand_file_created(on: bool) {
+    CREATES_FILE.store(on, Ordering::Release);
+}
+
 pub fn set_chat_shorthand(on: bool, learn: bool, path: Option<&Path>) {
     let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
     let new_path = shared.path.as_deref() != path;
@@ -44,6 +54,7 @@ pub fn set_chat_shorthand(on: bool, learn: bool, path: Option<&Path>) {
     if on && shared.open.is_none() {
         let open = ChatShorthand::open(path);
         open.set_creating_dir(false);
+        open.set_creating_file(CREATES_FILE.load(Ordering::Acquire));
         open.set_learning(learn);
         shared.open = Some(open);
     } else if shared.on == on && !new_path {

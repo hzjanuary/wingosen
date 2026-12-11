@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-use wingosen_typing::{Word, set_chat_shorthand, set_macros, trailing_word};
+use wingosen_typing::{Word, forget_all, set_chat_shorthand, set_macros, set_shorthand_file_created, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -357,4 +357,27 @@ fn no_abbreviation_in_a_private_field() {
     doc.clear();
     type_into(&mut w, &mut doc, "ko ", false);
     assert_eq!(doc, "không ");
+}
+
+#[test]
+fn forgetting_reaches_counts_a_packaged_app_keeps_in_memory() {
+    let _turn = turn();
+    let dir = std::env::temp_dir().join(format!("ngosen-shorthand-packaged-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("kept-chat-shorthand");
+    set_shorthand_file_created(false);
+    set_chat_shorthand(true, true, Some(&file));
+    let mut doc = String::new();
+    type_through_window(&mut Word::new(), &mut doc, "bme < bme < bme ");
+    let kept = typed("bme ");
+    let made = file.exists();
+    let forgot = forget_all(&dir.join("learned-diacritics"), &file);
+    let after = typed("bme ");
+    set_shorthand_file_created(true);
+    set_chat_shorthand(true, true, None);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(kept, "bme ", "kept as typed after two take-backs");
+    assert!(!made, "a packaged app does not make the file");
+    assert_eq!(forgot, Ok(()));
+    assert_ne!(after, "bme ", "expands again once forgotten");
 }
