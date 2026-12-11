@@ -62,7 +62,7 @@
       <ui:Card Padding="16,12,16,16" Margin="0,20,0,0">
         <StackPanel>
           <TextBlock x:Name="TryLabel" Text="Gõ thử" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-          <TextBlock Text="Ô này gõ bằng chính Ngó Sen đang chạy, với cài đặt ở trên." FontSize="12" Margin="0,2,0,10"
+          <TextBlock Text="Ô này gõ bằng chính Ngó Sen đang chạy, với cài đặt ở trên. Chữ được đoán khi gõ dấu cách sau nó." FontSize="12" Margin="0,2,0,10"
                      TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           <ui:TextBox x:Name="Try" FontSize="{StaticResource TypedFontSize}" PlaceholderText="Gõ thử ở đây"
                       AutomationProperties.LabeledBy="{Binding ElementName=TryLabel}" />
