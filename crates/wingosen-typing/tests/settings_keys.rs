@@ -142,6 +142,8 @@ fn guess_settings_mean_what_the_window_says() {
     assert_eq!(table, GuessOptions::default());
     assert_eq!(table.fixing, Fixing::default());
     assert_eq!(guess_options(Some(1), Some(0), Fixing::Strong), GuessOptions { marks: true, fixing: Fixing::Off });
+    // Values the window does not offer read as its defaults.
+    assert_eq!(guess_options(Some(2), Some(2), Fixing::Cautious), GuessOptions::default());
     assert_eq!(fix_strength(Some("Medium")), Some(Fixing::Medium));
     assert_eq!(fix_strength(Some("strong")), Some(Fixing::Strong));
     assert_eq!(fix_strength(Some("bold")), None);

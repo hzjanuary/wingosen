@@ -150,15 +150,11 @@ def main():
     settings = ime.parse_settings(a.set)
     # A plain keyboard ignores the Đoán dấu settings.
     names = {k[0] for k in cases} if a.state == 'wingosen' else set()
-    # Đoán dấu adds marks only with GuessDiacritics on; with it on, end-fix
-    # would get marks as well.
-    if 'end-guess' in names and settings.get('GuessDiacritics') != 1:
-        ap.error('--cases end-guess needs --set GuessDiacritics=1')
-    if 'end-fix' in names and (settings.get('GuessDiacritics', 0) != 0 or settings.get('FixTypos', 1) != 1):
-        ap.error('--cases end-fix runs with GuessDiacritics off and FixTypos on')
     if settings:
         ime.settings(**settings)
-    # What the service will read, values left on the VM included.
+    # Đoán dấu adds marks only with GuessDiacritics on; with it on, end-fix
+    # would get marks as well. Checked on what the service will read, values
+    # left on the VM included.
     on = {name: ime.setting(name) for name in ('GuessDiacritics', 'FixTypos', 'GuessFixStrength')} if names else {}
     if 'end-guess' in names and on['GuessDiacritics'] != '1':
         ap.error(f'--cases end-guess: GuessDiacritics reads {on["GuessDiacritics"]!r} on the VM')
