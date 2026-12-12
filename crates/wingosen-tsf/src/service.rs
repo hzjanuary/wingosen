@@ -34,7 +34,8 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{LEAD_CHARS, 
-    ConsoleTail, MAX_WORD_CHARS, ModifierTap, SwitchKey, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
+    ConsoleTail, MAX_WORD_CHARS, ModifierTap, SlashRun, SwitchKey, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
+    trailing_word,
 };
 
 use crate::attr;
@@ -59,6 +60,9 @@ const TERMINAL_ENTER_WAIT: std::time::Duration = std::time::Duration::from_milli
 /// UTF-16 units read to see the word and its lead whole, each character up
 /// to two units.
 const LEAD_READ: usize = (READ_BACK + LEAD_CHARS) * 2;
+/// UTF-16 units read back to find where a word that may start with `/`
+/// begins: enough for a deep path.
+const SLASH_READ: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Plan {
@@ -323,6 +327,12 @@ struct Inner {
     console: bool,
     /// What the console typed since its caret last jumped.
     tail: ConsoleTail,
+    /// The text from the last word break to the caret, to type a word that
+    /// starts with `/` as it is: built from the keys, read from the field
+    /// when they no longer tell.
+    slash: SlashRun,
+    /// Click-watch starts and mouse presses when `slash` last looked.
+    slash_clicks: (u32, u32),
     /// Key last seen by OnTestKeyDown and its plan: OnKeyDown reuses the
     /// plan instead of reading the document a second time.
     tested: Option<(usize, Plan)>,
@@ -440,6 +450,8 @@ impl TextService {
                 force_console: false,
                 console: false,
                 tail: ConsoleTail::default(),
+                slash: SlashRun::default(),
+                slash_clicks: (0, 0),
                 tested: None,
                 queued: None,
                 terminal: wingosen_typing::TerminalCheck::default(),
@@ -876,6 +888,11 @@ impl TextService_Impl {
             self.inner.borrow_mut().recall = None;
             return if composing { Plan::EndComposition } else { Plan::Pass };
         }
+        if wingosen_typing::raw_after_slash_on() && (letter_for(vk).is_some() || is_printable(vk)) {
+            self.follow_slash(ctx);
+        }
+        let raw = self.inner.borrow().slash.raw();
+        self.inner.borrow_mut().word.set_raw(raw);
         // Replaying a remembered word (carry, recall) sends letter keys
         // only, so those paths see a composing digit as punctuation.
         let plain_letter = letter_for(vk);
@@ -926,6 +943,11 @@ impl TextService_Impl {
             }
             let changes = if letter.is_some() { inner.word.would_change(ch) } else { inner.word.end_changes(ch) };
             return if changes { Plan::Console(ch) } else { Plan::Pass };
+        }
+        if raw && letter.is_some() && !composing && !self.inner.borrow().as_keys {
+            // A word that starts with `/` goes to the app as typed. Not in a
+            // composition: Discord's command list does not see one.
+            return Plan::Pass;
         }
         if letter.is_some() && self.inner.borrow().composition.is_none() {
             // A click before this letter: the word typed from here is new.
@@ -1502,6 +1524,65 @@ impl TextService_Impl {
             start.elapsed().as_micros()
         ));
         done
+    }
+
+    /// Brings `slash` up to date before a key that types text: a click may
+    /// have moved the caret, and a run the keys no longer tell is read from
+    /// the field. A console cannot be read: its run stays unknown.
+    fn follow_slash(&self, ctx: &ITfContext) {
+        let watched = clickwatch::start();
+        {
+            let mut inner = self.inner.borrow_mut();
+            let seen = (clickwatch::starts(), clickwatch::presses());
+            if !watched || seen != inner.slash_clicks {
+                inner.slash_clicks = seen;
+                inner.slash.moved();
+            }
+            if !inner.slash.unknown() {
+                return;
+            }
+        }
+        if self.console_on() {
+            return;
+        }
+        if self.wants_window(ctx)
+            && let Some(feed) = imm::focus().and_then(imm::document_feed)
+        {
+            self.inner.borrow_mut().slash.read(&feed.before(), true);
+            return;
+        }
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            if let Some(sel) = edit::selection(&ctx2, ec)? {
+                let text = edit::text_before(&sel, ec, SLASH_READ)?;
+                // A shorter read reached the start of the field.
+                let whole = text.encode_utf16().count() < SLASH_READ;
+                this.inner.borrow_mut().slash.read(&text, whole);
+            }
+            Ok(())
+        });
+    }
+
+    /// Follows `slash` with a key the field gets. Keys that leave the text
+    /// before the caret alone (Escape, Delete, lock and media keys) keep it;
+    /// any other key that types nothing may move the caret.
+    fn note_slash_key(&self, vk: usize) {
+        if is_toggle_or_shift(vk) || matches!(vk, 0x1B | 0x2E | 0x90 | 0x91 | 0xAD..=0xB3) {
+            return;
+        }
+        let shortcut = modifier_down();
+        let typed = match vk {
+            _ if shortcut => None,
+            0x0D => Some('\n'),
+            _ => letter_for(vk).or_else(|| is_printable(vk).then(|| typed_char(vk)).flatten()),
+        };
+        let mut inner = self.inner.borrow_mut();
+        match typed {
+            _ if vk == 0x08 && !shortcut => inner.slash.back(),
+            Some(c) => inner.slash.key(c),
+            None => inner.slash.moved(),
+        }
     }
 
     /// Brings the word in step with the text before the caret right now.
@@ -2270,6 +2351,7 @@ impl TextService_Impl {
     /// A key left to the app (Backspace, arrows, Home/End) may move the
     /// caret back onto a word.
     fn note_caret_key(&self, vk: usize, plan: Plan) {
+        self.note_slash_key(vk);
         // VK_PROCESSKEY and VK_PACKET carry text, ours included (SendInput).
         let types_text = is_printable(vk) || letter_for(vk).is_some() || matches!(vk, 0x08 | 0xE5 | 0xE7);
         // Num Lock, Scroll Lock, volume and media keys leave the caret alone.
@@ -3166,6 +3248,7 @@ impl TextService_Impl {
             inner.adopt = None;
             inner.key_seen = false;
             inner.tail.reset();
+            inner.slash.moved();
             inner.queued = None;
             inner.terminal.focus();
             forget_rescue(&mut inner);
@@ -3529,6 +3612,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.guess = config::guess_options();
                     inner.logging = config::reload_log_level() >= 1;
                     wingosen_typing::set_settings(config::typing_settings());
+                    wingosen_typing::set_raw_after_slash(config::raw_after_slash());
                     config::load_macros();
                     wingosen_typing::preload_lists();
                     preload_store_if_used(inner.guess);
@@ -3606,6 +3690,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard("OnTestKeyDown", || {
             self.tap_down(wparam.0);
             if self.inner.borrow().english {
+                // Keys typed while off are not followed.
+                self.inner.borrow_mut().slash.moved();
                 self.keep_key_while_off(pic.as_ref(), wparam.0, lparam.0);
                 self.inner.borrow_mut().kept_tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
                 return Ok(false.into());
@@ -3645,6 +3731,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             // Ctrl and Shift come here without OnTestKeyDown.
             self.tap_down(wparam.0);
             if self.inner.borrow().english {
+                self.inner.borrow_mut().slash.moved();
                 // Some apps send keys here without OnTestKeyDown (Notepad).
                 let tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
                 if tested.is_none() || self.inner.borrow_mut().kept_tested.take() != tested {
@@ -4051,6 +4138,7 @@ impl TextService_Impl {
             inner.word.built_for_other(&typing) || inner.guess.fixing != guess.fixing
         };
         wingosen_typing::set_settings(typing);
+        wingosen_typing::set_raw_after_slash(config::raw_after_slash());
         if changed {
             // The word is forgotten below: a composition left open would be
             // rewritten from nothing by the next key.

@@ -39,6 +39,7 @@ namespace NgoSen.Settings
             Select(W2u, Store.Get("W2U"));
             Select(Brackets, Store.Get("BracketTransform"));
             ShowBracketsFor(Store.Get("InputMethod"));
+            Slash.IsChecked = Store.Get("RawWordAfterSlash") == "1";
             loading = false;
         }
 
@@ -82,6 +83,9 @@ namespace NgoSen.Settings
         {
             if (W2u.SelectedItem is ComboBoxItem item) Save("W2U", (string)item.Tag, "Gõ w ra ư");
         }
+
+        void OnSlash(object sender, RoutedEventArgs e) =>
+            Save("RawWordAfterSlash", Slash.IsChecked == true ? "1" : "0", "Gõ nguyên chữ bắt đầu bằng /");
 
         void OnBrackets(object sender, SelectionChangedEventArgs e)
         {

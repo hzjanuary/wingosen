@@ -13,6 +13,7 @@ mod lists;
 mod macros;
 mod retype;
 mod shorthand;
+mod slash;
 mod tap;
 mod terminal;
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_strength, guess_options, preload_store, store};
@@ -25,6 +26,7 @@ pub use macros::{
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use retype::{KeptKeys, MAX_KEPT, retyped};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
+pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
 pub use tap::{MAX_TAP_MS, ModifierTap, SwitchKey, Tap, TapKey, lock_word_key, switch_key, tray_letters};
 pub use terminal::{TERMINAL_READ, TerminalCheck};
 
@@ -129,6 +131,10 @@ pub struct Word {
     /// does not hold (a locked word, a composition inside a word): set by
     /// the host, kept through `reset`.
     joined: bool,
+    /// The word starts with `/` and is typed as it is (`SlashRun`): set by
+    /// the host before each key, kept through `reset`. The engine is not
+    /// given its keys, so Đoán dấu and learning never see it.
+    raw: bool,
     /// Keys the engine replays since the word started over: the core
     /// replays them all on each peek, so Backspace keeps them only up to
     /// `MAX_STEPS`.
@@ -250,6 +256,7 @@ impl Word {
             announced: None,
             found_start: false,
             joined: false,
+            raw: false,
             steps: 0,
             lead: String::new(),
             keys: Some(Vec::new()),
@@ -424,7 +431,7 @@ impl Word {
     fn app_ended_word(&mut self, lead: &str) -> bool {
         self.lead_note = "other text before the word";
         let Some(end) = self.end_peeked.take() else { return false };
-        if !self.guessing() || self.literal {
+        if !self.guessing() || self.literal || self.raw {
             self.lead_note = "word end not followed";
             return false;
         }
@@ -482,6 +489,15 @@ impl Word {
     /// inside a word ("foovnbar"). Such a word is not an abbreviation.
     pub fn set_joined(&mut self, on: bool) {
         self.joined = on;
+    }
+
+    /// Whether the word being typed starts with `/` and is typed as it is.
+    /// The engine starts over when this changes.
+    pub fn set_raw(&mut self, on: bool) {
+        if self.raw != on {
+            self.raw = on;
+            self.reset();
+        }
     }
 
     /// The caret moved: the word it lands on was not typed with these keys.
@@ -569,7 +585,7 @@ impl Word {
         self.fixed = false;
         self.locked = None;
         self.announced = Some(ch);
-        if self.literal {
+        if self.literal || self.raw {
             return false;
         }
         let peek = self.typing().peek(Key::Char(ch));
@@ -847,7 +863,7 @@ impl Word {
     /// keys, the marks they make and the form shown. Both forms must be
     /// letters, or the field's word would not read as either (VNI digits).
     fn typed_forms(&mut self) -> Option<(String, String, String, String)> {
-        if self.literal || self.rebuilt || self.shown.is_empty() {
+        if self.literal || self.raw || self.rebuilt || self.shown.is_empty() {
             return None;
         }
         let typed: String =
@@ -874,6 +890,9 @@ impl Word {
         self.fixed = false;
         self.locked = None;
         let plain = format!("{}{end}", self.shown);
+        if self.raw {
+            return plain;
+        }
         if self.shown.is_empty() && !self.literal && self.is_word_end(end) {
             // Another Space or mark after a word end: the sentence goes on
             // once the field shows it.
@@ -916,7 +935,7 @@ impl Word {
 
     fn peek_line_end(&mut self) -> String {
         self.back = None;
-        if self.literal || self.rebuilt || self.shown.is_empty() {
+        if self.literal || self.raw || self.rebuilt || self.shown.is_empty() {
             return self.shown.clone();
         }
         self.arm_end(Key::Enter);
@@ -979,6 +998,10 @@ impl Word {
         }
         // The field changed: the word locked is no longer the one shown.
         self.locked = None;
+        if self.raw {
+            before.clone_into(&mut self.shown);
+            return;
+        }
         if before.is_empty() {
             if !self.erased_word() {
                 self.reset();
@@ -1177,6 +1200,11 @@ impl Word {
         self.out.clear();
         self.fixed = false;
         self.end_peeked = None;
+        if self.raw {
+            self.out = format!("{before}{ch}");
+            self.shown.clone_from(&self.out);
+            return &self.out;
+        }
         let (start, fixed_start, keys_before) = (self.committed.clone(), self.fixed_start, self.keys.clone());
         let (found_start, joined) = (self.found_start, self.joined);
         if !self.literal {

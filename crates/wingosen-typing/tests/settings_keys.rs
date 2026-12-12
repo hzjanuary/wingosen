@@ -85,6 +85,15 @@ fn w_and_bracket_values_are_the_linux_names_with_the_cores_defaults() {
 }
 
 #[test]
+fn raw_word_after_slash_is_on_unless_0_as_on_linux() {
+    let k = key("RawWordAfterSlash");
+    assert_eq!((k.kind.as_str(), k.default.as_str()), ("dword", "1"));
+    assert_eq!(k.values, ["1", "0"]);
+    // Nothing read yet: on.
+    assert!(wingosen_typing::raw_after_slash_on());
+}
+
+#[test]
 fn lock_word_key_values_mean_what_the_window_says() {
     use wingosen_typing::{TapKey, lock_word_key};
     let k = key("LockWordKey");

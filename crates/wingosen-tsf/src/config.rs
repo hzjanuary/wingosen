@@ -210,6 +210,12 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     settings
 }
 
+/// RawWordAfterSlash: a word that starts with `/` is typed as it is, on
+/// unless 0, as on Linux.
+pub fn raw_after_slash() -> bool {
+    dword_value(&w!("RawWordAfterSlash")) != Some(0)
+}
+
 /// The input method `typing_settings` types with, as the tray menu marks it.
 pub fn input_method() -> &'static str {
     string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::offered_input_method(&name)).unwrap_or("Telex")
