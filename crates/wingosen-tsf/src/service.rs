@@ -12,9 +12,10 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
+    GetAsyncKeyState, GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
     VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use windows::Win32::UI::TextServices::{
     GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_DIGITS, IS_EMAIL_SMTPEMAILADDRESS,
     IS_EMAIL_USERNAME, IS_NUMBER, IS_NUMBER_FULLWIDTH, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_PASSWORD, IS_PRIVATE,
@@ -229,9 +230,6 @@ struct Inner {
     switch_key: SwitchKey,
     /// The switch key TSF keeps for this thread (Alt+Z, Ctrl+Space).
     preserved: Option<SwitchKey>,
-    /// When the kept switch key last came while its modifier stayed down:
-    /// a held key repeats, and must not switch again.
-    switch_held_at: Option<u64>,
     /// A composition was open when the lock key went down: it ends at the
     /// press (a modifier), so its release cannot see the word any more.
     lock_had_comp: bool,
@@ -403,7 +401,6 @@ impl TextService {
                 lock_key: Some(TapKey::Ctrl),
                 switch_key: SwitchKey::CtrlShift,
                 preserved: None,
-                switch_held_at: None,
                 lock_had_comp: false,
                 lock_boundary: false,
                 tap_clicks: 0,
@@ -3138,8 +3135,6 @@ impl TextService_Impl {
     fn focus_changed(&self, doc: Option<&ITfDocumentMgr>) {
         {
             let mut inner = self.inner.borrow_mut();
-            // The switch key's release may go to the other field.
-            inner.switch_held_at = None;
             // Excel moves a cell's first letter into an editor it opens
             // right then, ending the composition the letter started there.
             // The next letter carries the word on there, see `carry_plan`.
@@ -3480,6 +3475,8 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                     if let Some(key) = preserved {
                         unpreserve(&km, key);
                     }
+                    forget_switch_held();
+                    APPLIED_SWITCH.set(None);
                     let _ = unsafe { km.UnadviseKeyEventSink(tid) };
                 }
                 if let (Some(cookie), Ok(source)) = (cookie, tm.cast::<ITfSource>()) {
@@ -3579,7 +3576,6 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             {
                 let mut inner = self.inner.borrow_mut();
                 inner.tap.reset();
-                inner.switch_held_at = None;
             }
             {
                 // Back from another window, the caret may be where it was:
@@ -3821,16 +3817,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             let Some(key) = key.filter(|k| !guid.is_null() && unsafe { *guid } == preserved_guid(*k)) else {
                 return Ok(false.into());
             };
-            let now = now_ms();
-            let repeat = {
-                let mut inner = self.inner.borrow_mut();
-                // Ctrl goes up next with nothing in between, as far as the
-                // key sink knows: no lock key tap.
-                inner.tap.spoil();
-                let last = inner.switch_held_at.replace(now);
-                last.is_some_and(|t| now.saturating_sub(t) < SWITCH_REPEAT_MS)
-            };
-            if !repeat {
+            // Ctrl goes up next with nothing in between, as far as the key
+            // sink knows: no lock key tap.
+            self.inner.borrow_mut().tap.spoil();
+            // A key held down repeats: one switch until it is let go.
+            if !switch_key_held(key) {
                 self.switch_mode(pic.as_ref(), key.label().unwrap_or_default());
             }
             Ok(true.into())
@@ -3920,20 +3911,54 @@ fn tap_key(vk: usize) -> TapKey {
     }
 }
 
-/// A kept switch key that comes again sooner than this, with neither of its
-/// keys seen going up, is the key held down repeating. Filter Keys can delay
-/// the first repeat by 2 s. Alt+Z's Z goes up unseen: Alt+Z twice without
-/// letting Alt go switches once.
-const SWITCH_REPEAT_MS: u64 = 3000;
+thread_local! {
+    /// The key (Z or Space) of a switch key press not yet let go, and the
+    /// timer that watches for its release.
+    static SWITCH_HELD: Cell<Option<(i32, usize)>> = const { Cell::new(None) };
+    /// The switch key in force on this thread, for the taskbar's labels.
+    static APPLIED_SWITCH: Cell<Option<SwitchKey>> = const { Cell::new(None) };
+}
 
-/// Whether releasing `vk` ends a press of the kept switch key: its modifier,
-/// or Space (Z goes up with Alt held, which the key sink does not see).
-fn releases(key: SwitchKey, vk: usize) -> bool {
-    match key {
-        SwitchKey::AltZ => matches!(vk, 0x12 | 0xA4 | 0xA5 | 0x5A),
-        SwitchKey::CtrlSpace => matches!(vk, 0x11 | 0xA2 | 0xA3 | 0x20),
-        SwitchKey::CtrlShift | SwitchKey::Off => false,
+/// How the taskbar names the switch key in force on this thread: Alt+Z and
+/// Ctrl+Space only once TSF keeps them.
+pub fn switch_key_label() -> Option<&'static str> {
+    APPLIED_SWITCH.get().and_then(SwitchKey::label)
+}
+
+/// Whether the kept switch key came again before its key went up: held down,
+/// it repeats. Otherwise notes the press and watches for its release.
+/// A key's state, not a time: Filter Keys may delay the first repeat by
+/// seconds, and a held chord may outlast a focus change. The sink never sees
+/// Z go up while Alt is held, so the release is read from the keyboard.
+fn switch_key_held(key: SwitchKey) -> bool {
+    let vk = if key == SwitchKey::AltZ { 0x5A } else { 0x20 };
+    if SWITCH_HELD.get().is_some_and(|(held, _)| held == vk && key_is_down(vk)) {
+        return true;
     }
+    forget_switch_held();
+    unsafe extern "system" fn check(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
+        if SWITCH_HELD.get().is_some_and(|(vk, _)| !key_is_down(vk)) {
+            forget_switch_held();
+        }
+    }
+    let timer = unsafe { SetTimer(None, 0, 50, Some(check)) };
+    SWITCH_HELD.set(Some((vk, timer)));
+    false
+}
+
+fn forget_switch_held() {
+    if let Some((_, timer)) = SWITCH_HELD.take()
+        && timer != 0
+    {
+        let _ = unsafe { KillTimer(None, timer) };
+    }
+}
+
+/// The key's physical state: the key sink sees no release of a key pressed
+/// with Alt.
+fn key_is_down(vk: i32) -> bool {
+    let state = unsafe { GetAsyncKeyState(vk) };
+    state < 0
 }
 
 fn preserved_guid(key: SwitchKey) -> GUID {
@@ -4186,9 +4211,9 @@ impl TextService_Impl {
     fn tap_up(&self, ctx: Option<&ITfContext>, vk: usize) {
         let (tap, lock_key, switch_key) = {
             let mut inner = self.inner.borrow_mut();
-            if inner.preserved.is_some_and(|k| releases(k, vk)) {
-                // The kept switch key or its modifier is up: its next press switches.
-                inner.switch_held_at = None;
+            // Also when the app does not dispatch the timer's messages.
+            if SWITCH_HELD.get().is_some_and(|(held, _)| !key_is_down(held)) {
+                forget_switch_held();
             }
             // Keys pressed with Alt do not reach this sink, only Alt's
             // release: Ctrl+Alt+Z must not count as Ctrl tapped alone.
@@ -4475,10 +4500,17 @@ impl TextService_Impl {
             let inner = self.inner.borrow();
             (inner.thread_mgr.clone(), inner.tid, inner.switch_key, inner.preserved)
         };
+        let chosen = want;
         let want = preserved_key(want).map(|_| want);
-        if want == had {
-            return;
+        if want != had {
+            self.represerve(tm, tid, want, had);
         }
+        let kept = self.inner.borrow().preserved;
+        APPLIED_SWITCH.set(if chosen == SwitchKey::CtrlShift { Some(chosen) } else { kept });
+        forget_switch_held();
+    }
+
+    fn represerve(&self, tm: Option<ITfThreadMgr>, tid: u32, want: Option<SwitchKey>, had: Option<SwitchKey>) {
         let Some(km) = tm.and_then(|tm| tm.cast::<ITfKeystrokeMgr>().ok()) else { return };
         if let Some(had) = had {
             unpreserve(&km, had);
@@ -4494,9 +4526,7 @@ impl TextService_Impl {
                 Err(e) => config::log(&format!("switch key {label}: not kept ({e})")),
             }
         }
-        let mut inner = self.inner.borrow_mut();
-        inner.preserved = kept;
-        inner.switch_held_at = None;
+        self.inner.borrow_mut().preserved = kept;
     }
 
     fn switch_mode(&self, ctx: Option<&ITfContext>, how: &str) {
