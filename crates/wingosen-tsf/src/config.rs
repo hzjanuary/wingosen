@@ -305,11 +305,8 @@ pub fn load_macros() {
     wingosen_typing::set_macros(on, capitalize, lines);
     let chat = wingosen_typing::chat_shorthand_on(dword_value(&w!("ChatShorthand")));
     let file = if chat { kept_shorthand_file() } else { None };
-    log(&format!("chat shorthand: {}, counts {}", if chat { "on" } else { "off" }, if file.is_some() { "in file" } else { "in memory" }));
-    // Counting kept abbreviations writes only keys the built-in table has, so
-    // code editors count too; the learning switch stops it everywhere.
-    let learn = wingosen_typing::learn_on(dword_value(&w!("LearnDiacritics"))) && !elevated();
-    wingosen_typing::set_chat_shorthand(chat, learn, file.as_deref());
+    log(&format!("chat shorthand: {}, kept keys {}", if chat { "on" } else { "off" }, if file.is_some() { "from file" } else { "none" }));
+    wingosen_typing::set_chat_shorthand(chat, file.as_deref());
 }
 
 /// The table's lines; none when the subkey is missing, unreadable or too
@@ -399,7 +396,7 @@ fn kept_shorthand_file() -> Option<std::path::PathBuf> {
 /// Forgets what every app learned, for the settings window (`forget_all`).
 pub fn forget_learned() -> Result<(), String> {
     let dir = data_dir().ok_or("no LOCALAPPDATA")?;
-    wingosen_typing::forget_all(&dir.join("learned-diacritics"), &dir.join("kept-chat-shorthand"))
+    wingosen_typing::forget_all(&dir.join("learned-diacritics"))
 }
 
 /// Whether typing starts in Vietnamese after sign-in. No file (a new

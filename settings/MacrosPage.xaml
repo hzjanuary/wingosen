@@ -39,7 +39,7 @@
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock x:Name="ChatLabel" Text="Bung chữ viết tắt khi chat" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Chữ viết tắt hay gặp khi chat ra chữ đủ. Bung bằng dấu cách thì xoá ngay sau đó sẽ ra lại chữ vừa gõ; xoá như vậy hai lần liền thì chữ đó để nguyên từ đó về sau. Không bung trong Terminal, kể cả terminal trong VS Code."
+            <TextBlock Text="Chữ viết tắt hay gặp khi chat ra chữ đủ. Bung bằng dấu cách thì xoá ngay sau đó sẽ ra lại chữ vừa gõ. Chữ nào muốn luôn để nguyên thì chọn trong danh sách. Không bung trong Terminal, kể cả terminal trong VS Code."
                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <TextBlock Text="ko → không    dc → được" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -76,20 +76,9 @@
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                     <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="{StaticResource TypedFontSize}" VerticalAlignment="Center"
                                TextWrapping="Wrap" Margin="0,0,12,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <ui:Button Grid.Column="2" Content="Bung lại" VerticalAlignment="Center" Click="OnExpandAgain"
-                               AutomationProperties.Name="{Binding ExpandName}">
-                      <ui:Button.Style>
-                        <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                          <!-- Hidden keeps its width: the columns line up on every row. -->
-                          <Setter Property="Visibility" Value="Hidden" />
-                          <Style.Triggers>
-                            <DataTrigger Binding="{Binding Kept}" Value="True">
-                              <Setter Property="Visibility" Value="Visible" />
-                            </DataTrigger>
-                          </Style.Triggers>
-                        </Style>
-                      </ui:Button.Style>
-                    </ui:Button>
+                    <!-- One width for both labels: the columns line up on every row. -->
+                    <ui:Button Grid.Column="2" Content="{Binding ActionText}" MinWidth="104" VerticalAlignment="Center"
+                               Click="OnKeepOrExpand" AutomationProperties.Name="{Binding ActionName}" />
                   </Grid>
                 </Border>
               </DataTemplate>

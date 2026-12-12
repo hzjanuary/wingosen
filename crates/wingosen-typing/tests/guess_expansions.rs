@@ -69,7 +69,7 @@ fn a_sentence_is_guessed_with_macros_and_abbreviations_on() {
     let dir = std::env::temp_dir().join(format!("wingosen-guess-macros-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
-    set_chat_shorthand(true, true, Some(&dir.join("kept")));
+    set_chat_shorthand(true, Some(&dir.join("kept")));
     let s = store("macros");
     assert_eq!(typed(Some(&s), "nha cua toi "), "nha cửa tôi ");
     assert_eq!(typed(None, "nha cua toi Vn "), "nha cua toi Việt Nam ");
@@ -82,7 +82,7 @@ fn an_expanded_abbreviation_keeps_the_sentence() {
     let dir = std::env::temp_dir().join(format!("wingosen-guess-kept-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
-    set_chat_shorthand(true, true, Some(&dir.join("kept")));
+    set_chat_shorthand(true, Some(&dir.join("kept")));
     let s = store("kept");
     // The key after "không " ends what Backspace could take back, not the
     // sentence.
@@ -108,21 +108,21 @@ fn type_refused(w: &mut Word, doc: &mut String, keys: &str) {
 }
 
 #[test]
-fn an_abbreviation_the_field_never_showed_is_not_counted_as_kept() {
+fn an_abbreviation_taken_back_around_a_refused_space_expands_again() {
     let _turn = SETTINGS.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = std::env::temp_dir().join(format!("wingosen-guess-refused-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
     let s = store("refused");
     for guess in [None, Some(&s)] {
-        set_chat_shorthand(true, true, Some(&dir.join(format!("kept-{}", guess.is_some()))));
+        set_chat_shorthand(true, Some(&dir.join(format!("kept-{}", guess.is_some()))));
         let mut w = Word::new();
         w.set_guess(guess);
         w.set_guess_options(GuessOptions::MARKS);
         let mut doc = String::new();
         // "ko" taken back, then a Space the field typed as it is, then taken
-        // back again: twice in a row, so the last stays as typed.
+        // back again: none of it keeps "ko" as typed.
         type_refused(&mut w, &mut doc, "ko < ko_nha ko < ko ");
-        assert_eq!(doc, "ko ko nha ko ko ", "guess: {}", guess.is_some());
+        assert_eq!(doc, "ko ko nha ko không ", "guess: {}", guess.is_some());
     }
 }

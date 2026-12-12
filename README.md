@@ -50,9 +50,9 @@ apps such as WPS Office load the x86 one.
   example). They expand at Space, Enter or sentence punctuation; inside `ae@x` or `ko_x`
   they stay as typed, and Shift+Space does not expand them. Backspace right after the
   Space that expanded one brings the abbreviation back; after Enter or punctuation it
-  only deletes that key. Taken back twice in a row, it stays as typed
-  from then on (listed in `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand`, and expanded
-  again from the settings window). A macro with the same abbreviation wins.
+  only deletes that key. To keep one as typed for good, pick it in the settings window's
+  list (stored in `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand`). A macro with the same
+  abbreviation wins.
 - Code editors built from VS Code (VS Code, Cursor, Windsurf, Antigravity and others with
   its files): their integrated terminal is treated as a console. A field there counts as
   the terminal until it shows a key it was given (a digit, punctuation, a Backspace that
@@ -79,8 +79,8 @@ The input method picks how to rewrite a word for each app:
 once and reach running apps. Pages:
 
 - Gõ chữ: input method, tone placement, a field to try them.
-- Gõ tắt: macros on/off, capitalization, chat abbreviations on/off and the list of kept
-  ones, and the macro table with search, import and export.
+- Gõ tắt: macros on/off, capitalization, chat abbreviations on/off with a list where each
+  can be kept as typed, and the macro table with search, import and export.
 - Phím: the lock key and the switch key.
 - Giao diện: colour icons or plain V / E letters in the taskbar.
 - Kiểm tra máy: checks what the installer set up, the Log switch, and a copyable report.

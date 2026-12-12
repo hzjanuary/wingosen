@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-use wingosen_typing::{Word, forget_all, set_chat_shorthand, set_macros, trailing_word};
+use wingosen_typing::{Word, set_chat_shorthand, set_macros, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -106,8 +106,8 @@ fn turn() -> std::sync::MutexGuard<'static, ()> {
     let turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_macros(true, true, Vec::new());
     // A new path opens a new set, with nothing counted yet.
-    set_chat_shorthand(true, true, Some(std::path::Path::new("/nonexistent/kept")));
-    set_chat_shorthand(true, true, None);
+    set_chat_shorthand(true, Some(std::path::Path::new("/nonexistent/kept")));
+    set_chat_shorthand(true, None);
     turn
 }
 
@@ -119,7 +119,7 @@ fn an_abbreviation_expands_when_on() {
     // Shouting stays as typed, as on Linux.
     assert_eq!(typed("KO "), "KO ");
     assert_eq!(typed("ko,"), "không,");
-    set_chat_shorthand(false, true, None);
+    set_chat_shorthand(false, None);
     assert_eq!(typed("ko "), "ko ");
 }
 
@@ -137,62 +137,71 @@ fn backspace_right_after_brings_the_abbreviation_back() {
     assert_eq!(typed("ko < "), "ko ");
 }
 
-/// Taken back twice in a row, an abbreviation stays as typed from then on.
-fn kept_after_two_take_backs(composition: bool) {
+/// Backspace gives an abbreviation back each time, and never keeps it as
+/// typed: that is the user's choice in the settings window.
+fn taking_back_never_keeps(composition: bool) {
     let _turn = turn();
     let mut w = Word::new();
     let mut doc = String::new();
-    type_into(&mut w, &mut doc, "ko < ", composition);
-    assert_eq!(doc, "ko ");
-    type_into(&mut w, &mut doc, "ko < ", composition);
-    assert_eq!(doc, "ko ko ");
-    type_into(&mut w, &mut doc, "ko ", composition);
+    type_into(&mut w, &mut doc, "ko < ko < ko < ", composition);
     assert_eq!(doc, "ko ko ko ");
+    type_into(&mut w, &mut doc, "ko ", composition);
+    assert_eq!(doc, "ko ko ko không ");
 }
 
 #[test]
-fn kept_after_two_take_backs_in_place() {
-    kept_after_two_take_backs(false);
+fn taking_back_never_keeps_in_place() {
+    taking_back_never_keeps(false);
 }
 
 #[test]
-fn kept_after_two_take_backs_in_a_composition() {
-    kept_after_two_take_backs(true);
+fn taking_back_never_keeps_in_a_composition() {
+    taking_back_never_keeps(true);
 }
 
 #[test]
-fn an_expansion_kept_starts_the_count_again() {
-    let _turn = turn();
-    let mut w = Word::new();
-    let mut doc = String::new();
-    // Taken back once, then kept once: the next take-back is the first again.
-    type_into(&mut w, &mut doc, "ko < ko xa ko < ko ", false);
-    assert_eq!(doc, "ko không xa ko không ");
-}
-
-#[test]
-fn kept_after_two_take_backs_through_the_window() {
+fn taking_back_never_keeps_through_the_window() {
     let _turn = turn();
     let mut doc = String::new();
     type_through_window(&mut Word::new(), &mut doc, "ko < ko < ko ");
-    assert_eq!(doc, "ko ko ko ");
+    assert_eq!(doc, "ko ko không ");
 }
 
+/// The settings window keeps a key as typed with a `key<TAB>2` line; taking
+/// back writes nothing.
 #[test]
-fn kept_after_two_take_backs_with_the_counts_in_a_file() {
+fn a_key_kept_in_the_file_stays_as_typed() {
     let _turn = turn();
     let dir = std::env::temp_dir().join(format!("ngosen-shorthand-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("kept-chat-shorthand");
     std::fs::write(&file, "").unwrap();
-    set_chat_shorthand(true, true, Some(&file));
-    let mut doc = String::new();
-    type_through_window(&mut Word::new(), &mut doc, "bme < bme < bme ");
-    let counts = std::fs::read_to_string(&file).unwrap();
-    set_chat_shorthand(true, true, None);
+    set_chat_shorthand(true, Some(&file));
+    let before = typed("bme ");
+    let mut taken = String::new();
+    type_through_window(&mut Word::new(), &mut taken, "bme < bme < ");
+    let after_take_backs = std::fs::read_to_string(&file).unwrap();
+    // Each change reopens the set: the core also notices a changed file by
+    // itself, but only after a moment.
+    let reopen = || {
+        set_chat_shorthand(true, None);
+        set_chat_shorthand(true, Some(&file));
+    };
+    std::fs::write(&file, "bme\t2\n").unwrap();
+    reopen();
+    let kept = typed("bme ");
+    let other = typed("ko ");
+    std::fs::write(&file, "").unwrap();
+    reopen();
+    let expanded_again = typed("bme ");
+    set_chat_shorthand(true, None);
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(doc, "bme bme bme ");
-    assert_eq!(counts, "bme\t2\n");
+    assert_eq!(before, "bố mẹ ");
+    assert_eq!(taken, "bme bme ");
+    assert_eq!(after_take_backs, "", "a take-back writes nothing");
+    assert_eq!(kept, "bme ");
+    assert_eq!(other, "không ");
+    assert_eq!(expanded_again, "bố mẹ ");
 }
 
 #[test]
@@ -245,46 +254,7 @@ fn enter_expands_an_abbreviation_where_space_would() {
 }
 
 #[test]
-fn an_abbreviation_enter_expands_counts_as_kept() {
-    let _turn = turn();
-    let mut w = Word::new();
-    let mut doc = String::new();
-    // Taken back once, then kept at Enter: the next take-back is the first.
-    type_into(&mut w, &mut doc, "ko < ko\nko < ko ", false);
-    assert_eq!(doc, "ko không\nko không ");
-}
-
-#[test]
-fn an_expansion_left_by_a_focus_change_counts_as_kept() {
-    let _turn = turn();
-    // Taken back once, then used: the count starts again even when the
-    // field loses focus before another key.
-    let (mut a, mut doc) = (Word::new(), String::new());
-    type_into(&mut a, &mut doc, "ko < ko ", false);
-    assert_eq!(doc, "ko không ");
-    a.forget_take_back();
-    // Another app takes it back once: not twice in a row.
-    let (mut b, mut doc) = (Word::new(), String::new());
-    type_into(&mut b, &mut doc, "ko < ko ", false);
-    assert_eq!(doc, "ko không ");
-}
-
-#[test]
-fn an_expansion_left_by_a_focus_change_counts_as_kept_through_the_window() {
-    let _turn = turn();
-    // Scintilla is not synced after the edit, so nothing has held the
-    // engine when the focus leaves.
-    let (mut a, mut doc) = (Word::new(), String::new());
-    type_through_window(&mut a, &mut doc, "ko < ko ");
-    assert_eq!(doc, "ko không ");
-    a.forget_take_back();
-    let (mut b, mut doc) = (Word::new(), String::new());
-    type_through_window(&mut b, &mut doc, "ko < ko ");
-    assert_eq!(doc, "ko không ");
-}
-
-#[test]
-fn a_take_back_the_field_refused_is_not_counted() {
+fn a_take_back_the_field_refused_leaves_the_expansion() {
     let _turn = turn();
     let (mut w, mut doc) = (Word::new(), String::new());
     type_into(&mut w, &mut doc, "ko ", false);
@@ -294,25 +264,12 @@ fn a_take_back_the_field_refused_is_not_counted() {
     w.take_back_failed();
     doc.pop();
     w.sync(trailing_word(&doc).unwrap_or(""));
-    // One take-back the user saw is not two in a row.
     type_into(&mut w, &mut doc, " ko < ko ", false);
     assert_eq!(doc, "không ko không ");
 }
 
 #[test]
-fn a_punctuation_expansion_left_by_a_focus_change_counts_as_kept_through_the_window() {
-    let _turn = turn();
-    let (mut a, mut doc) = (Word::new(), String::new());
-    type_through_window(&mut a, &mut doc, "ko < ko,");
-    assert_eq!(doc, "ko không,");
-    a.forget_take_back();
-    let (mut b, mut doc) = (Word::new(), String::new());
-    type_through_window(&mut b, &mut doc, "ko < ko ");
-    assert_eq!(doc, "ko không ");
-}
-
-#[test]
-fn a_refused_take_back_of_a_capitalized_expansion_is_not_counted() {
+fn a_refused_take_back_leaves_a_capitalized_expansion() {
     let _turn = turn();
     let (mut w, mut doc) = (Word::new(), String::new());
     type_into(&mut w, &mut doc, "tq ", false);
@@ -359,35 +316,26 @@ fn no_abbreviation_in_a_private_field() {
     assert_eq!(doc, "không ");
 }
 
+
+/// A take-back the field refused leaves the user's choices in the file: the
+/// core counts nothing, so there is nothing to put back.
 #[test]
-fn forgetting_drops_counts_that_could_not_be_written() {
+fn a_refused_take_back_leaves_a_key_kept_meanwhile() {
     let _turn = turn();
-    let dir = std::env::temp_dir().join(format!("ngosen-shorthand-unwritten-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ngosen-shorthand-refused-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("kept-chat-shorthand");
     std::fs::write(&file, "").unwrap();
-    set_chat_shorthand(true, true, Some(&file));
-    let mut doc = String::new();
-    type_through_window(&mut Word::new(), &mut doc, "bme < ");
-    // A folder where the file was: the second take-back cannot be written,
-    // on any system and for any user, and stays in memory.
-    let saved = std::fs::read_to_string(&file).unwrap();
-    std::fs::remove_file(&file).unwrap();
-    std::fs::create_dir(&file).unwrap();
-    type_through_window(&mut Word::new(), &mut doc, "bme < ");
-    let kept = typed("bme ");
-    std::fs::remove_dir(&file).unwrap();
-    std::fs::write(&file, &saved).unwrap();
-    let forgot = forget_all(&dir.join("learned-diacritics"), &file);
-    // An unrelated take-back writes the counts again.
-    type_through_window(&mut Word::new(), &mut doc, "ko < ");
-    let written = std::fs::read_to_string(&file).unwrap();
-    let after = typed("bme ");
-    set_chat_shorthand(true, true, None);
+    set_chat_shorthand(true, Some(&file));
+    let (mut w, mut doc) = (Word::new(), String::new());
+    type_into(&mut w, &mut doc, "ko ", false);
+    // Kept from the settings window before the host answers.
+    std::fs::write(&file, "ko\t2\n").unwrap();
+    assert!(w.take_back(&doc).is_some());
+    w.take_back_failed();
+    let after = std::fs::read_to_string(&file).unwrap();
+    set_chat_shorthand(true, None);
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(saved, "bme\t1\n");
-    assert_eq!(kept, "bme ", "kept as typed after two take-backs");
-    assert_eq!(forgot, Ok(()));
-    assert!(!written.contains("bme"), "not written back: {written:?}");
-    assert_ne!(after, "bme ", "expands again once forgotten");
+    assert_eq!(doc, "không ");
+    assert_eq!(after, "ko\t2\n");
 }

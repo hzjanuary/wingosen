@@ -13,7 +13,8 @@ namespace NgoSen.Settings
         public string Key { get; set; }
         public string Text { get; set; }
         public bool Kept { get; set; }
-        public string ExpandName => $"Bung lại {Key}";
+        public string ActionText => Kept ? "Bung lại" : "Để nguyên";
+        public string ActionName => $"{ActionText} {Key}";
     }
 
     /// The chat abbreviations the input method expands ("ko" for "không"),
@@ -24,7 +25,8 @@ namespace NgoSen.Settings
     /// written in place, never replaced, so packaged apps keep reaching it.
     static class ChatShorthand
     {
-        // Taken back this many times in a row, an abbreviation stays as typed.
+        // The count the input method reads as kept as typed (KEEP_AFTER in
+        // the core); older versions counted take-backs up to it.
         const int KeepAfter = 2;
         const int ErrorSharingViolation = 32;
         static readonly Encoding Utf8 = new UTF8Encoding(false);
@@ -90,6 +92,24 @@ namespace NgoSen.Settings
             return kept;
         }
 
+        /// Keeps `key` as typed in every app: its line in the file says so.
+        /// Throws IOException or UnauthorizedAccessException when the file
+        /// cannot be changed.
+        public static void KeepAsTyped(string key)
+        {
+            var line = $"{key.ToLowerInvariant()}\t{KeepAfter}\n";
+            // Appended, even after an older version's count for the key, which
+            // the input method ignores: a write cut short cannot lose the
+            // other keys. Expanding again removes every line of the key.
+            using (var f = OpenAlone(FileAccess.ReadWrite, FileMode.OpenOrCreate))
+            {
+                var text = ReadAll(f);
+                var bytes = Utf8.GetBytes((text.Length > 0 && !text.EndsWith("\n") ? "\n" : "") + line);
+                f.Seek(0, SeekOrigin.End);
+                f.Write(bytes, 0, bytes.Length);
+            }
+        }
+
         /// Expands `key` again in every app: its count goes from the file.
         /// Throws IOException or UnauthorizedAccessException when the file
         /// cannot be changed.
@@ -122,14 +142,14 @@ namespace NgoSen.Settings
         }
 
         // Another program holds the file only to change a line.
-        static FileStream OpenAlone(FileAccess access)
+        static FileStream OpenAlone(FileAccess access, FileMode mode = FileMode.Open)
         {
             for (int i = 0; i < 20; i++)
             {
-                try { return new FileStream(CountsPath, FileMode.Open, access, FileShare.None); }
+                try { return new FileStream(CountsPath, mode, access, FileShare.None); }
                 catch (IOException e) when ((e.HResult & 0xFFFF) == ErrorSharingViolation) { Thread.Sleep(5); }
             }
-            return new FileStream(CountsPath, FileMode.Open, access, FileShare.None);
+            return new FileStream(CountsPath, mode, access, FileShare.None);
         }
     }
 }

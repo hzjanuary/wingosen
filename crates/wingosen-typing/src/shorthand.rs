@@ -1,6 +1,6 @@
 //! The chat abbreviations the core ships ("ko" for "không"). One set per
-//! process, so every field counts the ones the user takes back in the same
-//! file, which the settings window also reads and changes.
+//! process, reading the keys the user keeps as typed from the file the
+//! settings window writes.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -9,13 +9,11 @@ use ngosen_bamboo::typing::ChatShorthand;
 
 struct Shared {
     on: bool,
-    /// Whether taking an abbreviation back counts toward keeping it.
-    learn: bool,
     path: Option<PathBuf>,
     open: Option<ChatShorthand>,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { on: false, learn: true, path: None, open: None });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { on: false, path: None, open: None });
 
 /// Whether `ChatShorthand` (a DWORD, unset meaning on, as on Linux) turns
 /// the chat abbreviations on.
@@ -23,28 +21,20 @@ pub fn chat_shorthand_on(value: Option<u32>) -> bool {
     value != Some(0)
 }
 
-/// Takes up the switch, whether taking abbreviations back is counted
-/// (`learn`, the learning switch), and the file that keeps the counts (None:
-/// memory only). The file is opened once per path: the core reads it again
-/// by itself when another program changes it. The folder is the installer's:
-/// one a packaged app made would be its own copy.
-pub fn set_chat_shorthand(on: bool, learn: bool, path: Option<&Path>) {
+/// Takes up the switch and the file of keys kept as typed (None: none). The
+/// file is opened once per path: the core reads it again by itself when
+/// another program changes it. The folder is the installer's: one a packaged
+/// app made would be its own copy.
+pub fn set_chat_shorthand(on: bool, path: Option<&Path>) {
     let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
     let new_path = shared.path.as_deref() != path;
     if new_path {
         shared.path = path.map(Path::to_path_buf);
         shared.open = None;
     }
-    if shared.learn != learn || new_path {
-        shared.learn = learn;
-        if let Some(open) = &shared.open {
-            open.set_learning(learn);
-        }
-    }
     if on && shared.open.is_none() {
         let open = ChatShorthand::open(path);
         open.set_creating_dir(false);
-        open.set_learning(learn);
         shared.open = Some(open);
     } else if shared.on == on && !new_path {
         return;

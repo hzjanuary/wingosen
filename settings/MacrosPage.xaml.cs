@@ -96,19 +96,30 @@ namespace NgoSen.Settings
             if (open) ShowChat();
         }
 
-        void OnExpandAgain(object sender, RoutedEventArgs e)
+        void OnKeepOrExpand(object sender, RoutedEventArgs e)
         {
             if (!((sender as FrameworkElement)?.DataContext is ShorthandEntry entry)) return;
-            // The button goes with the row.
+            // The row moves when the list is sorted again.
             ChatViewButton.Focus();
+            var keep = !entry.Kept;
             try
             {
-                ChatShorthand.ExpandAgain(entry.Key);
-                MainWindow.ShowNote($"“{entry.Key}” bung lại từ giờ.");
+                if (keep) ChatShorthand.KeepAsTyped(entry.Key);
+                else ChatShorthand.ExpandAgain(entry.Key);
+                // An app that found no file when it started reads it from now on.
+                var applied = Tsf.NotifySettingsChanged();
+                var note = keep ? $"“{entry.Key}” để nguyên từ giờ." : $"“{entry.Key}” bung lại từ giờ.";
+                // A macro with the same key wins over the abbreviation.
+                if (On.IsChecked == true && Find(entry.Key) >= 0)
+                    note = $"Chữ viết tắt “{entry.Key}” {(keep ? "để nguyên" : "bung lại")} từ giờ; gõ tắt “{entry.Key}” của bạn vẫn được dùng thay.";
+                if (!applied) note += MainWindow.Reopen;
+                MainWindow.ShowNote(note);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                MainWindow.ShowError($"Không bung lại được “{entry.Key}”: tệp đang bận hoặc không ghi được. Thử lại sau.");
+                MainWindow.ShowError(keep
+                    ? $"Không để nguyên được “{entry.Key}”: tệp đang bận hoặc không ghi được. Thử lại sau."
+                    : $"Không bung lại được “{entry.Key}”: tệp đang bận hoặc không ghi được. Thử lại sau.");
             }
             ShowChat();
         }
