@@ -30,7 +30,7 @@ def _vscode(extra=''):
 class App:
     def __init__(self, name, proc, launch, wait, prep=None, field=(0.35, 0.3), addr=False, setup=None,
                  whole_change=False, read=None, clear=None, maximize=True, signed_in=False, verify=None,
-                 caps_first=False):
+                 caps_first=False, close=None):
         self.name, self.proc, self.launch, self.wait = name, proc, launch, wait
         # Fields that Ctrl+A, Ctrl+C cannot read or Ctrl+A, Backspace cannot
         # empty (a spreadsheet cell) bring their own.
@@ -43,6 +43,8 @@ class App:
         self.signed_in, self.verify = signed_in, verify
         # The app capitalizes the first letter of a sentence (Office AutoCorrect).
         self.caps_first = caps_first
+        # Puts away what kill_all cannot: Start search is no app process.
+        self.close = close
         self.prep, self.field, self.addr = prep, field, addr
         # Latency watches every area that typing changes, not only the top one:
         # a sheet shows the text in the formula bar and in the cell.
@@ -156,7 +158,10 @@ def _cell_clear():
 
 def read_copy():
     """Ctrl+C alone (the selection is already the whole field)."""
-    u("Set-Clipboard 'NOCOPY'")
+    # A clipboard held by another process keeps the last copy, which could
+    # pass for this one.
+    if u("Set-Clipboard 'NOCOPY'; Get-Clipboard -Raw").strip() != 'NOCOPY':
+        raise RuntimeError('clipboard not reset')
     key('CTRL', 'c')
     time.sleep(0.25)
     return u("$n=0; do{ $c=Get-Clipboard -Raw; if($c -cne 'NOCOPY' -and $c){break}; sleep -m 100; $n++ }while($n -lt 30); $c")
@@ -212,7 +217,11 @@ def _front(proc, spot):
 
 def _check_header(name, box, what='chat header'):
     """Chat apps show the other side that you are typing: type only in your
-    own notes chat, whose header must match the saved picture."""
+    own notes chat, whose header must match the saved picture.
+
+    This checks what the screen shows, not which control has the keys:
+    asking UI Automation would switch Chromium apps into their
+    accessibility mode, which changes the text path under test."""
     from PIL import Image, ImageChops, ImageStat
     want = Image.open(REFS / f'{name}.png').convert('RGB')
     # Teams draws its page some seconds after its window comes up.
@@ -282,6 +291,12 @@ def _teams_prep():
         time.sleep(3)
         if _check_header('teams-new', (880, 556, 1200, 582)):
             raise RuntimeError('teams: message box still grown, draft left?')
+
+
+def _teams_verify():
+    _check_header('teams-new', (880, 556, 1200, 582))
+    # The new-chat banner stays when a recipient is picked: To must be empty.
+    _check_header('teams-to-empty', (550, 64, 790, 94), what='empty To line')
 
 
 def _discord_prep():
@@ -377,12 +392,12 @@ APPS = {a.name: a for a in [
     App('slack', 'slack', r'Start-Process $env:LOCALAPPDATA\slack\slack.exe', 1, prep=_slack_prep, field=(0.51, 0.845),
         signed_in=True, verify=lambda: _check_header('slack-self', (736, 566, 884, 592))),
     App('teams', 'ms-teams', 'Start-Process ms-teams:', 1, prep=_teams_prep, field=(0.4, 0.938),
-        signed_in=True, verify=lambda: _check_header('teams-new', (880, 556, 1200, 582))),
+        signed_in=True, verify=_teams_verify),
     App('discord', 'Discord', r"Start-Process $env:LOCALAPPDATA\Discord\Update.exe '--processStart Discord.exe'", 10,
         prep=_discord_prep, field=(0.519, 0.278), signed_in=True,
         verify=lambda: _check_header('discord-add-friend', (448, 98, 640, 124))),
     App('start', 'SearchHost', '$null', 0, prep=_start_prep, field=(0.25, 0.133), read=_start_read,
-        maximize=False),
+        maximize=False, close=lambda: key('ESC')),
     _swing('area'),
     _swing('field'),
     _swing('pane'),
@@ -398,10 +413,16 @@ WPS_TABS = r'$env:APPDATA\kingsoft\office6\synccfg\default\head\workarea.cfg'
 
 
 def kill_all():
-    left = u(r'$p=Get-Process %s -ea 0; $p | Stop-Process -Force -ea 0; $p | Wait-Process -Timeout 10 -ea 0; '
-             r'Remove-Item %s -ea 0; Test-Path %s' % (ALL_PROCS, WPS_TABS, WPS_TABS))
-    if left.strip() != 'False':
-        raise RuntimeError(f'WPS tab list not removed: {left!r}')
+    # Apps that are still starting spawn helpers after the list is taken:
+    # stop again until none is left.
+    left = u(r'for($i=0; $i -lt 15; $i++){ $p=Get-Process %s -ea 0; if(!$p){break}; '
+             r'$p | Stop-Process -Force -ea 0; $p | Wait-Process -Timeout 2 -ea 0 }; '
+             r'"$(@(Get-Process wps -ea 0).Count) $(Remove-Item %s -ea 0; Test-Path %s)"'
+             % (ALL_PROCS, WPS_TABS, WPS_TABS), timeout=90)
+    # A WPS still running could write its tab list again. Another app left
+    # over fails the next app's foreground check.
+    if left.strip() != '0 False':
+        raise RuntimeError(f'WPS not closed or its tab list left: {left!r}')
     time.sleep(1.5)
 
 
@@ -418,6 +439,24 @@ def clear(app):
     time.sleep(0.15)
     key('BS')
     time.sleep(0.3)
+
+
+def close(app):
+    """Clear a signed-in app's draft, if its safe chat is still on screen,
+    then close everything. Returns a note when the draft was left."""
+    note = ''
+    try:
+        if app.signed_in:
+            # Drafts sync to the user's other devices.
+            try:
+                clear(app)
+            except RuntimeError as e:
+                note = f'draft not cleared: {e}'
+        if app.close:
+            app.close()
+    finally:
+        kill_all()
+    return note
 
 
 def read(app):

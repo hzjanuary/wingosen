@@ -213,6 +213,8 @@ def main():
     saved_counts = learns and ime.save_shorthand_counts() == 'saved'
     if learns and not saved_counts:
         raise RuntimeError('shorthand counts not saved')
+    # The app under test, closed in `finally` if a case fails midway.
+    current = None
     try:
         for name, want in guess_set.items():
             # Read back before any case runs: a run with the wrong value
@@ -224,13 +226,14 @@ def main():
         # The input method is global: set it where it is known to work.
         ime.ensure(apps.ready('notepad'), 'wingosen')
         for name in a.apps.split(','):
-            app = apps.ready(name)
+            app = current = apps.ready(name)
             probe_text = ime.probe_text(app)
             print(name, 'probe typed', repr(probe_text), flush=True)
             # Gated suites are Telex: the probe "aa1" types "â1" through the
             # IME. Raw keys type "issue " too, so a control proves nothing
             # without it.
-            ime_on = a.cases not in GATED or 'â' in probe_text
+            # Office capitalizes it to "Â1".
+            ime_on = a.cases not in GATED or 'â' in probe_text.lower()
             probe.cmd('band 0 0 1 1')
             if learns and ime.empty_shorthand_counts() != 'emptied':
                 raise RuntimeError('shorthand counts not emptied')
@@ -307,14 +310,20 @@ def main():
                 # Each app learns on its own: both cases taken back are kept.
                 note += f' (counts: {ime.shorthand_counts() or "none"})'
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
-            if app.signed_in:
-                # Drafts sync to the user's other devices.
-                apps.clear(app)
-            apps.kill_all()
+            left = apps.close(app)
+            current = None
+            if left:
+                lines.append(f'{name:9} {left}')
         # Caret runs gate on their result: a failure exits 4, a failed
         # control (nothing proven) exits 3.
         status = 4 if caret_failed else 3 if inconclusive else 0
     finally:
+        if current is not None:
+            try:
+                apps.close(current)
+            except Exception as e:  # noqa: BLE001
+                lines.append(f'{current.name} not closed: {e}')
+                status = status or 2
         if saved_counts and ime.restore_shorthand_counts() != 'restored':
             lines.append('shorthand counts not restored')
             status = status or 2

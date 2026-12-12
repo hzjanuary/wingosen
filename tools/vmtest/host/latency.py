@@ -183,9 +183,11 @@ def main():
         ime.ensure(apps.ready('notepad'), a.state)
         for name in a.apps.split(','):
             try:
-                # Latency saves whole frames and reads with Ctrl+A, Ctrl+C:
-                # neither suits a signed-in chat or a field with its own reader.
-                if apps.APPS[name].signed_in or apps.APPS[name].read:
+                # Latency saves whole frames and reads with Ctrl+A, Ctrl+C
+                # against lowercase text: that suits no signed-in chat, no
+                # field with its own reader, no app that capitalizes.
+                target = apps.APPS[name]
+                if target.signed_in or target.read or target.caps_first:
                     raise RuntimeError(f'{name}: not measured for latency')
                 app = apps.ready(name)
                 probe_text = ime.probe_text(app)
