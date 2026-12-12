@@ -265,7 +265,7 @@ def main():
                 time.sleep(0.5)
                 events = probe.fetch(f'{name}-s{i}', run / 'keys', images=False)
                 injected = sum(1 for e in events if e[1] == 'key' and e[4] == 'inj')
-                got = read_all()
+                got = apps.read(app)
                 ok = same_text(got, want)
                 oks.append(ok)
                 # A click case counts only next to its control, the case

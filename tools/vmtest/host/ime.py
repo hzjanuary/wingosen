@@ -22,11 +22,11 @@ def use_method(name):
 
 
 def probe_text(app):
-    from apps import clear
+    from apps import clear, read
     clear(app)
     type_(PROBE_KEYS, 0.08)
     time.sleep(0.4)
-    got = read_all().strip()
+    got = read(app).strip()
     clear(app)
     return got
 

@@ -3,7 +3,7 @@ and empty it. `ready()` returns only when the field's process has the keys."""
 import time
 from pathlib import Path
 
-from vm import click, foreground, gput, key, maximize, u
+from vm import click, foreground, gput, key, maximize, read_all, u
 
 PAGE = r'C:\t\p.html'
 PAGE_HTML = (b'<!doctype html><meta charset="utf-8"><title>probe</title>'
@@ -27,8 +27,11 @@ def _vscode(extra=''):
 
 class App:
     def __init__(self, name, proc, launch, wait, prep=None, field=(0.35, 0.3), addr=False, setup=None,
-                 whole_change=False):
+                 whole_change=False, read=None, clear=None):
         self.name, self.proc, self.launch, self.wait = name, proc, launch, wait
+        # Fields that Ctrl+A, Ctrl+C cannot read or Ctrl+A, Backspace cannot
+        # empty (a spreadsheet cell) bring their own.
+        self.read, self.clear = read, clear
         self.prep, self.field, self.addr = prep, field, addr
         # Latency watches every area that typing changes, not only the top one:
         # a sheet shows the text in the formula bar and in the cell.
@@ -106,6 +109,76 @@ Start-Process "$env:LOCALAPPDATA\Programs\Obsidian\Obsidian.exe"
 """
 
 
+OFFICE = r'C:\Program Files\Microsoft Office\root\Office16'
+WPS = r'$env:LOCALAPPDATA\Kingsoft\"WPS Office"\12.2.0.23196\office6\wps.exe'
+
+
+def _excel_prep():
+    key('CTRL', 'n')
+    time.sleep(3)
+
+
+def _cell_read():
+    """Enter keeps the cell; the copied cell ends with a line break."""
+    key('\n')
+    time.sleep(0.3)
+    key('UP')
+    time.sleep(0.3)
+    got = read_copy()
+    key('ESC')
+    time.sleep(0.2)
+    return got
+
+
+def _cell_clear():
+    key('ESC')
+    time.sleep(0.2)
+    key('DEL')
+    time.sleep(0.3)
+
+
+def read_copy():
+    """Ctrl+C alone (the selection is already the whole field)."""
+    u("Set-Clipboard 'NOCOPY'")
+    key('CTRL', 'c')
+    time.sleep(0.25)
+    return u("$n=0; do{ $c=Get-Clipboard -Raw; if($c -cne 'NOCOPY' -and $c){break}; sleep -m 100; $n++ }while($n -lt 30); $c")
+
+
+def _pptx_prep():
+    # Blank Presentation on the start screen.
+    click(0.1575, 0.233)
+    time.sleep(5)
+
+
+def _wps_prep():
+    # WPS can take half a minute to show its window: Ctrl+N anywhere else
+    # opens a new Explorer window.
+    for _ in range(40):
+        if u("(Get-Process wps -ea 0 | ?{$_.MainWindowTitle}).MainWindowTitle"):
+            break
+        time.sleep(1)
+    time.sleep(3)
+    maximize('wps')
+    time.sleep(1)
+    # The title bar, which WPS fills with its tabs.
+    click(0.5, 0.012)
+    time.sleep(0.5)
+    if foreground() != 'wps':
+        raise RuntimeError(f'wps: window not in front, {foreground()!r} is')
+    # New, then Blank under Docs.
+    key('CTRL', 'n')
+    time.sleep(5)
+    click(0.2175, 0.25)
+    time.sleep(6)
+
+
+def _lowriter_prep():
+    # The first-start welcome box.
+    key('ESC')
+    time.sleep(1)
+
+
 def _vscode_prep():
     # First start shows a sign-in dialog; Escape closes it.
     key('ESC')
@@ -153,21 +226,39 @@ APPS = {a.name: a for a in [
     App('gsheet', 'msedge', r"Remove-Item C:\t\gs-profile -Recurse -Force -ea 0; Start-Process msedge.exe "
         r"'--kiosk %s --edge-kiosk-type=fullscreen --no-first-run --user-data-dir=C:\t\gs-profile'" % GSHEET, 15,
         prep=_gsheet_prep, field=(96 / 1600, 176 / 900), whole_change=True),
+    # Office and other editors people write Vietnamese in. First starts were
+    # gone through once by hand where they asked something.
+    App('word', 'WINWORD', rf"Start-Process '{OFFICE}\WINWORD.EXE' '/q /w'", 10, field=(0.5, 0.3)),
+    App('excel', 'EXCEL', rf"Start-Process '{OFFICE}\EXCEL.EXE' '/e'", 10, prep=_excel_prep,
+        field=(0.065, 0.276), read=_cell_read, clear=_cell_clear),
+    App('pptx', 'POWERPNT', rf"Start-Process '{OFFICE}\POWERPNT.EXE'", 12, prep=_pptx_prep, field=(0.59, 0.52)),
+    App('firefox', 'firefox', r"Start-Process 'C:\Program Files\Mozilla Firefox\firefox.exe' 'file:///C:/t/p.html'", 8),
+    App('wps', 'wps', f'Start-Process {WPS}', 14, prep=_wps_prep, field=(0.5, 0.35)),
+    App('lowriter', 'soffice.bin', r"Start-Process 'C:\Program Files\LibreOffice\program\soffice.exe' '--writer --norestore'",
+        10, prep=_lowriter_prep, field=(0.5, 0.3)),
     _swing('area'),
     _swing('field'),
     _swing('pane'),
 ]}
 
 # Zalo starts with Windows and raises its window over the app under test.
-ALL_PROCS = 'Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,javaw,idea64'
+ALL_PROCS = ('Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,'
+             'javaw,idea64,WINWORD,EXCEL,POWERPNT,firefox,wps,soffice,soffice.bin')
+
+
+# WPS reopens every document of a killed session as a tab; the list is here.
+WPS_TABS = r'$env:APPDATA\kingsoft\office6\synccfg\default\head\workarea.cfg'
 
 
 def kill_all():
-    u(r'Get-Process %s -ea 0 | Stop-Process -Force -ea 0' % ALL_PROCS)
+    u(r'Get-Process %s -ea 0 | Stop-Process -Force -ea 0; Remove-Item %s -ea 0' % (ALL_PROCS, WPS_TABS))
     time.sleep(1.5)
 
 
 def clear(app):
+    if app.clear:
+        app.clear()
+        return
     if app.addr:
         key('CTRL', 'l')
         time.sleep(0.4)
@@ -175,6 +266,11 @@ def clear(app):
     time.sleep(0.15)
     key('BS')
     time.sleep(0.3)
+
+
+def read(app):
+    """The field's whole text."""
+    return app.read() if app.read else read_all()
 
 
 def ready(name):
