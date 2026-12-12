@@ -1,9 +1,10 @@
 """The places the kit types into: how to open each one, focus its text field
 and empty it. `ready()` returns only when the field's process has the keys."""
+import tempfile
 import time
 from pathlib import Path
 
-from vm import click, foreground, gput, key, maximize, read_all, u
+from vm import click, foreground, gput, key, maximize, read_all, shot, type_, u
 
 PAGE = r'C:\t\p.html'
 PAGE_HTML = (b'<!doctype html><meta charset="utf-8"><title>probe</title>'
@@ -179,6 +180,104 @@ def _lowriter_prep():
     time.sleep(1)
 
 
+REFS = Path(__file__).resolve().parent / 'refs'
+
+
+def _front(proc, spot):
+    """Wait for the window, maximize it and click a spot that takes no keys:
+    a window that shows itself is not yet in front."""
+    for _ in range(40):
+        if u('(Get-Process %s -ea 0 | ?{$_.MainWindowTitle}).MainWindowTitle' % proc):
+            break
+        time.sleep(1)
+    time.sleep(4)
+    maximize(proc)
+    time.sleep(1)
+    click(*spot)
+    time.sleep(1)
+    if foreground() != proc:
+        raise RuntimeError(f'{proc}: window not in front, {foreground()!r} is')
+
+
+def _check_header(name, box):
+    """Chat apps show the other side that you are typing: type only in your
+    own notes chat, whose header must match the saved picture."""
+    from PIL import Image, ImageChops, ImageStat
+    want = Image.open(REFS / f'{name}.png').convert('RGB')
+    # Teams draws its page some seconds after its window comes up.
+    for _ in range(15):
+        with tempfile.TemporaryDirectory() as d:
+            shot(f'{d}/s.ppm')
+            screen = Image.open(f'{d}/s.ppm').convert('RGB')
+        # A draft left in a growing message box moves the page up.
+        x0, y0, x1, y1 = box
+        diff, dy = min((sum(ImageStat.Stat(ImageChops.difference(
+            screen.crop((x0, y0 + dy, x1, y1 + dy)), want)).mean) / 3, dy) for dy in range(-40, 41))
+        # The right chat measured 0.0; another app's header 15.6 and up.
+        if diff <= 5:
+            return dy
+        time.sleep(1)
+    raise RuntimeError(f'{name}: chat header differs ({diff:.1f}), not typing there')
+
+
+def _zalo_prep():
+    # My Documents (once "Cloud của tôi"): the chat with yourself.
+    _front('Zalo', (0.644, 0.133))
+    click(0.156, 0.069)
+    time.sleep(1)
+    type_('cloud')
+    time.sleep(3)
+    click(0.156, 0.222)
+    time.sleep(3)
+    _check_header('zalo-self', (470, 30, 700, 70))
+
+
+def _telegram_prep():
+    # Saved Messages: the chat with yourself.
+    _front('Telegram', (0.7, 0.667))
+    click(0.2375, 0.056)
+    time.sleep(1)
+    type_('saved')
+    time.sleep(3)
+    click(0.095, 0.189)
+    time.sleep(2)
+    _check_header('telegram-self', (655, 35, 860, 65))
+
+
+def _slack_prep():
+    # Slack opens where it was left: the direct messages with yourself.
+    _front('slack', (0.75, 0.3))
+    _check_header('slack-self', (736, 566, 884, 592))
+
+
+def _teams_prep():
+    # A new chat with no one in To: nothing typed there can be sent.
+    _front('ms-teams', (0.65, 0.75))
+    if _check_header('teams-new', (880, 556, 1200, 582)):
+        # A draft from an earlier run grows the box upwards, over a button
+        # row where its text was: empty it from its text line, then click
+        # away so the box shrinks back.
+        click(0.4, 0.893)
+        time.sleep(0.5)
+        key('CTRL', 'a')
+        time.sleep(0.2)
+        key('BS')
+        time.sleep(0.5)
+        click(0.65, 0.75)
+        time.sleep(1)
+        if _check_header('teams-new', (880, 556, 1200, 582)):
+            raise RuntimeError('teams: message box still grown, draft left?')
+
+
+def _discord_prep():
+    # Add Friend: its note box sends nothing until its button is pressed.
+    _front('Discord', (0.5, 0.75))
+    # Discord greets a start with an offer box over the page.
+    key('ESC')
+    time.sleep(1)
+    _check_header('discord-add-friend', (448, 98, 640, 124))
+
+
 def _vscode_prep():
     # First start shows a sign-in dialog; Escape closes it.
     key('ESC')
@@ -236,6 +335,16 @@ APPS = {a.name: a for a in [
     App('wps', 'wps', f'Start-Process {WPS}', 14, prep=_wps_prep, field=(0.5, 0.35)),
     App('lowriter', 'soffice.bin', r"Start-Process 'C:\Program Files\LibreOffice\program\soffice.exe' '--writer --norestore'",
         10, prep=_lowriter_prep, field=(0.5, 0.3)),
+    # Chat apps, signed in: they type only in the chat with yourself, and no
+    # case may press Enter there.
+    App('zalo', 'Zalo', r'Start-Process $env:LOCALAPPDATA\Programs\Zalo\Zalo.exe', 1, prep=_zalo_prep,
+        field=(0.375, 0.971)),
+    App('telegram', 'Telegram', r"Start-Process $env:APPDATA\'Telegram Desktop'\Telegram.exe", 1,
+        prep=_telegram_prep, field=(0.6, 0.973)),
+    App('slack', 'slack', r'Start-Process $env:LOCALAPPDATA\slack\slack.exe', 1, prep=_slack_prep, field=(0.51, 0.845)),
+    App('teams', 'ms-teams', 'Start-Process ms-teams:', 1, prep=_teams_prep, field=(0.4, 0.938)),
+    App('discord', 'Discord', r"Start-Process $env:LOCALAPPDATA\Discord\Update.exe '--processStart Discord.exe'", 10,
+        prep=_discord_prep, field=(0.519, 0.278)),
     _swing('area'),
     _swing('field'),
     _swing('pane'),
@@ -243,7 +352,7 @@ APPS = {a.name: a for a in [
 
 # Zalo starts with Windows and raises its window over the app under test.
 ALL_PROCS = ('Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,'
-             'javaw,idea64,WINWORD,EXCEL,POWERPNT,firefox,wps,soffice,soffice.bin')
+             'javaw,idea64,WINWORD,EXCEL,POWERPNT,firefox,wps,soffice,soffice.bin,Telegram,slack,ms-teams,Discord')
 
 
 # WPS reopens every document of a killed session as a tab; the list is here.
