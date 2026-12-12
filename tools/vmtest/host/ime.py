@@ -37,7 +37,8 @@ def ensure(app, state, tries=4):
     got = ''
     for _ in range(tries):
         got = probe_text(app)
-        if got == want:
+        # Office capitalizes it ("Â1").
+        if got.lower() == want.lower():
             return
         key('WIN', ' ')
         time.sleep(1.5)

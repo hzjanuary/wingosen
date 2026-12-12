@@ -40,11 +40,19 @@ for _ch in '0123456789':
 # Set while a signed-in chat app is under test: Enter there sends a message.
 NO_ENTER = [False]
 ENTER_CODES = {28, 96}
+# Processes of signed-in chat apps (filled in by apps): one that raises its
+# window during another app's test must not get an Enter either.
+CHAT_PROCS = set()
 
 
 def _refuse_enter(codes):
-    if NO_ENTER[0] and ENTER_CODES & set(codes):
+    if not ENTER_CODES & set(codes):
+        return
+    if NO_ENTER[0]:
         raise RuntimeError('Enter refused: a signed-in chat app is under test')
+    front = foreground()
+    if front in CHAT_PROCS:
+        raise RuntimeError(f'Enter refused: {front} is in front')
 
 
 def key(*names, hold=15):
@@ -296,7 +304,10 @@ def caret_blink(on):
 def read_all():
     """Ctrl+A, Ctrl+C, then wait for the clipboard to change from a marker:
     a late copy must not be read as the next result."""
-    u("Set-Clipboard 'NOCOPY'")
+    # A clipboard held by another process keeps the last copy, which could
+    # pass for this one.
+    if u("Set-Clipboard 'NOCOPY'; Get-Clipboard -Raw").strip() != 'NOCOPY':
+        raise RuntimeError('clipboard not reset')
     key('CTRL', 'a')
     time.sleep(0.25)
     key('CTRL', 'c')

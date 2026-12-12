@@ -21,7 +21,7 @@ import probe
 import runlog
 from cases import (CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, FIX_SENTENCES, GUESS_OFF_SENTENCES, GUESS_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES,
                    LINE_SENTENCES, LOCK_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS)
-from vm import caret_blink, click, press, read_all, roll, shot
+from vm import caret_blink, click, foreground, press, roll, shot
 
 
 # Suites whose cases count only next to a control that restored (case 0, or
@@ -226,6 +226,8 @@ def main():
         # The input method is global: set it where it is known to work.
         ime.ensure(apps.ready('notepad'), 'wingosen')
         for name in a.apps.split(','):
+            # Set before launch: a launch that fails its checks still closes.
+            current = apps.APPS[name]
             app = current = apps.ready(name)
             probe_text = ime.probe_text(app)
             print(name, 'probe typed', repr(probe_text), flush=True)
@@ -291,8 +293,9 @@ def main():
                 good += ok
                 # A failed control is inconclusive (3), not a regression (4).
                 caret_failed |= a.cases in GATED and not ok and not unproven and not is_control
-                # A signed-in app's screen shows other people's chats.
-                if not ok and not app.signed_in:
+                # A signed-in app's screen shows other people's chats, and
+                # so would one that came in front of the app under test.
+                if not ok and not app.signed_in and foreground() == app.proc:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
                        'probe_text': probe_text, 'inconclusive': unproven, 'control': control,
@@ -320,7 +323,9 @@ def main():
     finally:
         if current is not None:
             try:
-                apps.close(current)
+                left = apps.close(current)
+                if left:
+                    lines.append(f'{current.name:9} {left}')
             except Exception as e:  # noqa: BLE001
                 lines.append(f'{current.name} not closed: {e}')
                 status = status or 2

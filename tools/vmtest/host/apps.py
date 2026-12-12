@@ -274,6 +274,8 @@ def _slack_prep():
 def _teams_prep():
     # A new chat with no one in To: nothing typed there can be sent.
     _front('ms-teams', (0.65, 0.75))
+    # Before any key: a restored draft addressed to someone is theirs.
+    _check_header('teams-to-empty', (550, 64, 790, 94), what='empty To line')
     # The page can sit off its place for a moment while Teams lays it out.
     if _check_header('teams-new', (880, 556, 1200, 582)):
         time.sleep(3)
@@ -403,6 +405,8 @@ APPS = {a.name: a for a in [
     _swing('pane'),
 ]}
 
+vm.CHAT_PROCS.update(a.proc for a in APPS.values() if a.signed_in)
+
 # Zalo starts with Windows and raises its window over the app under test.
 ALL_PROCS = ('Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,'
              'javaw,idea64,WINWORD,EXCEL,POWERPNT,firefox,wps,soffice,soffice.bin,Telegram,slack,ms-teams,Discord')
@@ -450,6 +454,8 @@ def close(app):
             # Drafts sync to the user's other devices.
             try:
                 clear(app)
+                # Telegram writes a draft change a second after it.
+                time.sleep(2)
             except RuntimeError as e:
                 note = f'draft not cleared: {e}'
         if app.close:
