@@ -41,6 +41,31 @@ namespace NgoSen.Settings
                 Nav.Navigate(typeof(TypingPage));
             };
             ApplicationThemeManager.Changed += (_, _) => PaintSavedBar();
+            // The tray menu may have changed a setting: it says so when it
+            // saves, and activation covers a save from before this window.
+            Activated += (_, _) => ShowStored();
+            try
+            {
+                var changed = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, Store.ChangedEvent);
+                var wait = System.Threading.ThreadPool.RegisterWaitForSingleObject(changed,
+                    (_, _) => Dispatcher.BeginInvoke(new Action(ShowStored)), null, -1, false);
+                Closed += (_, _) => { wait.Unregister(null); changed.Dispose(); };
+            }
+            // Without it the window still catches up when activated.
+            catch (Exception) { }
+        }
+
+        /// Shows the stored values, and drops an Undo that would put a value
+        /// back over a newer one.
+        void ShowStored()
+        {
+            Pages.Current?.Reload();
+            if (undo != null && !Store.StillSaved(undo))
+            {
+                undo = null;
+                hide.Stop();
+                SavedBar.Visibility = Visibility.Collapsed;
+            }
         }
 
         // Below this width the pane folds to its icons and the page margins
@@ -114,6 +139,8 @@ namespace NgoSen.Settings
 
         void OnUndo(object sender, RoutedEventArgs e)
         {
+            if (undo == null) return;
+            ShowStored();
             if (undo == null) return;
             bool applied;
             try { applied = Store.Undo(undo); }

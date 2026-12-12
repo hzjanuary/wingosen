@@ -15,6 +15,14 @@ namespace NgoSen.Settings
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            // The tray menu: "--menu-set <name> <value>" or "--menu-toggle
+            // <name>" saves without the window and says so only when it fails.
+            if (e.Args.Length >= 3 && e.Args[0] == "--menu-set" || e.Args.Length >= 2 && e.Args[0] == "--menu-toggle")
+            {
+                Shutdown(MenuSave(e.Args[0] == "--menu-toggle", e.Args[1], e.Args.Length >= 3 ? e.Args[2] : null) ? 0 : 1);
+                return;
+            }
+
             // For the VM tests: "--set <name> <value> [result file]" saves one
             // setting through the same path as the window, without showing it.
             // "--set-macros <file> [result file]" saves the macro table from a
@@ -47,8 +55,7 @@ namespace NgoSen.Settings
                 return;
             }
 
-            var user = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
-            single = new Mutex(true, @"Local\NgoSen.Settings-" + user, out var first);
+            single = new Mutex(true, @"Local\NgoSen.Settings-" + Store.User, out var first);
             if (!first)
             {
                 BringOtherToFront();
@@ -72,6 +79,80 @@ namespace NgoSen.Settings
             new MainWindow().Show();
         }
 
+        static readonly System.Collections.Generic.Dictionary<string, string> menuLabels = new()
+        {
+            ["InputMethod"] = "Kiểu gõ",
+            ["Macros"] = "Gõ tắt",
+        };
+
+        /// Saves a choice from the tray menu. A toggle flips the value read
+        /// here, so two quick clicks give two flips.
+        static bool MenuSave(bool toggle, string name, string value)
+        {
+            var label = menuLabels.TryGetValue(name, out var l) ? l : name;
+            // Started from a packaged app, a copy that kept its package would
+            // write to that package's private registry, where the value would
+            // hide later changes from it.
+            if (HasPackage())
+            {
+                Say($"Không lưu được “{label}” từ ứng dụng này. Hãy đổi trong cửa sổ Cài đặt của Ngó Sen.", true);
+                return false;
+            }
+            // Saves from quick clicks run one after another, each reading the
+            // value the one before wrote.
+            // Messages wait until the lock is given back.
+            string message = null;
+            var error = true;
+            using (var turn = new Mutex(false, @"Local\NgoSen.MenuSave-" + Store.User))
+            {
+                bool held;
+                try { held = turn.WaitOne(10000); } catch (AbandonedMutexException) { held = true; }
+                if (!held) message = $"Không lưu được “{label}”: một lần lưu trước chưa xong. Hãy thử lại.";
+                else
+                {
+                    try
+                    {
+                        if (toggle) value = Store.Get(name) == "0" ? "1" : "0";
+                        if (Store.Get(name) != value)
+                        {
+                            if (!Store.Set(name, value).Applied)
+                            {
+                                message = $"Đã lưu “{label}”. Các ứng dụng đang mở sẽ dùng nó khi mở lại.";
+                                error = false;
+                            }
+                            TellOpenWindow();
+                        }
+                    }
+                    catch (Exception ex) when (ex is ArgumentException || Store.IsWriteError(ex))
+                    {
+                        message = $"Không lưu được “{label}”: Windows không cho ghi cài đặt.";
+                    }
+                    finally
+                    {
+                        turn.ReleaseMutex();
+                    }
+                }
+            }
+            if (message != null) Say(message, error);
+            return message == null || !error;
+        }
+
+        // No window owns it: DefaultDesktopOnly keeps it in front of the app
+        // the menu was opened from.
+        static void Say(string text, bool error) =>
+            MessageBox.Show(text, "Ngó Sen", MessageBoxButton.OK, error ? MessageBoxImage.Warning : MessageBoxImage.Information,
+                MessageBoxResult.OK, MessageBoxOptions.DefaultDesktopOnly);
+
+        static bool HasPackage()
+        {
+            var len = 0;
+            // APPMODEL_ERROR_NO_PACKAGE (15700) when the process has none.
+            return GetCurrentPackageFullName(ref len, null) != 15700;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetCurrentPackageFullName(ref int length, System.Text.StringBuilder name);
+
         /// Ngó Sen's enamel green is this window's accent, whatever accent the
         /// user picked for Windows. High contrast keeps the system's colours.
         static void ApplyAccent()
@@ -86,6 +167,18 @@ namespace NgoSen.Settings
             if (theme == ApplicationTheme.HighContrast) return;
             var c = theme == ApplicationTheme.Dark ? Color.FromRgb(0x24, 0x7b, 0x6c) : Color.FromRgb(0x1c, 0x6b, 0x5f);
             ApplicationAccentColorManager.Apply(c, c, c, c);
+        }
+
+        /// Lets an open settings window show a menu save. The save stands if
+        /// this fails: the window reads its page again when activated.
+        static void TellOpenWindow()
+        {
+            try
+            {
+                if (EventWaitHandle.TryOpenExisting(Store.ChangedEvent, out var changed))
+                    using (changed) changed.Set();
+            }
+            catch (Exception) { }
         }
 
         static void BringOtherToFront()
