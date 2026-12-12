@@ -314,7 +314,12 @@ def main():
             if a.cases == 'shorthand':
                 kept = ime.shorthand_counts()
                 note += f' (kept file: {kept or "empty"})'
-                if kept:
+                # An empty file proves nothing unless case 0 expanded, and a
+                # failed read is no write.
+                if kept == 'TIMEOUT' or not oks[0]:
+                    note += ' (inconclusive)'
+                    inconclusive.append(name)
+                elif kept:
                     note += ' BAD: taking back wrote it'
                     kept_written = True
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')

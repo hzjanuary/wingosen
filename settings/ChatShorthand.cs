@@ -97,27 +97,15 @@ namespace NgoSen.Settings
         /// cannot be changed.
         public static void KeepAsTyped(string key)
         {
-            var lower = key.ToLowerInvariant();
-            var line = $"{lower}\t{KeepAfter}\n";
+            var line = $"{key.ToLowerInvariant()}\t{KeepAfter}\n";
+            // Appended, even after an older version's count for the key, which
+            // the input method ignores: a write cut short cannot lose the
+            // other keys. Expanding again removes every line of the key.
             using (var f = OpenAlone(FileAccess.ReadWrite, FileMode.OpenOrCreate))
             {
                 var text = ReadAll(f);
-                var lines = text.Split('\n').Where(l => l.Length > 0).ToList();
-                var others = lines.Where(l => l.Split('\t')[0].ToLowerInvariant() != lower).ToList();
-                byte[] bytes;
-                if (others.Count == lines.Count)
-                {
-                    // Appended: a write cut short cannot lose the other keys.
-                    bytes = Utf8.GetBytes((text.Length > 0 && !text.EndsWith("\n") ? "\n" : "") + line);
-                    f.Seek(0, SeekOrigin.End);
-                }
-                else
-                {
-                    // An older version's count for this key: the file is rewritten.
-                    bytes = Utf8.GetBytes(string.Concat(others.Select(l => l + "\n")) + line);
-                    f.Position = 0;
-                    f.SetLength(0);
-                }
+                var bytes = Utf8.GetBytes((text.Length > 0 && !text.EndsWith("\n") ? "\n" : "") + line);
+                f.Seek(0, SeekOrigin.End);
                 f.Write(bytes, 0, bytes.Length);
             }
         }

@@ -109,7 +109,7 @@ namespace NgoSen.Settings
             if (Application.Current.MainWindow is MainWindow w) w.Show(text, saved);
         }
 
-        const string Reopen = " App đang mở cần mở lại mới dùng cài đặt mới.";
+        internal const string Reopen = " App đang mở cần mở lại mới dùng cài đặt mới.";
 
         void Show(string text, Saved saved)
         {
