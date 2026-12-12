@@ -3930,6 +3930,8 @@ pub fn switch_key_label() -> Option<&'static str> {
 /// A key's state, not a time: Filter Keys may delay the first repeat by
 /// seconds, and a held chord may outlast a focus change. The sink never sees
 /// Z go up while Alt is held, so the release is read from the keyboard.
+/// Left open: a chord still held when the keys move to another app's thread,
+/// or read while an elevated window has the keyboard, may switch once more.
 fn switch_key_held(key: SwitchKey) -> bool {
     let vk = if key == SwitchKey::AltZ { 0x5A } else { 0x20 };
     if SWITCH_HELD.get().is_some_and(|(held, _)| held == vk && key_is_down(vk)) {
@@ -4504,10 +4506,11 @@ impl TextService_Impl {
         let want = preserved_key(want).map(|_| want);
         if want != had {
             self.represerve(tm, tid, want, had);
+            // A press of the old key is no press of the new one.
+            forget_switch_held();
         }
         let kept = self.inner.borrow().preserved;
         APPLIED_SWITCH.set(if chosen == SwitchKey::CtrlShift { Some(chosen) } else { kept });
-        forget_switch_held();
     }
 
     fn represerve(&self, tm: Option<ITfThreadMgr>, tid: u32, want: Option<SwitchKey>, had: Option<SwitchKey>) {
