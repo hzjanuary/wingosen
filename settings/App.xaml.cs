@@ -15,8 +15,9 @@ namespace NgoSen.Settings
 
         protected override void OnStartup(StartupEventArgs e)
         {
-            // For the VM tests: "--set <name> <value> [result file]" saves one
-            // setting through the same path as the window, without showing it.
+            // "--set <name> <value> [result file]" saves one setting through the
+            // same path as the window, without showing it: the tray menu's
+            // "Kiểu gõ" and "Gõ tắt" use it, and so do the VM tests.
             // "--set-macros <file> [result file]" saves the macro table from a
             // UTF-8 file of "abbreviation<TAB>text" lines the same way.
             if (e.Args.Length >= 3 && e.Args[0] == "--set" || e.Args.Length >= 2 && e.Args[0] == "--set-macros")

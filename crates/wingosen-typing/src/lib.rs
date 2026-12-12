@@ -30,6 +30,19 @@ pub use terminal::{TERMINAL_READ, TerminalCheck};
 
 static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);
 
+/// The input methods offered to choose from (`settings/keys.tsv`, the tray
+/// menu): the core's, less the French VNI preset, whose é, è, ç, à the US
+/// layout the profile keeps never types.
+pub fn offered_input_methods() -> impl Iterator<Item = &'static str> {
+    INPUT_METHODS.iter().copied().filter(|m| !m.starts_with("VNI B"))
+}
+
+/// The offered input method a stored `InputMethod` names, in any case; None
+/// when it names none, which types Telex.
+pub fn offered_input_method(stored: &str) -> Option<&'static str> {
+    offered_input_methods().find(|m| m.eq_ignore_ascii_case(stored))
+}
+
 /// The input method and tone place new words are typed with. A `Word` picks
 /// them up at its next `reload`.
 pub fn set_settings(settings: TypingSettings) {
@@ -1360,6 +1373,15 @@ pub fn suffix_edit<'a>(old: &str, new: &'a str) -> (usize, &'a str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offered_input_method_ignores_case_and_refuses_the_french_preset() {
+        assert_eq!(offered_input_method("telex + vni"), Some("Telex + VNI"));
+        assert_eq!(offered_input_method("VNI"), Some("VNI"));
+        let french = INPUT_METHODS.iter().find(|m| m.starts_with("VNI B")).expect("core lists the French preset");
+        assert_eq!(offered_input_method(french), None);
+        assert_eq!(offered_input_method("Dvorak"), None);
+    }
 
     /// Types `keys` the way the host does: plain keys reach the document and
     /// are picked up by `sync`, changing keys go through `type_key`.

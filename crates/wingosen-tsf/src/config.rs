@@ -187,16 +187,23 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     let mut settings = wingosen_typing::TypingSettings::default();
     // string_value lowercases; the core wants the name as it lists it.
     if let Some(name) = string_value(&w!("InputMethod")) {
-        match wingosen_typing::INPUT_METHODS.iter().find(|m| m.eq_ignore_ascii_case(&name)) {
-            // The French preset composes with é, è, ç, à, which the US layout
-            // the profile keeps (for the number row) never types.
-            Some(m) if m.starts_with("VNI B") => log("InputMethod needs a French layout, typing Telex"),
-            Some(m) => settings.input_method = (*m).to_string(),
-            None => log("InputMethod not known, typing Telex"),
+        match wingosen_typing::offered_input_method(&name) {
+            Some(m) => settings.input_method = m.to_string(),
+            None => log("InputMethod not offered, typing Telex"),
         }
     }
     settings.modern_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
     settings
+}
+
+/// The input method `typing_settings` types with, as the tray menu marks it.
+pub fn input_method() -> &'static str {
+    string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::offered_input_method(&name)).unwrap_or("Telex")
+}
+
+/// Whether macros are on, as `macro_settings` reads it.
+pub fn macros_on() -> bool {
+    wingosen_typing::macros_on(dword_value(&w!("Macros")))
 }
 
 /// The key whose tap alone keeps the word as shown: LockWordKey=ctrl (the
