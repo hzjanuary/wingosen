@@ -120,8 +120,7 @@ namespace NgoSen.Settings
                                 message = $"Đã lưu “{label}”. Các ứng dụng đang mở sẽ dùng nó khi mở lại.";
                                 error = false;
                             }
-                            if (EventWaitHandle.TryOpenExisting(Store.ChangedEvent, out var changed))
-                                using (changed) changed.Set();
+                            TellOpenWindow();
                         }
                     }
                     catch (Exception ex) when (ex is ArgumentException || Store.IsWriteError(ex))
@@ -168,6 +167,18 @@ namespace NgoSen.Settings
             if (theme == ApplicationTheme.HighContrast) return;
             var c = theme == ApplicationTheme.Dark ? Color.FromRgb(0x24, 0x7b, 0x6c) : Color.FromRgb(0x1c, 0x6b, 0x5f);
             ApplicationAccentColorManager.Apply(c, c, c, c);
+        }
+
+        /// Lets an open settings window show a menu save. The save stands if
+        /// this fails: the window reads its page again when activated.
+        static void TellOpenWindow()
+        {
+            try
+            {
+                if (EventWaitHandle.TryOpenExisting(Store.ChangedEvent, out var changed))
+                    using (changed) changed.Set();
+            }
+            catch (Exception) { }
         }
 
         static void BringOtherToFront()

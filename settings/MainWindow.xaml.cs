@@ -44,14 +44,16 @@ namespace NgoSen.Settings
             // The tray menu may have changed a setting: it says so when it
             // saves, and activation covers a save from before this window.
             Activated += (_, _) => ShowStored();
-            changedWait = System.Threading.ThreadPool.RegisterWaitForSingleObject(changed,
-                (_, _) => Dispatcher.BeginInvoke(new Action(ShowStored)), null, -1, false);
-            Closed += (_, _) => changedWait.Unregister(null);
+            try
+            {
+                var changed = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, Store.ChangedEvent);
+                var wait = System.Threading.ThreadPool.RegisterWaitForSingleObject(changed,
+                    (_, _) => Dispatcher.BeginInvoke(new Action(ShowStored)), null, -1, false);
+                Closed += (_, _) => { wait.Unregister(null); changed.Dispose(); };
+            }
+            // Without it the window still catches up when activated.
+            catch (Exception) { }
         }
-
-        readonly System.Threading.EventWaitHandle changed =
-            new(false, System.Threading.EventResetMode.AutoReset, Store.ChangedEvent);
-        readonly System.Threading.RegisteredWaitHandle changedWait;
 
         /// Shows the stored values, and drops an Undo that would put a value
         /// back over a newer one.
