@@ -12,9 +12,10 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
+    GetAsyncKeyState, GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
     VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use windows::Win32::UI::TextServices::{
     GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_DIGITS, IS_EMAIL_SMTPEMAILADDRESS,
     IS_EMAIL_USERNAME, IS_NUMBER, IS_NUMBER_FULLWIDTH, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_PASSWORD, IS_PRIVATE,
@@ -29,11 +30,11 @@ use windows::Win32::UI::TextServices::{
     ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
     ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfThreadMgrEx, TF_ANCHOR_END, TF_ANCHOR_START,
     TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_E_SYNCHRONOUS, TF_ES_ASYNC, TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC,
-    TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
+    TF_MOD_ALT, TF_MOD_CONTROL, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{LEAD_CHARS, 
-    ConsoleTail, MAX_WORD_CHARS, ModifierTap, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
+    ConsoleTail, MAX_WORD_CHARS, ModifierTap, SwitchKey, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit, trailing_word,
 };
 
 use crate::attr;
@@ -225,6 +226,10 @@ struct Inner {
     /// The key whose tap alone keeps the word as shown, see
     /// `config::lock_word_key`.
     lock_key: Option<TapKey>,
+    /// The key that switches the mode, see `config::switch_key`.
+    switch_key: SwitchKey,
+    /// The switch key TSF keeps for this thread (Alt+Z, Ctrl+Space).
+    preserved: Option<SwitchKey>,
     /// A composition was open when the lock key went down: it ends at the
     /// press (a modifier), so its release cannot see the word any more.
     lock_had_comp: bool,
@@ -394,6 +399,8 @@ impl TextService {
                 comp_started: None,
                 tap: ModifierTap::new(),
                 lock_key: Some(TapKey::Ctrl),
+                switch_key: SwitchKey::CtrlShift,
+                preserved: None,
                 lock_had_comp: false,
                 lock_boundary: false,
                 tap_clicks: 0,
@@ -3463,6 +3470,13 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             }
             if let Some(tm) = tm {
                 if let Ok(km) = tm.cast::<ITfKeystrokeMgr>() {
+                    // Taken first: TSF may call back into this service.
+                    let preserved = self.inner.borrow_mut().preserved.take();
+                    if let Some(key) = preserved {
+                        unpreserve(&km, key);
+                    }
+                    forget_switch_held();
+                    APPLIED_SWITCH.set(None);
                     let _ = unsafe { km.UnadviseKeyEventSink(tid) };
                 }
                 if let (Some(cookie), Ok(source)) = (cookie, tm.cast::<ITfSource>()) {
@@ -3505,6 +3519,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.console_del = config::console_del();
                     inner.force_console = config::listed_console();
                     inner.lock_key = config::lock_word_key();
+                    inner.switch_key = config::switch_key();
                     inner.retype = config::retype_after_switch();
                     inner.guess = config::guess_options();
                     inner.logging = config::reload_log_level() >= 1;
@@ -3520,6 +3535,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let km: ITfKeystrokeMgr = tm.cast()?;
                 let key_sink: ITfKeyEventSink = self.to_interface();
                 unsafe { km.AdviseKeyEventSink(tid, &key_sink, true)? };
+                self.preserve_switch_key();
 
                 let source: ITfSource = tm.cast()?;
                 let tm_sink: ITfThreadMgrEventSink = self.to_interface();
@@ -3541,6 +3557,13 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             if activated.is_err() {
                 // Deactivate does not follow a failed activation.
                 self.unwatch_settings();
+                let (tm, preserved) = {
+                    let mut inner = self.inner.borrow_mut();
+                    (inner.thread_mgr.clone(), inner.preserved.take())
+                };
+                if let (Some(key), Some(km)) = (preserved, tm.and_then(|tm| tm.cast::<ITfKeystrokeMgr>().ok())) {
+                    unpreserve(&km, key);
+                }
             }
             activated
         })
@@ -3550,7 +3573,10 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
 impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnSetFocus(&self, foreground: BOOL) -> Result<()> {
         guard("OnSetFocus", || {
-            self.inner.borrow_mut().tap.reset();
+            {
+                let mut inner = self.inner.borrow_mut();
+                inner.tap.reset();
+            }
             {
                 // Back from another window, the caret may be where it was:
                 // Backspace there deletes.
@@ -3785,8 +3811,21 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnPreservedKey(&self, _pic: Ref<ITfContext>, _guid: *const GUID) -> Result<BOOL> {
-        Ok(false.into())
+    fn OnPreservedKey(&self, pic: Ref<ITfContext>, guid: *const GUID) -> Result<BOOL> {
+        guard("OnPreservedKey", || {
+            let key = self.inner.borrow().preserved;
+            let Some(key) = key.filter(|k| !guid.is_null() && unsafe { *guid } == preserved_guid(*k)) else {
+                return Ok(false.into());
+            };
+            // Ctrl goes up next with nothing in between, as far as the key
+            // sink knows: no lock key tap.
+            self.inner.borrow_mut().tap.spoil();
+            // A key held down repeats: one switch until it is let go.
+            if !switch_key_held(key) {
+                self.switch_mode(pic.as_ref(), key.label().unwrap_or_default());
+            }
+            Ok(true.into())
+        })
     }
 }
 
@@ -3872,6 +3911,82 @@ fn tap_key(vk: usize) -> TapKey {
     }
 }
 
+thread_local! {
+    /// The key (Z or Space) of a switch key press not yet let go, and the
+    /// timer that watches for its release.
+    static SWITCH_HELD: Cell<Option<(i32, usize)>> = const { Cell::new(None) };
+    /// The switch key in force on this thread, for the taskbar's labels.
+    static APPLIED_SWITCH: Cell<Option<SwitchKey>> = const { Cell::new(None) };
+}
+
+/// How the taskbar names the switch key in force on this thread: Alt+Z and
+/// Ctrl+Space only once TSF keeps them.
+pub fn switch_key_label() -> Option<&'static str> {
+    APPLIED_SWITCH.get().and_then(SwitchKey::label)
+}
+
+/// Whether the kept switch key came again before its key went up: held down,
+/// it repeats. Otherwise notes the press and watches for its release.
+/// A key's state, not a time: Filter Keys may delay the first repeat by
+/// seconds, and a held chord may outlast a focus change. The sink never sees
+/// Z go up while Alt is held, so the release is read from the keyboard.
+/// Left open: a chord still held when the keys move to another app's thread,
+/// or read while an elevated window has the keyboard, may switch once more.
+fn switch_key_held(key: SwitchKey) -> bool {
+    let vk = if key == SwitchKey::AltZ { 0x5A } else { 0x20 };
+    if SWITCH_HELD.get().is_some_and(|(held, _)| held == vk && key_is_down(vk)) {
+        return true;
+    }
+    forget_switch_held();
+    unsafe extern "system" fn check(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
+        if SWITCH_HELD.get().is_some_and(|(vk, _)| !key_is_down(vk)) {
+            forget_switch_held();
+        }
+    }
+    let timer = unsafe { SetTimer(None, 0, 50, Some(check)) };
+    SWITCH_HELD.set(Some((vk, timer)));
+    false
+}
+
+fn forget_switch_held() {
+    if let Some((_, timer)) = SWITCH_HELD.take()
+        && timer != 0
+    {
+        let _ = unsafe { KillTimer(None, timer) };
+    }
+}
+
+/// The key's physical state: the key sink sees no release of a key pressed
+/// with Alt.
+fn key_is_down(vk: i32) -> bool {
+    let state = unsafe { GetAsyncKeyState(vk) };
+    state < 0
+}
+
+fn preserved_guid(key: SwitchKey) -> GUID {
+    match key {
+        SwitchKey::AltZ => GUID::from_u128(0x3c1d7e52_a0b4_4c8f_9d26_51e8f0b7a301),
+        _ => GUID::from_u128(0x3c1d7e52_a0b4_4c8f_9d26_51e8f0b7a302),
+    }
+}
+
+/// The key TSF keeps for a switch key that is not a tap. Registered for the
+/// press: both keys then never reach the app, measured in Notepad, Notepad++,
+/// Chrome, VS Code and Windows Terminal; Alt+Z opens no menu.
+fn preserved_key(key: SwitchKey) -> Option<TF_PRESERVEDKEY> {
+    match key {
+        SwitchKey::AltZ => Some(TF_PRESERVEDKEY { uVKey: 0x5A, uModifiers: TF_MOD_ALT }),
+        SwitchKey::CtrlSpace => Some(TF_PRESERVEDKEY { uVKey: 0x20, uModifiers: TF_MOD_CONTROL }),
+        SwitchKey::CtrlShift | SwitchKey::Off => None,
+    }
+}
+
+fn unpreserve(km: &ITfKeystrokeMgr, key: SwitchKey) {
+    if let Some(prekey) = preserved_key(key) {
+        let _ = unsafe { km.UnpreserveKey(&preserved_guid(key), &prekey) };
+    }
+}
+
 fn now_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
@@ -3944,6 +4059,7 @@ impl TextService_Impl {
         config::load_macros();
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
+        inner.switch_key = config::switch_key();
         inner.retype = config::retype_after_switch();
         if !inner.retype {
             inner.kept.clear();
@@ -3953,6 +4069,7 @@ impl TextService_Impl {
         preload_store_if_used(inner.guess);
         let button = inner.button.clone();
         drop(inner);
+        self.preserve_switch_key();
         // Quên hết rings this too, once the files are forgotten.
         reload_learned();
         // The taskbar keeps the icon it last asked for.
@@ -4094,16 +4211,25 @@ impl TextService_Impl {
     }
 
     fn tap_up(&self, ctx: Option<&ITfContext>, vk: usize) {
-        let (tap, lock_key) = {
+        let (tap, lock_key, switch_key) = {
             let mut inner = self.inner.borrow_mut();
+            // Also when the app does not dispatch the timer's messages.
+            if SWITCH_HELD.get().is_some_and(|(held, _)| !key_is_down(held)) {
+                forget_switch_held();
+            }
+            // Keys pressed with Alt do not reach this sink, only Alt's
+            // release: Ctrl+Alt+Z must not count as Ctrl tapped alone.
+            if matches!(vk, 0x12 | 0xA4 | 0xA5) {
+                inner.tap.spoil();
+            }
             let tap = inner.tap.up(tap_key(vk), now_ms());
             // u32::MAX: clicks could not be watched; take the tap anyway.
             let clean = !other_modifier_down()
                 && (inner.tap_clicks == u32::MAX || inner.tap_clicks == clickwatch::count());
-            (if clean { tap } else { Tap::None }, inner.lock_key)
+            (if clean { tap } else { Tap::None }, inner.lock_key, inner.switch_key)
         };
         match tap {
-            Tap::CtrlShift => self.switch_mode(ctx, "Ctrl+Shift"),
+            Tap::CtrlShift if switch_key == SwitchKey::CtrlShift => self.switch_mode(ctx, "Ctrl+Shift"),
             // The lock rewrites the word: never in a field that turned the
             // keyboard off. Ctrl+Shift still switches the mode there.
             Tap::Single(key) if Some(key) == lock_key && !ctx.is_some_and(keyboard_disabled) => self.lock_word(ctx),
@@ -4367,6 +4493,43 @@ impl TextService_Impl {
             inner.comp_keys = None;
             inner.prefix.clear();
         }
+    }
+
+    /// Keeps the chosen switch key from the app, or gives back the one kept
+    /// before, on activation and when the settings change.
+    fn preserve_switch_key(&self) {
+        let (tm, tid, want, had) = {
+            let inner = self.inner.borrow();
+            (inner.thread_mgr.clone(), inner.tid, inner.switch_key, inner.preserved)
+        };
+        let chosen = want;
+        let want = preserved_key(want).map(|_| want);
+        if want != had {
+            self.represerve(tm, tid, want, had);
+            // A press of the old key is no press of the new one.
+            forget_switch_held();
+        }
+        let kept = self.inner.borrow().preserved;
+        APPLIED_SWITCH.set(if chosen == SwitchKey::CtrlShift { Some(chosen) } else { kept });
+    }
+
+    fn represerve(&self, tm: Option<ITfThreadMgr>, tid: u32, want: Option<SwitchKey>, had: Option<SwitchKey>) {
+        let Some(km) = tm.and_then(|tm| tm.cast::<ITfKeystrokeMgr>().ok()) else { return };
+        if let Some(had) = had {
+            unpreserve(&km, had);
+        }
+        let mut kept = None;
+        if let Some(key) = want
+            && let Some(prekey) = preserved_key(key)
+        {
+            let label = key.label().unwrap_or_default();
+            let desc: Vec<u16> = label.encode_utf16().collect();
+            match unsafe { km.PreserveKey(tid, &preserved_guid(key), &prekey, &desc) } {
+                Ok(()) => kept = Some(key),
+                Err(e) => config::log(&format!("switch key {label}: not kept ({e})")),
+            }
+        }
+        self.inner.borrow_mut().preserved = kept;
     }
 
     fn switch_mode(&self, ctx: Option<&ITfContext>, how: &str) {

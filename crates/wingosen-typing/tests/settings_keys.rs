@@ -199,3 +199,20 @@ fn the_check_page_reads_the_focus_line_the_input_method_writes() {
     assert!(page.contains("focus: document (?<doc>yes|no), "), "Machine.cs no longer matches the focus line");
     assert!(service.contains("fn yes_no(b: bool) -> &'static str"), "yes_no writes yes|no");
 }
+
+#[test]
+fn switch_key_values_mean_what_the_window_says() {
+    use wingosen_typing::{SwitchKey, switch_key};
+    let k = key("SwitchKey");
+    assert_eq!(k.kind, "string");
+    for v in &k.values {
+        assert!(switch_key(Some(v)).is_some(), "{v} is offered but not read");
+    }
+    assert_eq!(switch_key(None), switch_key(Some(&k.default)));
+    assert_eq!(switch_key(None), Some(SwitchKey::CtrlShift));
+    assert_eq!(switch_key(Some("alt+z")), Some(SwitchKey::AltZ));
+    assert_eq!(switch_key(Some("Ctrl+Space")), Some(SwitchKey::CtrlSpace));
+    assert_eq!(switch_key(Some("off")), Some(SwitchKey::Off));
+    assert_eq!(switch_key(Some("win+space")), None);
+    assert_eq!(SwitchKey::Off.label(), None);
+}

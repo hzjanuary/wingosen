@@ -74,13 +74,14 @@ namespace NgoSen.Settings
                 ? t.ToLocalTime().ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)
                 : null;
 
-        public static List<Check> Checks() => new List<Check>
+        public static List<Check> Checks()
         {
-            Registered(),
-            InKeyboardList(),
-            CtrlShiftFree(),
-            AppContainersRead(),
-        };
+            var checks = new List<Check> { Registered(), InKeyboardList() };
+            // Windows taking Ctrl+Shift matters only while it is the switch key.
+            if (Store.Get("SwitchKey") == "ctrl+shift") checks.Add(CtrlShiftFree());
+            checks.Add(AppContainersRead());
+            return checks;
+        }
 
         static Check Registered()
         {

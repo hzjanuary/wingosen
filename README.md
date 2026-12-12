@@ -16,10 +16,12 @@ apps such as WPS Office load the x86 one.
 - Input methods: Telex, VNI, Telex + VNI, Telex + VNI + VIQR, VIQR and Microsoft layout.
   Tones go in the modern place by default (`hoà`, `thuý`); the old style is a setting.
 - Ctrl+Shift tapped on their own switches between Vietnamese and English, as does a click
-  on the taskbar icon (V / E). The installer turns off Windows' own Ctrl+Shift layout
-  hotkey and the uninstaller puts it back. The mode is remembered across sign-ins.
+  on the taskbar icon (V / E). Alt+Z or Ctrl+Space can switch instead (page Phím), or no key
+  at all; the app in front then no longer gets that key. The installer turns off Windows'
+  own Ctrl+Shift layout hotkey and the uninstaller puts it back. The mode is remembered
+  across sign-ins.
 - Cứu chữ: text typed in English by mistake (`tieengs vieetj`) is typed again with marks
-  (`tiếng việt`) when Ctrl+Shift switches to Vietnamese; Esc within 5 seconds puts
+  (`tiếng việt`) when the switch key turns Vietnamese on; Esc within 5 seconds puts
   it back. Only when every word takes marks and none is a common English word (`check
   this` stays), only up to a click, a shortcut or a key such as an arrow or Enter, and only
   where the text can be read back (Notepad, browsers): not in terminals, code editors
@@ -79,7 +81,7 @@ once and reach running apps. Pages:
 - Gõ chữ: input method, tone placement, a field to try them.
 - Gõ tắt: macros on/off, capitalization, chat abbreviations on/off and the list of kept
   ones, and the macro table with search, import and export.
-- Phím: the lock key; shows the Ctrl+Shift switch.
+- Phím: the lock key and the switch key.
 - Giao diện: colour icons or plain V / E letters in the taskbar.
 - Kiểm tra máy: checks what the installer set up, the Log switch, and a copyable report.
 - Giới thiệu: version, website, where to report a problem, credits.

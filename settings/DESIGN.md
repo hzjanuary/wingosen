@@ -96,11 +96,12 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   hết, the expander, Gõ thử;
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
-  Xoá; Phím: Phím chốt chữ; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
+  Xoá; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
   tra lại, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Mở website, Chép thông tin
   máy, Mở Messenger). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
-- Phím chuyển Anh/Việt shows Ctrl+Shift as text: the input method has no setting for it yet.
+- Phím chuyển Anh/Việt is a fixed list (Ctrl+Shift, Alt+Z, Ctrl+Space, none), not a key recorder;
+  the line under it names the apps that lose the chosen key.
 - The taskbar icon choice shows the icons themselves; the one-colour letters are drawn in the
   label's text colour, so every theme (high contrast included) keeps them visible.
 

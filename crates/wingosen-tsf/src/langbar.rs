@@ -113,7 +113,8 @@ impl ModeButton {
     /// Asks the taskbar for the icon again, after TrayIcon changed.
     pub fn redraw_icon(&self) {
         let sink = self.state.borrow().sink.clone();
-        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON) });
+        // The tooltip names the switch key, which a settings change may change.
+        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON | TF_LBI_TOOLTIP) });
         config::detail(&format!("button: icon redrawn, update {updated:?}"));
     }
 
@@ -179,7 +180,11 @@ impl ModeButton {
             return;
         };
         let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-        let switch = HSTRING::from(format!("{}\tCtrl+Shift", switch_label(self.english())));
+        let switch = match crate::service::switch_key_label() {
+            Some(key) => format!("{}\t{key}", switch_label(self.english())),
+            None => switch_label(self.english()).to_string(),
+        };
+        let switch = HSTRING::from(switch);
         unsafe {
             let _ = AppendMenuW(menu, MF_STRING, MENU_SWITCH as usize, &switch);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -233,7 +238,13 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     }
 
     fn GetTooltipString(&self) -> Result<BSTR> {
-        guard("GetTooltipString", || Ok(BSTR::from(format!("Ngó Sen: {} (Ctrl+Shift để đổi)", self.label()))))
+        guard("GetTooltipString", || {
+            let tip = match crate::service::switch_key_label() {
+                Some(key) => format!("Ngó Sen: {} ({key} để đổi)", self.label()),
+                None => format!("Ngó Sen: {}", self.label()),
+            };
+            Ok(BSTR::from(tip))
+        })
     }
 }
 
@@ -500,8 +511,9 @@ fn show_about_later() {
     unsafe extern "system" fn fire(_hwnd: HWND, _msg: u32, id: usize, _time: u32) {
         unsafe {
             let _ = KillTimer(None, id);
+            let key = crate::service::switch_key_label().map(|k| format!("\n{k}: đổi Việt/Anh.")).unwrap_or_default();
             let text = HSTRING::from(format!(
-                "Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.\nCtrl+Shift: đổi Việt/Anh.",
+                "Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.{key}",
                 env!("CARGO_PKG_VERSION")
             ));
             MessageBoxW(None, &text, w!("Ngó Sen"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);

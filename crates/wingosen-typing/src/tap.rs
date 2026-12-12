@@ -26,6 +26,43 @@ pub fn lock_word_key(value: Option<&str>) -> Option<Option<TapKey>> {
     }
 }
 
+/// The key that switches between Vietnamese and English (SwitchKey).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitchKey {
+    /// Ctrl and Shift tapped together, the default.
+    CtrlShift,
+    /// Alt+Z, as UniKey.
+    AltZ,
+    CtrlSpace,
+    /// Only the taskbar icon switches.
+    Off,
+}
+
+impl SwitchKey {
+    /// How menus and tooltips name it; None for Off.
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            SwitchKey::CtrlShift => Some("Ctrl+Shift"),
+            SwitchKey::AltZ => Some("Alt+Z"),
+            SwitchKey::CtrlSpace => Some("Ctrl+Space"),
+            SwitchKey::Off => None,
+        }
+    }
+}
+
+/// The SwitchKey setting: ctrl+shift (also when unset), alt+z, ctrl+space
+/// or off. None when the value is not one of them. Case is ignored.
+pub fn switch_key(value: Option<&str>) -> Option<SwitchKey> {
+    let Some(value) = value else { return Some(SwitchKey::CtrlShift) };
+    match value.to_ascii_lowercase().as_str() {
+        "ctrl+shift" => Some(SwitchKey::CtrlShift),
+        "alt+z" => Some(SwitchKey::AltZ),
+        "ctrl+space" => Some(SwitchKey::CtrlSpace),
+        "off" => Some(SwitchKey::Off),
+        _ => None,
+    }
+}
+
 /// TrayIcon=letters shows plain V / E instead of the colour logos.
 pub fn tray_letters(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.eq_ignore_ascii_case("letters"))
@@ -68,6 +105,15 @@ impl ModifierTap {
     /// and their releases will not be seen here.
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// A key this tracker cannot see was pressed with the held modifier:
+    /// a key the input method keeps for itself (Ctrl+Space), or one held
+    /// with Alt, of which only Alt's release reaches the input method.
+    pub fn spoil(&mut self) {
+        if self.held() {
+            self.spoiled = true;
+        }
     }
 
     pub fn down(&mut self, key: TapKey, now_ms: u64) {
@@ -227,5 +273,26 @@ mod tests {
         assert_eq!(t.up(Shift, 150), Single(Shift));
         // A release whose press went elsewhere taps nothing.
         assert_eq!(t.up(Ctrl, 200), NO);
+    }
+
+    #[test]
+    fn a_key_kept_from_the_sink_spoils_the_tap() {
+        // Ctrl+Space as the switch key, or Ctrl+Alt+Z: Ctrl goes up alone
+        // as far as the sink knows.
+        let mut t = ModifierTap::new();
+        t.down(Ctrl, 0);
+        t.spoil();
+        assert_eq!(t.up(Ctrl, 80), NO);
+        // The next tap is clean again.
+        t.down(Ctrl, 200);
+        assert_eq!(t.up(Ctrl, 260), Single(Ctrl));
+    }
+
+    #[test]
+    fn spoil_with_nothing_held_changes_nothing() {
+        let mut t = ModifierTap::new();
+        t.spoil();
+        t.down(Ctrl, 100);
+        assert_eq!(t.up(Ctrl, 150), Single(Ctrl));
     }
 }
