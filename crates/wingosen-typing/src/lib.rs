@@ -137,9 +137,6 @@ pub struct Word {
     /// The word the lock key last kept, which another tap swaps between its
     /// keys and its marks (`tap_lock`). Any key or edit ends it.
     locked: Option<Locked>,
-    /// The abbreviation the last `take_back` counted as taken back, until
-    /// the host has written it (`take_back_failed`).
-    retracted: Option<String>,
     /// The Đoán dấu store the host wants here, see `set_guess`.
     guess: Option<Store>,
     /// What Đoán dấu does with that store, see `set_guess_options`.
@@ -236,7 +233,6 @@ impl Word {
             back: None,
             held: false,
             locked: None,
-            retracted: None,
             guess: None,
             end_peeked: None,
             fixed: false,
@@ -614,16 +610,6 @@ impl Word {
         if dropped.is_empty() || !before.ends_with(&format!("{start}{left}")) {
             return None;
         }
-        // The engine counts the take-back of an abbreviation it expanded as
-        // it reopens the word, before the host has made the edit.
-        let key = dropped.to_lowercase();
-        self.retracted = shorthand::current()
-            .filter(|s| {
-                // The word end follows the text: "không " or "không,".
-                let shown = left.trim_end_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-                s.list().iter().any(|(k, t, _)| *k == key && shown == t.to_lowercase())
-            })
-            .map(|_| dropped.clone());
         let (delete, insert) = suffix_edit(&left, &dropped);
         let insert = insert.to_owned();
         // The text before the word as the field will read after the edit, so
@@ -695,15 +681,8 @@ impl Word {
     }
 
     /// After `take_back`, when the host could not make its edit: the field
-    /// still shows the word end, so an abbreviation was not taken back. Its
-    /// count starts again (the core cannot take one step back), which errs
-    /// towards expanding it.
+    /// still shows the word end.
     pub fn take_back_failed(&mut self) {
-        if let Some(word) = self.retracted.take()
-            && let Some(set) = shorthand::current()
-        {
-            let _ = set.expand_again(&word);
-        }
         self.moved();
     }
 

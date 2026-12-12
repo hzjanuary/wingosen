@@ -177,22 +177,31 @@ fn a_key_kept_in_the_file_stays_as_typed() {
     let file = dir.join("kept-chat-shorthand");
     std::fs::write(&file, "").unwrap();
     set_chat_shorthand(true, Some(&file));
+    let before = typed("bme ");
     let mut taken = String::new();
     type_through_window(&mut Word::new(), &mut taken, "bme < bme < ");
     let after_take_backs = std::fs::read_to_string(&file).unwrap();
+    // Each change reopens the set: the core also notices a changed file by
+    // itself, but only after a moment.
+    let reopen = || {
+        set_chat_shorthand(true, None);
+        set_chat_shorthand(true, Some(&file));
+    };
     std::fs::write(&file, "bme\t2\n").unwrap();
-    // Reopened as a new set: the core also notices a changed file by itself,
-    // but only after a moment.
-    set_chat_shorthand(true, None);
-    set_chat_shorthand(true, Some(&file));
+    reopen();
     let kept = typed("bme ");
     let other = typed("ko ");
+    std::fs::write(&file, "").unwrap();
+    reopen();
+    let expanded_again = typed("bme ");
     set_chat_shorthand(true, None);
     std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(before, "bố mẹ ");
     assert_eq!(taken, "bme bme ");
     assert_eq!(after_take_backs, "", "a take-back writes nothing");
     assert_eq!(kept, "bme ");
     assert_eq!(other, "không ");
+    assert_eq!(expanded_again, "bố mẹ ");
 }
 
 #[test]
@@ -307,3 +316,26 @@ fn no_abbreviation_in_a_private_field() {
     assert_eq!(doc, "không ");
 }
 
+
+/// A take-back the field refused leaves the user's choices in the file: the
+/// core counts nothing, so there is nothing to put back.
+#[test]
+fn a_refused_take_back_leaves_a_key_kept_meanwhile() {
+    let _turn = turn();
+    let dir = std::env::temp_dir().join(format!("ngosen-shorthand-refused-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("kept-chat-shorthand");
+    std::fs::write(&file, "").unwrap();
+    set_chat_shorthand(true, Some(&file));
+    let (mut w, mut doc) = (Word::new(), String::new());
+    type_into(&mut w, &mut doc, "ko ", false);
+    // Kept from the settings window before the host answers.
+    std::fs::write(&file, "ko\t2\n").unwrap();
+    assert!(w.take_back(&doc).is_some());
+    w.take_back_failed();
+    let after = std::fs::read_to_string(&file).unwrap();
+    set_chat_shorthand(true, None);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(doc, "không ");
+    assert_eq!(after, "ko\t2\n");
+}

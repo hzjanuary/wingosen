@@ -205,6 +205,8 @@ def main():
     inconclusive = []
     # Caret cases that failed next to a passing control: a regression.
     caret_failed = False
+    # A take-back that wrote the kept file: Backspace must never keep a key.
+    kept_written = False
     # Stays nonzero unless every app ran through.
     status = 1
     # The suite learns and empties the counts the VM's user shares: as found
@@ -310,16 +312,19 @@ def main():
                 note = ' (a control failed: its click case is inconclusive)'
                 inconclusive.append(name)
             if a.cases == 'shorthand':
-                # Each app learns on its own: both cases taken back are kept.
-                note += f' (counts: {ime.shorthand_counts() or "none"})'
+                kept = ime.shorthand_counts()
+                note += f' (kept file: {kept or "empty"})'
+                if kept:
+                    note += ' BAD: taking back wrote it'
+                    kept_written = True
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
             left = apps.close(app)
             current = None
             if left:
                 lines.append(f'{name:9} {left}')
         # Caret runs gate on their result: a failure exits 4, a failed
-        # control (nothing proven) exits 3.
-        status = 4 if caret_failed else 3 if inconclusive else 0
+        # control (nothing proven) exits 3. A written kept file exits 5.
+        status = 5 if kept_written else 4 if caret_failed else 3 if inconclusive else 0
     finally:
         if current is not None:
             try:

@@ -58,8 +58,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   default), one for fixing mistyped words ("Sửa chữ gõ sai", on by default), each with an example at
   the typed size, then "Sửa mạnh tay đến đâu" (Thận trọng, Vừa, Mạnh), disabled rather than hidden
   while fixing is off. A secondary line names where guessing does not run. Then a "Học" heading:
-  "Học từ chữ bạn gõ" (on by default, disabled while both switches above and the chat abbreviations
-  on Gõ tắt are off: it also stops counting their take-backs), "Giữ chữ như
+  "Học từ chữ bạn gõ" (on by default, disabled while both switches above are off; chat abbreviations
+  are not learned, and neither it nor "Quên hết…" changes the ones kept as typed), "Giữ chữ như
   đã gõ khi trả về" (Một, Hai, Ba lần; disabled while not learning), a card with "Quên hết…", and a
   closed expander "Học thế nào, lưu ở đâu" with what is kept, when and where. Then Gõ thử. The
   switches read as the input method does: only 1 turns marks on, only 0 turns fixing or learning
@@ -71,11 +71,12 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 - Gõ tắt: the two macro switches as cards, then the chat abbreviations: a switch card ("Bung chữ
   viết tắt khi chat", on by default, two examples at the typed size) and a card with one line
   naming the abbreviations kept as typed and a "Xem danh sách" button that opens the whole list
-  (kept ones first, "Bung lại" on each; the button keeps its place on every row so the columns
-  line up). The list is the table the input method is built with, embedded in the window; which
+  (kept ones first, "Bung lại" on each, "Để nguyên" on the others; the button keeps one width so the
+  columns line up). The list is the table the input method is built with, embedded in the window; which
   are kept is read from `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand` each time the page shows, as
-  apps change it. "Bung lại" edits that file the way the input method does (opened alone, written
-  in place) and has no Undo: taking the abbreviation back twice keeps it again. Then a card to add
+  apps change it. Both buttons edit that file the way the input method does (opened alone, written
+  in place; keeping appends a line), tell apps to read their settings again, and have no Undo: the
+  other button puts it back. Backspace after an expansion never keeps an abbreviation. Then a card to add
   or edit one macro line (Chữ tắt, Thay bằng, Thêm/Thay/Lưu) with a hint that says why a key is
   refused, then the table with search, import and export. Abbreviations and texts show at the
   typed size. Each add, edit, delete or import saves the whole table at once, with Undo.
