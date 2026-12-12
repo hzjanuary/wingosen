@@ -96,19 +96,23 @@ namespace NgoSen.Settings
             if (open) ShowChat();
         }
 
-        void OnExpandAgain(object sender, RoutedEventArgs e)
+        void OnKeepOrExpand(object sender, RoutedEventArgs e)
         {
             if (!((sender as FrameworkElement)?.DataContext is ShorthandEntry entry)) return;
-            // The button goes with the row.
+            // The row moves when the list is sorted again.
             ChatViewButton.Focus();
+            var keep = !entry.Kept;
             try
             {
-                ChatShorthand.ExpandAgain(entry.Key);
-                MainWindow.ShowNote($"“{entry.Key}” bung lại từ giờ.");
+                if (keep) ChatShorthand.KeepAsTyped(entry.Key);
+                else ChatShorthand.ExpandAgain(entry.Key);
+                MainWindow.ShowNote(keep ? $"“{entry.Key}” để nguyên từ giờ." : $"“{entry.Key}” bung lại từ giờ.");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                MainWindow.ShowError($"Không bung lại được “{entry.Key}”: tệp đang bận hoặc không ghi được. Thử lại sau.");
+                MainWindow.ShowError(keep
+                    ? $"Không để nguyên được “{entry.Key}”: tệp đang bận hoặc không ghi được. Thử lại sau."
+                    : $"Không bung lại được “{entry.Key}”: tệp đang bận hoặc không ghi được. Thử lại sau.");
             }
             ShowChat();
         }
