@@ -160,7 +160,8 @@ def read_copy():
     """Ctrl+C alone (the selection is already the whole field)."""
     # A clipboard held by another process keeps the last copy, which could
     # pass for this one.
-    if u("Set-Clipboard 'NOCOPY'; Get-Clipboard -Raw").strip() != 'NOCOPY':
+    # The app that copied last may hold the clipboard for a moment.
+    if u("$n=0; do{ Set-Clipboard 'NOCOPY' -ea 0; if((Get-Clipboard -Raw) -ceq 'NOCOPY'){'NOCOPY'; break}; sleep -m 100; $n++ }while($n -lt 10)").strip() != 'NOCOPY':
         raise RuntimeError('clipboard not reset')
     key('CTRL', 'c')
     time.sleep(0.25)
