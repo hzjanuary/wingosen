@@ -113,7 +113,8 @@ impl ModeButton {
     /// Asks the taskbar for the icon again, after TrayIcon changed.
     pub fn redraw_icon(&self) {
         let sink = self.state.borrow().sink.clone();
-        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON) });
+        // The tooltip names the switch key, which a settings change may change.
+        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON | TF_LBI_TOOLTIP) });
         config::detail(&format!("button: icon redrawn, update {updated:?}"));
     }
 

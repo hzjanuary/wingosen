@@ -24,7 +24,7 @@ namespace NgoSen.Settings
         static readonly Dictionary<string, string> switchHints = new Dictionary<string, string>
         {
             ["ctrl+shift"] = "Nhấp Ctrl và Shift cùng lúc, không kèm phím khác. Bấm biểu tượng trên thanh tác vụ cũng chuyển.",
-            ["alt+z"] = "Bấm Alt+Z, như UniKey. App dùng Alt+Z cho việc khác (Discord, NVIDIA) không nhận phím này nữa. Bấm biểu tượng trên thanh tác vụ cũng chuyển.",
+            ["alt+z"] = "Bấm Alt+Z, như UniKey. App đang mở không nhận Alt+Z nữa. Máy có NVIDIA GeForce Experience hay app khác giữ Alt+Z cho cả máy thì phím này không chuyển được: đổi phím trong app đó hoặc chọn phím khác. Bấm biểu tượng trên thanh tác vụ cũng chuyển.",
             ["ctrl+space"] = "Bấm Ctrl+Space. VS Code và các app dùng Ctrl+Space để gợi ý không nhận phím này nữa. Bấm biểu tượng trên thanh tác vụ cũng chuyển.",
             ["off"] = "Chỉ chuyển bằng cách bấm biểu tượng trên thanh tác vụ.",
         };

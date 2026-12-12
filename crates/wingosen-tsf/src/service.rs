@@ -3138,6 +3138,8 @@ impl TextService_Impl {
     fn focus_changed(&self, doc: Option<&ITfDocumentMgr>) {
         {
             let mut inner = self.inner.borrow_mut();
+            // The switch key's release may go to the other field.
+            inner.switch_held_at = None;
             // Excel moves a cell's first letter into an editor it opens
             // right then, ending the composition the letter started there.
             // The next letter carries the word on there, see `carry_plan`.
@@ -3473,7 +3475,9 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             }
             if let Some(tm) = tm {
                 if let Ok(km) = tm.cast::<ITfKeystrokeMgr>() {
-                    if let Some(key) = self.inner.borrow_mut().preserved.take() {
+                    // Taken first: TSF may call back into this service.
+                    let preserved = self.inner.borrow_mut().preserved.take();
+                    if let Some(key) = preserved {
                         unpreserve(&km, key);
                     }
                     let _ = unsafe { km.UnadviseKeyEventSink(tid) };
@@ -3556,6 +3560,13 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             if activated.is_err() {
                 // Deactivate does not follow a failed activation.
                 self.unwatch_settings();
+                let (tm, preserved) = {
+                    let mut inner = self.inner.borrow_mut();
+                    (inner.thread_mgr.clone(), inner.preserved.take())
+                };
+                if let (Some(key), Some(km)) = (preserved, tm.and_then(|tm| tm.cast::<ITfKeystrokeMgr>().ok())) {
+                    unpreserve(&km, key);
+                }
             }
             activated
         })
@@ -3909,9 +3920,21 @@ fn tap_key(vk: usize) -> TapKey {
     }
 }
 
-/// A kept switch key that comes again sooner than this, its modifier never
-/// seen going up, is the key held down repeating.
-const SWITCH_REPEAT_MS: u64 = 1500;
+/// A kept switch key that comes again sooner than this, with neither of its
+/// keys seen going up, is the key held down repeating. Filter Keys can delay
+/// the first repeat by 2 s. Alt+Z's Z goes up unseen: Alt+Z twice without
+/// letting Alt go switches once.
+const SWITCH_REPEAT_MS: u64 = 3000;
+
+/// Whether releasing `vk` ends a press of the kept switch key: its modifier,
+/// or Space (Z goes up with Alt held, which the key sink does not see).
+fn releases(key: SwitchKey, vk: usize) -> bool {
+    match key {
+        SwitchKey::AltZ => matches!(vk, 0x12 | 0xA4 | 0xA5 | 0x5A),
+        SwitchKey::CtrlSpace => matches!(vk, 0x11 | 0xA2 | 0xA3 | 0x20),
+        SwitchKey::CtrlShift | SwitchKey::Off => false,
+    }
+}
 
 fn preserved_guid(key: SwitchKey) -> GUID {
     match key {
@@ -4163,8 +4186,8 @@ impl TextService_Impl {
     fn tap_up(&self, ctx: Option<&ITfContext>, vk: usize) {
         let (tap, lock_key, switch_key) = {
             let mut inner = self.inner.borrow_mut();
-            if is_toggle_or_shift(vk) {
-                // The kept switch key's modifier is up: its next press switches.
+            if inner.preserved.is_some_and(|k| releases(k, vk)) {
+                // The kept switch key or its modifier is up: its next press switches.
                 inner.switch_held_at = None;
             }
             // Keys pressed with Alt do not reach this sink, only Alt's
