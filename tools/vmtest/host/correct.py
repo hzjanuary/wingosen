@@ -21,7 +21,7 @@ import probe
 import runlog
 from cases import (CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, FIX_SENTENCES, GUESS_OFF_SENTENCES, GUESS_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES,
                    LINE_SENTENCES, LOCK_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS)
-from vm import caret_blink, click, press, read_all, roll, shot
+from vm import caret_blink, click, foreground, press, roll, shot
 
 
 # Suites whose cases count only next to a control that restored (case 0, or
@@ -213,6 +213,8 @@ def main():
     saved_counts = learns and ime.save_shorthand_counts() == 'saved'
     if learns and not saved_counts:
         raise RuntimeError('shorthand counts not saved')
+    # The app under test, closed in `finally` if a case fails midway.
+    current = None
     try:
         for name, want in guess_set.items():
             # Read back before any case runs: a run with the wrong value
@@ -224,13 +226,16 @@ def main():
         # The input method is global: set it where it is known to work.
         ime.ensure(apps.ready('notepad'), 'wingosen')
         for name in a.apps.split(','):
-            app = apps.ready(name)
+            # Set before launch: a launch that fails its checks still closes.
+            current = apps.APPS[name]
+            app = current = apps.ready(name)
             probe_text = ime.probe_text(app)
             print(name, 'probe typed', repr(probe_text), flush=True)
             # Gated suites are Telex: the probe "aa1" types "â1" through the
             # IME. Raw keys type "issue " too, so a control proves nothing
             # without it.
-            ime_on = a.cases not in GATED or 'â' in probe_text
+            # Office capitalizes it to "Â1".
+            ime_on = a.cases not in GATED or 'â' in probe_text.lower()
             probe.cmd('band 0 0 1 1')
             if learns and ime.empty_shorthand_counts() != 'emptied':
                 raise RuntimeError('shorthand counts not emptied')
@@ -243,6 +248,8 @@ def main():
                 if isinstance(want, dict):
                     want = want[name] if name in want else want[
                         'in_place' if name in IN_PLACE_APPS and 'in_place' in want else 'else']
+                if app.caps_first:
+                    want = want[:1].upper() + want[1:]
                 apps.clear(app)
                 probe.cmd('start')
                 # 'CLICK' clicks the app's field between runs of keys; 'PAUSE'
@@ -265,7 +272,7 @@ def main():
                 time.sleep(0.5)
                 events = probe.fetch(f'{name}-s{i}', run / 'keys', images=False)
                 injected = sum(1 for e in events if e[1] == 'key' and e[4] == 'inj')
-                got = read_all()
+                got = apps.read(app)
                 ok = same_text(got, want)
                 oks.append(ok)
                 # A click case counts only next to its control, the case
@@ -286,7 +293,9 @@ def main():
                 good += ok
                 # A failed control is inconclusive (3), not a regression (4).
                 caret_failed |= a.cases in GATED and not ok and not unproven and not is_control
-                if not ok:
+                # A signed-in app's screen shows other people's chats, and
+                # so would one that came in front of the app under test.
+                if not ok and not app.signed_in and foreground() == app.proc:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
                        'probe_text': probe_text, 'inconclusive': unproven, 'control': control,
@@ -304,11 +313,22 @@ def main():
                 # Each app learns on its own: both cases taken back are kept.
                 note += f' (counts: {ime.shorthand_counts() or "none"})'
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
-            apps.kill_all()
+            left = apps.close(app)
+            current = None
+            if left:
+                lines.append(f'{name:9} {left}')
         # Caret runs gate on their result: a failure exits 4, a failed
         # control (nothing proven) exits 3.
         status = 4 if caret_failed else 3 if inconclusive else 0
     finally:
+        if current is not None:
+            try:
+                left = apps.close(current)
+                if left:
+                    lines.append(f'{current.name:9} {left}')
+            except Exception as e:  # noqa: BLE001
+                lines.append(f'{current.name} not closed: {e}')
+                status = status or 2
         if saved_counts and ime.restore_shorthand_counts() != 'restored':
             lines.append('shorthand counts not restored')
             status = status or 2

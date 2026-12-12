@@ -183,6 +183,12 @@ def main():
         ime.ensure(apps.ready('notepad'), a.state)
         for name in a.apps.split(','):
             try:
+                # Latency saves whole frames and reads with Ctrl+A, Ctrl+C
+                # against lowercase text: that suits no signed-in chat, no
+                # field with its own reader, no app that capitalizes.
+                target = apps.APPS[name]
+                if target.signed_in or target.read or target.caps_first:
+                    raise RuntimeError(f'{name}: not measured for latency')
                 app = apps.ready(name)
                 probe_text = ime.probe_text(app)
                 print(name, 'probe typed', repr(probe_text), flush=True)
@@ -193,25 +199,28 @@ def main():
                 # A skipped app left open covers the next one.
                 apps.kill_all()
                 continue
-            for trial in range(a.trials):
-                for case, prefix, measured, want_vi in cases:
-                    want = want_vi if a.state == 'wingosen' else prefix + measured
-                    apps.clear(app)
-                    type_(prefix, 0.1)
-                    time.sleep(0.5)
-                    probe.cmd('start')
-                    key(measured)
-                    time.sleep(WINDOW_S)
-                    tag = f'{name}-{case}-{trial}'
-                    events = probe.fetch(tag, run / 'frames' / name, images=trial < a.images)
-                    text = read_all().strip()
-                    row = {'app': name, 'case': case, 'trial': trial, 'band': band, 'probe_text': probe_text,
-                           **analyse(events, VK[measured]), 'text': text, 'ok': text == want.strip()}
-                    rows.append(row)
-                    out.write(json.dumps(row, ensure_ascii=False) + '\n')
-                    out.flush()
-                    print(tag, row.get('latency_ms'), row.get('states'), 'OK' if row['ok'] else f'BAD {text!r}', flush=True)
-            apps.kill_all()
+            # Closed on failure too: a WPS document left open comes back as a tab.
+            try:
+                for trial in range(a.trials):
+                    for case, prefix, measured, want_vi in cases:
+                        want = want_vi if a.state == 'wingosen' else prefix + measured
+                        apps.clear(app)
+                        type_(prefix, 0.1)
+                        time.sleep(0.5)
+                        probe.cmd('start')
+                        key(measured)
+                        time.sleep(WINDOW_S)
+                        tag = f'{name}-{case}-{trial}'
+                        events = probe.fetch(tag, run / 'frames' / name, images=trial < a.images)
+                        text = read_all().strip()
+                        row = {'app': name, 'case': case, 'trial': trial, 'band': band, 'probe_text': probe_text,
+                               **analyse(events, VK[measured]), 'text': text, 'ok': text == want.strip()}
+                        rows.append(row)
+                        out.write(json.dumps(row, ensure_ascii=False) + '\n')
+                        out.flush()
+                        print(tag, row.get('latency_ms'), row.get('states'), 'OK' if row['ok'] else f'BAD {text!r}', flush=True)
+            finally:
+                apps.kill_all()
     finally:
         out.close()
         summary = summarize(rows)

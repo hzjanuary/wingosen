@@ -22,11 +22,11 @@ def use_method(name):
 
 
 def probe_text(app):
-    from apps import clear
+    from apps import clear, read
     clear(app)
     type_(PROBE_KEYS, 0.08)
     time.sleep(0.4)
-    got = read_all().strip()
+    got = read(app).strip()
     clear(app)
     return got
 
@@ -37,7 +37,8 @@ def ensure(app, state, tries=4):
     got = ''
     for _ in range(tries):
         got = probe_text(app)
-        if got == want:
+        # Office capitalizes it ("Â1").
+        if got.lower() == want.lower():
             return
         key('WIN', ' ')
         time.sleep(1.5)
