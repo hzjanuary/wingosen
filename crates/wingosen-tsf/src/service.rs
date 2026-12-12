@@ -4425,18 +4425,13 @@ impl TextService_Impl {
     }
 
     /// `refresh_word` on the routes that read the word a key late. False on
-    /// the others, which keep it in step after each key.
+    /// the others, which keep it in step after each key. The window goes
+    /// before as-keys, as in `plan_key`: letters build the word there.
     fn refresh_late_word(&self, ctx: &ITfContext) -> bool {
         if self.console_on() {
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
             inner.word.sync(inner.tail.word());
-            return true;
-        }
-        if self.inner.borrow().as_keys {
-            if let Some(w) = self.own_word(ctx) {
-                self.inner.borrow_mut().word.sync(&w);
-            }
             return true;
         }
         if self.wants_window(ctx)
@@ -4450,6 +4445,12 @@ impl TextService_Impl {
                 check_document(&mut inner, hwnd);
             }
             sync_word(&mut inner, &feed.before());
+            return true;
+        }
+        if self.inner.borrow().as_keys {
+            if let Some(w) = self.own_word(ctx) {
+                self.inner.borrow_mut().word.sync(&w);
+            }
             return true;
         }
         false
