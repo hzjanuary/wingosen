@@ -55,8 +55,7 @@ namespace NgoSen.Settings
                 return;
             }
 
-            var user = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
-            single = new Mutex(true, @"Local\NgoSen.Settings-" + user, out var first);
+            single = new Mutex(true, @"Local\NgoSen.Settings-" + Store.User, out var first);
             if (!first)
             {
                 BringOtherToFront();
@@ -104,7 +103,7 @@ namespace NgoSen.Settings
             // Messages wait until the lock is given back.
             string message = null;
             var error = true;
-            using (var turn = new Mutex(false, @"Local\NgoSen.MenuSave"))
+            using (var turn = new Mutex(false, @"Local\NgoSen.MenuSave-" + Store.User))
             {
                 bool held;
                 try { held = turn.WaitOne(10000); } catch (AbandonedMutexException) { held = true; }
@@ -114,10 +113,15 @@ namespace NgoSen.Settings
                     try
                     {
                         if (toggle) value = Store.Get(name) == "0" ? "1" : "0";
-                        if (Store.Get(name) != value && !Store.Set(name, value).Applied)
+                        if (Store.Get(name) != value)
                         {
-                            message = $"Đã lưu “{label}”. Các ứng dụng đang mở sẽ dùng nó khi mở lại.";
-                            error = false;
+                            if (!Store.Set(name, value).Applied)
+                            {
+                                message = $"Đã lưu “{label}”. Các ứng dụng đang mở sẽ dùng nó khi mở lại.";
+                                error = false;
+                            }
+                            if (EventWaitHandle.TryOpenExisting(Store.ChangedEvent, out var changed))
+                                using (changed) changed.Set();
                         }
                     }
                     catch (Exception ex) when (ex is ArgumentException || Store.IsWriteError(ex))

@@ -41,18 +41,29 @@ namespace NgoSen.Settings
                 Nav.Navigate(typeof(TypingPage));
             };
             ApplicationThemeManager.Changed += (_, _) => PaintSavedBar();
-            // The tray menu may have changed a setting while this window was behind.
-            Activated += (_, _) =>
+            // The tray menu may have changed a setting: it says so when it
+            // saves, and activation covers a save from before this window.
+            Activated += (_, _) => ShowStored();
+            changedWait = System.Threading.ThreadPool.RegisterWaitForSingleObject(changed,
+                (_, _) => Dispatcher.BeginInvoke(new Action(ShowStored)), null, -1, false);
+            Closed += (_, _) => changedWait.Unregister(null);
+        }
+
+        readonly System.Threading.EventWaitHandle changed =
+            new(false, System.Threading.EventResetMode.AutoReset, Store.ChangedEvent);
+        readonly System.Threading.RegisteredWaitHandle changedWait;
+
+        /// Shows the stored values, and drops an Undo that would put a value
+        /// back over a newer one.
+        void ShowStored()
+        {
+            Pages.Current?.Reload();
+            if (undo != null && !Store.StillSaved(undo))
             {
-                Pages.Current?.Reload();
-                // Undo would put back a value over a newer one.
-                if (undo != null && !Store.StillSaved(undo))
-                {
-                    undo = null;
-                    hide.Stop();
-                    SavedBar.Visibility = Visibility.Collapsed;
-                }
-            };
+                undo = null;
+                hide.Stop();
+                SavedBar.Visibility = Visibility.Collapsed;
+            }
         }
 
         // Below this width the pane folds to its icons and the page margins
@@ -126,6 +137,8 @@ namespace NgoSen.Settings
 
         void OnUndo(object sender, RoutedEventArgs e)
         {
+            if (undo == null) return;
+            ShowStored();
             if (undo == null) return;
             bool applied;
             try { applied = Store.Undo(undo); }

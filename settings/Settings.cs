@@ -99,12 +99,10 @@ namespace NgoSen.Settings
             if (!spec.Values.Contains(value))
                 throw new ArgumentException($"{name}: {value} is not one of its values");
             var saved = new Saved { Path = KeyPath, Name = name, Before = Raw(KeyPath, name), Kind = Kind(KeyPath, name) };
+            // Kept as written, not read back: another writer may follow at once.
+            saved.After = spec.Dword ? int.Parse(value) : value;
             using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
-            {
-                if (spec.Dword) k.SetValue(name, int.Parse(value), RegistryValueKind.DWord);
-                else k.SetValue(name, value, RegistryValueKind.String);
-            }
-            saved.After = Raw(saved.Path, saved.Name);
+                k.SetValue(name, saved.After, spec.Dword ? RegistryValueKind.DWord : RegistryValueKind.String);
             saved.Applied = Tsf.NotifySettingsChanged();
             return saved;
         }
@@ -121,7 +119,7 @@ namespace NgoSen.Settings
             var kept = lines.Where(l => l.Length > 0 && l.IndexOf('\0') < 0).ToArray();
             using (var k = OpenMacrosKey())
                 k.SetValue(TableName, kept, RegistryValueKind.MultiString);
-            saved.After = Raw(saved.Path, saved.Name);
+            saved.After = kept;
             saved.Applied = Tsf.NotifySettingsChanged();
             return saved;
         }
@@ -178,6 +176,12 @@ namespace NgoSen.Settings
             e is UnauthorizedAccessException || e is System.Security.SecurityException || e is System.IO.IOException;
 
         /// Puts back exactly what was there before a change, unset included.
+        /// This Windows account, for names shared between its processes.
+        public static string User => System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
+
+        /// Set by a save from the tray menu, so an open settings window shows it.
+        public static string ChangedEvent => @"Local\NgoSen.SettingsChanged-" + User;
+
         /// Whether the value is still the one the save wrote: the tray menu
         /// may have saved another since.
         public static bool StillSaved(Saved saved)
