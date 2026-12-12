@@ -879,7 +879,12 @@ impl TextService_Impl {
         // Replaying a remembered word (carry, recall) sends letter keys
         // only, so those paths see a composing digit as punctuation.
         let plain_letter = letter_for(vk);
-        let letter = plain_letter.or_else(|| self.composing_key(vk));
+        let letter = plain_letter.or_else(|| {
+            if !composing && is_printable(vk) && typed_char(vk).is_some_and(wingosen_typing::composes_inside_words_only) {
+                self.refresh_late_word(ctx);
+            }
+            self.composing_key(vk)
+        });
         if std::mem::take(&mut self.inner.borrow_mut().window_back) {
             self.follow_window_backspace();
         }
@@ -4416,16 +4421,17 @@ impl TextService_Impl {
     /// itself reaches the word only at the next key. False when the field
     /// could not be read now.
     fn refresh_word(&self, ctx: &ITfContext) -> bool {
+        self.refresh_late_word(ctx) || self.sync_now(ctx)
+    }
+
+    /// `refresh_word` on the routes that read the word a key late. False on
+    /// the others, which keep it in step after each key. The window goes
+    /// before as-keys, as in `plan_key`: letters build the word there.
+    fn refresh_late_word(&self, ctx: &ITfContext) -> bool {
         if self.console_on() {
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
             inner.word.sync(inner.tail.word());
-            return true;
-        }
-        if self.inner.borrow().as_keys {
-            if let Some(w) = self.own_word(ctx) {
-                self.inner.borrow_mut().word.sync(&w);
-            }
             return true;
         }
         if self.wants_window(ctx)
@@ -4441,7 +4447,13 @@ impl TextService_Impl {
             sync_word(&mut inner, &feed.before());
             return true;
         }
-        self.sync_now(ctx)
+        if self.inner.borrow().as_keys {
+            if let Some(w) = self.own_word(ctx) {
+                self.inner.borrow_mut().word.sync(&w);
+            }
+            return true;
+        }
+        false
     }
 
     /// Commits an open composition as it stands. When the app is busy the

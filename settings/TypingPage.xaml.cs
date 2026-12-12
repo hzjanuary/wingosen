@@ -36,6 +36,9 @@ namespace NgoSen.Settings
             Example.Text = examples.TryGetValue(Store.Get("InputMethod"), out var ex) ? ex : "";
             var tone = Store.Get("ModernStyle");
             Tone.SelectedItem = Tone.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == tone);
+            Select(W2u, Store.Get("W2U"));
+            Select(Brackets, Store.Get("BracketTransform"));
+            ShowBracketsFor(Store.Get("InputMethod"));
             loading = false;
         }
 
@@ -51,6 +54,7 @@ namespace NgoSen.Settings
             if (Method.SelectedItem is string name)
             {
                 Example.Text = examples.TryGetValue(name, out var ex) ? ex : "";
+                ShowBracketsFor(name);
                 Save("InputMethod", name, "Kiểu gõ");
             }
         }
@@ -58,6 +62,30 @@ namespace NgoSen.Settings
         void OnTone(object sender, SelectionChangedEventArgs e)
         {
             if (Tone.SelectedItem is ComboBoxItem item) Save("ModernStyle", (string)item.Tag, "Cách bỏ dấu");
+        }
+
+        // The Microsoft layout types ư ơ on [ ] whatever the setting says.
+        void ShowBracketsFor(string method)
+        {
+            bool layout = method == "Microsoft layout";
+            Brackets.IsEnabled = !layout;
+            BracketHelp.Text = layout
+                ? "Kiểu Microsoft tự gõ [ ] ra ư ơ."
+                : "{ } ra Ơ Ư. Cần gõ dấu ngoặc thì chọn Không.";
+        }
+
+        // Store.Get gives one of the box's tags: the table's values.
+        static void Select(ComboBox box, string value) =>
+            box.SelectedItem = box.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == value);
+
+        void OnW2u(object sender, SelectionChangedEventArgs e)
+        {
+            if (W2u.SelectedItem is ComboBoxItem item) Save("W2U", (string)item.Tag, "Gõ w ra ư");
+        }
+
+        void OnBrackets(object sender, SelectionChangedEventArgs e)
+        {
+            if (Brackets.SelectedItem is ComboBoxItem item) Save("BracketTransform", (string)item.Tag, "Gõ [ ] ra ơ ư");
         }
     }
 }

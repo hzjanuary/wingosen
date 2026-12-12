@@ -182,7 +182,9 @@ pub fn listed_console() -> bool {
 
 /// InputMethod is one of the names Ngo Sen lists on Linux ("Telex", "VNI",
 /// "VIQR"...), Telex when unset. ModernStyle keeps the Linux option's name and
-/// default: 1 types "hoà", "thuý"; 0 types "hòa", "thúy".
+/// default: 1 types "hoà", "thuý"; 0 types "hòa", "thúy". W2U and
+/// BracketTransform keep the Linux names and values too (disabled,
+/// non-start, everywhere).
 pub fn typing_settings() -> wingosen_typing::TypingSettings {
     let mut settings = wingosen_typing::TypingSettings::default();
     // string_value lowercases; the core wants the name as it lists it.
@@ -193,6 +195,18 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
         }
     }
     settings.modern_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
+    if let Some(value) = string_value(&w!("W2U")) {
+        match wingosen_typing::w2u_mode(&value) {
+            Some(mode) => settings.w2u = mode,
+            None => log("W2U not known, keeping the default"),
+        }
+    }
+    if let Some(value) = string_value(&w!("BracketTransform")) {
+        match wingosen_typing::bracket_mode(&value) {
+            Some(mode) => settings.brackets = mode,
+            None => log("BracketTransform not known, keeping the default"),
+        }
+    }
     settings
 }
 

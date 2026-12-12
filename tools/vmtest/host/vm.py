@@ -24,7 +24,8 @@ dom = _conn.lookupByName(DOMAIN)
 # Linux key codes, as libvirt's sendKey takes them.
 K = {' ': 57, '\n': 28, 'BS': 14, 'TAB': 15, 'ESC': 1, 'LEFT': 105, 'RIGHT': 106, 'UP': 103,
      'DOWN': 108, 'END': 107, 'HOME': 102, 'CTRL': 29, 'SHIFT': 42, 'ALT': 56, 'WIN': 125,
-     'DEL': 111, '.': 52, ',': 51, '/': 53, '-': 12, '=': 13, ';': 39, "'": 40, 'GRAVE': 41}
+     'DEL': 111, '.': 52, ',': 51, '/': 53, '-': 12, '=': 13, ';': 39, "'": 40, 'GRAVE': 41,
+     '[': 26, ']': 27}
 for _row, _first in (('1234567890', 2), ('qwertyuiop', 16), ('asdfghjkl', 30), ('zxcvbnm', 44)):
     for _i, _ch in enumerate(_row):
         K[_ch] = _first + _i
@@ -62,7 +63,7 @@ def key(*names, hold=15):
 
 
 # Characters typed with Shift on a US layout, and the key under them.
-SHIFTED = {':': ';', '!': '1', '?': '/', '@': '2'}
+SHIFTED = {':': ';', '!': '1', '?': '/', '@': '2', '{': '[', '}': ']'}
 
 
 def type_(text, gap=0.06):

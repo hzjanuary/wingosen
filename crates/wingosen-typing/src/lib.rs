@@ -22,7 +22,7 @@ pub use macros::{
     MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz,
     valid_abbreviation, valid_text,
 };
-pub use ngosen_bamboo::typing::{INPUT_METHODS, Settings as TypingSettings};
+pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use retype::{KeptKeys, MAX_KEPT, retyped};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use tap::{MAX_TAP_MS, ModifierTap, SwitchKey, Tap, TapKey, lock_word_key, switch_key, tray_letters};
@@ -41,6 +41,35 @@ pub fn offered_input_methods() -> impl Iterator<Item = &'static str> {
 /// when it names none, which types Telex.
 pub fn offered_input_method(stored: &str) -> Option<&'static str> {
     offered_input_methods().find(|m| m.eq_ignore_ascii_case(stored))
+}
+
+/// Where `w` types `ư` (W2U) and `[ ]` type `ơ ư` (BracketTransform): the
+/// names the Linux options store, without case. None for any other value.
+fn where_mode(stored: &str) -> Option<u8> {
+    match stored.to_ascii_lowercase().as_str() {
+        "disabled" => Some(0),
+        "non-start" => Some(1),
+        "everywhere" => Some(2),
+        _ => None,
+    }
+}
+
+/// Whether `ch` composes only inside a word, so that it is a letter or not
+/// by the word before it: brackets that type ơ ư except at a word start.
+/// A route that reads the word a key late must read it before asking.
+pub fn composes_inside_words_only(ch: char) -> bool {
+    matches!(ch, '[' | ']' | '{' | '}') && settings().brackets == BracketMode::NonStart
+}
+
+/// The W2U value as the core's mode; None for a value it does not name.
+pub fn w2u_mode(stored: &str) -> Option<W2uMode> {
+    where_mode(stored).map(|m| [W2uMode::Disabled, W2uMode::NonStart, W2uMode::Everywhere][m as usize])
+}
+
+/// The BracketTransform value as the core's mode; None for a value it does
+/// not name.
+pub fn bracket_mode(stored: &str) -> Option<BracketMode> {
+    where_mode(stored).map(|m| [BracketMode::Disabled, BracketMode::NonStart, BracketMode::Everywhere][m as usize])
 }
 
 /// The input method and tone place new words are typed with. A `Word` picks
