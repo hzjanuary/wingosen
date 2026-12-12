@@ -24,6 +24,8 @@ namespace NgoSen.Settings
         public string Path;
         public string Name;
         public object Before;
+        // What the save wrote: Undo is offered only while it is still there.
+        public object After;
         public RegistryValueKind Kind;
         // False when running apps were not told: they keep the old settings.
         public bool Applied;
@@ -102,6 +104,7 @@ namespace NgoSen.Settings
                 if (spec.Dword) k.SetValue(name, int.Parse(value), RegistryValueKind.DWord);
                 else k.SetValue(name, value, RegistryValueKind.String);
             }
+            saved.After = Raw(saved.Path, saved.Name);
             saved.Applied = Tsf.NotifySettingsChanged();
             return saved;
         }
@@ -118,6 +121,7 @@ namespace NgoSen.Settings
             var kept = lines.Where(l => l.Length > 0 && l.IndexOf('\0') < 0).ToArray();
             using (var k = OpenMacrosKey())
                 k.SetValue(TableName, kept, RegistryValueKind.MultiString);
+            saved.After = Raw(saved.Path, saved.Name);
             saved.Applied = Tsf.NotifySettingsChanged();
             return saved;
         }
@@ -174,6 +178,15 @@ namespace NgoSen.Settings
             e is UnauthorizedAccessException || e is System.Security.SecurityException || e is System.IO.IOException;
 
         /// Puts back exactly what was there before a change, unset included.
+        /// Whether the value is still the one the save wrote: the tray menu
+        /// may have saved another since.
+        public static bool StillSaved(Saved saved)
+        {
+            var now = Raw(saved.Path, saved.Name);
+            if (now is string[] a && saved.After is string[] b) return a.SequenceEqual(b);
+            return Equals(now, saved.After);
+        }
+
         public static bool Undo(Saved saved)
         {
             using (var k = saved.Path == MacrosPath ? OpenMacrosKey() : Registry.CurrentUser.CreateSubKey(KeyPath))

@@ -538,6 +538,7 @@ fn run_settings(args: &[&str]) {
     }
     if !exe.exists() {
         crate::config::log("settings window not found");
+        show_message_later("Không tìm thấy chương trình Cài đặt của Ngó Sen. Hãy cài lại Ngó Sen.");
         return;
     }
     let app: Vec<u16> = exe.as_os_str().to_string_lossy().encode_utf16().chain([0]).collect();

@@ -42,7 +42,17 @@ namespace NgoSen.Settings
             };
             ApplicationThemeManager.Changed += (_, _) => PaintSavedBar();
             // The tray menu may have changed a setting while this window was behind.
-            Activated += (_, _) => Pages.Current?.Reload();
+            Activated += (_, _) =>
+            {
+                Pages.Current?.Reload();
+                // Undo would put back a value over a newer one.
+                if (undo != null && !Store.StillSaved(undo))
+                {
+                    undo = null;
+                    hide.Stop();
+                    SavedBar.Visibility = Visibility.Collapsed;
+                }
+            };
         }
 
         // Below this width the pane folds to its icons and the page margins

@@ -101,29 +101,44 @@ namespace NgoSen.Settings
             }
             // Saves from quick clicks run one after another, each reading the
             // value the one before wrote.
-            using var turn = new Mutex(false, @"Local\NgoSen.MenuSave");
-            try { turn.WaitOne(10000); } catch (AbandonedMutexException) { }
-            try
+            // Messages wait until the lock is given back.
+            string message = null;
+            var error = true;
+            using (var turn = new Mutex(false, @"Local\NgoSen.MenuSave"))
             {
-                if (toggle) value = Store.Get(name) == "0" ? "1" : "0";
-                if (Store.Get(name) == value) return true;
-                if (!Store.Set(name, value).Applied)
-                    Say($"Đã lưu “{label}”. Các ứng dụng đang mở sẽ dùng nó khi mở lại.", false);
-                return true;
+                bool held;
+                try { held = turn.WaitOne(10000); } catch (AbandonedMutexException) { held = true; }
+                if (!held) message = $"Không lưu được “{label}”: một lần lưu trước chưa xong. Hãy thử lại.";
+                else
+                {
+                    try
+                    {
+                        if (toggle) value = Store.Get(name) == "0" ? "1" : "0";
+                        if (Store.Get(name) != value && !Store.Set(name, value).Applied)
+                        {
+                            message = $"Đã lưu “{label}”. Các ứng dụng đang mở sẽ dùng nó khi mở lại.";
+                            error = false;
+                        }
+                    }
+                    catch (Exception ex) when (ex is ArgumentException || Store.IsWriteError(ex))
+                    {
+                        message = $"Không lưu được “{label}”: Windows không cho ghi cài đặt.";
+                    }
+                    finally
+                    {
+                        turn.ReleaseMutex();
+                    }
+                }
             }
-            catch (Exception ex) when (ex is ArgumentException || Store.IsWriteError(ex))
-            {
-                Say($"Không lưu được “{label}”: Windows không cho ghi cài đặt.", true);
-                return false;
-            }
-            finally
-            {
-                try { turn.ReleaseMutex(); } catch (ApplicationException) { }
-            }
+            if (message != null) Say(message, error);
+            return message == null || !error;
         }
 
+        // No window owns it: DefaultDesktopOnly keeps it in front of the app
+        // the menu was opened from.
         static void Say(string text, bool error) =>
-            MessageBox.Show(text, "Ngó Sen", MessageBoxButton.OK, error ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            MessageBox.Show(text, "Ngó Sen", MessageBoxButton.OK, error ? MessageBoxImage.Warning : MessageBoxImage.Information,
+                MessageBoxResult.OK, MessageBoxOptions.DefaultDesktopOnly);
 
         static bool HasPackage()
         {
