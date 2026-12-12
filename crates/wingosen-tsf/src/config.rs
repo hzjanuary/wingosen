@@ -215,6 +215,15 @@ pub fn lock_word_key() -> Option<wingosen_typing::TapKey> {
     })
 }
 
+/// The key that switches between Vietnamese and English: SwitchKey=ctrl+shift
+/// (the default), alt+z, ctrl+space or off (the taskbar icon only).
+pub fn switch_key() -> wingosen_typing::SwitchKey {
+    wingosen_typing::switch_key(string_value(&w!("SwitchKey")).as_deref()).unwrap_or_else(|| {
+        log("SwitchKey not known, using Ctrl+Shift");
+        wingosen_typing::SwitchKey::CtrlShift
+    })
+}
+
 /// Whether Đoán dấu learns in this process, and after how many put-backs a
 /// word stays as typed: LearnDiacritics (off only at 0) and KeepAfter (1-3,
 /// default 2). Code editors and app containers never learn: identifiers and
