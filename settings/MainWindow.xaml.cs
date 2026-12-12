@@ -41,6 +41,8 @@ namespace NgoSen.Settings
                 Nav.Navigate(typeof(TypingPage));
             };
             ApplicationThemeManager.Changed += (_, _) => PaintSavedBar();
+            // The tray menu may have changed a setting while this window was behind.
+            Activated += (_, _) => Pages.Current?.Reload();
         }
 
         // Below this width the pane folds to its icons and the page margins

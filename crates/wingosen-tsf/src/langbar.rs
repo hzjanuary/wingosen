@@ -14,7 +14,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuRadioItem, CreateIconFromResourceEx, GA_PARENT, GetAncestor, GetDesktopWindow, GetWindowThreadProcessId, CreatePopupMenu, DestroyMenu, GetSystemMetrics, HICON,
-    KillTimer, LR_DEFAULTCOLOR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    KillTimer, LR_DEFAULTCOLOR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING,
     MessageBoxW, PostMessageW, SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
 };
@@ -154,10 +154,11 @@ impl ModeButton {
             MENU_SWITCH => self.switch_to(!self.english()),
             MENU_ABOUT => show_about_later(),
             MENU_SETTINGS => run_settings(&[]),
-            MENU_MACROS => run_settings(&["--set", "Macros", if config::macros_on() { "0" } else { "1" }]),
+            // The settings app flips it: two quick clicks give two flips.
+            MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
             id if id >= MENU_METHOD => {
                 if let Some(name) = wingosen_typing::offered_input_methods().nth((id - MENU_METHOD) as usize) {
-                    run_settings(&["--set", "InputMethod", name]);
+                    run_settings(&["--menu-set", "InputMethod", name]);
                 }
             }
             _ => {}
@@ -212,8 +213,10 @@ impl ModeButton {
                     if let Some(id) = checked {
                         let _ = CheckMenuRadioItem(methods, MENU_METHOD, id, id, MF_BYCOMMAND.0);
                     }
-                    // DestroyMenu below takes the submenu with it.
-                    let _ = AppendMenuW(menu, MF_POPUP, methods.0 as usize, w!("Kiểu gõ"));
+                    // Once attached, DestroyMenu below takes the submenu with it.
+                    if AppendMenuW(menu, MF_POPUP, methods.0 as usize, w!("Kiểu gõ")).is_err() {
+                        let _ = DestroyMenu(methods);
+                    }
                 }
                 let macros = if config::macros_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
                 let _ = AppendMenuW(menu, macros, MENU_MACROS as usize, w!("Gõ tắt"));
@@ -511,8 +514,9 @@ fn program_files_64() -> Option<String> {
 
 /// Starts the settings window installed next to this DLL; a window already
 /// open comes to the front instead (the window sees to that). With
-/// "--set <name> <value>" it saves one setting without a window and tells
-/// every app to read it. The menu saves through it rather than here: in a
+/// "--menu-set <name> <value>" or "--menu-toggle <name>" it saves one
+/// setting without a window, tells every app to read it, and says so when it
+/// cannot. The menu saves through it rather than here: in a
 /// packaged app (Notepad) Windows keeps registry writes in the package's own
 /// copy, where they would hide later changes from that app, while the
 /// window, started from it, runs outside the package (measured 2026-12-12).
@@ -564,24 +568,42 @@ fn run_settings(args: &[&str]) {
             let _ = CloseHandle(pi.hProcess);
             let _ = CloseHandle(pi.hThread);
         },
-        Err(e) => config::log(&format!("menu: settings window did not start: {e:?}")),
+        Err(e) => {
+            config::log(&format!("menu: settings window did not start: {e:?}"));
+            // Some hosts forbid child processes (Office can).
+            show_message_later(if args.is_empty() {
+                "Không mở được cửa sổ Cài đặt của Ngó Sen từ ứng dụng này."
+            } else {
+                "Không lưu được từ ứng dụng này. Hãy đổi trong cửa sổ Cài đặt của Ngó Sen."
+            });
+        }
     }
 }
 
 /// The click comes from the taskbar through a call that waits for it to
 /// return; the box is shown once that call is done.
 fn show_about_later() {
+    let key = crate::service::switch_key_label().map(|k| format!("\n{k}: đổi Việt/Anh.")).unwrap_or_default();
+    show_later(format!("Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.{key}", env!("CARGO_PKG_VERSION")), MB_ICONINFORMATION);
+}
+
+fn show_message_later(text: &str) {
+    show_later(text.to_string(), MB_ICONWARNING);
+}
+
+/// Shows a message box once the menu has closed.
+fn show_later(text: String, icon: MESSAGEBOX_STYLE) {
+    thread_local!(static PENDING: std::cell::RefCell<Option<(String, MESSAGEBOX_STYLE)>> = const { std::cell::RefCell::new(None) });
     unsafe extern "system" fn fire(_hwnd: HWND, _msg: u32, id: usize, _time: u32) {
         unsafe {
             let _ = KillTimer(None, id);
-            let key = crate::service::switch_key_label().map(|k| format!("\n{k}: đổi Việt/Anh.")).unwrap_or_default();
-            let text = HSTRING::from(format!(
-                "Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.{key}",
-                env!("CARGO_PKG_VERSION")
-            ));
-            MessageBoxW(None, &text, w!("Ngó Sen"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        }
+        let Some((text, icon)) = PENDING.with(|p| p.borrow_mut().take()) else { return };
+        unsafe {
+            MessageBoxW(None, &HSTRING::from(text), w!("Ngó Sen"), MB_OK | icon | MB_SETFOREGROUND);
         }
     }
+    PENDING.with(|p| *p.borrow_mut() = Some((text, icon)));
     unsafe {
         SetTimer(None, 0, 10, Some(fire));
     }
