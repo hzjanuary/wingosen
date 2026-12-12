@@ -66,6 +66,25 @@ fn modern_style_default_matches_the_core() {
 
 
 #[test]
+fn w_and_bracket_values_are_the_linux_names_with_the_cores_defaults() {
+    use wingosen_typing::{BracketMode, W2uMode, bracket_mode, w2u_mode};
+    let w = key("W2U");
+    let b = key("BracketTransform");
+    assert_eq!(w.values, ["disabled", "non-start", "everywhere"]);
+    assert_eq!(b.values, w.values);
+    let modes: Vec<_> = w.values.iter().map(|v| w2u_mode(v)).collect();
+    assert_eq!(modes, [Some(W2uMode::Disabled), Some(W2uMode::NonStart), Some(W2uMode::Everywhere)]);
+    let modes: Vec<_> = b.values.iter().map(|v| bracket_mode(v)).collect();
+    assert_eq!(modes, [Some(BracketMode::Disabled), Some(BracketMode::NonStart), Some(BracketMode::Everywhere)]);
+    assert_eq!(w2u_mode(&w.default), Some(TypingSettings::default().w2u));
+    assert_eq!(bracket_mode(&b.default), Some(TypingSettings::default().brackets));
+    // As the Linux file spells them, and unknown values.
+    assert_eq!(w2u_mode("Non-Start"), Some(W2uMode::NonStart));
+    assert_eq!(w2u_mode("2"), None);
+    assert_eq!(bracket_mode(""), None);
+}
+
+#[test]
 fn lock_word_key_values_mean_what_the_window_says() {
     use wingosen_typing::{TapKey, lock_word_key};
     let k = key("LockWordKey");
