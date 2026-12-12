@@ -4,6 +4,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import vm
 from vm import click, foreground, gput, key, maximize, read_all, shot, type_, u
 
 PAGE = r'C:\t\p.html'
@@ -28,13 +29,20 @@ def _vscode(extra=''):
 
 class App:
     def __init__(self, name, proc, launch, wait, prep=None, field=(0.35, 0.3), addr=False, setup=None,
-                 whole_change=False, read=None, clear=None, maximize=True):
+                 whole_change=False, read=None, clear=None, maximize=True, signed_in=False, verify=None,
+                 caps_first=False):
         self.name, self.proc, self.launch, self.wait = name, proc, launch, wait
         # Fields that Ctrl+A, Ctrl+C cannot read or Ctrl+A, Backspace cannot
         # empty (a spreadsheet cell) bring their own.
         self.read, self.clear = read, clear
         # The Start menu is no window to maximize.
         self.maximize = maximize
+        # A signed-in chat app: Enter is refused while it is under test, its
+        # screen is not saved, and `verify` checks the safe chat before every
+        # clear, so before each case.
+        self.signed_in, self.verify = signed_in, verify
+        # The app capitalizes the first letter of a sentence (Office AutoCorrect).
+        self.caps_first = caps_first
         self.prep, self.field, self.addr = prep, field, addr
         # Latency watches every area that typing changes, not only the top one:
         # a sheet shows the text in the formula bar and in the cell.
@@ -129,10 +137,9 @@ def _excel_prep():
 
 
 def _cell_read():
-    """Enter keeps the cell; the copied cell ends with a line break."""
-    key('\n')
-    time.sleep(0.3)
-    key('UP')
+    """Ctrl+Enter ends the edit and keeps the cell selected, whichever way
+    Enter is set to move; the copied cell ends with a line break."""
+    key('CTRL', '\n')
     time.sleep(0.3)
     got = read_copy()
     key('ESC')
@@ -156,35 +163,30 @@ def read_copy():
 
 
 def _pptx_prep():
+    _front('POWERPNT', (0.3, 0.012))
     # Blank Presentation on the start screen.
     click(0.1575, 0.233)
     time.sleep(5)
 
 
 def _wps_prep():
-    # WPS can take half a minute to show its window: Ctrl+N anywhere else
-    # opens a new Explorer window.
-    for _ in range(40):
-        if u("(Get-Process wps -ea 0 | ?{$_.MainWindowTitle}).MainWindowTitle"):
-            break
-        time.sleep(1)
-    time.sleep(3)
-    maximize('wps')
-    time.sleep(1)
-    # The title bar, which WPS fills with its tabs.
-    click(0.5, 0.012)
-    time.sleep(0.5)
-    if foreground() != 'wps':
-        raise RuntimeError(f'wps: window not in front, {foreground()!r} is')
-    # New, then Blank under Docs.
-    key('CTRL', 'n')
+    # WPS can take half a minute to show its window. The title bar, which
+    # WPS fills with its tabs, takes the focus click.
+    _front('wps', (0.5, 0.012))
+    # Only the Home tab: a restored document would sit where New is.
+    _check_header('wps-home-only', (50, 5, 250, 35), what='tab bar')
+    # The New tab button, not Ctrl+N: a shortcut reaches whichever window
+    # is in front by then, and Explorer opens a window for it.
+    click(0.131, 0.021)
     time.sleep(5)
     click(0.2175, 0.25)
     time.sleep(6)
 
 
 def _lowriter_prep():
-    # The first-start welcome box.
+    # The status bar takes the click; the first-start welcome box, if up,
+    # belongs to the same process and takes the Escape.
+    _front('soffice.bin', (0.5, 0.99))
     key('ESC')
     time.sleep(1)
 
@@ -208,7 +210,7 @@ def _front(proc, spot):
         raise RuntimeError(f'{proc}: window not in front, {foreground()!r} is')
 
 
-def _check_header(name, box):
+def _check_header(name, box, what='chat header'):
     """Chat apps show the other side that you are typing: type only in your
     own notes chat, whose header must match the saved picture."""
     from PIL import Image, ImageChops, ImageStat
@@ -222,11 +224,12 @@ def _check_header(name, box):
         x0, y0, x1, y1 = box
         diff, dy = min((sum(ImageStat.Stat(ImageChops.difference(
             screen.crop((x0, y0 + dy, x1, y1 + dy)), want)).mean) / 3, dy) for dy in range(-40, 41))
-        # The right chat measured 0.0; another app's header 15.6 and up.
-        if diff <= 5:
+        # The right page measures 0.0 (the same pixels); a crop that lost one
+        # glyph and moved still scored 0.8, another app's header 15.6.
+        if diff <= 0.5:
             return dy
         time.sleep(1)
-    raise RuntimeError(f'{name}: chat header differs ({diff:.1f}), not typing there')
+    raise RuntimeError(f'{name}: {what} differs ({diff:.1f}), not typing there')
 
 
 def _zalo_prep():
@@ -234,6 +237,9 @@ def _zalo_prep():
     _front('Zalo', (0.644, 0.133))
     click(0.156, 0.069)
     time.sleep(1)
+    # Its Close button shows only while the search box is open and has the
+    # keys; the query must not reach a chat restored at start.
+    _check_header('zalo-search-open', (392, 50, 436, 76), what='search box')
     type_('cloud')
     time.sleep(3)
     click(0.156, 0.222)
@@ -244,11 +250,8 @@ def _zalo_prep():
 def _telegram_prep():
     # Saved Messages: the chat with yourself.
     _front('Telegram', (0.7, 0.667))
-    click(0.2375, 0.056)
-    time.sleep(1)
-    type_('saved')
-    time.sleep(3)
-    click(0.095, 0.189)
+    # Ctrl+0 opens it directly: nothing typed, no result picked by place.
+    key('CTRL', '0')
     time.sleep(2)
     _check_header('telegram-self', (655, 35, 860, 65))
 
@@ -262,6 +265,9 @@ def _slack_prep():
 def _teams_prep():
     # A new chat with no one in To: nothing typed there can be sent.
     _front('ms-teams', (0.65, 0.75))
+    # The page can sit off its place for a moment while Teams lays it out.
+    if _check_header('teams-new', (880, 556, 1200, 582)):
+        time.sleep(3)
     if _check_header('teams-new', (880, 556, 1200, 582)):
         # A draft from an earlier run grows the box upwards, over a button
         # row where its text was: empty it from its text line, then click
@@ -273,7 +279,7 @@ def _teams_prep():
         key('BS')
         time.sleep(0.5)
         click(0.65, 0.75)
-        time.sleep(1)
+        time.sleep(3)
         if _check_header('teams-new', (880, 556, 1200, 582)):
             raise RuntimeError('teams: message box still grown, draft left?')
 
@@ -353,10 +359,10 @@ APPS = {a.name: a for a in [
         prep=_gsheet_prep, field=(96 / 1600, 176 / 900), whole_change=True),
     # Office and other editors people write Vietnamese in. First starts were
     # gone through once by hand where they asked something.
-    App('word', 'WINWORD', rf"Start-Process '{OFFICE}\WINWORD.EXE' '/q /w'", 10, field=(0.5, 0.3)),
+    App('word', 'WINWORD', rf"Start-Process '{OFFICE}\WINWORD.EXE' '/q /w'", 10, field=(0.5, 0.3), caps_first=True),
     App('excel', 'EXCEL', rf"Start-Process '{OFFICE}\EXCEL.EXE' '/e'", 10, prep=_excel_prep,
         field=(0.065, 0.276), read=_cell_read, clear=_cell_clear),
-    App('pptx', 'POWERPNT', rf"Start-Process '{OFFICE}\POWERPNT.EXE'", 12, prep=_pptx_prep, field=(0.59, 0.52)),
+    App('pptx', 'POWERPNT', rf"Start-Process '{OFFICE}\POWERPNT.EXE'", 12, prep=_pptx_prep, field=(0.59, 0.52), caps_first=True),
     App('firefox', 'firefox', r"Start-Process 'C:\Program Files\Mozilla Firefox\firefox.exe' 'file:///C:/t/p.html'", 8),
     App('wps', 'wps', f'Start-Process {WPS}', 14, prep=_wps_prep, field=(0.5, 0.35)),
     App('lowriter', 'soffice.bin', r"Start-Process 'C:\Program Files\LibreOffice\program\soffice.exe' '--writer --norestore'",
@@ -364,13 +370,17 @@ APPS = {a.name: a for a in [
     # Chat apps, signed in: they type only in the chat with yourself, and no
     # case may press Enter there.
     App('zalo', 'Zalo', r'Start-Process $env:LOCALAPPDATA\Programs\Zalo\Zalo.exe', 1, prep=_zalo_prep,
-        field=(0.375, 0.971)),
+        field=(0.375, 0.971), signed_in=True, verify=lambda: _check_header('zalo-self', (470, 30, 700, 70))),
     App('telegram', 'Telegram', r"Start-Process $env:APPDATA\'Telegram Desktop'\Telegram.exe", 1,
-        prep=_telegram_prep, field=(0.6, 0.973)),
-    App('slack', 'slack', r'Start-Process $env:LOCALAPPDATA\slack\slack.exe', 1, prep=_slack_prep, field=(0.51, 0.845)),
-    App('teams', 'ms-teams', 'Start-Process ms-teams:', 1, prep=_teams_prep, field=(0.4, 0.938)),
+        prep=_telegram_prep, field=(0.6, 0.973), signed_in=True,
+        verify=lambda: _check_header('telegram-self', (655, 35, 860, 65))),
+    App('slack', 'slack', r'Start-Process $env:LOCALAPPDATA\slack\slack.exe', 1, prep=_slack_prep, field=(0.51, 0.845),
+        signed_in=True, verify=lambda: _check_header('slack-self', (736, 566, 884, 592))),
+    App('teams', 'ms-teams', 'Start-Process ms-teams:', 1, prep=_teams_prep, field=(0.4, 0.938),
+        signed_in=True, verify=lambda: _check_header('teams-new', (880, 556, 1200, 582))),
     App('discord', 'Discord', r"Start-Process $env:LOCALAPPDATA\Discord\Update.exe '--processStart Discord.exe'", 10,
-        prep=_discord_prep, field=(0.519, 0.278)),
+        prep=_discord_prep, field=(0.519, 0.278), signed_in=True,
+        verify=lambda: _check_header('discord-add-friend', (448, 98, 640, 124))),
     App('start', 'SearchHost', '$null', 0, prep=_start_prep, field=(0.25, 0.133), read=_start_read,
         maximize=False),
     _swing('area'),
@@ -388,11 +398,16 @@ WPS_TABS = r'$env:APPDATA\kingsoft\office6\synccfg\default\head\workarea.cfg'
 
 
 def kill_all():
-    u(r'Get-Process %s -ea 0 | Stop-Process -Force -ea 0; Remove-Item %s -ea 0' % (ALL_PROCS, WPS_TABS))
+    left = u(r'$p=Get-Process %s -ea 0; $p | Stop-Process -Force -ea 0; $p | Wait-Process -Timeout 10 -ea 0; '
+             r'Remove-Item %s -ea 0; Test-Path %s' % (ALL_PROCS, WPS_TABS, WPS_TABS))
+    if left.strip() != 'False':
+        raise RuntimeError(f'WPS tab list not removed: {left!r}')
     time.sleep(1.5)
 
 
 def clear(app):
+    if app.verify:
+        app.verify()
     if app.clear:
         app.clear()
         return
@@ -413,6 +428,7 @@ def read(app):
 def ready(name):
     """Open the app maximized, click into its field and check it has the keys."""
     app = APPS[name]
+    vm.NO_ENTER[0] = app.signed_in
     kill_all()
     if 'p.html' in app.launch:
         gput(PAGE, PAGE_HTML)

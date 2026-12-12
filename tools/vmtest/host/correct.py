@@ -243,6 +243,8 @@ def main():
                 if isinstance(want, dict):
                     want = want[name] if name in want else want[
                         'in_place' if name in IN_PLACE_APPS and 'in_place' in want else 'else']
+                if app.caps_first:
+                    want = want[:1].upper() + want[1:]
                 apps.clear(app)
                 probe.cmd('start')
                 # 'CLICK' clicks the app's field between runs of keys; 'PAUSE'
@@ -286,7 +288,8 @@ def main():
                 good += ok
                 # A failed control is inconclusive (3), not a regression (4).
                 caret_failed |= a.cases in GATED and not ok and not unproven and not is_control
-                if not ok:
+                # A signed-in app's screen shows other people's chats.
+                if not ok and not app.signed_in:
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
                        'probe_text': probe_text, 'inconclusive': unproven, 'control': control,
@@ -304,6 +307,9 @@ def main():
                 # Each app learns on its own: both cases taken back are kept.
                 note += f' (counts: {ime.shorthand_counts() or "none"})'
             lines.append(f'{name:9} {good}/{len(cases)} {a.cases} at {pace}{note}')
+            if app.signed_in:
+                # Drafts sync to the user's other devices.
+                apps.clear(app)
             apps.kill_all()
         # Caret runs gate on their result: a failure exits 4, a failed
         # control (nothing proven) exits 3.

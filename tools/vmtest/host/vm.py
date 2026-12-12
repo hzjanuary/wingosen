@@ -37,8 +37,19 @@ for _ch in '0123456789':
     VK[_ch] = ord(_ch)
 
 
+# Set while a signed-in chat app is under test: Enter there sends a message.
+NO_ENTER = [False]
+ENTER_CODES = {28, 96}
+
+
+def _refuse_enter(codes):
+    if NO_ENTER[0] and ENTER_CODES & set(codes):
+        raise RuntimeError('Enter refused: a signed-in chat app is under test')
+
+
 def key(*names, hold=15):
     """Press keys together, as one chord, for `hold` ms."""
+    _refuse_enter(K[n] for n in names)
     dom.sendKey(libvirt.VIR_KEYCODE_SET_LINUX, hold, [K[n] for n in names], len(names), 0)
 
 
@@ -92,6 +103,7 @@ def roll_events(keys, flight, dwell):
         if code > 83:
             raise ValueError(f'roll cannot send {name!r}')
         downs.append((i * flight, code, len(name) == 1 and (name.isupper() or name in SHIFTED)))
+    _refuse_enter(code for _, code, _ in downs)
     events = []
     for i, (t, code, shift) in enumerate(downs):
         up = t + dwell
