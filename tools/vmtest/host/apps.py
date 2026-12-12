@@ -28,11 +28,13 @@ def _vscode(extra=''):
 
 class App:
     def __init__(self, name, proc, launch, wait, prep=None, field=(0.35, 0.3), addr=False, setup=None,
-                 whole_change=False, read=None, clear=None):
+                 whole_change=False, read=None, clear=None, maximize=True):
         self.name, self.proc, self.launch, self.wait = name, proc, launch, wait
         # Fields that Ctrl+A, Ctrl+C cannot read or Ctrl+A, Backspace cannot
         # empty (a spreadsheet cell) bring their own.
         self.read, self.clear = read, clear
+        # The Start menu is no window to maximize.
+        self.maximize = maximize
         self.prep, self.field, self.addr = prep, field, addr
         # Latency watches every area that typing changes, not only the top one:
         # a sheet shows the text in the formula bar and in the cell.
@@ -115,8 +117,15 @@ WPS = r'$env:LOCALAPPDATA\Kingsoft\"WPS Office"\12.2.0.23196\office6\wps.exe'
 
 
 def _excel_prep():
+    # Ctrl+N before the start screen is up opens nothing: the keys would go
+    # to an Excel window with no sheet.
+    _front('EXCEL', (0.5, 0.6))
     key('CTRL', 'n')
-    time.sleep(3)
+    for _ in range(15):
+        time.sleep(1)
+        if 'Book' in u('(Get-Process EXCEL -ea 0 | ?{$_.MainWindowTitle}).MainWindowTitle'):
+            return
+    raise RuntimeError('excel: no new workbook')
 
 
 def _cell_read():
@@ -278,6 +287,23 @@ def _discord_prep():
     _check_header('discord-add-friend', (448, 98, 640, 124))
 
 
+def _start_prep():
+    click(0.5, 0.6)
+    time.sleep(0.5)
+    key('WIN')
+    time.sleep(2)
+
+
+def _start_read():
+    """Start search shows its first suggestion as grey text after the caret,
+    and Ctrl+C copies it too: the box's UI Automation value has only what
+    was typed."""
+    time.sleep(0.3)
+    return u(r"""Add-Type -AssemblyName UIAutomationClient
+$f=[Windows.Automation.AutomationElement]::FocusedElement
+$f.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value""") or 'NOCOPY'
+
+
 def _vscode_prep():
     # First start shows a sign-in dialog; Escape closes it.
     key('ESC')
@@ -345,6 +371,8 @@ APPS = {a.name: a for a in [
     App('teams', 'ms-teams', 'Start-Process ms-teams:', 1, prep=_teams_prep, field=(0.4, 0.938)),
     App('discord', 'Discord', r"Start-Process $env:LOCALAPPDATA\Discord\Update.exe '--processStart Discord.exe'", 10,
         prep=_discord_prep, field=(0.519, 0.278)),
+    App('start', 'SearchHost', '$null', 0, prep=_start_prep, field=(0.25, 0.133), read=_start_read,
+        maximize=False),
     _swing('area'),
     _swing('field'),
     _swing('pane'),
@@ -392,7 +420,8 @@ def ready(name):
         app.setup()
     u(app.launch)
     time.sleep(app.wait)
-    maximize(app.proc)
+    if app.maximize:
+        maximize(app.proc)
     time.sleep(0.8)
     if app.prep:
         app.prep()
