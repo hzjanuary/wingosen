@@ -297,20 +297,13 @@ pub fn reload_soon(done: impl FnOnce(Result<bool, String>) + Send + 'static) {
     }
 }
 
-/// Forgets everything Đoán dấu learned into `learned` and the chat
-/// abbreviations counted in `shorthand`, for the settings window. Apps that
-/// have them open drop what they learned when they next read or save. The
-/// folder must exist: one made here by a packaged app would be its own.
+/// Forgets everything Đoán dấu learned into `learned`, for the settings
+/// window. Apps that have them open drop what they learned when they next
+/// read or save. Chat abbreviations kept as typed stay: the user picked them.
+/// The folder must exist: one made here by a packaged app would be its own.
 /// Returns what failed, in words for the log.
-pub fn forget_all(learned: &std::path::Path, shorthand: &std::path::Path) -> Result<(), String> {
-    let diacritics = Store::forget_files_in_existing_dir(learned).map_err(|e| format!("learned words: {e}"));
-    let chat = ngosen_bamboo::typing::ChatShorthand::forget_file(shorthand)
-        .map_err(|e| format!("chat abbreviations: {e}"));
-    match (diacritics, chat) {
-        (Ok(()), Ok(())) => Ok(()),
-        (Err(a), Err(b)) => Err(format!("{a}; {b}")),
-        (Err(e), Ok(())) | (Ok(()), Err(e)) => Err(e),
-    }
+pub fn forget_all(learned: &std::path::Path) -> Result<(), String> {
+    Store::forget_files_in_existing_dir(learned).map_err(|e| format!("learned words: {e}"))
 }
 
 #[cfg(test)]
@@ -417,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_empties_both_files_and_needs_the_folder() {
+    fn forgetting_keeps_the_chosen_abbreviations_and_needs_the_folder() {
         let dir = std::env::temp_dir().join(format!("wingosen-forget-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let learned = dir.join("learned-diacritics");
@@ -425,12 +418,12 @@ mod tests {
         std::fs::write(&learned, "x").unwrap();
         std::fs::write(dir.join("learned-diacritics.kept"), "x").unwrap();
         std::fs::write(&shorthand, "ko\t3\n").unwrap();
-        forget_all(&learned, &shorthand).unwrap();
+        forget_all(&learned).unwrap();
         assert!(!learned.exists());
         assert!(!dir.join("learned-diacritics.kept").exists());
-        assert_eq!(std::fs::read_to_string(&shorthand).unwrap(), "");
+        assert_eq!(std::fs::read_to_string(&shorthand).unwrap(), "ko\t3\n");
         std::fs::remove_dir_all(&dir).unwrap();
-        let err = forget_all(&dir.join("learned-diacritics"), &dir.join("kept-chat-shorthand")).unwrap_err();
+        let err = forget_all(&dir.join("learned-diacritics")).unwrap_err();
         assert!(err.contains("learned words"), "{err}");
         assert!(!dir.exists(), "no folder is made");
     }

@@ -71,10 +71,10 @@ DROP_SENTENCES = [
     (['d', 'CTRL', 'coongty ', 'BS', 'BS', 'BS', 'BS', 'BS', 'BS', 'BS', 'd', ' '], 'dd '),
 ]
 
-# Chat abbreviations (ChatShorthand on). Their counts are shared by every app
-# through one file, and by the cases: correct.py empties it before each app
-# and shows it after (it should hold bme 2 and ko 2). Case 0 is the control:
-# abbreviations expand at all.
+# Chat abbreviations (ChatShorthand on). The keys kept as typed are shared by
+# every app through one file, which taking back never writes: correct.py
+# empties it before each app and shows it after (it should stay empty). Case 0
+# is the control: abbreviations expand at all.
 SHORTHAND_SENTENCES = [
     ('ko ', 'không '),
     # Shift+Space may be an editor command: left to the app. Before 'ko' is
@@ -87,16 +87,16 @@ SHORTHAND_SENTENCES = [
     ('dc, ', 'được, '),
     (['ko ', 'BS'], 'ko'),
     (['ko ', 'BS', ' '], 'ko '),
-    # Taken back twice in a row, it stays as typed: the last case differs
-    # from the first only by the counts. Each starts on an empty field, since
+    # Taken back twice in a row, it still expands: keeping it as typed is a
+    # choice in the settings window. Each starts on an empty field, since
     # Notepad++ leaves a word end alone while its completion list is open, as
     # it is when the abbreviation is already in the document.
     ('bme ', 'bố mẹ '),
     (['bme ', 'BS'], 'bme'),
     (['bme ', 'BS'], 'bme'),
-    ('bme ', 'bme '),
-    # Used once with punctuation between two take-backs: not in a row, so
-    # it still expands (Chromium typed the punctuation from a preview).
+    ('bme ', 'bố mẹ '),
+    # Taken back around a use with punctuation, it still expands (Chromium
+    # typed the punctuation from a preview).
     # Notepad++ fails it: 'dc' is in the document after the take-back, so
     # its completion list is open at the word ends.
     (['dc ', 'BS', ' ', 'dc, ', 'dc ', 'BS', ' ', 'dc '], 'dc được, dc được '),
