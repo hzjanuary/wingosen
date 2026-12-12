@@ -1,7 +1,11 @@
 //! w and brackets through the word the service types, with each mode. Its
-//! own process: the typing settings are global.
+//! own process: the typing settings are global, so the tests take turns.
 
-use wingosen_typing::{BracketMode, TypingSettings, W2uMode, Word, set_settings, trailing_word};
+use std::sync::{Mutex, PoisonError};
+
+use wingosen_typing::{
+    BracketMode, TypingSettings, W2uMode, Word, composes_inside_words_only, set_settings, trailing_word,
+};
 
 /// Types `keys` as the in-place route does: a word end previewed first,
 /// a letter asked about first, the field synced after each key.
@@ -36,9 +40,11 @@ fn with(settings: TypingSettings, cases: &[(&str, &str)]) {
     }
 }
 
-// One test: the settings are global to the process.
+static TURN: Mutex<()> = Mutex::new(());
+
 #[test]
 fn w_and_brackets_follow_their_modes() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let telex = TypingSettings::default();
     // Not at the start (the default): "uw" and "nhw" give ư, "w" alone stays.
     with(
@@ -92,4 +98,29 @@ fn w_and_brackets_follow_their_modes() {
         },
         &[("w ", "ư "), ("[ ", "ơ "), ("t[ ", "tơ ")],
     );
+}
+
+/// Routes that read the word a key late read it first only for the keys
+/// `composes_inside_words_only` names: every other key must compose or not
+/// whatever word comes before it.
+#[test]
+fn only_the_named_keys_compose_by_the_word_before_them() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut named = 0;
+    for method in ["Telex", "VNI", "Telex + VNI + VIQR", "Microsoft layout"] {
+        for brackets in [BracketMode::Disabled, BracketMode::NonStart, BracketMode::Everywhere] {
+            set_settings(TypingSettings { input_method: method.into(), brackets, ..TypingSettings::default() });
+            for c in (' '..='~').filter(|c| !c.is_alphabetic()) {
+                let alone = Word::new().composes_with(c);
+                let mut after = Word::new();
+                after.sync("t");
+                if alone != after.composes_with(c) {
+                    assert!(composes_inside_words_only(c), "{c:?} with {method}, {brackets:?}");
+                    named += 1;
+                }
+            }
+        }
+    }
+    // The four brackets, with each input method that takes them.
+    assert!(named > 0);
 }

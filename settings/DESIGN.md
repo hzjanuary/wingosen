@@ -56,7 +56,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   the right). Gõ thử sits apart below the settings.
 - Gõ chữ: Kiểu gõ, Cách bỏ dấu, then "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
   BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
-  and Không, as on Linux). Both work with VNI too; Microsoft layout types ư and ơ on [ ] itself.
+  and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
+  is disabled while it is chosen, with a line that says so.
 - Đoán chữ: a switch card for adding marks ("Thêm dấu cho chữ gõ không dấu (Đoán dấu)", off by
   default), one for fixing mistyped words ("Sửa chữ gõ sai", on by default), each with an example at
   the typed size, then "Sửa mạnh tay đến đâu" (Thận trọng, Vừa, Mạnh), disabled rather than hidden

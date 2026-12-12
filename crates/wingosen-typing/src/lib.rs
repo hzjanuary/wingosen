@@ -54,6 +54,13 @@ fn where_mode(stored: &str) -> Option<u8> {
     }
 }
 
+/// Whether `ch` composes only inside a word, so that it is a letter or not
+/// by the word before it: brackets that type ơ ư except at a word start.
+/// A route that reads the word a key late must read it before asking.
+pub fn composes_inside_words_only(ch: char) -> bool {
+    matches!(ch, '[' | ']' | '{' | '}') && settings().brackets == BracketMode::NonStart
+}
+
 /// The W2U value as the core's mode; None for a value it does not name.
 pub fn w2u_mode(stored: &str) -> Option<W2uMode> {
     where_mode(stored).map(|m| [W2uMode::Disabled, W2uMode::NonStart, W2uMode::Everywhere][m as usize])

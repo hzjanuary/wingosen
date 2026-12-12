@@ -38,6 +38,7 @@ namespace NgoSen.Settings
             Tone.SelectedItem = Tone.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == tone);
             Select(W2u, Store.Get("W2U"));
             Select(Brackets, Store.Get("BracketTransform"));
+            ShowBracketsFor(Store.Get("InputMethod"));
             loading = false;
         }
 
@@ -53,6 +54,7 @@ namespace NgoSen.Settings
             if (Method.SelectedItem is string name)
             {
                 Example.Text = examples.TryGetValue(name, out var ex) ? ex : "";
+                ShowBracketsFor(name);
                 Save("InputMethod", name, "Kiểu gõ");
             }
         }
@@ -60,6 +62,16 @@ namespace NgoSen.Settings
         void OnTone(object sender, SelectionChangedEventArgs e)
         {
             if (Tone.SelectedItem is ComboBoxItem item) Save("ModernStyle", (string)item.Tag, "Cách bỏ dấu");
+        }
+
+        // The Microsoft layout types ư ơ on [ ] whatever the setting says.
+        void ShowBracketsFor(string method)
+        {
+            bool layout = method == "Microsoft layout";
+            Brackets.IsEnabled = !layout;
+            BracketHelp.Text = layout
+                ? "Kiểu Microsoft tự gõ [ ] ra ư ơ."
+                : "{ } ra Ơ Ư. Cần gõ dấu ngoặc thì chọn Không.";
         }
 
         // Store.Get gives one of the box's tags: the table's values.

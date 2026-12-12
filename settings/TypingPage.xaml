@@ -40,7 +40,7 @@
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock x:Name="WLabel" Text="Gõ w ra ư" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Khi w không đi sau u. uw luôn ra ư." FontSize="12" TextWrapping="Wrap"
+            <TextBlock Text="Với Telex, uw luôn ra ư dù chọn gì." FontSize="12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           </StackPanel>
         </ui:CardControl.Header>
@@ -56,7 +56,7 @@
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock x:Name="BracketLabel" Text="Gõ [ ] ra ơ ư" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="{}{ } ra Ơ Ư. Cần gõ dấu ngoặc thì chọn Không." FontSize="12" TextWrapping="Wrap"
+            <TextBlock x:Name="BracketHelp" Text="{}{ } ra Ơ Ư. Cần gõ dấu ngoặc thì chọn Không." FontSize="12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           </StackPanel>
         </ui:CardControl.Header>
