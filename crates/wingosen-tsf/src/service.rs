@@ -33,7 +33,7 @@ use windows::Win32::UI::TextServices::{
     TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_SHIFT, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{ConvertKey, LEAD_CHARS, 
+use wingosen_typing::{ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, 
     ConsoleTail, MAX_WORD_CHARS, ModifierTap, SlashRun, SwitchKey, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
@@ -103,6 +103,9 @@ enum Plan {
     /// Delete the last word through the app's window and compose it again
     /// from its keys with this letter (Excel's cell editor).
     Retype(char),
+    /// The second Space or hyphen of a pair: what the first one typed,
+    /// just before the caret, is replaced (". ", an em dash).
+    Quick(QuickEdit),
     /// Backspace right after a Space that dropped keys (`dduowjcd` gave
     /// `được `): the keys come back in place.
     TakeBack,
@@ -238,6 +241,9 @@ struct Inner {
     /// The conversion hotkey chosen, and the one TSF keeps for this thread.
     convert_key: Option<ConvertKey>,
     convert_preserved: Option<ConvertKey>,
+    /// Quick punctuation: which replacements are on, and the last key.
+    quick_options: QuickOptions,
+    quick: QuickPunct,
     /// A composition was open when the lock key went down: it ends at the
     /// press (a modifier), so its release cannot see the word any more.
     lock_had_comp: bool,
@@ -417,6 +423,8 @@ impl TextService {
                 preserved: None,
                 convert_key: None,
                 convert_preserved: None,
+                quick_options: QuickOptions::default(),
+                quick: QuickPunct::default(),
                 lock_had_comp: false,
                 lock_boundary: false,
                 tap_clicks: 0,
@@ -536,6 +544,24 @@ fn is_imm_emulated(ctx: &ITfContext) -> bool {
     let Ok(doc) = (unsafe { ctx.GetDocumentMgr() }) else { return false };
     let Ok(mgr) = doc.cast::<ITfCompartmentMgr>() else { return false };
     compartment(&mgr, &GUID_EMULATED_DOCUMENT_MGR).is_some_and(|v| v & 1 != 0)
+}
+
+static URL_SCOPE: [InputScope; 1] = [IS_URL];
+
+/// The caret, when nothing is selected and `edit.from` is just before it.
+fn quick_at_caret(ctx: &ITfContext, ec: u32, edit: QuickEdit) -> Result<Option<ITfRange>> {
+    if edit::selection_count(ctx, ec)? != 1 {
+        return Ok(None);
+    }
+    let Some(sel) = edit::selection(ctx, ec)? else { return Ok(None) };
+    if !edit::is_empty(&sel, ec)? {
+        return Ok(None);
+    }
+    let units = edit.from.encode_utf16().count();
+    let before = edit::text_before(&sel, ec, units)?;
+    // Chromium's contenteditable reports a trailing space as U+00A0.
+    let same = before == edit.from || (edit.from == " " && before == "\u{a0}");
+    Ok(same.then_some(sel))
 }
 
 /// The caret and the text before it, when the caret is still where the Space
@@ -873,7 +899,7 @@ impl TextService_Impl {
         // What the field does with this key is watched from here on, not
         // what it did with the last one.
         self.inner.borrow_mut().terminal.key();
-        let plan = self.plan_key(ctx, vk);
+        let plan = self.plan_quick(ctx, vk).unwrap_or_else(|| self.plan_key(ctx, vk));
         if plan != Plan::TakeBack && !matches!(plan, Plan::WindowTakeBack(..)) {
             // Only a Backspace right after the Space takes the keys back:
             // any other key ends it, even one the field then ignores.
@@ -883,6 +909,71 @@ impl TextService_Impl {
             inner.window_back_at = None;
         }
         plan
+    }
+
+    /// Quick punctuation, when the key is the second of a pair and the
+    /// first one's character is just before the caret, readable here.
+    /// Elsewhere (IMM32 apps, consoles, an open composition, keys sent as
+    /// keys) the key goes its usual way.
+    fn plan_quick(&self, ctx: &ITfContext, vk: usize) -> Option<Plan> {
+        let options = self.inner.borrow().quick_options;
+        if !options.any() || is_toggle_or_shift(vk) {
+            return None;
+        }
+        // Shift+Space may be an editor command, as at a word end.
+        let shifted_space = vk == 0x20 && key_down(VK_SHIFT.0);
+        let typed = if modifier_down() || shifted_space || !is_printable(vk) { None } else { typed_char(vk) };
+        let literal = typed == Some('-')
+            && (self.inner.borrow().console
+                || self.web_terminal_here()
+                || self.field_has_scope(ctx, &URL_SCOPE) == Some(true));
+        let edit = self.inner.borrow_mut().quick.key(typed, options, literal)?;
+        {
+            let inner = self.inner.borrow();
+            if inner.composition.is_some() || inner.as_keys || inner.console {
+                return None;
+            }
+        }
+        if is_imm_emulated(ctx) || read_only(ctx) {
+            return None;
+        }
+        let ready = Rc::new(Cell::new(false));
+        let ready2 = ready.clone();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            ready2.set(quick_at_caret(&ctx2, ec, edit)?.is_some());
+            Ok(())
+        });
+        if !ready.get() {
+            config::detail("quick: the first key's character is not before the caret");
+            return None;
+        }
+        Some(Plan::Quick(edit))
+    }
+
+    /// Writes a planned quick edit; false leaves the key to the app.
+    fn quick_write(&self, ctx: &ITfContext, edit: QuickEdit) -> bool {
+        let done = Rc::new(Cell::new(false));
+        let done2 = done.clone();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, true, move |ec| {
+            let Some(sel) = quick_at_caret(&ctx2, ec, edit)? else { return Ok(()) };
+            let units = edit.from.encode_utf16().count();
+            if let Some(r) = edit::write_before(ec, &sel, units, edit.to, 0)? {
+                edit::set_caret(&ctx2, ec, &r)?;
+            }
+            done2.set(true);
+            Ok(())
+        });
+        if done.get() {
+            // What the engine knew of the word before the caret is gone, and
+            // a Backspace must not bring keys back over the new text.
+            let mut inner = self.inner.borrow_mut();
+            inner.word.forget_take_back();
+            inner.word.moved();
+            config::detail("quick: replaced");
+        }
+        done.get()
     }
 
     fn plan_key(&self, ctx: &ITfContext, vk: usize) -> Plan {
@@ -3296,6 +3387,7 @@ impl TextService_Impl {
             inner.back_at = None;
             inner.window_back_at = None;
             inner.private = None;
+            inner.quick.forget();
             inner.word.reset();
             // A lock in the document left behind does not join words here.
             inner.set_lock_boundary(false);
@@ -3671,6 +3763,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.lock_key = config::lock_word_key();
                     inner.switch_key = config::switch_key();
                     inner.convert_key = config::convert_key();
+                    inner.quick_options = config::quick_options();
                     inner.retype = config::retype_after_switch();
                     inner.guess = config::guess_options();
                     inner.logging = config::reload_log_level() >= 1;
@@ -3877,6 +3970,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     })
                 }
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
+                Plan::Quick(edit) => self.quick_write(ctx, edit),
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
                     if !done {
@@ -4273,6 +4367,8 @@ impl TextService_Impl {
         inner.lock_key = config::lock_word_key();
         inner.switch_key = config::switch_key();
         inner.convert_key = config::convert_key();
+        inner.quick_options = config::quick_options();
+        inner.quick.forget();
         inner.retype = config::retype_after_switch();
         if !inner.retype {
             inner.kept.clear();
