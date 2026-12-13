@@ -88,6 +88,84 @@ pub fn convert(text: &str, settings: &ConvertSettings) -> Option<String> {
     convert_text(text, &settings.from, &settings.to, case, settings.strip_diacritics)
 }
 
+/// One change to make in the text, in UTF-16 units from its start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub start: usize,
+    pub len: usize,
+    pub insert: String,
+}
+
+/// `text` converted as a list of small edits, each word on its own, with
+/// what it keeps at either end left out: written in place, each letter keeps
+/// its own style, where a paste gives the whole text the first one's. When
+/// words converted alone do not join up to the text converted whole (title
+/// or sentence case looks across words), one edit over the whole text.
+/// `None` when nothing changes.
+pub fn in_place_edits(text: &str, settings: &ConvertSettings) -> Option<Vec<Edit>> {
+    let whole = convert(text, settings)?;
+    if whole == text {
+        return None;
+    }
+    let mut edits = Vec::new();
+    let mut joined = String::with_capacity(whole.len());
+    let mut at = 0;
+    for word in words(text) {
+        let converted = convert(word, settings)?;
+        joined.push_str(&converted);
+        if converted != word {
+            edits.push(trimmed(at, word, &converted));
+        }
+        at += word.encode_utf16().count();
+    }
+    if joined != whole {
+        return Some(vec![Edit { start: 0, len: text.encode_utf16().count(), insert: whole }]);
+    }
+    Some(edits)
+}
+
+/// The text cut into words and the spaces between them, all kept.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let first = rest.chars().next()?;
+        let space = first.is_whitespace();
+        let end = rest.find(|c: char| c.is_whitespace() != space).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        rest = after;
+        Some(word)
+    })
+}
+
+/// The edit turning `from`, at `at`, into `to`, without the letters both
+/// start or end with.
+fn trimmed(at: usize, from: &str, to: &str) -> Edit {
+    let head: usize = from.chars().zip(to.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
+    let (from_rest, to_rest) = (&from[head..], &to[head..]);
+    let tail: usize = from_rest
+        .chars()
+        .rev()
+        .zip(to_rest.chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum();
+    let removed = &from_rest[..from_rest.len() - tail];
+    Edit {
+        start: at + from[..head].encode_utf16().count(),
+        len: removed.encode_utf16().count(),
+        insert: to_rest[..to_rest.len() - tail].to_string(),
+    }
+}
+
+/// `text` with `edits` made, for checking them.
+pub fn apply_edits(text: &str, edits: &[Edit]) -> String {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    for e in edits.iter().rev() {
+        units.splice(e.start..e.start + e.len, e.insert.encode_utf16());
+    }
+    String::from_utf16_lossy(&units)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +342,52 @@ mod key_tests {
     fn unchanged_names_the_charset() {
         let m = ConvertMiss::Unchanged { from: "TCVN3 (ABC)".into() };
         assert!(m.message().contains("TCVN3 (ABC)"));
+    }
+}
+
+#[cfg(test)]
+mod in_place_tests {
+    use super::*;
+
+    #[test]
+    fn edits_touch_only_changed_letters() {
+        let s = ConvertSettings::default();
+        let text = "Céng hoµ x· héi";
+        let edits = in_place_edits(text, &s).unwrap();
+        assert_eq!(apply_edits(text, &edits), "Cộng hoà xã hội");
+        // One edit a word, each one letter long: "C", "ng", "ho", "x", "h", "i" stay.
+        assert_eq!(edits.len(), 4);
+        assert!(edits.iter().all(|e| e.len == 1));
+        assert_eq!(edits[0], Edit { start: 1, len: 1, insert: "ộ".into() });
+    }
+
+    #[test]
+    fn letters_written_in_two_codes_become_one() {
+        let s = convert_settings(Some("VNI Windows"), None, None, None);
+        let text = "Coäng hoøa";
+        let edits = in_place_edits(text, &s).unwrap();
+        assert_eq!(apply_edits(text, &edits), convert(text, &s).unwrap());
+        assert_eq!(edits[0], Edit { start: 1, len: 2, insert: "ộ".into() });
+    }
+
+    #[test]
+    fn case_across_words_is_one_edit() {
+        let s = convert_settings(None, None, Some(3), None);
+        let text = "céng hoµ. x· héi";
+        let edits = in_place_edits(text, &s).unwrap();
+        assert_eq!(apply_edits(text, &edits), convert(text, &s).unwrap());
+    }
+
+    #[test]
+    fn unchanged_text_has_no_edits() {
+        assert_eq!(in_place_edits("abc def", &ConvertSettings::default()), None);
+    }
+
+    #[test]
+    fn spaces_and_lines_are_kept() {
+        let s = ConvertSettings::default();
+        let text = "  Céng\r\n\thoµ  ";
+        let edits = in_place_edits(text, &s).unwrap();
+        assert_eq!(apply_edits(text, &edits), "  Cộng\r\n\thoà  ");
     }
 }
