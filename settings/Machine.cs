@@ -95,10 +95,13 @@ namespace NgoSen.Settings
             int others = 0;
             using (var profile = Registry.CurrentUser.OpenSubKey(@"Control Panel\International\User Profile"))
             {
-                if (profile?.GetValue("Languages") is string[] languages && languages.Contains("vi", StringComparer.OrdinalIgnoreCase))
-                    using (var vi = profile.OpenSubKey("vi"))
-                        others = vi?.GetValueNames().Count(v => v.StartsWith("042A:", StringComparison.OrdinalIgnoreCase)
-                            && !string.Equals(v, ours, StringComparison.OrdinalIgnoreCase)) ?? 0;
+                // Every language: the Vietnamese layout can also sit under English.
+                if (profile?.GetValue("Languages") is string[] languages)
+                    foreach (var name in languages)
+                        using (var lang = profile.OpenSubKey(name))
+                            others += lang?.GetValueNames().Count(v =>
+                                (v.StartsWith("042A:", StringComparison.OrdinalIgnoreCase) || v.EndsWith(":0000042A", StringComparison.OrdinalIgnoreCase))
+                                && !string.Equals(v, ours, StringComparison.OrdinalIgnoreCase)) ?? 0;
             }
             return new Check
             {
@@ -114,7 +117,7 @@ namespace NgoSen.Settings
         // Vietnamese typing programs that hook every key: with Ngo Sen on,
         // a word gets its marks twice. File names without ".exe".
         static readonly string[] VietnameseApps =
-            { "UniKeyNT", "UniKey", "EVKey64", "EVKey32", "EVKey", "OpenKey64", "OpenKey32", "OpenKey", "GoTiengViet" };
+            { "UniKeyNT", "UniKey", "EVKey64", "EVKey32", "EVKey", "OpenKey64", "OpenKey32", "OpenKey", "GoTiengViet", "GoTiengViet64" };
 
         static Check NoOtherVietnameseApp()
         {

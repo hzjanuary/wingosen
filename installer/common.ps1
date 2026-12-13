@@ -108,19 +108,21 @@ function Get-DefaultInputMethod {
 
 # Whether this script runs as the user signed in to this session. A standard
 # user who elevates with another account's password runs it as that account:
-# then the keyboards of the wrong user would be changed, so they are left alone.
-# True when it cannot tell (no Explorer in the session).
+# then the keyboards of the wrong user would be changed, so they are left
+# alone. False when it cannot tell: leaving them only costs the clean-up.
 function Test-SignedInUser {
     try {
         $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-        $shell = Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session" -ErrorAction Stop |
-            Select-Object -First 1
-        if (-not $shell) { return $true }
-        $owner = (Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -ErrorAction Stop).Sid
-        if (-not $owner) { return $true }
-        return $owner -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    } catch {
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session" -ErrorAction Stop)
+        if ($shells.Count -eq 0) { return $false }
+        foreach ($shell in $shells) {
+            $owner = Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -ErrorAction Stop
+            if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $me) { return $false }
+        }
         return $true
+    } catch {
+        return $false
     }
 }
 
@@ -130,15 +132,19 @@ function Add-TipToUser {
     $list = Get-WinUserLanguageList
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
     $others = @()
+    $signedIn = Test-SignedInUser
     if (-not $vi) {
+        # Keyboards saved by an earlier install went with the Vietnamese
+        # language the user removed since: they are not put back.
+        if ($signedIn -and (Test-Path $SavedInputMethodsKey)) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
         $list.Add('vi')
         $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
         # A new language comes with the Windows Vietnamese keyboard; keep only ours.
         $vi.InputMethodTips.Clear()
-    } elseif (Test-SignedInUser) {
+    } elseif ($signedIn) {
         $others = @($vi.InputMethodTips | Where-Object { $_ -ine $Tip })
     } else {
-        Write-Host 'Installed as another account than the signed-in user: other Vietnamese keyboards were left in the list.' -ForegroundColor Yellow
+        Write-Host 'Could not tell that this runs as the signed-in user: other Vietnamese keyboards were left in the list.' -ForegroundColor Yellow
     }
     $default = Get-DefaultInputMethod
     if ($others.Count -gt 0) {
@@ -156,7 +162,7 @@ function Add-TipToUser {
     Set-WinUserLanguageList $list -Force
     # A default that is one of the removed keyboards becomes Ngo Sen, also
     # when an earlier install removed it but failed before this step.
-    if ($default -and (@(Get-SavedInputMethods) -icontains $default)) { Set-WinDefaultInputMethodOverride -InputTip $Tip }
+    if ($signedIn -and $default -and (@(Get-SavedInputMethods) -icontains $default)) { Set-WinDefaultInputMethodOverride -InputTip $Tip }
     if ($others.Count -gt 0) {
         Write-Host "$($others.Count) other Vietnamese keyboard(s) taken off the language list; uninstalling $AppName puts them back."
     }
