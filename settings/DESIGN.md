@@ -51,7 +51,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   288px. Below 900 wide the pane folds to its icons and the wordmark hides.
-- Pages: Gõ chữ, Đoán chữ, Gõ tắt, Phím, Giao diện, Kiểm tra máy, Giới thiệu.
+- Pages: Gõ chữ, Đoán chữ, Gõ tắt, Chuyển mã, Phím, Giao diện, Kiểm tra máy, Giới thiệu.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
 - Gõ chữ: Kiểu gõ, Cách bỏ dấu, then "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
@@ -85,6 +85,13 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   or edit one macro line (Chữ tắt, Thay bằng, Thêm/Thay/Lưu) with a hint that says why a key is
   refused, then the table with search, import and export. Abbreviations and texts show at the
   typed size. Each add, edit, delete or import saves the whole table at once, with Undo.
+- Chuyển mã: Bảng mã (from, a swap button, to; the core's charsets, TCVN3 (ABC) to Unicode by default),
+  Chữ hoa, chữ thường (Giữ nguyên, CHỮ HOA, chữ thường, Hoa đầu câu, Hoa Mỗi Chữ) and a Bỏ dấu switch, the
+  Linux ConvertFrom, ConvertTo, ConvertCase and ConvertStripDiacritics. Then one card with Chữ gốc and
+  Kết quả side by side at the typed size, converted as the text changes, a status line, and Dán, Xoá,
+  Chép kết quả (the one primary button). The window converts through the installed input method's DLL
+  (`NgoSenConvertText`, which reads the saved settings), so the page and the conversion hotkey agree.
+  The swap is one change: Undo puts both boxes back.
 - Kiểm tra máy: one card with what the installer set up, read each time the page shows (Kiểm tra
   lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
   system's success colour, error circle in its critical colour; shape and words carry the state,
@@ -103,7 +110,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   hết, the expander, Gõ thử;
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
-  Xoá; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
+  Xoá; Chuyển mã: Từ bảng mã, Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
+  Dán, Xoá, Chép kết quả; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
   tra lại, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Mở website, Chép thông tin
   máy, Mở Messenger). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.

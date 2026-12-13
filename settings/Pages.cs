@@ -34,18 +34,33 @@ namespace NgoSen.Settings
             body.Margin = narrow ? new Thickness(16, 8, 16, 104) : new Thickness(32, 8, 40, 104);
 
         /// Saves a change and shows "Đã lưu" with Undo, or the error.
-        public static void Save(ISettingsPage page, string name, string value, string label)
+        public static void Save(ISettingsPage page, string name, string value, string label) =>
+            Save(page, label, (name, value));
+
+        /// Saves several settings as one change, which Undo puts back together.
+        public static void Save(ISettingsPage page, string label, params (string Name, string Value)[] changes)
         {
-            if (Store.Get(name) == value) return;
-            Saved saved;
-            try { saved = Store.Set(name, value); }
+            Saved last = null;
+            try
+            {
+                foreach (var (name, value) in changes)
+                {
+                    if (Store.Get(name) == value) continue;
+                    var saved = Store.Set(name, value);
+                    saved.Also = last;
+                    last = saved;
+                }
+            }
             catch (Exception e) when (Store.IsWriteError(e))
             {
+                // Puts back what this change already wrote.
+                try { if (last != null) Store.Undo(last); }
+                catch (Exception u) when (Store.IsWriteError(u)) { }
                 page.Reload();
                 MainWindow.ShowError($"Không lưu được “{label}”: Windows không cho ghi cài đặt.");
                 return;
             }
-            MainWindow.ShowSaved(label, saved);
+            if (last != null) MainWindow.ShowSaved(label, last);
         }
     }
 }

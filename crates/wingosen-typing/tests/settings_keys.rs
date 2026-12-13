@@ -247,3 +247,15 @@ fn switch_key_values_mean_what_the_window_says() {
     assert_eq!(switch_key(Some("win+space")), None);
     assert_eq!(SwitchKey::Off.label(), None);
 }
+
+#[test]
+fn convert_keys_are_the_cores_charsets_and_defaults() {
+    let from = key("ConvertFrom");
+    let to = key("ConvertTo");
+    assert_eq!(from.values, wingosen_typing::charsets());
+    assert_eq!(to.values, from.values);
+    let d = wingosen_typing::ConvertSettings::default();
+    assert_eq!((from.default.as_str(), to.default.as_str()), (d.from.as_str(), d.to.as_str()));
+    assert_eq!(key("ConvertCase").default, d.case.to_string());
+    assert_eq!(key("ConvertStripDiacritics").default, if d.strip_diacritics { "1" } else { "0" });
+}
