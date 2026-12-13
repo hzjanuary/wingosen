@@ -85,7 +85,8 @@ once and reach running apps. Pages:
 - Chuyển mã: converts pasted text between Vietnamese charsets (TCVN3, VNI Windows,
   VISCII, …, to Unicode by default), with letter case and diacritic removal, and copies the
   result. A key (Ctrl+Shift+F9 or Ctrl+Alt+F9, off by default) converts the text selected in
-  an app in place, through the clipboard, which it gives back afterwards.
+  an app in place: in Word letter by letter, each keeping its style; elsewhere through the
+  clipboard, which it gives back afterwards.
 - Phím: the lock key and the switch key.
 - Giao diện: colour icons or plain V / E letters in the taskbar.
 - Kiểm tra máy: checks what the installer set up, warns about another Vietnamese keyboard

@@ -45,6 +45,7 @@ use crate::config::{self, EditMode, Route, Transitory};
 use crate::edit::{self, EditSession};
 use crate::guard;
 use crate::imm;
+use crate::in_place::InPlace;
 use crate::repost;
 use crate::sta::Sta;
 
@@ -1921,6 +1922,43 @@ impl TextService_Impl {
         ran && done.get()
     }
 
+    /// The conversion key's first try, in the apps listed for it: the
+    /// selection converted where it stands, through TSF. The user's
+    /// clipboard is kept around the edit: Word writes the edited text to it.
+    fn convert_in_place(&self, ctx: &ITfContext) -> InPlace {
+        if !config::convert_in_place() || is_transitory(ctx) || is_imm_emulated(ctx) || read_only(ctx) {
+            return InPlace::Clipboard;
+        }
+        // The clipboard route then says it is already running.
+        if crate::convert_key::running() {
+            return InPlace::Clipboard;
+        }
+        // A conversion just before: its clipboard back first, or Word's copy
+        // from it would be kept as the user's.
+        crate::convert_key::settle_kept();
+        let kept = match crate::convert_key::keep_clipboard() {
+            Ok(kept) => kept,
+            Err(miss) => return InPlace::Miss(miss),
+        };
+        let settings = config::convert_settings();
+        let ctx2 = ctx.clone();
+        let out = Rc::new(RefCell::new(InPlace::Clipboard));
+        let out2 = out.clone();
+        let ran = self.edit(ctx, true, move |ec| {
+            *out2.borrow_mut() = crate::in_place::convert(&ctx2, ec, &settings)?;
+            Ok(())
+        });
+        let out = if ran { out.replace(InPlace::Clipboard) } else { InPlace::Clipboard };
+        // Unless the clipboard route comes next, which writes to it itself:
+        // also after a miss, as an edit may have been tried.
+        if !matches!(out, InPlace::Clipboard) {
+            crate::convert_key::after_edit(kept);
+        } else {
+            crate::convert_key::drop_kept();
+        }
+        out
+    }
+
     /// Runs `body` in a synchronous edit session, read/write or read-only.
     /// Returns false when the app does not grant one.
     fn edit(&self, ctx: &ITfContext, flags_rw: bool, body: impl FnOnce(u32) -> Result<()> + 'static) -> bool {
@@ -3556,6 +3594,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             repost::close();
             clickwatch::stop();
             crate::convert_key::cancel();
+            crate::convert_key::settle_kept();
             crate::notice::close();
             self.inner.borrow_mut().own_watch = false;
             forget_rescue(&mut self.inner.borrow_mut());
@@ -3938,10 +3977,23 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             let convert = self.inner.borrow().convert_preserved;
             if let Some(key) = convert.filter(|k| !guid.is_null() && unsafe { *guid } == convert_guid(*k)) {
                 self.inner.borrow_mut().tap.spoil();
+                // A key held down repeats: one conversion until it is let
+                // go, or a conversion that changes its own result (Unicode
+                // to VIQR doubles each backslash) would run again.
+                if held_since_press(0x78) {
+                    return Ok(true.into());
+                }
                 // The selection is what gets converted, not a word half typed.
                 self.end_any_composition(None);
                 config::log(&format!("convert key: {}", key.label()));
-                crate::convert_key::start();
+                match pic.as_ref().map(|ctx| self.convert_in_place(ctx)) {
+                    Some(InPlace::Done) => {}
+                    Some(InPlace::Miss(miss)) => {
+                        config::log(&format!("convert in place: {miss:?}"));
+                        crate::notice::show("Chưa chuyển mã", &miss.message());
+                    }
+                    Some(InPlace::Clipboard) | None => crate::convert_key::start(),
+                }
                 return Ok(true.into());
             }
             let key = self.inner.borrow().preserved;
@@ -4064,7 +4116,11 @@ pub fn switch_key_label() -> Option<&'static str> {
 /// Left open: a chord still held when the keys move to another app's thread,
 /// or read while an elevated window has the keyboard, may switch once more.
 fn switch_key_held(key: SwitchKey) -> bool {
-    let vk = if key == SwitchKey::AltZ { 0x5A } else { 0x20 };
+    held_since_press(if key == SwitchKey::AltZ { 0x5A } else { 0x20 })
+}
+
+/// Whether `vk` is still down since a press already handled: a repeat.
+fn held_since_press(vk: i32) -> bool {
     if SWITCH_HELD.get().is_some_and(|(held, _)| held == vk && key_is_down(vk)) {
         return true;
     }

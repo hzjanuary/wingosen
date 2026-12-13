@@ -57,7 +57,7 @@ pub fn is_empty(range: &ITfRange, ec: u32) -> Result<bool> {
     Ok(unsafe { range.IsEmpty(ec)? }.as_bool())
 }
 
-fn read(range: &ITfRange, ec: u32, max: usize) -> Result<String> {
+pub fn read(range: &ITfRange, ec: u32, max: usize) -> Result<String> {
     let mut buf = vec![0u16; max];
     let mut got = 0u32;
     unsafe { range.GetText(ec, 0, &mut buf, &mut got)? };
