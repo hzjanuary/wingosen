@@ -59,6 +59,11 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
   is disabled while it is chosen, with a line that says so. Last a switch, "Gõ nguyên chữ bắt đầu bằng
   /" (RawWordAfterSlash, on as on Linux), with `/dd → /dd    ./dd → ./dd` at the typed size.
+  Then two more switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
+  `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
+  typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
+  ". . "); the input method replaces the first character only where it can read it just before
+  the caret, so apps that report no text (LibreOffice, consoles) type the keys as usual.
 - Đoán chữ: a switch card for adding marks ("Thêm dấu cho chữ gõ không dấu (Đoán dấu)", off by
   default), one for fixing mistyped words ("Sửa chữ gõ sai", on by default), each with an example at
   the typed size, then "Sửa mạnh tay đến đâu" (Thận trọng, Vừa, Mạnh), disabled rather than hidden
@@ -116,7 +121,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 ## Keyboard
 
 - Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ w ra ư,
-  Gõ [ ] ra ơ ư, Gõ nguyên chữ bắt đầu bằng /, Gõ thử;
+  Gõ [ ] ra ơ ư, Gõ nguyên chữ bắt đầu bằng /, Hai dấu cách ra dấu chấm, Hai gạch nối ra gạch dài,
+  Gõ thử;
   Đoán chữ: the two switches, Sửa mạnh tay đến đâu, Học từ chữ bạn gõ, Giữ chữ như đã gõ, Quên
   hết, the expander, Gõ thử;
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's

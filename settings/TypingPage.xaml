@@ -83,6 +83,35 @@
                          AutomationProperties.LabeledBy="{Binding ElementName=SlashLabel}" />
       </ui:CardControl>
 
+      <!-- DoubleSpaceToPeriod and DoubleHyphenToEmDash, the Linux options, off by default as there. -->
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,4,0,4">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="PeriodLabel" Text="Hai dấu cách ra dấu chấm" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Gõ hai dấu cách liền nhau để kết câu." FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Text="xong␣␣ → xong. " TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch x:Name="Period" Checked="OnPeriod" Unchecked="OnPeriod"
+                         AutomationProperties.LabeledBy="{Binding ElementName=PeriodLabel}" />
+      </ui:CardControl>
+
+      <ui:CardControl Focusable="False" Padding="16,12">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="DashLabel" Text="Hai gạch nối ra gạch dài" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Trong cửa sổ dòng lệnh và ô địa chỉ, -- giữ nguyên." FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Text="a--b → a—b" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch x:Name="Dash" Checked="OnDash" Unchecked="OnDash"
+                         AutomationProperties.LabeledBy="{Binding ElementName=DashLabel}" />
+      </ui:CardControl>
+
       <ui:Card Padding="16,12,16,16" Margin="0,20,0,0">
         <StackPanel>
           <TextBlock x:Name="TryLabel" Text="Gõ thử" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
