@@ -87,6 +87,29 @@
           </DockPanel>
         </StackPanel>
       </Border>
+
+      <TextBlock Text="Chuyển mã ngay trong app" FontWeight="SemiBold" Margin="0,24,0,8"
+                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+
+      <!-- ConvertHotkey: off by default, as on Linux. -->
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="HotkeyLabel" Text="Phím chuyển mã" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Chọn chữ trong app rồi bấm phím này: Ngó Sen đổi đoạn đó theo bảng mã ở trên. Ctrl+Z trả lại chữ cũ. Thứ bạn đã chép vẫn còn trong clipboard."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ComboBox x:Name="Hotkey" MinWidth="200" SelectionChanged="OnHotkey"
+                  AutomationProperties.LabeledBy="{Binding ElementName=HotkeyLabel}">
+          <ComboBoxItem Content="Không dùng" Tag="off" />
+          <ComboBoxItem Content="Ctrl+Shift+F9" Tag="ctrl+shift+f9" />
+          <ComboBoxItem Content="Ctrl+Alt+F9" Tag="ctrl+alt+f9" />
+        </ComboBox>
+      </ui:CardControl>
+
+      <ui:InfoBar IsOpen="True" IsClosable="False" Severity="Informational" Padding="12"
+                  Message="Đoạn có nhiều kiểu chữ (đậm, nghiêng, cỡ khác nhau) sẽ thành một kiểu, theo chữ đầu đoạn. Nên chọn từng đoạn cùng kiểu, như chuyển tiêu đề riêng, thân bài riêng." />
     </StackPanel>
   </ScrollViewer>
 </Page>

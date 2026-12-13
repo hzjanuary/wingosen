@@ -17,7 +17,7 @@ mod shorthand;
 mod slash;
 mod tap;
 mod terminal;
-pub use convert::{ConvertSettings, charset, charsets, convert, convert_settings};
+pub use convert::{ConvertKey, copied_without_selection, ConvertMiss, ConvertSettings, charset, charsets, convert, convert_key, convert_settings, not_in_source};
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_strength, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
 pub use lists::{lists, preload_lists};

@@ -222,6 +222,12 @@ pub fn convert_settings() -> wingosen_typing::ConvertSettings {
     )
 }
 
+/// ConvertHotkey: the key that converts the selection in an app, off
+/// unless ctrl+shift+f9 or ctrl+alt+f9.
+pub fn convert_key() -> Option<wingosen_typing::ConvertKey> {
+    wingosen_typing::convert_key(string_value(&w!("ConvertHotkey")).as_deref())
+}
+
 /// RawWordAfterSlash: a word that starts with `/` is typed as it is, on
 /// unless 0, as on Linux.
 pub fn raw_after_slash() -> bool {
