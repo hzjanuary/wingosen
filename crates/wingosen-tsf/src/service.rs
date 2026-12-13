@@ -34,7 +34,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, 
-    ConsoleTail, MAX_WORD_CHARS, ModifierTap, SlashRun, SwitchKey, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
+    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, ModifierTap, SlashRun, SwitchKey, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
 
@@ -342,6 +342,8 @@ struct Inner {
     word_document: Option<(isize, isize)>,
     /// This process is listed in ConsoleProcs.
     force_console: bool,
+    /// How this process's console erases a character.
+    console_erase: ConsoleErase,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
     console: bool,
     /// What the console typed since its caret last jumped.
@@ -476,6 +478,7 @@ impl TextService {
                 word_watch: 0,
                 word_document: None,
                 force_console: false,
+                console_erase: ConsoleErase::Del,
                 console: false,
                 tail: ConsoleTail::default(),
                 slash: SlashRun::default(),
@@ -1728,7 +1731,7 @@ impl TextService_Impl {
             inner.word.set_line_macros(true);
             new
         };
-        let text = console_rewrite(&old, &new);
+        let text = console_rewrite(&old, &new, self.inner.borrow().console_erase);
         let done = self.commit_text(ctx, &text);
         // A new line starts, rewritten or not.
         self.inner.borrow_mut().tail.reset();
@@ -1740,7 +1743,7 @@ impl TextService_Impl {
         let start = std::time::Instant::now();
         let old = self.inner.borrow().tail.word().to_owned();
         let new = self.inner.borrow_mut().word.type_key(ch, &old).to_owned();
-        let text = console_rewrite(&old, &new);
+        let text = console_rewrite(&old, &new, self.inner.borrow().console_erase);
         let done = self.commit_text(ctx, &text);
         {
             let mut inner = self.inner.borrow_mut();
@@ -3894,6 +3897,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.ignore_after_caret = config::ignore_after_caret();
                     inner.console_del = config::console_del();
                     inner.force_console = config::listed_console();
+                    inner.console_erase = config::console_erase();
                     inner.lock_key = config::lock_word_key();
                     inner.switch_key = config::switch_key();
                     inner.convert_key = config::convert_key();

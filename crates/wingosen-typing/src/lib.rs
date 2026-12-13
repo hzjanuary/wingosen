@@ -1343,12 +1343,27 @@ impl ConsoleTail {
     }
 }
 
-/// What to send a console to turn `old` into `new`: one DEL per character
-/// to remove, then the new tail. Consoles turn DEL into Backspace; 0x08
-/// would arrive as Ctrl+Backspace, which deletes a whole word.
-pub fn console_rewrite(old: &str, new: &str) -> String {
+/// The character a console erases one character before the caret with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsoleErase {
+    /// DEL (0x7F): Windows Terminal turns it into Backspace, while 0x08
+    /// would arrive as Ctrl+Backspace, which deletes a whole word.
+    Del,
+    /// 0x08: the classic console (conhost) passes characters on as they
+    /// are; its line editors take 0x08 as Backspace, and cmd deletes a
+    /// whole word on DEL.
+    Backspace,
+}
+
+/// What to send a console to turn `old` into `new`: one erase character
+/// per character to remove, then the new tail.
+pub fn console_rewrite(old: &str, new: &str, erase: ConsoleErase) -> String {
     let (dels, tail) = suffix_edit(old, new);
-    let mut out = "\u{7f}".repeat(dels);
+    let mut out = match erase {
+        ConsoleErase::Del => "\u{7f}",
+        ConsoleErase::Backspace => "\u{8}",
+    }
+    .repeat(dels);
     out.push_str(tail);
     out
 }
@@ -2309,11 +2324,22 @@ mod tests {
 
     #[test]
     fn console_rewrite_uses_del() {
-        assert_eq!(console_rewrite("viêt", "việt"), "\u{7f}\u{7f}ệt");
-        assert_eq!(console_rewrite("dd", "đ"), "\u{7f}\u{7f}đ");
-        assert_eq!(console_rewrite("", "a"), "a");
+        let del = ConsoleErase::Del;
+        assert_eq!(console_rewrite("viêt", "việt", del), "\u{7f}\u{7f}ệt");
+        assert_eq!(console_rewrite("dd", "đ", del), "\u{7f}\u{7f}đ");
+        assert_eq!(console_rewrite("", "a", del), "a");
         // 0x08 would reach the shell as Ctrl+Backspace (delete word).
-        assert!(!console_rewrite("ab", "ác").contains('\u{8}'));
+        assert!(!console_rewrite("ab", "ác", del).contains('\u{8}'));
+    }
+
+    #[test]
+    fn classic_console_rewrite_uses_backspace() {
+        // The classic console's line editors take 0x08 as Backspace; cmd
+        // deletes a whole word on 0x7F and PSReadLine prints it as "^?".
+        let bs = ConsoleErase::Backspace;
+        assert_eq!(console_rewrite("tiê", "tiế", bs), "\u{8}ế");
+        assert_eq!(console_rewrite("dd", "đ", bs), "\u{8}\u{8}đ");
+        assert!(!console_rewrite("viêt", "việt", bs).contains('\u{7f}'));
     }
 
     /// Types `keys` into a console the way the text service does: letters

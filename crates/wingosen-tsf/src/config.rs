@@ -191,6 +191,17 @@ pub fn listed_console() -> bool {
     listed(&w!("ConsoleProcs"), "")
 }
 
+/// The classic console window is conhost.exe itself, and the input method
+/// runs in it; Windows Terminal and other terminals run it in their own
+/// process.
+pub fn console_erase() -> wingosen_typing::ConsoleErase {
+    let classic = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name()?.to_str().map(|n| n.eq_ignore_ascii_case("conhost.exe")))
+        .unwrap_or(false);
+    if classic { wingosen_typing::ConsoleErase::Backspace } else { wingosen_typing::ConsoleErase::Del }
+}
+
 /// InputMethod is one of the names Ngo Sen lists on Linux ("Telex", "VNI",
 /// "VIQR"...), Telex when unset. ModernStyle keeps the Linux option's name and
 /// default: 1 types "hoà", "thuý"; 0 types "hòa", "thúy". W2U and
