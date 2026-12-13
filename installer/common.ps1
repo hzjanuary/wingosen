@@ -19,6 +19,65 @@ public static extern bool MoveFileEx(string existing, string target, int flags);
 public static extern bool SystemParametersInfo(uint action, uint param, IntPtr pv, uint winIni);
 '@
 
+# What install.ps1 and uninstall.ps1 exit with, as Windows installers do:
+# done, failed (part may be changed; the message says what), refused before
+# anything changed, and done but a restart or sign-in is needed.
+$ExitDone = 0
+$ExitFailed = 1
+$ExitRefused = 2
+$ExitRestart = 3010
+
+# Set by -Quiet or NGOSEN_QUIET: run unattended, never wait for a key.
+function Test-Quiet([bool]$switch) {
+    $switch -or [bool]$env:NGOSEN_QUIET
+}
+
+function Exit-Installer([int]$code, [bool]$quiet) {
+    if (-not $quiet) { Read-Host 'Press Enter to close' | Out-Null }
+    exit $code
+}
+
+# The machine Windows runs on, not the one this process is built for: x64
+# PowerShell runs emulated on ARM64 Windows and reports AMD64 there.
+function Get-NativeMachine {
+    try {
+        Add-Type -Namespace NgoSen -Name Machine -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
+[DllImport("kernel32.dll")]
+public static extern IntPtr GetCurrentProcess();
+'@ -ErrorAction SilentlyContinue
+        $p = [uint16]0; $n = [uint16]0
+        if ([NgoSen.Machine]::IsWow64Process2([NgoSen.Machine]::GetCurrentProcess(), [ref]$p, [ref]$n)) {
+            switch ($n) { 0xAA64 { return 'ARM64' } 0x8664 { return 'AMD64' } 0x014C { return 'x86' } }
+        }
+    } catch {
+        # Windows 10 before 1709 has no IsWow64Process2.
+    }
+    (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
+}
+
+# Why this machine or process cannot run the install, or nothing. Checked
+# before anything is changed. The settings window needs .NET Framework 4.8.
+function Get-UnsupportedReason([switch]$Install) {
+    if ((Get-NativeMachine) -eq 'ARM64') {
+        return "$AppName does not support Windows on ARM yet: apps built for ARM could not load it."
+    }
+    if (-not [Environment]::Is64BitProcess) {
+        return 'Run this script with 64-bit PowerShell: 32-bit PowerShell installs to the wrong places.'
+    }
+    $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        return 'Run this script as an administrator.'
+    }
+    if ($Install) {
+        $ndp = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue
+        if (-not $ndp -or $ndp.Release -lt 528040) {
+            return "$AppName needs .NET Framework 4.8 (Windows 10 version 1903 or later has it): update Windows, then install again."
+        }
+    }
+}
+
 # The ways of typing that are still behind switches in the service, turned on
 # for test installs. Measured 6/6 in Notepad, Notepad++, VS Code, Edge,
 # Obsidian, MarkText, Electron, Windows Terminal and Alacritty.
@@ -207,8 +266,11 @@ function Remove-TipFromUser {
 function Remove-FileOrLater([string]$path) {
     Remove-Item $path -Force -ErrorAction SilentlyContinue
     if (Test-Path $path) {
-        # MOVEFILE_DELAY_UNTIL_REBOOT
-        [void][NgoSen.Native]::MoveFileEx($path, [NullString]::Value, 4)
+        # MOVEFILE_DELAY_UNTIL_REBOOT. Not queued either, a restart would not
+        # remove it: reporting it as pending would be wrong.
+        if (-not [NgoSen.Native]::MoveFileEx($path, [NullString]::Value, 4)) {
+            throw "$path could not be removed, now or at the next restart"
+        }
         return $false
     }
     return $true
@@ -493,8 +555,10 @@ function Move-OldData {
 }
 
 # The program folders of a build from before the rename, once nothing
-# registered points into them. Files still loaded go at the next restart.
+# registered points into them. Files still loaded go at the next restart;
+# returns how many.
 function Remove-OldInstall {
+    $later = 0
     foreach ($dir in $OldDest, $OldDest32) {
         if (-not (Test-Path $dir)) { continue }
         $left = 0
@@ -503,7 +567,23 @@ function Remove-OldInstall {
         }
         if ($left -eq 0) { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
         else { [void][NgoSen.Native]::MoveFileEx($dir, [NullString]::Value, 4) }
+        $later += $left
     }
+    $later
+}
+
+# Set when an install added Vietnamese, in a volatile key: Windows drops it
+# at sign-out, which is what the new keyboard needs. A second install before
+# then still asks for the sign-in.
+$SignInKey = 'Software\NgoSen\SignInPending'
+function Set-SignInPending {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($SignInKey, $true, [Microsoft.Win32.RegistryOptions]::Volatile)
+    $key.Close()
+}
+function Test-SignInPending {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($SignInKey)
+    if ($key) { $key.Close(); return $true }
+    $false
 }
 
 # The chat abbreviations the user keeps as typed are counted in this file,
@@ -703,7 +783,7 @@ function Remove-DiacriticsFiles {
     $left = 0
     foreach ($name in $DiacriticsFiles) {
         Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
-        [void](Remove-FileOrLater (Join-Path $Dest "$name.old"))
+        if (-not (Remove-FileOrLater (Join-Path $Dest "$name.old"))) { $left++ }
         $path = Join-Path $Dest $name
         if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
     }
