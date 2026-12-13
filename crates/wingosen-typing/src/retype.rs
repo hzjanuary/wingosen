@@ -118,11 +118,16 @@ fn runs(text: &str, in_word: impl Fn(char) -> bool) -> impl Iterator<Item = &str
 /// `keys` typed into an empty field, as the engine commits it, the last
 /// word ended as at a Space.
 fn type_keys(keys: &str, settings: &TypingSettings) -> Vec<String> {
-    let mut t = Typing::new(settings, lists());
+    // A pure run of keys: the core follows words that start with `/` itself.
+    let settings = TypingSettings { raw_after_slash: crate::raw_after_slash_on(), ..settings.clone() };
+    let mut t = Typing::new(&settings, lists());
     let mut out = Vec::new();
     for ch in keys.chars() {
-        t.key(Key::Char(ch));
-        out.push(t.take_commit());
+        let took = t.key(Key::Char(ch));
+        let commit = t.take_commit();
+        // A key the engine leaves to the field (a word that starts with `/`)
+        // is typed as it is after what it committed.
+        out.push(if took { commit } else { format!("{commit}{ch}") });
     }
     if !keys.ends_with(' ') {
         t.key(Key::Char(' '));

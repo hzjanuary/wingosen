@@ -78,8 +78,8 @@ The input method picks how to rewrite a word for each app:
 "Ngó Sen" in the Start menu, or "Cài đặt…" in the taskbar icon's menu. Changes save at
 once and reach running apps. Pages:
 
-- Gõ chữ: input method, tone placement, where `w` types `ư` and `[ ]` type `ơ ư`, a field
-  to try them.
+- Gõ chữ: input method, tone placement, where `w` types `ư` and `[ ]` type `ơ ư`, whether a
+  word that starts with `/` is typed as it is, a field to try them.
 - Gõ tắt: macros on/off, capitalization, chat abbreviations on/off with a list where each
   can be kept as typed, and the macro table with search, import and export.
 - Phím: the lock key and the switch key.

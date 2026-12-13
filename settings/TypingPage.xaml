@@ -52,7 +52,7 @@
         </ComboBox>
       </ui:CardControl>
 
-      <ui:CardControl Focusable="False" Padding="16,12">
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock x:Name="BracketLabel" Text="Gõ [ ] ra ơ ư" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -66,6 +66,21 @@
           <ComboBoxItem Content="Trừ đầu chữ: ch]a → chưa" Tag="non-start" />
           <ComboBoxItem Content="Cả đầu chữ: [ → ơ" Tag="everywhere" />
         </ComboBox>
+      </ui:CardControl>
+
+      <!-- RawWordAfterSlash, the Linux option. -->
+      <ui:CardControl Focusable="False" Padding="16,12">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="SlashLabel" Text="Gõ nguyên chữ bắt đầu bằng /" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Lệnh chat và đường dẫn giữ nguyên, ở đầu dòng hoặc sau dấu cách. và/hoặc vẫn có dấu." FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Text="/dd → /dd    ./dd → ./dd" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch x:Name="Slash" Checked="OnSlash" Unchecked="OnSlash"
+                         AutomationProperties.LabeledBy="{Binding ElementName=SlashLabel}" />
       </ui:CardControl>
 
       <ui:Card Padding="16,12,16,16" Margin="0,20,0,0">
