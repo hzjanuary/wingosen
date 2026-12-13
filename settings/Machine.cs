@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -80,7 +81,62 @@ namespace NgoSen.Settings
             // Windows taking Ctrl+Shift matters only while it is the switch key.
             if (Store.Get("SwitchKey") == "ctrl+shift") checks.Add(CtrlShiftFree());
             checks.Add(AppContainersRead());
+            checks.Add(NoOtherVietnameseKeyboard());
+            checks.Add(NoOtherVietnameseApp());
             return checks;
+        }
+
+        /// Other keyboards in the user's Vietnamese language (Windows' own
+        /// Telex or Number Key, its Vietnamese layout): the installer takes
+        /// them off, but Settings can add them back.
+        static Check NoOtherVietnameseKeyboard()
+        {
+            var ours = $"{Vietnamese:X4}:{Clsid}{ProfileId}";
+            int others = 0;
+            using (var profile = Registry.CurrentUser.OpenSubKey(@"Control Panel\International\User Profile"))
+            {
+                if (profile?.GetValue("Languages") is string[] languages && languages.Contains("vi", StringComparer.OrdinalIgnoreCase))
+                    using (var vi = profile.OpenSubKey("vi"))
+                        others = vi?.GetValueNames().Count(v => v.StartsWith("042A:", StringComparison.OrdinalIgnoreCase)
+                            && !string.Equals(v, ours, StringComparison.OrdinalIgnoreCase)) ?? 0;
+            }
+            return new Check
+            {
+                Title = "Không có bàn phím tiếng Việt khác",
+                Ok = others == 0,
+                Detail = others == 0
+                    ? "Win+Space không chuyển nhầm sang bộ gõ Telex của Windows."
+                    : "Tiếng Việt còn bàn phím khác (như Telex của Windows): Win+Space có thể chuyển nhầm sang đó. Gỡ nó trong Cài đặt của Windows, phần Ngôn ngữ (Time & language).",
+                Report = others == 0 ? "no other Vietnamese keyboard" : $"{others} other Vietnamese keyboard(s)",
+            };
+        }
+
+        // Vietnamese typing programs that hook every key: with Ngo Sen on,
+        // a word gets its marks twice. File names without ".exe".
+        static readonly string[] VietnameseApps =
+            { "UniKeyNT", "UniKey", "EVKey64", "EVKey32", "EVKey", "OpenKey64", "OpenKey32", "OpenKey", "GoTiengViet" };
+
+        static Check NoOtherVietnameseApp()
+        {
+            var running = new List<string>();
+            foreach (var p in Process.GetProcesses())
+            {
+                using (p)
+                {
+                    var hit = VietnameseApps.FirstOrDefault(n => string.Equals(n, p.ProcessName, StringComparison.OrdinalIgnoreCase));
+                    if (hit != null && !running.Contains(hit)) running.Add(hit);
+                }
+            }
+            var names = string.Join(", ", running.Select(n => n + ".exe"));
+            return new Check
+            {
+                Title = "Không có bộ gõ tiếng Việt khác đang chạy",
+                Ok = running.Count == 0,
+                Detail = running.Count == 0
+                    ? "Không thấy UniKey, EVKey, OpenKey hay GoTiengViet."
+                    : $"Đang chạy {names}: chữ có thể bị thêm dấu hai lần. Tắt nó (và bỏ khởi động cùng Windows) khi dùng Ngó Sen.",
+                Report = running.Count == 0 ? "no other Vietnamese typing app" : $"running: {names}",
+            };
         }
 
         static Check Registered()
