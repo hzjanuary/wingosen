@@ -22,6 +22,8 @@ namespace NgoSen.Settings
         public string Detail;
         // The same for the copied report, in English.
         public string Report;
+        // Whether running the installer again fixes it; otherwise Detail says what to do.
+        public bool InstallerFixes = true;
     }
 
     /// What the check page and the copied report say about this machine.
@@ -106,10 +108,11 @@ namespace NgoSen.Settings
             return new Check
             {
                 Title = "Không có bàn phím tiếng Việt khác",
+                InstallerFixes = false,
                 Ok = others == 0,
                 Detail = others == 0
                     ? "Win+Space không chuyển nhầm sang bộ gõ Telex của Windows."
-                    : "Tiếng Việt còn bàn phím khác (như Telex của Windows): Win+Space có thể chuyển nhầm sang đó. Gỡ nó trong Cài đặt của Windows, phần Ngôn ngữ (Time & language).",
+                    : "Còn bàn phím tiếng Việt khác (như Telex của Windows): Win+Space có thể chuyển nhầm sang đó. Gỡ nó trong Cài đặt của Windows, phần Ngôn ngữ (Time & language).",
                 Report = others == 0 ? "no other Vietnamese keyboard" : $"{others} other Vietnamese keyboard(s)",
             };
         }
@@ -138,6 +141,7 @@ namespace NgoSen.Settings
             return new Check
             {
                 Title = "Không có bộ gõ tiếng Việt khác đang chạy",
+                InstallerFixes = false,
                 Ok = running.Count == 0,
                 Detail = running.Count == 0
                     ? "Không thấy UniKey, EVKey, OpenKey hay GoTiengViet."

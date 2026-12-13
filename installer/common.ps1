@@ -136,7 +136,8 @@ function Add-TipToUser {
     if (-not $vi) {
         # Keyboards saved by an earlier install went with the Vietnamese
         # language the user removed since: they are not put back.
-        if ($signedIn -and (Test-Path $SavedInputMethodsKey)) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
+        # The backup and this list belong to the same account, whoever runs this.
+        if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
         $list.Add('vi')
         $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
         # A new language comes with the Windows Vietnamese keyboard; keep only ours.

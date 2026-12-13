@@ -56,9 +56,14 @@ namespace NgoSen.Settings
             }).ToList();
             var failed = checks.Count(c => !c.Ok);
             Summary.Text = failed == 0 ? "Mọi thứ đã sẵn sàng" : $"Có {failed} việc cần sửa";
+            var byInstaller = checks.Count(c => !c.Ok && c.InstallerFixes);
             SummaryHelp.Text = failed == 0
                 ? "Bộ cài đã làm đủ các việc dưới đây."
-                : "Chạy lại bộ cài Ngó Sen (install.cmd) để sửa, rồi bấm Kiểm tra lại.";
+                : byInstaller == failed
+                    ? "Chạy lại bộ cài Ngó Sen (install.cmd) để sửa, rồi bấm Kiểm tra lại."
+                    : byInstaller == 0
+                        ? "Làm theo hướng dẫn ở dòng bị lỗi, rồi bấm Kiểm tra lại."
+                        : "Làm theo hướng dẫn ở dòng có hướng dẫn riêng, chạy lại bộ cài Ngó Sen (install.cmd) cho các dòng còn lại, rồi bấm Kiểm tra lại.";
         }
 
         void ShowFolder()
