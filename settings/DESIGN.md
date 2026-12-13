@@ -93,8 +93,12 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   (`NgoSenConvertText`, which reads the saved settings), so the page and the conversion hotkey agree.
   The swap is one change: Undo puts both boxes back.
   Then "Chuyển mã ngay trong app": Phím chuyển mã (Không dùng, the default as on Linux, Ctrl+Shift+F9 as
-  in UniKey, Ctrl+Alt+F9) and an informational bar saying that text in several styles takes the first
-  one's style. The key works through the clipboard: once the keys are up, the input method sends
+  in UniKey, Ctrl+Alt+F9) and an informational bar saying that Word keeps each letter's style while
+  elsewhere text in several styles takes the first one's. In Word the input method replaces the
+  changed letters where they stand through TSF, the caret moved after each one first (Word styles
+  what an input method writes from the caret), all undone by one Ctrl+Z; Word copies the edited
+  text to the clipboard, so the user's clipboard is kept and put back around the edit. Elsewhere
+  the key works through the clipboard: once the keys are up, the input method sends
   Ctrl+C, converts, sends Ctrl+V, and puts the user's clipboard back, each write kept out of clipboard
   history. Text the source charset cannot hold (Unicode taken for TCVN3) is left alone, and so is
   VS Code's whole-line copy without a selection. When nothing is converted a notice in the screen's

@@ -109,7 +109,7 @@
       </ui:CardControl>
 
       <ui:InfoBar IsOpen="True" IsClosable="False" Severity="Informational" Padding="12"
-                  Message="Đoạn có nhiều kiểu chữ (đậm, nghiêng, cỡ khác nhau) sẽ thành một kiểu, theo chữ đầu đoạn. Nên chọn từng đoạn cùng kiểu, như chuyển tiêu đề riêng, thân bài riêng." />
+                  Message="Trong Word, chữ nào đậm, nghiêng, màu gì vẫn giữ nguyên. Ở app khác, đoạn có nhiều kiểu chữ sẽ thành một kiểu, theo chữ đầu đoạn: nên chọn từng đoạn cùng kiểu, như chuyển tiêu đề riêng, thân bài riêng." />
     </StackPanel>
   </ScrollViewer>
 </Page>
