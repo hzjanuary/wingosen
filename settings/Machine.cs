@@ -119,10 +119,14 @@ namespace NgoSen.Settings
         static Check NoOtherVietnameseApp()
         {
             var running = new List<string>();
+            // Only this session: a hook in another user's session cannot reach it.
+            int session;
+            using (var self = Process.GetCurrentProcess()) session = self.SessionId;
             foreach (var p in Process.GetProcesses())
             {
                 using (p)
                 {
+                    if (p.SessionId != session) continue;
                     var hit = VietnameseApps.FirstOrDefault(n => string.Equals(n, p.ProcessName, StringComparison.OrdinalIgnoreCase));
                     if (hit != null && !running.Contains(hit)) running.Add(hit);
                 }
