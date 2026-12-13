@@ -892,8 +892,9 @@ impl TextService_Impl {
             self.follow_slash(ctx);
         }
         let raw = self.inner.borrow().slash.raw();
-        if !composing {
-            // A composition keeps the kind of word it started as.
+        if !composing && !self.has_queue(ctx) {
+            // A composition keeps the kind of word it started as, and keys
+            // still queued are typed as the kind they were planned as.
             self.inner.borrow_mut().word.set_raw(raw);
         }
         // Replaying a remembered word (carry, recall) sends letter keys
@@ -1582,7 +1583,10 @@ impl TextService_Impl {
         let shortcut = modifier_down();
         let typed = match vk {
             _ if shortcut => None,
-            0x0D => Some('\n'),
+            // A single-line field may keep its text on Enter: where the field
+            // can be read, the next key reads it. A console starts a line.
+            0x0D if self.console_on() => Some('\n'),
+            0x0D => None,
             _ => letter_for(vk).or_else(|| is_printable(vk).then(|| typed_char(vk)).flatten()),
         };
         let mut inner = self.inner.borrow_mut();
