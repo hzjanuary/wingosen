@@ -1,4 +1,14 @@
+# Exits 0 when installed, 3010 when installed but a sign-in is needed first,
+# 2 when refused before anything changed, 1 when it failed (see common.ps1).
+param([switch]$Quiet)
 . (Join-Path $PSScriptRoot 'common.ps1')
+$quiet = Test-Quiet $Quiet
+$why = Get-UnsupportedReason -Install
+if ($why) {
+    Write-Host "Not installed: $why" -ForegroundColor Red
+    Exit-Installer $ExitRefused $quiet
+}
+$code = $ExitFailed
 try {
     $src = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf-*.dll' | Select-Object -First 1
     if (-not $src) { throw 'ngosen-tsf-*.dll not found next to install.ps1' }
@@ -40,13 +50,15 @@ try {
     Write-Host "$AppName installed: $dll"
     if ($hadVietnamese) {
         Write-Host 'Switch to it with Win+Space. Apps that were already open may need a restart.'
+        $code = $ExitDone
     } else {
         # Windows keeps the keyboard layout it loaded when Vietnamese was added
         # until the next sign-in; until then the number row types Vietnamese letters.
         Write-Host 'Vietnamese was added to your languages. Restart Windows (or sign out and in) once,' -ForegroundColor Yellow
         Write-Host "then switch to $AppName with Win+Space." -ForegroundColor Yellow
+        $code = $ExitRestart
     }
 } catch {
     Write-Host "Install failed: $_" -ForegroundColor Red
 }
-if (-not $env:NGOSEN_QUIET) { Read-Host 'Press Enter to close' }
+Exit-Installer $code $quiet

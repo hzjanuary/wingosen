@@ -1,4 +1,13 @@
+# Exits 0 when removed, 3010 when removed but files go at the next restart,
+# 2 when refused before anything changed, 1 when it failed (see common.ps1).
+param([switch]$Quiet)
 . (Join-Path $PSScriptRoot 'common.ps1')
+$quiet = Test-Quiet $Quiet
+$why = Get-UnsupportedReason
+if ($why) {
+    Write-Host "Not removed: $why" -ForegroundColor Red
+    Exit-Installer $ExitRefused $quiet
+}
 try {
     Stop-SettingsWindow
     # Settings saved by a build from before the rename hold its saved hotkeys.
@@ -30,11 +39,10 @@ try {
         Write-Host "$later file(s) are still loaded by running apps; Windows deletes them at the next restart."
     }
     Write-Host "$AppName removed."
-    $failed = $false
+    $code = if ($later -gt 0) { $ExitRestart } else { $ExitDone }
 } catch {
     Write-Host "Uninstall failed: $_" -ForegroundColor Red
-    $failed = $true
+    $code = $ExitFailed
 }
-if (-not $env:NGOSEN_QUIET) { Read-Host 'Press Enter to close' }
 # uninstall.cmd forgets what was learned only after a removal that worked.
-if ($failed) { exit 1 }
+Exit-Installer $code $quiet
