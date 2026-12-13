@@ -21,8 +21,13 @@ const IMR_DOCUMENTFEED: usize = 0x0007;
 const EM_GETSEL: u32 = 0x00B0;
 const EM_SETSEL: u32 = 0x00B1;
 const EM_REPLACESEL: u32 = 0x00C2;
+const EM_GETLIMITTEXT: u32 = 0x00D5;
 const ES_PASSWORD: i32 = 0x0020;
 const ES_READONLY: i32 = 0x0800;
+const ES_UPPERCASE: i32 = 0x0008;
+const ES_LOWERCASE: i32 = 0x0010;
+const ES_NUMBER: i32 = 0x2000;
+const ES_MULTILINE: i32 = 0x0004;
 
 /// RECONVERTSTRING from imm.h. Offsets of the composition and target are in
 /// bytes from the start of the string; lengths are in UTF-16 units.
@@ -245,13 +250,18 @@ pub fn document_feed(hwnd: HWND) -> Option<Feed> {
     Some(Feed { text, caret, edit_control: false })
 }
 
+/// Whether the window is a standard Edit control.
+pub fn is_edit_class(hwnd: HWND) -> bool {
+    let mut class = [0u16; 16];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Edit")
+}
+
 /// Standard Edit controls (rename boxes, Run, file dialogs) do not answer a
 /// document feed, but in their own process they give their text and caret
 /// when asked. Password fields are left alone, and so is a selection.
 fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
-    let mut class = [0u16; 16];
-    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
-    if !String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Edit") {
+    if !is_edit_class(hwnd) {
         return None;
     }
     if unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & ES_PASSWORD != 0 {
@@ -283,6 +293,23 @@ fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
     Some(Feed { text, caret: end as usize, edit_control: true })
 }
 
+/// Whether an Edit control takes an edit through EM_REPLACESEL as it would
+/// take typing: a multiline editor (Notepad), not read-only, and without a
+/// filter on what is typed (digits only, one case), which EM_REPLACESEL
+/// gets past. Single-line fields are left out: dialogs filter their keys in
+/// code (file names refuse `/`) and may cut text at their width.
+pub fn edit_takes_rewrites(hwnd: HWND) -> bool {
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+    style & ES_MULTILINE != 0 && style & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE) == 0
+}
+
+/// Whether replacing `units` before the caret with `text` stays within the
+/// control's length limit; past it, EM_REPLACESEL inserts only part.
+pub fn edit_fits(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> bool {
+    let limit = unsafe { SendMessageW(hwnd, EM_GETLIMITTEXT, None, None) }.0.max(0) as usize;
+    feed.text.len() - units + text.encode_utf16().count() <= limit
+}
+
 /// Whether an Edit control is read-only: it ignores typing, but not
 /// EM_REPLACESEL.
 pub fn edit_read_only(hwnd: HWND) -> bool {
@@ -294,6 +321,11 @@ pub fn edit_read_only(hwnd: HWND) -> bool {
 /// character, not on the key, so `send_backspaces` leaves some (Run) as is.
 pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> bool {
     let Some(start) = feed.caret.checked_sub(units) else { return false };
+    // A control at its length limit would delete and insert only part of
+    // the text: the edit is left to the keys instead.
+    if !edit_fits(hwnd, feed, units, text) {
+        return false;
+    }
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
     unsafe {
