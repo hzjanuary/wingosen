@@ -30,10 +30,10 @@ use windows::Win32::UI::TextServices::{
     ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
     ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfThreadMgrEx, TF_ANCHOR_END, TF_ANCHOR_START,
     TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_E_SYNCHRONOUS, TF_ES_ASYNC, TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC,
-    TF_MOD_ALT, TF_MOD_CONTROL, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
+    TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_SHIFT, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{LEAD_CHARS, 
+use wingosen_typing::{ConvertKey, LEAD_CHARS, 
     ConsoleTail, MAX_WORD_CHARS, ModifierTap, SlashRun, SwitchKey, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
@@ -234,6 +234,9 @@ struct Inner {
     switch_key: SwitchKey,
     /// The switch key TSF keeps for this thread (Alt+Z, Ctrl+Space).
     preserved: Option<SwitchKey>,
+    /// The conversion hotkey chosen, and the one TSF keeps for this thread.
+    convert_key: Option<ConvertKey>,
+    convert_preserved: Option<ConvertKey>,
     /// A composition was open when the lock key went down: it ends at the
     /// press (a modifier), so its release cannot see the word any more.
     lock_had_comp: bool,
@@ -411,6 +414,8 @@ impl TextService {
                 lock_key: Some(TapKey::Ctrl),
                 switch_key: SwitchKey::CtrlShift,
                 preserved: None,
+                convert_key: None,
+                convert_preserved: None,
                 lock_had_comp: false,
                 lock_boundary: false,
                 tap_clicks: 0,
@@ -3575,6 +3580,10 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                     if let Some(key) = preserved {
                         unpreserve(&km, key);
                     }
+                    let convert = self.inner.borrow_mut().convert_preserved.take();
+                    if let Some(key) = convert {
+                        unpreserve_convert(&km, key);
+                    }
                     forget_switch_held();
                     APPLIED_SWITCH.set(None);
                     let _ = unsafe { km.UnadviseKeyEventSink(tid) };
@@ -3620,6 +3629,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.force_console = config::listed_console();
                     inner.lock_key = config::lock_word_key();
                     inner.switch_key = config::switch_key();
+                    inner.convert_key = config::convert_key();
                     inner.retype = config::retype_after_switch();
                     inner.guess = config::guess_options();
                     inner.logging = config::reload_log_level() >= 1;
@@ -3637,6 +3647,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let key_sink: ITfKeyEventSink = self.to_interface();
                 unsafe { km.AdviseKeyEventSink(tid, &key_sink, true)? };
                 self.preserve_switch_key();
+                self.preserve_convert_key();
 
                 let source: ITfSource = tm.cast()?;
                 let tm_sink: ITfThreadMgrEventSink = self.to_interface();
@@ -3658,12 +3669,17 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             if activated.is_err() {
                 // Deactivate does not follow a failed activation.
                 self.unwatch_settings();
-                let (tm, preserved) = {
+                let (tm, preserved, convert) = {
                     let mut inner = self.inner.borrow_mut();
-                    (inner.thread_mgr.clone(), inner.preserved.take())
+                    (inner.thread_mgr.clone(), inner.preserved.take(), inner.convert_preserved.take())
                 };
-                if let (Some(key), Some(km)) = (preserved, tm.and_then(|tm| tm.cast::<ITfKeystrokeMgr>().ok())) {
-                    unpreserve(&km, key);
+                if let Some(km) = tm.and_then(|tm| tm.cast::<ITfKeystrokeMgr>().ok()) {
+                    if let Some(key) = preserved {
+                        unpreserve(&km, key);
+                    }
+                    if let Some(key) = convert {
+                        unpreserve_convert(&km, key);
+                    }
                 }
             }
             activated
@@ -3917,6 +3933,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnPreservedKey(&self, pic: Ref<ITfContext>, guid: *const GUID) -> Result<BOOL> {
         guard("OnPreservedKey", || {
+            let convert = self.inner.borrow().convert_preserved;
+            if let Some(key) = convert.filter(|k| !guid.is_null() && unsafe { *guid } == convert_guid(*k)) {
+                self.inner.borrow_mut().tap.spoil();
+                // The selection is what gets converted, not a word half typed.
+                self.end_any_composition(None);
+                config::log(&format!("convert key: {}", key.label()));
+                crate::convert_key::start();
+                return Ok(true.into());
+            }
             let key = self.inner.borrow().preserved;
             let Some(key) = key.filter(|k| !guid.is_null() && unsafe { *guid } == preserved_guid(*k)) else {
                 return Ok(false.into());
@@ -4085,13 +4110,32 @@ fn preserved_key(key: SwitchKey) -> Option<TF_PRESERVEDKEY> {
     }
 }
 
+fn convert_guid(key: ConvertKey) -> GUID {
+    match key {
+        ConvertKey::CtrlShiftF9 => GUID::from_u128(0x3c1d7e52_a0b4_4c8f_9d26_51e8f0b7a303),
+        ConvertKey::CtrlAltF9 => GUID::from_u128(0x3c1d7e52_a0b4_4c8f_9d26_51e8f0b7a304),
+    }
+}
+
+fn convert_prekey(key: ConvertKey) -> TF_PRESERVEDKEY {
+    const VK_F9: u32 = 0x78;
+    match key {
+        ConvertKey::CtrlShiftF9 => TF_PRESERVEDKEY { uVKey: VK_F9, uModifiers: TF_MOD_CONTROL | TF_MOD_SHIFT },
+        ConvertKey::CtrlAltF9 => TF_PRESERVEDKEY { uVKey: VK_F9, uModifiers: TF_MOD_CONTROL | TF_MOD_ALT },
+    }
+}
+
+fn unpreserve_convert(km: &ITfKeystrokeMgr, key: ConvertKey) {
+    let _ = unsafe { km.UnpreserveKey(&convert_guid(key), &convert_prekey(key)) };
+}
+
 fn unpreserve(km: &ITfKeystrokeMgr, key: SwitchKey) {
     if let Some(prekey) = preserved_key(key) {
         let _ = unsafe { km.UnpreserveKey(&preserved_guid(key), &prekey) };
     }
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
 }
@@ -4170,6 +4214,7 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
         inner.switch_key = config::switch_key();
+        inner.convert_key = config::convert_key();
         inner.retype = config::retype_after_switch();
         if !inner.retype {
             inner.kept.clear();
@@ -4180,6 +4225,7 @@ impl TextService_Impl {
         let button = inner.button.clone();
         drop(inner);
         self.preserve_switch_key();
+        self.preserve_convert_key();
         // Quên hết rings this too, once the files are forgotten.
         reload_learned();
         // The taskbar keeps the icon it last asked for.
@@ -4628,6 +4674,31 @@ impl TextService_Impl {
         }
         let kept = self.inner.borrow().preserved;
         APPLIED_SWITCH.set(if chosen == SwitchKey::CtrlShift { Some(chosen) } else { kept });
+    }
+
+    /// Keeps the conversion hotkey from the app, or gives back the one kept
+    /// before, on activation and when the settings change.
+    fn preserve_convert_key(&self) {
+        let (tm, tid, want, had) = {
+            let inner = self.inner.borrow();
+            (inner.thread_mgr.clone(), inner.tid, inner.convert_key, inner.convert_preserved)
+        };
+        if want == had {
+            return;
+        }
+        let Some(km) = tm.and_then(|tm| tm.cast::<ITfKeystrokeMgr>().ok()) else { return };
+        if let Some(had) = had {
+            unpreserve_convert(&km, had);
+        }
+        let mut kept = None;
+        if let Some(key) = want {
+            let desc: Vec<u16> = key.label().encode_utf16().collect();
+            match unsafe { km.PreserveKey(tid, &convert_guid(key), &convert_prekey(key), &desc) } {
+                Ok(()) => kept = Some(key),
+                Err(e) => config::log(&format!("convert key {}: not kept ({e})", key.label())),
+            }
+        }
+        self.inner.borrow_mut().convert_preserved = kept;
     }
 
     fn represerve(&self, tm: Option<ITfThreadMgr>, tid: u32, want: Option<SwitchKey>, had: Option<SwitchKey>) {

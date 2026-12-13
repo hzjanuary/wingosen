@@ -6,9 +6,11 @@
 mod attr;
 mod clickwatch;
 mod config;
+mod convert_key;
 mod edit;
 mod imm;
 mod langbar;
+mod notice;
 mod register;
 mod repost;
 mod service;
