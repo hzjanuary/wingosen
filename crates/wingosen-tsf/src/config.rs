@@ -210,6 +210,18 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     settings
 }
 
+/// Chuyển mã's settings, read at each conversion so the settings window's
+/// last change applies: ConvertFrom, ConvertTo, ConvertCase and
+/// ConvertStripDiacritics, the Linux names.
+pub fn convert_settings() -> wingosen_typing::ConvertSettings {
+    wingosen_typing::convert_settings(
+        string_value(&w!("ConvertFrom")).as_deref(),
+        string_value(&w!("ConvertTo")).as_deref(),
+        dword_value(&w!("ConvertCase")),
+        dword_value(&w!("ConvertStripDiacritics")),
+    )
+}
+
 /// RawWordAfterSlash: a word that starts with `/` is typed as it is, on
 /// unless 0, as on Linux.
 pub fn raw_after_slash() -> bool {

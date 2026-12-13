@@ -4,6 +4,7 @@
 # reads each key and uses the same default.
 # The macro table itself is not here: it is a list of lines kept in the
 # subkey Macros (value Table), which app containers may not read.
+# Convert*: the Linux names; ConvertCase 0 keep, 1 upper, 2 lower, 3 sentence, 4 title.
 # Log: 0 off, 1 events, 2 each key decision too; never the typed text.
 # name	type	default	values (| between them)
 InputMethod	string	Telex	Telex|VNI|Telex + VNI|Telex + VNI + VIQR|VIQR|Microsoft layout
@@ -22,4 +23,8 @@ FixTypos	dword	1	1|0
 GuessFixStrength	string	cautious	cautious|medium|strong
 LearnDiacritics	dword	1	1|0
 KeepAfter	dword	2	1|2|3
+ConvertFrom	string	TCVN3 (ABC)	Unicode|BKHCM 1|BKHCM 2|NCR Decimal|NCR Hex|TCVN3 (ABC)|UTF-8|Unicode C string Decimal|Unicode C string Hex|Unicode tổ hợp|VIQR|VISCII|VNI Windows|VPS|Vietware Full|Vietware X|Windows 1258 codepage
+ConvertTo	string	Unicode	Unicode|BKHCM 1|BKHCM 2|NCR Decimal|NCR Hex|TCVN3 (ABC)|UTF-8|Unicode C string Decimal|Unicode C string Hex|Unicode tổ hợp|VIQR|VISCII|VNI Windows|VPS|Vietware Full|Vietware X|Windows 1258 codepage
+ConvertCase	dword	0	0|1|2|3|4
+ConvertStripDiacritics	dword	0	1|0
 Log	dword	0	0|1|2

@@ -7,6 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 use ngosen_bamboo::typing::{Guessing, Key, Typing};
 
+mod convert;
 mod guess;
 mod learning;
 mod lists;
@@ -16,6 +17,7 @@ mod shorthand;
 mod slash;
 mod tap;
 mod terminal;
+pub use convert::{ConvertSettings, charset, charsets, convert, convert_settings};
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_strength, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
 pub use lists::{lists, preload_lists};

@@ -145,6 +145,40 @@ extern "system" fn NgoSenForgetLearned() -> i32 {
     }
 }
 
+/// Called by the settings window's Chuyển mã page: converts `len` UTF-16
+/// units at `text` with the stored Chuyển mã settings. Returns the result's
+/// length in UTF-16 units and writes it to `out` only when it fits in `cap`,
+/// so the caller asks again with a larger buffer; -1 for bad arguments, -2
+/// when the text could not be converted.
+///
+/// # Safety
+/// `text` points to `len` readable units and `out` to `cap` writable ones.
+#[unsafe(no_mangle)]
+unsafe extern "system" fn NgoSenConvertText(text: *const u16, len: i32, out: *mut u16, cap: i32) -> i32 {
+    let (Ok(len), Ok(cap)) = (usize::try_from(len), usize::try_from(cap)) else {
+        return -1;
+    };
+    if (text.is_null() && len > 0) || (out.is_null() && cap > 0) {
+        return -1;
+    }
+    // SAFETY: the caller passes `len` readable units.
+    let input = if len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(text, len) } };
+    let converted = catch_unwind(|| wingosen_typing::convert(&String::from_utf16_lossy(input), &config::convert_settings()));
+    let Ok(Some(converted)) = converted else {
+        config::log("convert: not converted");
+        return -2;
+    };
+    let units: Vec<u16> = converted.encode_utf16().collect();
+    let Ok(n) = i32::try_from(units.len()) else {
+        return -2;
+    };
+    if units.len() <= cap && !units.is_empty() {
+        // SAFETY: the caller passes `cap` writable units.
+        unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), out, units.len()) };
+    }
+    n
+}
+
 fn to_hresult(r: Result<()>) -> HRESULT {
     match r {
         Ok(()) => HRESULT(0),
