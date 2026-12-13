@@ -98,6 +98,9 @@ pub fn start() {
         config::log("convert key: already running");
         return;
     }
+    // An edit in place just before: settle its clipboard now, before the
+    // backup below and before our Ctrl+C could be taken for Word's copy.
+    settle_kept();
     // A run of this thread taken over as stale: its timer must not go on.
     if let Some(old) = RUN.take() {
         let _ = unsafe { KillTimer(None, old.timer) };
@@ -315,6 +318,8 @@ pub struct Kept {
     saved: Formats,
     seq: u32,
     timer: usize,
+    /// Checks left while the clipboard stays busy.
+    tries: u32,
 }
 
 thread_local! {
@@ -324,22 +329,33 @@ thread_local! {
 /// Keeps the clipboard before an edit in place; the miss when it cannot be.
 pub fn keep_clipboard() -> std::result::Result<Kept, ConvertMiss> {
     let seq = unsafe { GetClipboardSequenceNumber() };
-    match read_all() {
-        Ok(saved) => Ok(Kept { saved, seq, timer: 0 }),
+    let kept = match read_all() {
+        Ok(saved) => Ok(Kept { saved, seq, timer: 0, tries: KEPT_TRIES }),
         Err(Keep::Busy) => Err(ConvertMiss::ClipboardBusy),
         Err(Keep::TooBig) => Err(ConvertMiss::ClipboardTooBig),
+    };
+    if kept.is_err() {
+        end_owner();
     }
+    kept
+}
+
+/// Whether a clipboard-route run is going on in this process: an edit in
+/// place now could take its result for the user's clipboard.
+pub fn running() -> bool {
+    RUNNING.load(Ordering::Acquire) != 0
 }
 
 /// After the edit: gives the clipboard back if this process wrote to it,
-/// now and once more a little later, in case the app writes late.
+/// now and again a little later, in case the app writes late or the
+/// clipboard is busy.
 pub fn after_edit(mut kept: Kept) {
-    if give_back_kept(&kept) {
-        end_owner();
-        return;
-    }
     if let Some(old) = KEPT.take() {
         let _ = unsafe { KillTimer(None, old.timer) };
+    }
+    if give_back_kept(&kept) == Settled::Yes {
+        end_owner();
+        return;
     }
     kept.timer = unsafe { SetTimer(None, 0, KEPT_MS, Some(kept_tick)) };
     if kept.timer != 0 {
@@ -348,39 +364,80 @@ pub fn after_edit(mut kept: Kept) {
     end_owner();
 }
 
-/// How long after an edit in place a late write is looked for.
-const KEPT_MS: u32 = 600;
+/// When a late write is looked for after an edit in place, and how often
+/// while the clipboard stays busy.
+const KEPT_MS: u32 = 300;
+const KEPT_TRIES: u32 = 5;
 
 unsafe extern "system" fn kept_tick(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
-    let Some(kept) = KEPT.take() else { return };
-    let _ = unsafe { KillTimer(None, kept.timer) };
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| give_back_kept(&kept)));
+    let Some(mut kept) = KEPT.take() else { return };
+    let settled =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| give_back_kept(&kept))).unwrap_or(Settled::Yes);
+    kept.tries = kept.tries.saturating_sub(1);
+    // A busy clipboard is tried until the tries run out. No write yet gets
+    // one more look only: Word writes during the edit, and a copy the user
+    // makes later must not be taken for its.
+    let again = match settled {
+        Settled::Yes => false,
+        Settled::Busy => kept.tries > 0,
+        Settled::No => kept.tries + 1 >= KEPT_TRIES,
+    };
+    if again {
+        KEPT.set(Some(kept));
+    } else {
+        let _ = unsafe { KillTimer(None, kept.timer) };
+        if settled == Settled::Busy {
+            config::log("convert in place: clipboard not given back");
+        }
+    }
     end_owner();
 }
 
-/// Puts `kept` back when this process wrote to the clipboard since; true
-/// once there is nothing more to wait for.
-fn give_back_kept(kept: &Kept) -> bool {
+#[derive(PartialEq)]
+enum Settled {
+    /// Given back, or nothing to give back for.
+    Yes,
+    /// Nothing written yet.
+    No,
+    /// Written by this process, but the clipboard is busy.
+    Busy,
+}
+
+/// Puts `kept` back when this process wrote to the clipboard since.
+fn give_back_kept(kept: &Kept) -> Settled {
     if unsafe { GetClipboardSequenceNumber() } == kept.seq {
-        return false;
+        return Settled::No;
     }
     // A copy from another program is the user's: leave it.
-    if copied_here() && !matches!(write(&kept.saved, false), Write::Busy) {
-        config::log("convert in place: clipboard given back");
+    if !copied_here() {
+        return Settled::Yes;
     }
-    true
+    if matches!(write(&kept.saved, false), Write::Busy) {
+        return Settled::Busy;
+    }
+    config::log("convert in place: clipboard given back");
+    Settled::Yes
 }
 
 /// Lets go of a kept clipboard no edit was made after.
 pub fn drop_kept() {
-    end_owner();
+    if !running() {
+        end_owner();
+    }
 }
 
-/// Drops a pending check: the service is going away.
-pub fn cancel_kept() {
-    if let Some(kept) = KEPT.take() {
-        let _ = unsafe { KillTimer(None, kept.timer) };
-        give_back_kept(&kept);
+/// Settles a pending check at once, waiting a little for a busy
+/// clipboard: before the next conversion, or when the service goes away.
+pub fn settle_kept() {
+    let Some(kept) = KEPT.take() else { return };
+    let _ = unsafe { KillTimer(None, kept.timer) };
+    for _ in 0..10 {
+        if give_back_kept(&kept) != Settled::Busy {
+            break;
+        }
+        unsafe { Sleep(20) };
+    }
+    if !running() {
         end_owner();
     }
 }

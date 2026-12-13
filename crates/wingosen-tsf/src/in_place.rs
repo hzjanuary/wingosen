@@ -9,9 +9,13 @@ use wingosen_typing::{ConvertMiss, ConvertSettings, Edit};
 use crate::config;
 use crate::edit;
 
-/// Longer selections go through the clipboard: one edit session must not
-/// hold the app for long.
+/// Longer selections, or ones needing more edits, go through the
+/// clipboard: one edit session must not hold the app for long.
 const MAX_UNITS: usize = 100_000;
+const MAX_EDITS: usize = 5_000;
+/// The mark an app gives for an embedded object: written only through
+/// TSF's embedding calls, so such a selection goes through the clipboard.
+const OBJECT: char = '\u{FFFC}';
 
 pub enum InPlace {
     Done,
@@ -28,7 +32,7 @@ pub fn convert(ctx: &ITfContext, ec: u32, settings: &ConvertSettings) -> Result<
     }
     let text = edit::read(&sel, ec, MAX_UNITS + 1)?;
     let units: Vec<u16> = text.encode_utf16().collect();
-    if units.len() > MAX_UNITS {
+    if units.len() > MAX_UNITS || text.contains(OBJECT) {
         return Ok(InPlace::Clipboard);
     }
     if wingosen_typing::not_in_source(&text, settings) {
@@ -37,24 +41,23 @@ pub fn convert(ctx: &ITfContext, ec: u32, settings: &ConvertSettings) -> Result<
     let Some(edits) = wingosen_typing::in_place_edits(&text, settings) else {
         return Ok(InPlace::Miss(ConvertMiss::Unchanged { from: settings.from.clone() }));
     };
+    if edits.len() > MAX_EDITS {
+        return Ok(InPlace::Clipboard);
+    }
     // Every range is found and checked before anything changes: an app may
     // count hidden text or objects differently from the text it gives.
-    let mut ranges = Vec::with_capacity(edits.len());
-    for e in &edits {
-        match range_of(&sel, ec, e, &units)? {
-            Some(r) => ranges.push(r),
-            None => {
-                config::log("convert in place: ranges do not match the text");
-                return Ok(InPlace::Clipboard);
-            }
-        }
-    }
+    let Some(ranges) = ranges_of(&sel, ec, &edits, &units)? else {
+        config::log("convert in place: ranges do not match the text");
+        return Ok(InPlace::Clipboard);
+    };
     // The selection grows over what is written at its ends, to stay over
     // the whole converted text.
     unsafe { sel.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };
     // From the end, so the ranges still to write do not move.
     for (i, (r, e)) in ranges.iter().zip(&edits).enumerate().rev() {
         if let Err(err) = replace(ctx, r, ec, &e.insert) {
+            // The selection back as it was, for the clipboard route or the user.
+            let _ = select(ctx, ec, &sel);
             if i + 1 == edits.len() {
                 config::log(&format!("convert in place: refused: {err:?}"));
                 return Ok(InPlace::Clipboard);
@@ -81,28 +84,57 @@ fn replace(ctx: &ITfContext, r: &ITfRange, ec: u32, insert: &str) -> Result<()> 
         after.Collapse(ec, TF_ANCHOR_END)?;
         let _ = select(ctx, ec, &after);
         after.SetText(ec, 0, &insert)?;
-        r.SetText(ec, 0, &[])
+        if let Err(err) = r.SetText(ec, 0, &[]) {
+            // Not both the old letters and the new: take the new ones out.
+            let _ = after.SetText(ec, 0, &[]);
+            return Err(err);
+        }
+        Ok(())
     }
 }
 
-/// The range of `e` inside `sel`, when it holds the text `e` replaces.
-fn range_of(sel: &ITfRange, ec: u32, e: &Edit, units: &[u16]) -> Result<Option<ITfRange>> {
-    let r = unsafe { sel.Clone()? };
-    let (start, end) = (e.start as i32, (e.start + e.len) as i32);
+/// The range of each edit inside `sel`, each holding the text it replaces;
+/// None when the app counts positions otherwise than the text it gave (hidden
+/// text). Found walking forward once, not from the start for each edit.
+fn ranges_of(sel: &ITfRange, ec: u32, edits: &[Edit], units: &[u16]) -> Result<Option<Vec<ITfRange>>> {
     let mut moved = 0i32;
+    // The whole selection must span exactly the text read from it.
+    let end = unsafe { sel.Clone()? };
     unsafe {
-        r.Collapse(ec, TF_ANCHOR_START)?;
-        r.ShiftEnd(ec, end, &mut moved, std::ptr::null())?;
-        if moved != end {
-            return Ok(None);
-        }
-        r.ShiftStart(ec, start, &mut moved, std::ptr::null())?;
-        if moved != start {
+        end.Collapse(ec, TF_ANCHOR_START)?;
+        end.ShiftEnd(ec, units.len() as i32, &mut moved, std::ptr::null())?;
+        if moved != units.len() as i32 || !end.IsEqualEnd(ec, sel, TF_ANCHOR_END)?.as_bool() {
             return Ok(None);
         }
     }
-    let expected = String::from_utf16_lossy(&units[e.start..e.start + e.len]);
-    Ok((edit::read(&r, ec, e.len + 1)? == expected).then_some(r))
+    let cursor = unsafe { sel.Clone()? };
+    unsafe { cursor.Collapse(ec, TF_ANCHOR_START)? };
+    let mut at = 0usize;
+    let mut ranges = Vec::with_capacity(edits.len());
+    for e in edits {
+        let step = (e.start - at) as i32;
+        unsafe {
+            cursor.ShiftStart(ec, step, &mut moved, std::ptr::null())?;
+            if moved != step {
+                return Ok(None);
+            }
+            cursor.Collapse(ec, TF_ANCHOR_START)?;
+        }
+        at = e.start;
+        let r = unsafe { cursor.Clone()? };
+        unsafe {
+            r.ShiftEnd(ec, e.len as i32, &mut moved, std::ptr::null())?;
+            if moved != e.len as i32 {
+                return Ok(None);
+            }
+        }
+        let expected = String::from_utf16_lossy(&units[e.start..e.start + e.len]);
+        if edit::read(&r, ec, e.len + 1)? != expected {
+            return Ok(None);
+        }
+        ranges.push(r);
+    }
+    Ok(Some(ranges))
 }
 
 fn select(ctx: &ITfContext, ec: u32, range: &ITfRange) -> Result<()> {
