@@ -250,7 +250,7 @@ fn advance(run: &mut Run) -> Next {
             if !same_place(run) {
                 return Next::Miss(ConvertMiss::FocusMoved);
             }
-            if !matches!(write(&[(CF_UNICODETEXT, utf16z(&converted))], false), Write::Done) {
+            if !matches!(write(&[(CF_UNICODETEXT, utf16z(&converted))], Only::Any), Write::Done) {
                 return Next::Miss(ConvertMiss::ClipboardBusy);
             }
             // From here the clipboard holds our result: a miss gives it back.
@@ -301,7 +301,7 @@ fn clipboard_changed(run: &Run) -> bool {
 fn give_back(run: &mut Run) -> bool {
     let Some(saved) = run.saved.as_ref() else { return true };
     let only_ours = matches!(run.step, Step::Paste { .. });
-    let done = match write(saved, only_ours) {
+    let done = match write(saved, if only_ours { Only::Ours } else { Only::Any }) {
         // Partial: as much as could be put back; retrying would empty it again.
         Write::Done | Write::Partial | Write::NotOurs => true,
         Write::Busy => false,
@@ -412,8 +412,11 @@ fn give_back_kept(kept: &Kept) -> Settled {
     if !copied_here() {
         return Settled::Yes;
     }
-    if matches!(write(&kept.saved, false), Write::Busy) {
-        return Settled::Busy;
+    // Checked again under the lock: a copy may come in before it is taken.
+    match write(&kept.saved, Only::FromHere) {
+        Write::Busy => return Settled::Busy,
+        Write::NotOurs => return Settled::Yes,
+        _ => {}
     }
     config::log("convert in place: clipboard given back");
     Settled::Yes
@@ -602,6 +605,15 @@ fn metafile_bytes(handle: HANDLE, limit: usize) -> Result<Option<Vec<u8>>, ()> {
     Ok((read == size).then_some(bytes))
 }
 
+/// Whose clipboard `write` may replace, checked while holding it.
+enum Only {
+    Any,
+    /// Only while our window owns it.
+    Ours,
+    /// Only while a window of this process owns it.
+    FromHere,
+}
+
 enum Write {
     Done,
     /// Emptied, but a format could not be written.
@@ -614,15 +626,19 @@ enum Write {
 
 /// Replaces the clipboard with `formats`, kept out of clipboard history and
 /// the cloud clipboard: neither the result nor the user's own copy put back
-/// is a new copy. With `only_ours`, writes only while our window still owns
-/// the clipboard. Ownership, not the sequence number: on Windows 11 the
+/// is a new copy, and only as `only` allows. Ownership, not the sequence number: on Windows 11 the
 /// number had moved by then in every app tested, with nothing else copied.
-fn write(formats: &[(u32, Vec<u8>)], only_ours: bool) -> Write {
+fn write(formats: &[(u32, Vec<u8>)], only: Only) -> Write {
     let ours = owner();
     if unsafe { OpenClipboard(ours) }.is_err() {
         return Write::Busy;
     }
-    if only_ours && (ours.is_none() || unsafe { GetClipboardOwner() }.ok() != ours) {
+    let allowed = match only {
+        Only::Any => true,
+        Only::Ours => ours.is_some() && unsafe { GetClipboardOwner() }.ok() == ours,
+        Only::FromHere => copied_here(),
+    };
+    if !allowed {
         let _ = unsafe { CloseClipboard() };
         return Write::NotOurs;
     }

@@ -124,13 +124,21 @@ pub fn in_place_edits(text: &str, settings: &ConvertSettings) -> Option<Vec<Edit
     Some(edits)
 }
 
-/// The text cut into words and the spaces between them, all kept.
+/// The mark an app gives in its text for an embedded object (a picture).
+pub const OBJECT: char = '\u{FFFC}';
+
+fn apart(c: char) -> bool {
+    c.is_whitespace() || c == OBJECT
+}
+
+/// The text cut into words and what lies between them (spaces, embedded
+/// objects), all kept.
 fn words(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = text;
     std::iter::from_fn(move || {
         let first = rest.chars().next()?;
-        let space = first.is_whitespace();
-        let end = rest.find(|c: char| c.is_whitespace() != space).unwrap_or(rest.len());
+        let space = apart(first);
+        let end = rest.find(|c: char| apart(c) != space).unwrap_or(rest.len());
         let (word, after) = rest.split_at(end);
         rest = after;
         Some(word)
@@ -245,6 +253,12 @@ pub enum ConvertMiss {
     KeysNotSent,
     /// Another window or field took the keys before the paste.
     FocusMoved,
+    /// A picture or object sits where letters must change.
+    HasObject,
+    /// The selection is in several pieces.
+    ManySelections,
+    /// The app refused the edit.
+    Refused,
 }
 
 impl ConvertMiss {
@@ -267,6 +281,11 @@ impl ConvertMiss {
             }
             ConvertMiss::KeysNotSent => "Windows không cho gửi phím vào app này, thường vì app chạy với quyền quản trị.".into(),
             ConvertMiss::FocusMoved => "Con trỏ đã sang ô khác trước khi kịp dán. Bôi đen lại rồi bấm phím.".into(),
+            ConvertMiss::HasObject => {
+                "Đoạn đã chọn có hình hoặc đối tượng chen giữa chữ cần đổi. Chọn riêng phần chữ rồi bấm lại phím.".into()
+            }
+            ConvertMiss::ManySelections => "Đang chọn nhiều đoạn rời nhau. Chọn một đoạn liền rồi bấm lại phím.".into(),
+            ConvertMiss::Refused => "App không cho sửa đoạn này, có thể vì đoạn đang bị khoá.".into(),
         }
     }
 }
@@ -376,6 +395,18 @@ mod in_place_tests {
         let text = "céng hoµ. x· héi";
         let edits = in_place_edits(text, &s).unwrap();
         assert_eq!(apply_edits(text, &edits), convert(text, &s).unwrap());
+    }
+
+    #[test]
+    fn objects_are_left_out_of_edits() {
+        let s = ConvertSettings::default();
+        let text = "Céng\u{FFFC}hoµ";
+        let edits = in_place_edits(text, &s).unwrap();
+        assert_eq!(apply_edits(text, &edits), "Cộng\u{FFFC}hoà");
+        let units: Vec<u16> = text.encode_utf16().collect();
+        for e in &edits {
+            assert!(!String::from_utf16_lossy(&units[e.start..e.start + e.len]).contains(OBJECT));
+        }
     }
 
     #[test]

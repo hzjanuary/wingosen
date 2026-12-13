@@ -18,7 +18,7 @@ mod slash;
 mod tap;
 mod terminal;
 pub use convert::{
-    ConvertKey, ConvertMiss, ConvertSettings, Edit, apply_edits, charset, charsets, convert, convert_key, convert_settings,
+    ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
     copied_without_selection, in_place_edits, not_in_source,
 };
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_strength, guess_options, preload_store, store};

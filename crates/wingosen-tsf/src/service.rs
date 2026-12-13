@@ -1949,8 +1949,9 @@ impl TextService_Impl {
             Ok(())
         });
         let out = if ran { out.replace(InPlace::Clipboard) } else { InPlace::Clipboard };
-        // Only after an edit: the clipboard route, next, writes to it itself.
-        if matches!(out, InPlace::Done) {
+        // Unless the clipboard route comes next, which writes to it itself:
+        // also after a miss, as an edit may have been tried.
+        if !matches!(out, InPlace::Clipboard) {
             crate::convert_key::after_edit(kept);
         } else {
             crate::convert_key::drop_kept();

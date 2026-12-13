@@ -13,9 +13,7 @@ use crate::edit;
 /// clipboard: one edit session must not hold the app for long.
 const MAX_UNITS: usize = 100_000;
 const MAX_EDITS: usize = 5_000;
-/// The mark an app gives for an embedded object: written only through
-/// TSF's embedding calls, so such a selection goes through the clipboard.
-const OBJECT: char = '\u{FFFC}';
+
 
 pub enum InPlace {
     Done,
@@ -26,13 +24,16 @@ pub enum InPlace {
 
 /// Converts the selection of `ctx` in place, inside the edit session `ec`.
 pub fn convert(ctx: &ITfContext, ec: u32, settings: &ConvertSettings) -> Result<InPlace> {
+    if edit::selection_count(ctx, ec)? > 1 {
+        return Ok(InPlace::Miss(ConvertMiss::ManySelections));
+    }
     let Some(sel) = edit::selection(ctx, ec)? else { return Ok(InPlace::Clipboard) };
     if edit::is_empty(&sel, ec)? {
         return Ok(InPlace::Miss(ConvertMiss::NothingCopied));
     }
     let text = edit::read(&sel, ec, MAX_UNITS + 1)?;
     let units: Vec<u16> = text.encode_utf16().collect();
-    if units.len() > MAX_UNITS || text.contains(OBJECT) {
+    if units.len() > MAX_UNITS {
         return Ok(InPlace::Clipboard);
     }
     if wingosen_typing::not_in_source(&text, settings) {
@@ -43,6 +44,12 @@ pub fn convert(ctx: &ITfContext, ec: u32, settings: &ConvertSettings) -> Result<
     };
     if edits.len() > MAX_EDITS {
         return Ok(InPlace::Clipboard);
+    }
+    // Objects are kept out of the edits, but one edit over the whole text
+    // (title or sentence case) can hold one. Pasting through the clipboard
+    // would drop it too: a paste of text alone.
+    if edits.iter().any(|e| String::from_utf16_lossy(&units[e.start..e.start + e.len]).contains(wingosen_typing::OBJECT)) {
+        return Ok(InPlace::Miss(ConvertMiss::HasObject));
     }
     // Every range is found and checked before anything changes: an app may
     // count hidden text or objects differently from the text it gives.
@@ -58,9 +65,11 @@ pub fn convert(ctx: &ITfContext, ec: u32, settings: &ConvertSettings) -> Result<
         if let Err(err) = replace(ctx, r, ec, &e.insert) {
             // The selection back as it was, for the clipboard route or the user.
             let _ = select(ctx, ec, &sel);
+            // Not the clipboard route: Word may have copied the selection
+            // already, which that route would keep as the user's.
             if i + 1 == edits.len() {
                 config::log(&format!("convert in place: refused: {err:?}"));
-                return Ok(InPlace::Clipboard);
+                return Ok(InPlace::Miss(ConvertMiss::Refused));
             }
             config::log(&format!("convert in place: stopped after {} of {} edits", edits.len() - 1 - i, edits.len()));
             return Ok(InPlace::Done);
