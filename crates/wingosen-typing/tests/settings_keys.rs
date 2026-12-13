@@ -259,3 +259,12 @@ fn convert_keys_are_the_cores_charsets_and_defaults() {
     assert_eq!(key("ConvertCase").default, d.case.to_string());
     assert_eq!(key("ConvertStripDiacritics").default, if d.strip_diacritics { "1" } else { "0" });
 }
+
+#[test]
+fn convert_hotkey_values_are_the_keys_the_input_method_knows() {
+    use wingosen_typing::{ConvertKey, convert_key};
+    let k = key("ConvertHotkey");
+    let keys: Vec<_> = k.values.iter().map(|v| convert_key(Some(v))).collect();
+    assert_eq!(keys, [None, Some(ConvertKey::CtrlShiftF9), Some(ConvertKey::CtrlAltF9)]);
+    assert_eq!(convert_key(Some(&k.default)), None);
+}

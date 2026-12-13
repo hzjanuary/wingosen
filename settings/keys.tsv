@@ -27,4 +27,5 @@ ConvertFrom	string	TCVN3 (ABC)	Unicode|BKHCM 1|BKHCM 2|NCR Decimal|NCR Hex|TCVN3
 ConvertTo	string	Unicode	Unicode|BKHCM 1|BKHCM 2|NCR Decimal|NCR Hex|TCVN3 (ABC)|UTF-8|Unicode C string Decimal|Unicode C string Hex|Unicode tổ hợp|VIQR|VISCII|VNI Windows|VPS|Vietware Full|Vietware X|Windows 1258 codepage
 ConvertCase	dword	0	0|1|2|3|4
 ConvertStripDiacritics	dword	0	1|0
+ConvertHotkey	string	off	off|ctrl+shift+f9|ctrl+alt+f9
 Log	dword	0	0|1|2
