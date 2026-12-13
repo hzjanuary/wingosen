@@ -34,7 +34,7 @@ try {
         else { [void][NgoSen.Native]::MoveFileEx($dir, [NullString]::Value, 4) }
         $later += $left
     }
-    Remove-OldInstall
+    $later += Remove-OldInstall
     if ($later -gt 0) {
         Write-Host "$later file(s) are still loaded by running apps; Windows deletes them at the next restart."
     }

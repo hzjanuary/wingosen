@@ -6,3 +6,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process powers
 set rc=%errorlevel%
 if not "%rc%"=="0" if not "%rc%"=="3010" exit /b %rc%
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0forget-learned.ps1"
+if errorlevel 1 exit /b 1
+exit /b %rc%

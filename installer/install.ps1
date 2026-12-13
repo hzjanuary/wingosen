@@ -46,9 +46,10 @@ try {
     try { Disable-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
 
     Remove-OldFiles
-    Remove-OldInstall
+    [void](Remove-OldInstall)
     Write-Host "$AppName installed: $dll"
-    if ($hadVietnamese) {
+    if (-not $hadVietnamese) { Set-SignInPending }
+    if ($hadVietnamese -and -not (Test-SignInPending)) {
         Write-Host 'Switch to it with Win+Space. Apps that were already open may need a restart.'
         $code = $ExitDone
     } else {

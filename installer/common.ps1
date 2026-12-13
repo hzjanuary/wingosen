@@ -1,4 +1,10 @@
 $ErrorActionPreference = 'Stop'
+# Refused here, before the paths below: 32-bit Windows has no ProgramFiles(x86).
+if (-not [Environment]::Is64BitOperatingSystem) {
+    Write-Host 'Nothing changed: this input method needs 64-bit Windows.' -ForegroundColor Red
+    if (-not $env:NGOSEN_QUIET) { Read-Host 'Press Enter to close' | Out-Null }
+    exit 2
+}
 $Clsid = '{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}'
 $ProfileId = '{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'
 $Tip = "042A:$Clsid$ProfileId"
@@ -60,9 +66,6 @@ public static extern IntPtr GetCurrentProcess();
 # Why this machine or process cannot run the install, or nothing. Checked
 # before anything is changed. The settings window needs .NET Framework 4.8.
 function Get-UnsupportedReason([switch]$Install) {
-    if (-not [Environment]::Is64BitOperatingSystem) {
-        return "$AppName needs 64-bit Windows."
-    }
     if ((Get-NativeMachine) -eq 'ARM64') {
         return "$AppName does not support Windows on ARM yet: apps built for ARM could not load it."
     }
@@ -269,8 +272,11 @@ function Remove-TipFromUser {
 function Remove-FileOrLater([string]$path) {
     Remove-Item $path -Force -ErrorAction SilentlyContinue
     if (Test-Path $path) {
-        # MOVEFILE_DELAY_UNTIL_REBOOT
-        [void][NgoSen.Native]::MoveFileEx($path, [NullString]::Value, 4)
+        # MOVEFILE_DELAY_UNTIL_REBOOT. Not queued either, a restart would not
+        # remove it: reporting it as pending would be wrong.
+        if (-not [NgoSen.Native]::MoveFileEx($path, [NullString]::Value, 4)) {
+            throw "$path could not be removed, now or at the next restart"
+        }
         return $false
     }
     return $true
@@ -555,8 +561,10 @@ function Move-OldData {
 }
 
 # The program folders of a build from before the rename, once nothing
-# registered points into them. Files still loaded go at the next restart.
+# registered points into them. Files still loaded go at the next restart;
+# returns how many.
 function Remove-OldInstall {
+    $later = 0
     foreach ($dir in $OldDest, $OldDest32) {
         if (-not (Test-Path $dir)) { continue }
         $left = 0
@@ -565,7 +573,23 @@ function Remove-OldInstall {
         }
         if ($left -eq 0) { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
         else { [void][NgoSen.Native]::MoveFileEx($dir, [NullString]::Value, 4) }
+        $later += $left
     }
+    $later
+}
+
+# Set when an install added Vietnamese, in a volatile key: Windows drops it
+# at sign-out, which is what the new keyboard needs. A second install before
+# then still asks for the sign-in.
+$SignInKey = 'Software\NgoSen\SignInPending'
+function Set-SignInPending {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($SignInKey, $true, [Microsoft.Win32.RegistryOptions]::Volatile)
+    $key.Close()
+}
+function Test-SignInPending {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($SignInKey)
+    if ($key) { $key.Close(); return $true }
+    $false
 }
 
 # The chat abbreviations the user keeps as typed are counted in this file,
