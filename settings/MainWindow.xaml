@@ -32,6 +32,8 @@
                                TargetPageType="{x:Type local:GuessPage}" />
         <ui:NavigationViewItem Content="Gõ tắt" Icon="{ui:SymbolIcon TextExpand24}"
                                TargetPageType="{x:Type local:MacrosPage}" />
+        <ui:NavigationViewItem Content="Chuyển mã" Icon="{ui:SymbolIcon ArrowSwap24}"
+                               TargetPageType="{x:Type local:ConvertPage}" />
         <ui:NavigationViewItem Content="Phím" Icon="{ui:SymbolIcon KeyboardShift24}"
                                TargetPageType="{x:Type local:KeysPage}" />
         <ui:NavigationViewItem Content="Giao diện" Icon="{ui:SymbolIcon PaintBrush24}"

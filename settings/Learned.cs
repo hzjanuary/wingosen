@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
-using Microsoft.Win32;
 
 namespace NgoSen.Settings
 {
@@ -14,15 +13,6 @@ namespace NgoSen.Settings
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         delegate int ForgetFn();
-
-        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
-
-        [DllImport("kernel32", CharSet = CharSet.Ansi, ExactSpelling = true)]
-        static extern IntPtr GetProcAddress(IntPtr module, string name);
-
-        // Resolves the DLL's own imports from its folder.
-        const uint LoadWithAlteredSearchPath = 0x8;
 
         /// Makes the folder the input method writes into. Only the installer
         /// made it, for the account that ran it; apps never make it, as one a
@@ -37,17 +27,10 @@ namespace NgoSen.Settings
         public static Result ForgetAll()
         {
             EnsureFolder();
-            // The DLL registered for this process's bitness: a 64-bit window
-            // cannot load the 32-bit one.
-            var dll = Machine.RegisteredDll(Environment.Is64BitProcess ? RegistryView.Registry64 : RegistryView.Registry32);
-            if (string.IsNullOrEmpty(dll) || !File.Exists(dll)) return Result.NotInstalled;
-            // Kept loaded: the input method never unloads.
-            var module = LoadLibraryExW(dll, IntPtr.Zero, LoadWithAlteredSearchPath);
-            if (module == IntPtr.Zero) return Result.Failed;
-            var proc = GetProcAddress(module, "NgoSenForgetLearned");
+            if (!InputMethodDll.Installed) return Result.NotInstalled;
+            var forget = InputMethodDll.Proc<ForgetFn>("NgoSenForgetLearned");
             // A build from before this window.
-            if (proc == IntPtr.Zero) return Result.Failed;
-            var forget = (ForgetFn)Marshal.GetDelegateForFunctionPointer(proc, typeof(ForgetFn));
+            if (forget == null) return Result.Failed;
             return forget() == 0 ? Result.Done : Result.Failed;
         }
     }
