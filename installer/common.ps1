@@ -77,33 +77,130 @@ function Unregister-All {
     if ($old -and (Test-Path $old)) { Invoke-Regsvr32 $old -Unregister }
 }
 
+# Other Vietnamese keyboards the user had (Windows' own Telex, Number Key and
+# Vietnamese layout, or another input method) leave the Vietnamese language at
+# install, so Win+Space cannot land on one by mistake. Uninstall puts back the
+# ones saved here; Default is the default input method to put back ('' none).
+$SavedInputMethodsKey = 'HKCU:\Software\NgoSen\WindowsInputMethods'
+$UserProfileKey = 'HKCU:\Control Panel\International\User Profile'
+
+function Get-SavedInputMethods {
+    $item = Get-ItemProperty $SavedInputMethodsKey -ErrorAction SilentlyContinue
+    if ($item -and $item.PSObject.Properties['Removed']) { return @($item.Removed | Where-Object { $_ }) }
+    return @()
+}
+
+# Whether a tip ("042A:0000042A" layout, or "042A:{clsid}{profile}") is still
+# on this machine: an input method uninstalled since is not put back.
+function Test-InputMethodPresent([string]$tip) {
+    if ($tip -match '^([0-9A-Fa-f]{4}):([0-9A-Fa-f]{8})$') {
+        return Test-Path "HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\$($Matches[2])"
+    }
+    if ($tip -match '^([0-9A-Fa-f]{4}):(\{[0-9A-Fa-f-]{36}\})(\{[0-9A-Fa-f-]{36}\})$') {
+        return Test-Path "HKLM:\SOFTWARE\Microsoft\CTF\TIP\$($Matches[2])\LanguageProfile\0x0000$($Matches[1])\$($Matches[3])"
+    }
+    return $false
+}
+
+function Get-DefaultInputMethod {
+    [string](Get-ItemProperty $UserProfileKey -ErrorAction SilentlyContinue).InputMethodOverride
+}
+
+# Whether this script runs as the user signed in to this session. A standard
+# user who elevates with another account's password runs it as that account:
+# then the keyboards of the wrong user would be changed, so they are left
+# alone. False when it cannot tell: leaving them only costs the clean-up.
+function Test-SignedInUser {
+    try {
+        $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session" -ErrorAction Stop)
+        if ($shells.Count -eq 0) { return $false }
+        foreach ($shell in $shells) {
+            $owner = Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -ErrorAction Stop
+            if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $me) { return $false }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function Add-TipToUser {
     # Set-WinUserLanguageList is what persists the list on Windows 10/11;
     # InstallLayoutOrTip only changes the running session.
     $list = Get-WinUserLanguageList
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
+    $others = @()
+    $signedIn = Test-SignedInUser
     if (-not $vi) {
+        # Keyboards saved by an earlier install went with the Vietnamese
+        # language the user removed since: they are not put back.
+        # The backup and this list belong to the same account, whoever runs this.
+        if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
         $list.Add('vi')
         $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
         # A new language comes with the Windows Vietnamese keyboard; keep only ours.
         $vi.InputMethodTips.Clear()
+    } elseif ($signedIn) {
+        $others = @($vi.InputMethodTips | Where-Object { $_ -ine $Tip })
+    } else {
+        Write-Host 'Could not tell that this runs as the signed-in user: other Vietnamese keyboards were left in the list.' -ForegroundColor Yellow
+    }
+    $default = Get-DefaultInputMethod
+    if ($others.Count -gt 0) {
+        # Saved before the list changes: a failure after it still leaves what
+        # uninstall needs. A reinstall adds to what the first install saved.
+        if (-not (Test-Path $SavedInputMethodsKey)) { New-Item $SavedInputMethodsKey -Force | Out-Null }
+        $saved = @(Get-SavedInputMethods)
+        $all = $saved + @($others | Where-Object { $saved -inotcontains $_ })
+        Set-ItemProperty $SavedInputMethodsKey 'Removed' ([string[]]$all) -Type MultiString
+        # The newest default the user picked is the one to put back.
+        if ($others -icontains $default) { Set-ItemProperty $SavedInputMethodsKey 'Default' $default -Type String }
+        foreach ($o in $others) { [void]$vi.InputMethodTips.Remove($o) }
     }
     if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $Tip })) { $vi.InputMethodTips.Add($Tip) }
     Set-WinUserLanguageList $list -Force
+    # A default that is one of the removed keyboards becomes Ngo Sen, also
+    # when an earlier install removed it but failed before this step.
+    if ($signedIn -and $default -and (@(Get-SavedInputMethods) -icontains $default)) { Set-WinDefaultInputMethodOverride -InputTip $Tip }
+    if ($others.Count -gt 0) {
+        Write-Host "$($others.Count) other Vietnamese keyboard(s) taken off the language list; uninstalling $AppName puts them back."
+    }
 }
 
 function Remove-TipFromUser {
     $list = Get-WinUserLanguageList
     $changed = $false
     $emptied = @()
+    # Only into a Vietnamese language still in the list: one the user removed
+    # since stays removed.
+    $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
+    $restore = @()
+    if ($vi) { $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ }) }
     foreach ($lang in $list) {
         $match = @($lang.InputMethodTips | Where-Object { $_ -ieq $Tip })
         foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m); $changed = $true }
         # Only a language that we alone kept in the list goes with it.
-        if ($match.Count -gt 0 -and $lang.InputMethodTips.Count -eq 0) { $emptied += $lang }
+        if ($match.Count -gt 0 -and $lang.InputMethodTips.Count -eq 0 -and
+            -not ($restore.Count -gt 0 -and $lang -eq $vi)) { $emptied += $lang }
     }
     foreach ($e in $emptied) { [void]$list.Remove($e) }
+    foreach ($r in $restore) {
+        if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $r })) { $vi.InputMethodTips.Add($r); $changed = $true }
+    }
     if ($changed) { Set-WinUserLanguageList $list -Force }
+    $saved = Get-ItemProperty $SavedInputMethodsKey -ErrorAction SilentlyContinue
+    # Only a default that is still ours goes back; one the user picked since stays.
+    if ((Get-DefaultInputMethod) -ieq $Tip) {
+        if ($saved -and $saved.PSObject.Properties['Default'] -and $saved.Default -and
+            ($restore -icontains $saved.Default)) {
+            Set-WinDefaultInputMethodOverride -InputTip $saved.Default
+        } else {
+            Remove-ItemProperty $UserProfileKey 'InputMethodOverride' -ErrorAction SilentlyContinue
+        }
+    }
+    if (Test-Path $SavedInputMethodsKey) { Remove-Item $SavedInputMethodsKey -Recurse -Force }
 }
 
 # Deletes a file now, or at the next restart when a running app still has it loaded.

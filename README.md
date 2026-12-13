@@ -84,7 +84,9 @@ once and reach running apps. Pages:
   can be kept as typed, and the macro table with search, import and export.
 - Phím: the lock key and the switch key.
 - Giao diện: colour icons or plain V / E letters in the taskbar.
-- Kiểm tra máy: checks what the installer set up, the Log switch, and a copyable report.
+- Kiểm tra máy: checks what the installer set up, warns about another Vietnamese keyboard
+  in the language list or a Vietnamese typing program running (UniKey, EVKey, OpenKey,
+  GoTiengViet), the Log switch, and a copyable report.
 - Giới thiệu: version, website, where to report a problem, credits.
 
 The settings live in `HKCU\Software\NgoSen` (`settings/keys.tsv` lists the ones the window
@@ -128,6 +130,13 @@ administrator rights, installs to `C:\Program Files\NgoSen` (the x86 DLL to
 Ngó Sen to the Vietnamese input methods of the current user. Each build has a new DLL
 name, since a DLL loaded in a running app cannot be overwritten. Switch with Win+Space.
 `uninstall.cmd` removes it.
+
+Other keyboards the user already had under Vietnamese (Windows' own Telex, Number Key or
+Vietnamese layout, or another input method) are taken off the list at install, so
+Win+Space cannot land on one by mistake; if one was the default input method, Ngó Sen
+becomes the default. Uninstalling puts them and the default back. Programs that hook the
+keyboard themselves, such as UniKey or EVKey, cannot be turned off this way: the check page
+warns while one runs.
 
 On a machine without Vietnamese in the language list, restart Windows (or sign out and in)
 once after installing: until then Windows keeps the Vietnamese keyboard layout under
