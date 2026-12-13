@@ -79,8 +79,8 @@ The input method picks how to rewrite a word for each app:
 once and reach running apps. Pages:
 
 - Gõ chữ: input method, tone placement, where `w` types `ư` and `[ ]` type `ơ ư`, whether a
-  word that starts with `/` is typed as it is, two Spaces typing ". " and `--` typing `—` (both
-  off, as on Linux), a field to try them.
+  word that starts with `/` is typed as it is, two Spaces typing ". " and `--` typing `—`, capitals
+  after `. ! ?` and at the start of a line (all off, as on Linux), a field to try them.
 - Gõ tắt: macros on/off, capitalization, chat abbreviations on/off with a list where each
   can be kept as typed, and the macro table with search, import and export.
 - Chuyển mã: converts pasted text between Vietnamese charsets (TCVN3, VNI Windows,

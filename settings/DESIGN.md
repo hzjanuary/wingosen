@@ -64,6 +64,11 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
   ". . "); the input method replaces the first character only where it can read it just before
   the caret, so apps that report no text (LibreOffice, consoles) type the keys as usual.
+  Last two switches, off as on Linux: "Viết hoa sau dấu câu" (AutoCapitalizeAfterPunctuation: the
+  first letter after `. ! ?` and a Space, or after Enter) and "Viết hoa đầu dòng"
+  (CapitalizeStartOfText: a letter at the start of the text or of a line, where the field shows its
+  text). Capitals are typed only where the input method writes the letter itself (in place or in a
+  composition); keys sent as keys, IMM32 windows and consoles keep the letter the app types.
 - Đoán chữ: a switch card for adding marks ("Thêm dấu cho chữ gõ không dấu (Đoán dấu)", off by
   default), one for fixing mistyped words ("Sửa chữ gõ sai", on by default), each with an example at
   the typed size, then "Sửa mạnh tay đến đâu" (Thận trọng, Vừa, Mạnh), disabled rather than hidden
@@ -122,6 +127,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ w ra ư,
   Gõ [ ] ra ơ ư, Gõ nguyên chữ bắt đầu bằng /, Hai dấu cách ra dấu chấm, Hai gạch nối ra gạch dài,
+  Viết hoa sau dấu câu, Viết hoa đầu dòng,
   Gõ thử;
   Đoán chữ: the two switches, Sửa mạnh tay đến đâu, Học từ chữ bạn gõ, Giữ chữ như đã gõ, Quên
   hết, the expander, Gõ thử;

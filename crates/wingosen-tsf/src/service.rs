@@ -33,7 +33,7 @@ use windows::Win32::UI::TextServices::{
     TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_SHIFT, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, 
+use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, 
     ConsoleTail, MAX_WORD_CHARS, ModifierTap, SlashRun, SwitchKey, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
@@ -247,6 +247,12 @@ struct Inner {
     /// Clicks seen at the last key: a click between the keys of a pair
     /// breaks it, the caret may have moved to another such character.
     quick_presses: Option<u32>,
+    /// Auto capitals: which are on, the keys followed, and whether the
+    /// letter being planned is typed as a capital.
+    capital_options: CapitalOptions,
+    capital: Capitalizer,
+    capital_presses: Option<u32>,
+    cap_now: bool,
     /// A composition was open when the lock key went down: it ends at the
     /// press (a modifier), so its release cannot see the word any more.
     lock_had_comp: bool,
@@ -429,6 +435,10 @@ impl TextService {
                 quick_options: QuickOptions::default(),
                 quick: QuickPunct::default(),
                 quick_presses: None,
+                capital_options: CapitalOptions::default(),
+                capital: Capitalizer::default(),
+                capital_presses: None,
+                cap_now: false,
                 lock_had_comp: false,
                 lock_boundary: false,
                 tap_clicks: 0,
@@ -903,7 +913,13 @@ impl TextService_Impl {
         // What the field does with this key is watched from here on, not
         // what it did with the last one.
         self.inner.borrow_mut().terminal.key();
+        let cap = self.capital_key(ctx, vk);
+        self.inner.borrow_mut().cap_now = cap;
         let plan = self.plan_quick(ctx, vk).unwrap_or_else(|| self.plan_key(ctx, vk));
+        self.inner.borrow_mut().cap_now = false;
+        if cap {
+            config::detail(if plan == Plan::Pass { "capital: left to the app" } else { "capital: typed" });
+        }
         if plan != Plan::TakeBack && !matches!(plan, Plan::WindowTakeBack(..)) {
             // Only a Backspace right after the Space takes the keys back:
             // any other key ends it, even one the field then ignores.
@@ -913,6 +929,77 @@ impl TextService_Impl {
             inner.window_back_at = None;
         }
         plan
+    }
+
+    /// Follows the key for auto capitals; true when it is a letter to type
+    /// as a capital here. Only where the letter goes through a route that
+    /// writes it (an open or new composition, an in-place edit): keys sent
+    /// as keys, IMM32 windows, consoles and remembered words keep the letter
+    /// the app types.
+    fn capital_key(&self, ctx: &ITfContext, vk: usize) -> bool {
+        let options = self.inner.borrow().capital_options;
+        if !options.any() || is_toggle_or_shift(vk) {
+            return false;
+        }
+        let presses = clickwatch::start().then(clickwatch::presses);
+        {
+            let mut inner = self.inner.borrow_mut();
+            if presses.is_none() || inner.capital_presses != presses {
+                inner.capital.forget();
+            }
+            inner.capital_presses = presses;
+        }
+        let key = if modifier_down() {
+            CapitalKey::Other
+        } else if vk == VK_RETURN.0 as usize {
+            CapitalKey::Enter
+        } else if let Some(c) = letter_for(vk).or_else(|| is_printable(vk).then(|| typed_char(vk)).flatten()) {
+            CapitalKey::Typed(c)
+        } else {
+            CapitalKey::Other
+        };
+        let Some(sure) = self.inner.borrow_mut().capital.key(key, options) else { return false };
+        {
+            let inner = self.inner.borrow();
+            if inner.as_keys
+                || inner.console
+                || inner.slash.raw()
+                || inner.carry.is_some()
+                || inner.recall.is_some()
+                || (!sure && inner.composition.is_some())
+            {
+                return false;
+            }
+        }
+        if self.console_on() || read_only(ctx) || self.wants_window(ctx) {
+            return false;
+        }
+        // Not in addresses, numbers or passwords.
+        if self.field_has_scope(ctx, &NO_RETYPE_SCOPES) == Some(true) || self.field_has_scope(ctx, &PRIVATE_SCOPES) == Some(true) {
+            return false;
+        }
+        if sure {
+            return true;
+        }
+        // The start of the text or of a line: only a field that shows its
+        // text can tell; an empty read elsewhere means nothing.
+        if !self.inner.borrow().verified.contains(&ctx_id(ctx)) || self.has_queue(ctx) || !self.sync_now(ctx) {
+            return false;
+        }
+        let start = Rc::new(Cell::new(false));
+        let start2 = start.clone();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            if edit::selection_count(&ctx2, ec)? != 1 {
+                return Ok(());
+            }
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            if edit::is_empty(&sel, ec)? {
+                start2.set(wingosen_typing::start_of_line(&edit::text_before(&sel, ec, 64)?));
+            }
+            Ok(())
+        });
+        start.get()
     }
 
     /// Quick punctuation, when the key is the second of a pair and the
@@ -995,6 +1082,10 @@ impl TextService_Impl {
             inner.word.moved();
             // Nor may a hidden field's word come back over it.
             inner.recall = None;
+            let options = inner.capital_options;
+            if edit.to == ". " {
+                inner.capital.sentence_ended(options);
+            }
             config::detail("quick: replaced");
         }
         done.get()
@@ -1020,7 +1111,8 @@ impl TextService_Impl {
         }
         // Replaying a remembered word (carry, recall) sends letter keys
         // only, so those paths see a composing digit as punctuation.
-        let plain_letter = letter_for(vk);
+        let cap = self.inner.borrow().cap_now;
+        let plain_letter = letter_for(vk).map(|c| if cap { c.to_ascii_uppercase() } else { c });
         let letter = plain_letter.or_else(|| {
             if !composing && is_printable(vk) && typed_char(vk).is_some_and(wingosen_typing::composes_inside_words_only) {
                 self.refresh_late_word(ctx);
@@ -1235,7 +1327,7 @@ impl TextService_Impl {
                 if self.inner.borrow_mut().word.would_change(ch) {
                     config::detail("letter: changes the word");
                     Plan::Letter(ch)
-                } else if self.inner.borrow().types_all {
+                } else if self.inner.borrow().types_all || cap {
                     config::detail("letter: appends, typed by us");
                     Plan::Letter(ch)
                 } else {
@@ -3412,6 +3504,7 @@ impl TextService_Impl {
             inner.window_back_at = None;
             inner.private = None;
             inner.quick.forget();
+            inner.capital.forget();
             inner.word.reset();
             // A lock in the document left behind does not join words here.
             inner.set_lock_boundary(false);
@@ -3788,6 +3881,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.switch_key = config::switch_key();
                     inner.convert_key = config::convert_key();
                     inner.quick_options = config::quick_options();
+                    inner.capital_options = config::capital_options();
                     inner.retype = config::retype_after_switch();
                     inner.guess = config::guess_options();
                     inner.logging = config::reload_log_level() >= 1;
@@ -3879,6 +3973,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 // Keys typed while off are not followed.
                 self.inner.borrow_mut().slash.moved();
                 self.inner.borrow_mut().quick.forget();
+                self.inner.borrow_mut().capital.forget();
                 self.keep_key_while_off(pic.as_ref(), wparam.0, lparam.0);
                 self.inner.borrow_mut().kept_tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
                 return Ok(false.into());
@@ -3920,6 +4015,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if self.inner.borrow().english {
                 self.inner.borrow_mut().slash.moved();
                 self.inner.borrow_mut().quick.forget();
+                self.inner.borrow_mut().capital.forget();
                 // Some apps send keys here without OnTestKeyDown (Notepad).
                 let tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
                 if tested.is_none() || self.inner.borrow_mut().kept_tested.take() != tested {
@@ -4395,6 +4491,8 @@ impl TextService_Impl {
         inner.convert_key = config::convert_key();
         inner.quick_options = config::quick_options();
         inner.quick.forget();
+        inner.capital_options = config::capital_options();
+        inner.capital.forget();
         inner.retype = config::retype_after_switch();
         if !inner.retype {
             inner.kept.clear();
