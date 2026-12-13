@@ -245,6 +245,14 @@ pub fn raw_after_slash() -> bool {
     dword_value(&w!("RawWordAfterSlash")) != Some(0)
 }
 
+/// DoubleSpaceToPeriod and DoubleHyphenToEmDash, off unless 1, as on Linux.
+pub fn quick_options() -> wingosen_typing::QuickOptions {
+    wingosen_typing::QuickOptions {
+        double_space: dword_value(&w!("DoubleSpaceToPeriod")) == Some(1),
+        double_hyphen: dword_value(&w!("DoubleHyphenToEmDash")) == Some(1),
+    }
+}
+
 /// The input method `typing_settings` types with, as the tray menu marks it.
 pub fn input_method() -> &'static str {
     string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::offered_input_method(&name)).unwrap_or("Telex")
