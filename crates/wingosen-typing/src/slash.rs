@@ -64,6 +64,9 @@ pub struct SlashRun {
     /// None while unknown: after a click, an arrow or a shortcut, until the
     /// host reads the field or a key breaks a word.
     run: Option<String>,
+    /// Printable ASCII keys past `MAX_RUN`: they keep what the run is, so a
+    /// long path stays as typed without being held whole.
+    extra: usize,
 }
 
 impl SlashRun {
@@ -81,30 +84,49 @@ impl SlashRun {
     pub fn key(&mut self, c: char) {
         if breaks_word(c) {
             self.run = Some(String::new());
+            self.extra = 0;
         } else if let Some(run) = &mut self.run {
-            run.push(c);
-            if run.len() > MAX_RUN {
-                self.run = None;
+            if run.len() < MAX_RUN {
+                run.push(c);
+            } else if c > ' ' && c < '\u{7f}' {
+                self.extra += 1;
+            } else {
+                self.moved();
             }
         }
     }
 
-    /// Backspace: past the start of the run, the run before it is unknown.
+    /// Backspace. A word typed as it is shows its keys, so the run loses its
+    /// last one. Any other word shows what the engine made of them (`dd` is
+    /// `đ`), and past the run's start the text before it is not known: the
+    /// run is unknown then.
     pub fn back(&mut self) {
-        if let Some(run) = &mut self.run
-            && run.pop().is_none()
-        {
-            self.run = None;
+        if self.extra > 0 {
+            self.extra -= 1;
+            return;
+        }
+        let raw = self.run.as_deref().is_some_and(starts_with_slash);
+        match &mut self.run {
+            Some(run) if raw => {
+                run.pop();
+            }
+            _ => self.moved(),
         }
     }
 
     /// The caret may be anywhere now.
     pub fn moved(&mut self) {
         self.run = None;
+        self.extra = 0;
     }
 
     /// The field reads `text` before the caret, from its start when `whole`.
+    /// A read that does not reach back to a word break keeps what the keys
+    /// told, if anything.
     pub fn read(&mut self, text: &str, whole: bool) {
-        self.run = run_in(text, whole).map(str::to_owned);
+        if let Some(run) = run_in(text, whole) {
+            self.run = Some(run.to_owned());
+            self.extra = 0;
+        }
     }
 }

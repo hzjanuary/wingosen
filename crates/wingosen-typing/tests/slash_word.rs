@@ -92,3 +92,41 @@ fn backspace_and_moves_keep_the_run_or_make_it_unknown() {
     assert!(!run.raw());
     set_raw_after_slash(true);
 }
+
+#[test]
+fn backspace_in_a_word_with_tones_makes_the_run_unknown() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    set_raw_after_slash(true);
+    // Telex `dd` shows `đ`: one Backspace empties the field, not one key.
+    let mut run = SlashRun::default();
+    run.read("", true);
+    run.key('d');
+    run.key('d');
+    run.back();
+    assert!(run.unknown());
+}
+
+#[test]
+fn a_long_path_stays_as_typed_and_a_read_without_a_break_keeps_it() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    set_raw_after_slash(true);
+    let mut run = SlashRun::default();
+    run.read("", true);
+    for c in "/a".repeat(400).chars() {
+        run.key(c);
+    }
+    assert!(run.raw());
+    for _ in 0..300 {
+        run.back();
+    }
+    assert!(run.raw());
+    // A read of the field's last 512 units finds no break: the keys still tell.
+    run.read(&"/a".repeat(256), false);
+    assert!(run.raw());
+    // A non-ASCII key past the kept part: what the run is cannot be told.
+    for c in "/a".repeat(300).chars() {
+        run.key(c);
+    }
+    run.key('é');
+    assert!(run.unknown());
+}

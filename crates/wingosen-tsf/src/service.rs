@@ -331,7 +331,7 @@ struct Inner {
     /// starts with `/` as it is: built from the keys, read from the field
     /// when they no longer tell.
     slash: SlashRun,
-    /// Click-watch starts and mouse presses when `slash` last looked.
+    /// Click-watch starts and clicks and wheel turns when `slash` last looked.
     slash_clicks: (u32, u32),
     /// Key last seen by OnTestKeyDown and its plan: OnKeyDown reuses the
     /// plan instead of reading the document a second time.
@@ -892,7 +892,10 @@ impl TextService_Impl {
             self.follow_slash(ctx);
         }
         let raw = self.inner.borrow().slash.raw();
-        self.inner.borrow_mut().word.set_raw(raw);
+        if !composing {
+            // A composition keeps the kind of word it started as.
+            self.inner.borrow_mut().word.set_raw(raw);
+        }
         // Replaying a remembered word (carry, recall) sends letter keys
         // only, so those paths see a composing digit as punctuation.
         let plain_letter = letter_for(vk);
@@ -944,9 +947,10 @@ impl TextService_Impl {
             let changes = if letter.is_some() { inner.word.would_change(ch) } else { inner.word.end_changes(ch) };
             return if changes { Plan::Console(ch) } else { Plan::Pass };
         }
-        if raw && letter.is_some() && !composing && !self.inner.borrow().as_keys {
+        if raw && letter.is_some() && !composing && !self.inner.borrow().as_keys && !self.has_queue(ctx) {
             // A word that starts with `/` goes to the app as typed. Not in a
-            // composition: Discord's command list does not see one.
+            // composition: Discord's command list does not see one. Behind
+            // queued keys it joins the queue, so that it lands after them.
             return Plan::Pass;
         }
         if letter.is_some() && self.inner.borrow().composition.is_none() {
@@ -1526,23 +1530,27 @@ impl TextService_Impl {
         done
     }
 
-    /// Brings `slash` up to date before a key that types text: a click may
-    /// have moved the caret, and a run the keys no longer tell is read from
-    /// the field. A console cannot be read: its run stays unknown.
+    /// Brings `slash` up to date before a key that types text. A click or a
+    /// wheel turn (Ctrl+wheel switches tabs in Notepad++) may have moved the
+    /// caret. A run the keys no longer tell is read from the field, and so
+    /// is one that would leave the key as typed: the app may have moved the
+    /// caret or kept its text on Enter, and a word left without tones is the
+    /// worse mistake. A console cannot be read, and a read while keys are
+    /// queued would run ahead of them: the keys' run is kept there.
     fn follow_slash(&self, ctx: &ITfContext) {
         let watched = clickwatch::start();
         {
             let mut inner = self.inner.borrow_mut();
-            let seen = (clickwatch::starts(), clickwatch::presses());
+            let seen = (clickwatch::starts(), clickwatch::count());
             if !watched || seen != inner.slash_clicks {
                 inner.slash_clicks = seen;
                 inner.slash.moved();
             }
-            if !inner.slash.unknown() {
+            if !inner.slash.unknown() && !inner.slash.raw() {
                 return;
             }
         }
-        if self.console_on() {
+        if self.console_on() || self.has_queue(ctx) {
             return;
         }
         if self.wants_window(ctx)
@@ -4133,12 +4141,17 @@ impl TextService_Impl {
         // The engine keeps a sentence's fixing level to its end: a new level
         // ends the word as new typing settings do.
         let guess = config::guess_options();
+        // The option decides whether a composition left open is a word typed
+        // as it is: a new value ends the word too.
+        let raw_after_slash = config::raw_after_slash();
         let changed = {
             let inner = self.inner.borrow();
-            inner.word.built_for_other(&typing) || inner.guess.fixing != guess.fixing
+            inner.word.built_for_other(&typing)
+                || inner.guess.fixing != guess.fixing
+                || raw_after_slash != wingosen_typing::raw_after_slash_on()
         };
         wingosen_typing::set_settings(typing);
-        wingosen_typing::set_raw_after_slash(config::raw_after_slash());
+        wingosen_typing::set_raw_after_slash(raw_after_slash);
         if changed {
             // The word is forgotten below: a composition left open would be
             // rewritten from nothing by the next key.
