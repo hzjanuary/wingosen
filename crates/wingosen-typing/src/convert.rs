@@ -76,9 +76,10 @@ pub fn not_in_source(text: &str, settings: &ConvertSettings) -> bool {
     text.chars().any(|c| letters.contains(c) && !written.contains(c))
 }
 
-/// The combining marks of Vietnamese: the five tones, circumflex, breve,
-/// horn.
-const MARKS: [char; 8] = ['\u{300}', '\u{301}', '\u{303}', '\u{309}', '\u{323}', '\u{302}', '\u{306}', '\u{31B}'];
+/// The combining marks of Vietnamese: the five tones (grave and acute also
+/// in their old tone-mark forms), circumflex, breve, horn.
+const MARKS: [char; 10] =
+    ['\u{300}', '\u{301}', '\u{303}', '\u{309}', '\u{323}', '\u{340}', '\u{341}', '\u{302}', '\u{306}', '\u{31B}'];
 
 /// `text` converted with `settings`; `None` only for a charset the core
 /// does not know, which `convert_settings` never returns.
@@ -231,6 +232,7 @@ mod key_tests {
         let s = ConvertSettings::default();
         // "xã hội" with the dot below and circumflex written apart.
         assert!(not_in_source("xã ho\u{323}\u{302}i", &s));
+        assert!(not_in_source("xã ho\u{340}a", &s));
         // Windows 1258 writes marks apart as bytes, not as Unicode marks.
         let to_cp1258 = convert_settings(Some("Unicode"), Some("Windows 1258 codepage"), None, None);
         let written = convert("Cộng hoà xã hội", &to_cp1258).unwrap();

@@ -72,13 +72,15 @@ pub fn show(title: &str, text: &str) {
     let _ = unsafe {
         DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&pref as *const windows::Win32::Graphics::Dwm::DWM_WINDOW_CORNER_PREFERENCE).cast(), size_of_val(&pref) as u32)
     };
-    let scale = |v: i32| v * unsafe { GetDpiForWindow(hwnd) }.max(96) as i32 / 96;
-    let (w, h) = measure(hwnd, scale, title, text);
     // The work area of the screen the user is looking at.
     let monitor = unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY) };
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let _ = unsafe { GetMonitorInfoW(monitor, &mut info) };
     let work = info.rcWork;
+    // Onto that screen first, so the window takes its DPI before measuring.
+    let _ = unsafe { SetWindowPos(hwnd, None, work.right - 1, work.bottom - 1, 1, 1, SWP_NOACTIVATE) };
+    let scale = |v: i32| v * unsafe { GetDpiForWindow(hwnd) }.max(96) as i32 / 96;
+    let (w, h) = measure(hwnd, scale, title, text);
     let (x, y) = (work.right - w - scale(MARGIN), work.bottom - h - scale(MARGIN));
     // No timer, no notice: it must not stay on top for good.
     if unsafe { SetTimer(Some(hwnd), 1, SHOW_MS, None) } == 0 {
