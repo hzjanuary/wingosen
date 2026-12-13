@@ -106,8 +106,8 @@ enum Plan {
     /// The second Space or hyphen of a pair: what the first one typed,
     /// just before the caret, is replaced (". ", an em dash).
     Quick(QuickEdit),
-    /// `Quick` in a plain Edit control, through its window.
-    WindowQuick(QuickEdit),
+    /// `Quick` in a plain Edit control, through its window (the handle).
+    WindowQuick(QuickEdit, usize),
     /// Backspace right after a Space that dropped keys (`dduowjcd` gave
     /// `được `): the keys come back in place.
     TakeBack,
@@ -1071,12 +1071,15 @@ impl TextService_Impl {
         if is_imm_emulated(ctx) {
             // A plain Edit control takes the edit through its window; other
             // windows reached this way cannot be read back safely.
+            if !self.wants_window(ctx) {
+                return None;
+            }
             let hwnd = imm::focus()?;
             let feed = imm::document_feed(hwnd)?;
             if !feed.is_edit_control() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
                 return None;
             }
-            return Some(Plan::WindowQuick(edit));
+            return Some(Plan::WindowQuick(edit, hwnd.0 as usize));
         }
         // Edits still queued would land after this one, before the text it
         // replaces.
@@ -1120,10 +1123,11 @@ impl TextService_Impl {
     }
 
     /// `quick_write` for a plain Edit control: false leaves the key to it.
-    fn window_quick(&self, edit: QuickEdit) -> bool {
-        let Some(hwnd) = imm::focus() else { return false };
+    fn window_quick(&self, edit: QuickEdit, planned: usize) -> bool {
+        // Checked again: the focus may have moved since the plan.
+        let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
         let Some(feed) = imm::document_feed(hwnd) else { return false };
-        if !feed.is_edit_control() || !feed.before().ends_with(edit.from) {
+        if !feed.is_edit_control() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
             return false;
         }
         let done = imm::replace_in_edit(hwnd, &feed, edit.from.encode_utf16().count(), edit.to);
@@ -2114,7 +2118,18 @@ impl TextService_Impl {
         let done = match variant {
             Transitory::Off => false,
             // A read-only control would ignore the key; EM_REPLACESEL would not.
-            _ if feed.is_edit_control() => imm::edit_read_only(hwnd) || imm::replace_in_edit(hwnd, &feed, delete, insert),
+            _ if feed.is_edit_control() && imm::edit_read_only(hwnd) => true,
+            // The word by EM_REPLACESEL, a separator as typed: a field that
+            // filters what is typed (file names refuse `/`) still sees it.
+            _ if feed.is_edit_control() && separator => {
+                let body = insert.strip_suffix(ch).unwrap_or(insert);
+                let written = (delete == 0 && body.is_empty()) || imm::replace_in_edit(hwnd, feed, delete, body);
+                if written {
+                    imm::send_chars(hwnd, &insert[body.len()..]);
+                }
+                written
+            }
+            _ if feed.is_edit_control() => imm::replace_in_edit(hwnd, feed, delete, insert),
             Transitory::Reconvert => {
                 imm::select_before(hwnd, &feed, delete) && self.commit_text(ctx, insert)
             }
@@ -4170,7 +4185,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
                 Plan::Quick(edit) => self.quick_write(ctx, edit),
-                Plan::WindowQuick(edit) => self.window_quick(edit),
+                Plan::WindowQuick(edit, hwnd) => self.window_quick(edit, hwnd),
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
                     if !done {

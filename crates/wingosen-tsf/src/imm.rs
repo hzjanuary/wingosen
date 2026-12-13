@@ -21,6 +21,7 @@ const IMR_DOCUMENTFEED: usize = 0x0007;
 const EM_GETSEL: u32 = 0x00B0;
 const EM_SETSEL: u32 = 0x00B1;
 const EM_REPLACESEL: u32 = 0x00C2;
+const EM_GETLIMITTEXT: u32 = 0x00D5;
 const ES_PASSWORD: i32 = 0x0020;
 const ES_READONLY: i32 = 0x0800;
 const ES_UPPERCASE: i32 = 0x0008;
@@ -310,6 +311,12 @@ pub fn edit_read_only(hwnd: HWND) -> bool {
 pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> bool {
     let Some(start) = feed.caret.checked_sub(units) else { return false };
     let mut wide: Vec<u16> = text.encode_utf16().collect();
+    // A control at its length limit would delete and insert only part of
+    // the text: the edit is left to the keys instead.
+    let limit = unsafe { SendMessageW(hwnd, EM_GETLIMITTEXT, None, None) }.0.max(0) as usize;
+    if feed.text.len() - units + wide.len() > limit {
+        return false;
+    }
     wide.push(0);
     unsafe {
         SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(feed.caret as isize)));
