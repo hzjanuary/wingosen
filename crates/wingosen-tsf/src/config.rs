@@ -245,6 +245,15 @@ pub fn raw_after_slash() -> bool {
     dword_value(&w!("RawWordAfterSlash")) != Some(0)
 }
 
+/// AutoCapitalizeAfterPunctuation and CapitalizeStartOfText, off unless 1,
+/// as on Linux.
+pub fn capital_options() -> wingosen_typing::CapitalOptions {
+    wingosen_typing::CapitalOptions {
+        after_punctuation: dword_value(&w!("AutoCapitalizeAfterPunctuation")) == Some(1),
+        start_of_text: dword_value(&w!("CapitalizeStartOfText")) == Some(1),
+    }
+}
+
 /// DoubleSpaceToPeriod and DoubleHyphenToEmDash, off unless 1, as on Linux.
 pub fn quick_options() -> wingosen_typing::QuickOptions {
     wingosen_typing::QuickOptions {

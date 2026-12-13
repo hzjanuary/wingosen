@@ -12,6 +12,7 @@ mod guess;
 mod learning;
 mod lists;
 mod macros;
+mod capital;
 mod quick;
 mod retype;
 mod shorthand;
@@ -30,6 +31,7 @@ pub use macros::{
     valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
+pub use capital::{CapitalKey, CapitalOptions, Capitalizer, start_of_line};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
 pub use retype::{KeptKeys, MAX_KEPT, retyped};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
@@ -601,6 +603,17 @@ impl Word {
         }
         let new = format!("{}{}{}", self.committed, peek.commit, peek.preedit);
         !is_append(&self.shown, &new, ch)
+    }
+
+    /// Whether `ch` would change the word rather than follow it, as
+    /// `would_change` says, without announcing the key: VIQR's `.` is a tone
+    /// after "ban" and a period after "xong" when the word cannot take it.
+    pub fn takes_into_word(&mut self, ch: char) -> bool {
+        if self.literal || self.raw {
+            return false;
+        }
+        let peek = self.typing().peek(Key::Char(ch));
+        peek.took && !is_append(&self.shown, &format!("{}{}{}", self.committed, peek.commit, peek.preedit), ch)
     }
 
     /// Lets Space drop the keys typed after a word ("đượcd" -> "được ") or
@@ -2144,6 +2157,16 @@ mod tests {
         let mut q = word_with("VIQR");
         assert!(!q.is_word_end('\'') && !q.is_word_end('^') && q.is_word_end(' '));
         assert!(w.is_word_end('\''));
+    }
+
+    #[test]
+    fn a_viqr_tone_mark_is_taken_into_the_word() {
+        let mut v = word_with("VIQR");
+        v.sync("ca");
+        assert!(v.takes_into_word('?'));
+        let mut t = word_with("Telex");
+        t.sync("ca");
+        assert!(!t.takes_into_word('?') && !t.takes_into_word('.'));
     }
 
     #[test]

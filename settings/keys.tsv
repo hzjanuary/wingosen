@@ -14,6 +14,8 @@ BracketTransform	string	disabled	disabled|non-start|everywhere
 RawWordAfterSlash	dword	1	1|0
 DoubleSpaceToPeriod	dword	0	1|0
 DoubleHyphenToEmDash	dword	0	1|0
+AutoCapitalizeAfterPunctuation	dword	0	1|0
+CapitalizeStartOfText	dword	0	1|0
 LockWordKey	string	ctrl	ctrl|shift|off
 SwitchKey	string	ctrl+shift	ctrl+shift|alt+z|ctrl+space|off
 TrayIcon	string	colour	colour|letters
