@@ -2123,11 +2123,17 @@ impl TextService_Impl {
             // filters what is typed (file names refuse `/`) still sees it.
             _ if feed.is_edit_control() && separator => {
                 let body = insert.strip_suffix(ch).unwrap_or(insert);
-                let written = (delete == 0 && body.is_empty()) || imm::replace_in_edit(hwnd, feed, delete, body);
-                if written {
+                // Claimed, the separator must still arrive: a rewrite that
+                // would not fit with it is skipped and the key typed.
+                let rewritten = (delete > 0 || !body.is_empty())
+                    && imm::edit_fits(hwnd, feed, delete, insert)
+                    && imm::replace_in_edit(hwnd, feed, delete, body);
+                if rewritten {
                     imm::send_chars(hwnd, &insert[body.len()..]);
+                } else {
+                    imm::send_chars(hwnd, ch.encode_utf8(&mut [0; 4]));
                 }
-                written
+                true
             }
             _ if feed.is_edit_control() => imm::replace_in_edit(hwnd, feed, delete, insert),
             Transitory::Reconvert => {

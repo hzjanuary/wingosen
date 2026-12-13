@@ -27,6 +27,7 @@ const ES_READONLY: i32 = 0x0800;
 const ES_UPPERCASE: i32 = 0x0008;
 const ES_LOWERCASE: i32 = 0x0010;
 const ES_NUMBER: i32 = 0x2000;
+const ES_MULTILINE: i32 = 0x0004;
 
 /// RECONVERTSTRING from imm.h. Offsets of the composition and target are in
 /// bytes from the start of the string; lengths are in UTF-16 units.
@@ -293,10 +294,20 @@ fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
 }
 
 /// Whether an Edit control takes an edit through EM_REPLACESEL as it would
-/// take typing: not read-only, and without a filter on what is typed
-/// (digits only, upper or lower case only), which EM_REPLACESEL gets past.
+/// take typing: a multiline editor (Notepad), not read-only, and without a
+/// filter on what is typed (digits only, one case), which EM_REPLACESEL
+/// gets past. Single-line fields are left out: dialogs filter their keys in
+/// code (file names refuse `/`) and may cut text at their width.
 pub fn edit_takes_rewrites(hwnd: HWND) -> bool {
-    (unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE)) == 0
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+    style & ES_MULTILINE != 0 && style & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE) == 0
+}
+
+/// Whether replacing `units` before the caret with `text` stays within the
+/// control's length limit; past it, EM_REPLACESEL inserts only part.
+pub fn edit_fits(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> bool {
+    let limit = unsafe { SendMessageW(hwnd, EM_GETLIMITTEXT, None, None) }.0.max(0) as usize;
+    feed.text.len() - units + text.encode_utf16().count() <= limit
 }
 
 /// Whether an Edit control is read-only: it ignores typing, but not
@@ -310,13 +321,12 @@ pub fn edit_read_only(hwnd: HWND) -> bool {
 /// character, not on the key, so `send_backspaces` leaves some (Run) as is.
 pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> bool {
     let Some(start) = feed.caret.checked_sub(units) else { return false };
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
     // A control at its length limit would delete and insert only part of
     // the text: the edit is left to the keys instead.
-    let limit = unsafe { SendMessageW(hwnd, EM_GETLIMITTEXT, None, None) }.0.max(0) as usize;
-    if feed.text.len() - units + wide.len() > limit {
+    if !edit_fits(hwnd, feed, units, text) {
         return false;
     }
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
     unsafe {
         SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(feed.caret as isize)));
