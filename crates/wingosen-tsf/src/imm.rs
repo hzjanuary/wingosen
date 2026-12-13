@@ -23,6 +23,9 @@ const EM_SETSEL: u32 = 0x00B1;
 const EM_REPLACESEL: u32 = 0x00C2;
 const ES_PASSWORD: i32 = 0x0020;
 const ES_READONLY: i32 = 0x0800;
+const ES_UPPERCASE: i32 = 0x0008;
+const ES_LOWERCASE: i32 = 0x0010;
+const ES_NUMBER: i32 = 0x2000;
 
 /// RECONVERTSTRING from imm.h. Offsets of the composition and target are in
 /// bytes from the start of the string; lengths are in UTF-16 units.
@@ -245,13 +248,18 @@ pub fn document_feed(hwnd: HWND) -> Option<Feed> {
     Some(Feed { text, caret, edit_control: false })
 }
 
+/// Whether the window is a standard Edit control.
+pub fn is_edit_class(hwnd: HWND) -> bool {
+    let mut class = [0u16; 16];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Edit")
+}
+
 /// Standard Edit controls (rename boxes, Run, file dialogs) do not answer a
 /// document feed, but in their own process they give their text and caret
 /// when asked. Password fields are left alone, and so is a selection.
 fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
-    let mut class = [0u16; 16];
-    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
-    if !String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Edit") {
+    if !is_edit_class(hwnd) {
         return None;
     }
     if unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & ES_PASSWORD != 0 {
@@ -281,6 +289,13 @@ fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
     }
     crate::config::detail(&format!("feed: edit control, {} units, caret at {end}", text.len()));
     Some(Feed { text, caret: end as usize, edit_control: true })
+}
+
+/// Whether an Edit control takes an edit through EM_REPLACESEL as it would
+/// take typing: not read-only, and without a filter on what is typed
+/// (digits only, upper or lower case only), which EM_REPLACESEL gets past.
+pub fn edit_takes_rewrites(hwnd: HWND) -> bool {
+    (unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE)) == 0
 }
 
 /// Whether an Edit control is read-only: it ignores typing, but not

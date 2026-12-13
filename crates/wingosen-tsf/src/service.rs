@@ -106,6 +106,8 @@ enum Plan {
     /// The second Space or hyphen of a pair: what the first one typed,
     /// just before the caret, is replaced (". ", an em dash).
     Quick(QuickEdit),
+    /// `Quick` in a plain Edit control, through its window.
+    WindowQuick(QuickEdit),
     /// Backspace right after a Space that dropped keys (`dduowjcd` gave
     /// `được `): the keys come back in place.
     TakeBack,
@@ -982,7 +984,14 @@ impl TextService_Impl {
             }
         }
         // A code editor's terminal runs commands, which are lowercase.
-        if self.console_on() || self.web_terminal_here() || read_only(ctx) || self.wants_window(ctx) {
+        // Through an app's window only where the letter can be written: a
+        // plain Edit control (`plan_imm`), after . ! ? (its start of line is
+        // not read).
+        if self.console_on()
+            || self.web_terminal_here()
+            || read_only(ctx)
+            || (self.wants_window(ctx) && !(sure && imm_edit_rewrites()))
+        {
             return false;
         }
         // Not in addresses, numbers or passwords.
@@ -1056,8 +1065,18 @@ impl TextService_Impl {
                 return None;
             }
         }
-        if is_imm_emulated(ctx) || read_only(ctx) {
+        if read_only(ctx) {
             return None;
+        }
+        if is_imm_emulated(ctx) {
+            // A plain Edit control takes the edit through its window; other
+            // windows reached this way cannot be read back safely.
+            let hwnd = imm::focus()?;
+            let feed = imm::document_feed(hwnd)?;
+            if !feed.is_edit_control() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
+                return None;
+            }
+            return Some(Plan::WindowQuick(edit));
         }
         // Edits still queued would land after this one, before the text it
         // replaces.
@@ -1095,6 +1114,27 @@ impl TextService_Impl {
             Ok(())
         });
         if done.get() {
+            self.quick_written(edit);
+        }
+        done.get()
+    }
+
+    /// `quick_write` for a plain Edit control: false leaves the key to it.
+    fn window_quick(&self, edit: QuickEdit) -> bool {
+        let Some(hwnd) = imm::focus() else { return false };
+        let Some(feed) = imm::document_feed(hwnd) else { return false };
+        if !feed.is_edit_control() || !feed.before().ends_with(edit.from) {
+            return false;
+        }
+        let done = imm::replace_in_edit(hwnd, &feed, edit.from.encode_utf16().count(), edit.to);
+        if done {
+            self.quick_written(edit);
+        }
+        done
+    }
+
+    fn quick_written(&self, edit: QuickEdit) {
+        {
             // What the engine knew of the word before the caret is gone, and
             // a Backspace must not bring keys back over the new text.
             let mut inner = self.inner.borrow_mut();
@@ -1106,9 +1146,8 @@ impl TextService_Impl {
             if edit.to == ". " {
                 inner.capital.sentence_ended(options);
             }
-            config::detail("quick: replaced");
         }
-        done.get()
+        config::detail("quick: replaced");
     }
 
     fn plan_key(&self, ctx: &ITfContext, vk: usize) -> Plan {
@@ -1213,10 +1252,11 @@ impl TextService_Impl {
             && let Some(c) = word_end_char(vk)
             // Shift+Space may be an editor command, which WM_CHAR would skip.
             && !(c == ' ' && key_down(VK_SHIFT.0))
-            // Only Scintilla on messagechars restores here: other windows
-            // end words as before, without a read of their whole text.
+            // Only Scintilla on messagechars and plain Edit controls restore
+            // here: other windows end words as before, without a read of
+            // their whole text.
             && self.inner.borrow().transitory == Transitory::MessageChars
-            && imm::focus().is_some_and(imm::is_scintilla)
+            && imm::focus().is_some_and(|hwnd| imm::is_scintilla(hwnd) || imm::is_edit_class(hwnd))
             && self.wants_window(ctx)
             && let Some(plan) = self.plan_imm_end(ctx, c)
         {
@@ -1918,7 +1958,9 @@ impl TextService_Impl {
             return Some(Plan::Pass);
         }
         sync_word(&mut inner, &before);
-        Some(if inner.word.would_change(ch) { Plan::Imm(ch) } else { Plan::Pass })
+        // An auto capital: passed on, the key would type its lowercase letter.
+        let capital = inner.cap_now && feed.is_edit_control();
+        Some(if capital || inner.word.would_change(ch) { Plan::Imm(ch) } else { Plan::Pass })
     }
 
     /// Plans Space or punctuation through the app's window: sent with the
@@ -1935,10 +1977,13 @@ impl TextService_Impl {
         }
         sync_word(&mut inner, &before);
         // Backspace right after can take back dropped keys or a guess
-        // (`plan_window_take_back`).
-        inner.word.set_drop_tail(true);
-        inner.word.set_gives_back(true);
-        inner.word.set_guess_writes(true);
+        // (`plan_window_take_back`), in Scintilla only: an Edit control gets
+        // the rewrites that need no take-back (English words, macros), and
+        // keeps chat abbreviations as typed, as a terminal does.
+        let takes_back = !feed.is_edit_control();
+        inner.word.set_drop_tail(takes_back);
+        inner.word.set_gives_back(takes_back);
+        inner.word.set_guess_writes(takes_back);
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
     }
 
@@ -2047,7 +2092,7 @@ impl TextService_Impl {
                 sync_word(&mut inner, &before);
                 // Text styled as protected refuses deletion: previewed first,
                 // so a word left alone keeps its keys.
-                let fits = |new: &str| imm::scintilla_changeable(hwnd, suffix_edit(word, new).0);
+                let fits = |new: &str| feed.is_edit_control() || imm::scintilla_changeable(hwnd, suffix_edit(word, new).0);
                 if safe && inner.word.end_changes(ch) && fits(&inner.word.end_word(ch)) {
                     rewrite = true;
                     inner.word.type_key(ch, word).to_owned()
@@ -3654,15 +3699,26 @@ fn sync_word(inner: &mut Inner, text: &str) {
 /// delete and insert go to the window together, in order, before any later
 /// key (an Edit control, or Backspaces and characters sent straight to the
 /// window), and at the end of a word.
+/// Whether the focused window is a plain Edit control that takes edits
+/// (`imm_end_safe`).
+fn imm_edit_rewrites() -> bool {
+    imm::focus().is_some_and(|hwnd| {
+        imm::document_feed(hwnd).is_some_and(|feed| feed.is_edit_control()) && imm::edit_takes_rewrites(hwnd)
+    })
+}
+
 fn imm_end_safe(inner: &Inner, feed: &imm::Feed, hwnd: HWND) -> bool {
-    // Messagechars only for Scintilla, which can say there is one plain
+    // An Edit control (Notepad before Windows 11) has one caret and no
+    // selection here (`edit_control_feed`); one that filters what is typed
+    // is left out, as EM_REPLACESEL would get past the filter. Otherwise
+    // messagechars only for Scintilla, which can say there is one plain
     // caret; other windows could select, overtype or hold several carets.
-    // Edit controls are left out: a rewrite there would get past their key
-    // filters and split their single undo step.
-    inner.transitory == Transitory::MessageChars
-        && !feed.is_edit_control()
-        && imm::scintilla_plain_caret(hwnd)
-        && !feed.char_after().is_some_and(is_word_char)
+    let plain = if feed.is_edit_control() {
+        imm::edit_takes_rewrites(hwnd)
+    } else {
+        inner.transitory == Transitory::MessageChars && imm::scintilla_plain_caret(hwnd)
+    };
+    plain && !feed.char_after().is_some_and(is_word_char)
 }
 
 /// Forgets the word's keys when a mouse button went down since the last
@@ -4114,6 +4170,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
                 Plan::Quick(edit) => self.quick_write(ctx, edit),
+                Plan::WindowQuick(edit) => self.window_quick(edit),
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
                     if !done {
