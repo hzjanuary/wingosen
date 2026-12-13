@@ -80,14 +80,19 @@ pub fn show(title: &str, text: &str) {
     let _ = unsafe { GetMonitorInfoW(monitor, &mut info) };
     let work = info.rcWork;
     let (x, y) = (work.right - w - scale(MARGIN), work.bottom - h - scale(MARGIN));
+    // No timer, no notice: it must not stay on top for good.
+    if unsafe { SetTimer(Some(hwnd), 1, SHOW_MS, None) } == 0 {
+        close();
+        return;
+    }
     unsafe {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetTimer(Some(hwnd), 1, SHOW_MS, None);
     }
 }
 
-fn close() {
+/// Takes the notice down; also when the service goes away.
+pub fn close() {
     if let Some(shown) = SHOWN.take() {
         let _ = unsafe { DestroyWindow(shown.hwnd) };
     }

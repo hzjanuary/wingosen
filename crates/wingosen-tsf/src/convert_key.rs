@@ -5,25 +5,35 @@
 //!
 //! The keys go out only once the hotkey is let go: with Ctrl and Shift still
 //! held, the app would read Ctrl+Shift+C.
-use std::cell::RefCell;
+//!
+//! Keeping the user's clipboard reads every format, which makes a program
+//! that put a large copy off until asked (Excel) produce it now; the app
+//! waits while it does, as it would for a paste.
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{DeleteEnhMetaFile, GetEnhMetaFileBits, HENHMETAFILE, SetEnhMetaFileBits};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber,
+    OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+    GetAsyncKeyState, GetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY, VK_CONTROL, VK_F9, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetWindowThreadProcessId, HWND_MESSAGE, KillTimer,
+    RegisterClassW, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW,
+};
 use windows_core::w;
 use wingosen_typing::ConvertMiss;
 
 use crate::config;
 
 const CF_UNICODETEXT: u32 = 13;
+const CF_ENHMETAFILE: u32 = 14;
 const TICK_MS: u32 = 20;
 /// How long the hotkey may stay down before the run gives up.
 const RELEASE_MS: u64 = 3000;
@@ -31,67 +41,117 @@ const RELEASE_MS: u64 = 3000;
 const COPY_MS: u64 = 1500;
 /// How long the result stays on the clipboard for the app to paste it.
 const PASTE_MS: u64 = 500;
+/// How long a busy clipboard is waited for to give the user's back.
+const GIVE_BACK_MS: u64 = 1500;
+/// A run older than this is taken as lost with its thread.
+const STALE_MS: u64 = 10_000;
 /// The most the clipboard's formats may weigh to be kept and given back.
 const KEEP_BYTES: usize = 64 << 20;
 
+/// When this process's run started, 0 for none. One run per process: a
+/// second thread's run would keep the first one's result as the user's
+/// clipboard.
+static RUNNING: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy)]
 enum Step {
     /// Waiting for the hotkey's keys to go up.
     Release,
     /// Ctrl+C sent; waiting for the clipboard to change from `seq`.
     Copy { seq: u32, since: u64 },
-    /// The result set and Ctrl+V sent; `seq` is the clipboard holding it.
-    Paste { seq: u32, since: u64 },
+    /// The result set and Ctrl+V sent.
+    Paste { since: u64 },
 }
+
+type Formats = Vec<(u32, Vec<u8>)>;
 
 struct Run {
     step: Step,
     started: u64,
     timer: usize,
+    /// The window and field the key was pressed in: our keys go nowhere else.
+    foreground: HWND,
+    focus: HWND,
     /// The user's clipboard, to give back; None until read.
-    saved: Option<Vec<(u32, Vec<u8>)>>,
+    saved: Option<Formats>,
 }
 
 thread_local! {
+    /// Taken out while a step runs: a tick that comes in meanwhile (a
+    /// program making clipboard data may pump messages) finds nothing to do.
     static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
+    static OWNER: Cell<Option<HWND>> = const { Cell::new(None) };
 }
 
 /// Starts a conversion; a press while one runs is dropped.
 pub fn start() {
-    if RUN.with_borrow(|r| r.is_some()) {
+    let t = now().max(1);
+    let claimed = RUNNING.try_update(Ordering::AcqRel, Ordering::Acquire, |started| {
+        (started == 0 || t.saturating_sub(started) > STALE_MS).then_some(t)
+    });
+    if claimed.is_err() {
+        config::log("convert key: already running");
         return;
     }
     let timer = unsafe { SetTimer(None, 0, TICK_MS, Some(tick)) };
     if timer == 0 {
+        RUNNING.store(0, Ordering::Release);
         config::log("convert key: no timer");
         return;
     }
-    RUN.set(Some(Run { step: Step::Release, started: now(), timer, saved: None }));
+    let (foreground, focus) = unsafe { (GetForegroundWindow(), GetFocus()) };
+    RUN.set(Some(Run { step: Step::Release, started: t, timer, foreground, focus, saved: None }));
     config::log("convert key: pressed");
 }
 
-unsafe extern "system" fn tick(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
-    // A panic must not unwind into the app's message loop.
-    if std::panic::catch_unwind(step).is_err() {
-        finish();
-        config::log("panic in convert key");
+/// Ends this thread's run at once, giving the clipboard back: the service
+/// is going away.
+pub fn cancel() {
+    if let Some(mut run) = RUN.take() {
+        if clipboard_changed(&run) {
+            give_back(&mut run);
+        }
+        end(&run);
+        config::log("convert key: cancelled");
     }
 }
 
-fn step() {
-    let Some(next) = RUN.with_borrow_mut(|r| r.as_mut().map(advance)) else { return };
+unsafe extern "system" fn tick(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
+    let Some(mut run) = RUN.take() else { return };
+    // A panic must not unwind into the app's message loop.
+    let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| advance(&mut run)));
     match next {
-        Next::Wait => {}
-        Next::Done => {
-            finish();
+        Ok(Next::Wait) => RUN.set(Some(run)),
+        Ok(Next::Done) => {
+            end(&run);
             config::log("convert key: done");
         }
-        Next::Miss(miss) => {
-            give_back();
-            finish();
-            config::log(&format!("convert key: {miss:?}"));
-            crate::notice::show("Chưa chuyển mã", &miss.message());
+        Ok(Next::Miss(miss)) => {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if clipboard_changed(&run) {
+                    give_back(&mut run);
+                }
+                config::log(&format!("convert key: {miss:?}"));
+                crate::notice::show("Chưa chuyển mã", &miss.message());
+            }));
+            end(&run);
+        }
+        Err(_) => {
+            end(&run);
+            config::log("panic in convert key");
         }
     }
+}
+
+fn end(run: &Run) {
+    let _ = unsafe { KillTimer(None, run.timer) };
+    // Windows tells the clipboard's owner when it is emptied: no window of
+    // ours may outlive the run, or the message could come after this DLL is
+    // unloaded. What we wrote stays on the clipboard without an owner.
+    if let Some(h) = OWNER.take() {
+        let _ = unsafe { DestroyWindow(h) };
+    }
+    RUNNING.store(0, Ordering::Release);
 }
 
 enum Next {
@@ -107,16 +167,20 @@ fn advance(run: &mut Run) -> Next {
             if keys_down() {
                 return if t - run.started > RELEASE_MS { Next::Miss(ConvertMiss::KeysHeld) } else { Next::Wait };
             }
+            if !same_place(run) {
+                return Next::Miss(ConvertMiss::FocusMoved);
+            }
             if run.saved.is_none() {
                 match read_all() {
-                    Some(saved) => run.saved = Some(saved),
-                    None if t - run.started > RELEASE_MS => return Next::Miss(ConvertMiss::ClipboardBusy),
-                    None => return Next::Wait,
+                    Ok(saved) => run.saved = Some(saved),
+                    Err(Keep::TooBig) => return Next::Miss(ConvertMiss::ClipboardTooBig),
+                    Err(Keep::Busy) if t - run.started > RELEASE_MS => return Next::Miss(ConvertMiss::ClipboardBusy),
+                    Err(Keep::Busy) => return Next::Wait,
                 }
             }
             let seq = unsafe { GetClipboardSequenceNumber() };
             if !chord(0x43) {
-                config::log("convert key: Ctrl+C not sent");
+                return Next::Miss(ConvertMiss::KeysNotSent);
             }
             run.step = Step::Copy { seq, since: t };
             Next::Wait
@@ -124,6 +188,11 @@ fn advance(run: &mut Run) -> Next {
         Step::Copy { seq, since } => {
             if unsafe { GetClipboardSequenceNumber() } == seq {
                 return if t - since > COPY_MS { Next::Miss(ConvertMiss::NothingCopied) } else { Next::Wait };
+            }
+            if !copied_here() {
+                // Another program wrote: that is the clipboard now, to keep.
+                run.saved = None;
+                return Next::Miss(ConvertMiss::NothingCopied);
             }
             if line_copy() {
                 return Next::Miss(ConvertMiss::NothingCopied);
@@ -142,62 +211,84 @@ fn advance(run: &mut Run) -> Next {
             let Some(converted) = converted.filter(|c| *c != text) else {
                 return Next::Miss(ConvertMiss::Unchanged { from: settings.from });
             };
-            if !write(&[(CF_UNICODETEXT, utf16z(&converted))]) {
+            if !same_place(run) {
+                return Next::Miss(ConvertMiss::FocusMoved);
+            }
+            if !matches!(write(&[(CF_UNICODETEXT, utf16z(&converted))], false), Write::Done) {
                 return Next::Miss(ConvertMiss::ClipboardBusy);
             }
-            let seq = unsafe { GetClipboardSequenceNumber() };
+            // From here the clipboard holds our result: a miss gives it back.
+            run.step = Step::Paste { since: now() };
             if !chord(0x56) {
-                config::log("convert key: Ctrl+V not sent");
+                return Next::Miss(ConvertMiss::KeysNotSent);
             }
-            config::log(&format!("convert key: {} units copied, {} pasted", text.encode_utf16().count(), converted.encode_utf16().count()));
-            run.step = Step::Paste { seq, since: t };
+            config::log(&format!(
+                "convert key: {} units copied, {} pasted",
+                text.encode_utf16().count(),
+                converted.encode_utf16().count()
+            ));
+            // Timed from the paste, not the copy: converting may take a while.
+            run.step = Step::Paste { since: now() };
             Next::Wait
         }
-        Step::Paste { seq, since } => {
+        Step::Paste { since, .. } => {
             if t - since < PASTE_MS {
                 return Next::Wait;
             }
-            // Something else wrote to the clipboard since: leave it.
-            if unsafe { GetClipboardSequenceNumber() } == seq {
-                give_back_from(run);
-            } else {
-                run.saved = None;
+            if give_back(run) {
+                return Next::Done;
             }
-            Next::Done
+            if t - since > PASTE_MS + GIVE_BACK_MS {
+                config::log("convert key: clipboard not given back");
+                return Next::Done;
+            }
+            // Another program holds the clipboard open: try at the next tick.
+            Next::Wait
         }
     }
 }
 
-fn finish() {
-    if let Some(run) = RUN.take() {
-        let _ = unsafe { KillTimer(None, run.timer) };
+/// Whether the clipboard may no longer hold what the user had.
+fn clipboard_changed(run: &Run) -> bool {
+    match run.step {
+        Step::Release => false,
+        Step::Copy { seq, .. } => (unsafe { GetClipboardSequenceNumber() }) != seq,
+        Step::Paste { .. } => true,
     }
 }
 
-/// Puts the user's clipboard back after a run that changed it.
-fn give_back() {
-    RUN.with_borrow_mut(|r| {
-        if let Some(run) = r.as_mut() {
-            // Once the app copied the selection, the clipboard holds it, not
-            // what the user copied.
-            let changed = match run.step {
-                Step::Release => false,
-                Step::Copy { seq, .. } => (unsafe { GetClipboardSequenceNumber() }) != seq,
-                Step::Paste { .. } => true,
-            };
-            if changed {
-                give_back_from(run);
-            }
-        }
-    });
+/// Puts the user's clipboard back. Once our result is on it, only while it
+/// is still ours: a copy made since is the user's newer one. False only
+/// while another program holds the clipboard open; the backup stays for a
+/// retry.
+fn give_back(run: &mut Run) -> bool {
+    let Some(saved) = run.saved.as_ref() else { return true };
+    let only_ours = matches!(run.step, Step::Paste { .. });
+    let done = match write(saved, only_ours) {
+        Write::Done | Write::NotOurs => true,
+        Write::Busy => false,
+    };
+    if done {
+        run.saved = None;
+    }
+    done
 }
 
-fn give_back_from(run: &mut Run) {
-    if let Some(saved) = run.saved.take()
-        && !write(&saved)
-    {
-        config::log("convert key: clipboard not given back");
+/// Whether the keys still go to the window and field the key was pressed in.
+fn same_place(run: &Run) -> bool {
+    unsafe { GetForegroundWindow() == run.foreground && GetFocus() == run.focus }
+}
+
+/// Whether the clipboard was last written from this process, as our Ctrl+C
+/// makes the app do. A write with no owner says nothing either way.
+fn copied_here() -> bool {
+    let Ok(owner) = (unsafe { GetClipboardOwner() }) else { return true };
+    if owner.is_invalid() {
+        return true;
     }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(owner, Some(&mut pid)) };
+    pid == std::process::id()
 }
 
 /// Whether a key of the hotkey is still down.
@@ -225,19 +316,26 @@ fn chord(vk: u16) -> bool {
     sent as usize == inputs.len()
 }
 
-/// Formats whose data is not a block of memory, or that Windows makes from
-/// another format, are not kept.
+/// Formats that are neither a block of memory nor an enhanced metafile, or
+/// that Windows makes from another format, are not kept: CF_BITMAP,
+/// CF_METAFILEPICT and CF_PALETTE come back from CF_DIB and CF_ENHMETAFILE.
 fn keepable(format: u32) -> bool {
-    !matches!(format, 2 | 3 | 9 | 14 | 0x80 | 0x82 | 0x83 | 0x8E | 0x200..=0x3FF)
+    !matches!(format, 2 | 3 | 9 | 0x80 | 0x82 | 0x83 | 0x8E | 0x200..=0x3FF)
 }
 
-/// Every format on the clipboard as bytes; None while another program
-/// holds it open.
-fn read_all() -> Option<Vec<(u32, Vec<u8>)>> {
-    unsafe { OpenClipboard(None) }.ok()?;
+enum Keep {
+    Busy,
+    TooBig,
+}
+
+/// Every format on the clipboard as bytes. A format the clipboard cannot
+/// produce is left out: there is nothing of it to lose.
+fn read_all() -> Result<Formats, Keep> {
+    unsafe { OpenClipboard(owner()) }.map_err(|_| Keep::Busy)?;
     let mut all = Vec::new();
-    let mut total = 0;
+    let mut left = KEEP_BYTES;
     let mut format = 0;
+    let mut result = Ok(());
     loop {
         format = unsafe { EnumClipboardFormats(format) };
         if format == 0 {
@@ -246,34 +344,40 @@ fn read_all() -> Option<Vec<(u32, Vec<u8>)>> {
         if !keepable(format) {
             continue;
         }
-        if let Some(bytes) = unsafe { GetClipboardData(format) }.ok().and_then(bytes_of) {
-            total += bytes.len();
-            if total > KEEP_BYTES {
-                config::log("convert key: clipboard too large to keep whole");
+        let Ok(handle) = (unsafe { GetClipboardData(format) }) else { continue };
+        let bytes = if format == CF_ENHMETAFILE { metafile_bytes(handle, left) } else { bytes_of(handle, left) };
+        match bytes {
+            Ok(Some(bytes)) => {
+                left -= bytes.len();
+                all.push((format, bytes));
+            }
+            Ok(None) => {}
+            Err(()) => {
+                result = Err(Keep::TooBig);
                 break;
             }
-            all.push((format, bytes));
         }
     }
     let _ = unsafe { CloseClipboard() };
-    Some(all)
+    result.map(|()| all)
 }
 
 /// Whether the copy was of a whole line for want of a selection (VS Code).
 fn line_copy() -> bool {
-    if unsafe { OpenClipboard(None) }.is_err() {
+    if unsafe { OpenClipboard(owner()) }.is_err() {
         return false;
     }
     let format = unsafe { RegisterClipboardFormatW(w!("Chromium Web Custom MIME Data Format")) };
-    let data = unsafe { GetClipboardData(format) }.ok().and_then(bytes_of);
+    let data = unsafe { GetClipboardData(format) }.ok().and_then(|h| bytes_of(h, KEEP_BYTES).ok().flatten());
     let _ = unsafe { CloseClipboard() };
     data.is_some_and(|d| wingosen_typing::copied_without_selection(&d))
 }
 
 /// The clipboard's text; Ok(None) when it holds none, Err while busy.
 fn read_text() -> Result<Option<String>, ()> {
-    unsafe { OpenClipboard(None) }.map_err(|_| ())?;
-    let bytes = unsafe { GetClipboardData(CF_UNICODETEXT) }.ok().and_then(bytes_of);
+    unsafe { OpenClipboard(owner()) }.map_err(|_| ())?;
+    let bytes =
+        unsafe { GetClipboardData(CF_UNICODETEXT) }.ok().and_then(|h| bytes_of(h, KEEP_BYTES).ok().flatten());
     let _ = unsafe { CloseClipboard() };
     Ok(bytes.map(|b| {
         let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
@@ -281,24 +385,58 @@ fn read_text() -> Result<Option<String>, ()> {
     }))
 }
 
-fn bytes_of(handle: HANDLE) -> Option<Vec<u8>> {
+/// A block of memory's bytes: Err when it weighs over `limit`, checked
+/// before copying it; Ok(None) when it cannot be read.
+fn bytes_of(handle: HANDLE, limit: usize) -> Result<Option<Vec<u8>>, ()> {
     let mem = HGLOBAL(handle.0);
     let size = unsafe { GlobalSize(mem) };
+    if size > limit {
+        return Err(());
+    }
     let p = unsafe { GlobalLock(mem) };
     if p.is_null() {
-        return None;
+        return Ok(None);
     }
     let bytes = unsafe { std::slice::from_raw_parts(p.cast::<u8>(), size) }.to_vec();
     let _ = unsafe { GlobalUnlock(mem) };
-    Some(bytes)
+    Ok(Some(bytes))
+}
+
+fn metafile_bytes(handle: HANDLE, limit: usize) -> Result<Option<Vec<u8>>, ()> {
+    let emf = HENHMETAFILE(handle.0);
+    let size = unsafe { GetEnhMetaFileBits(emf, None) } as usize;
+    if size > limit {
+        return Err(());
+    }
+    if size == 0 {
+        return Ok(None);
+    }
+    let mut bytes = vec![0u8; size];
+    let read = unsafe { GetEnhMetaFileBits(emf, Some(&mut bytes)) } as usize;
+    Ok((read == size).then_some(bytes))
+}
+
+enum Write {
+    Done,
+    /// Another program holds the clipboard open.
+    Busy,
+    /// Asked to write only over our own, and someone copied since.
+    NotOurs,
 }
 
 /// Replaces the clipboard with `formats`, kept out of clipboard history and
-/// the cloud clipboard: neither the result nor the user's own text, put back,
-/// is a new copy.
-fn write(formats: &[(u32, Vec<u8>)]) -> bool {
-    if unsafe { OpenClipboard(None) }.is_err() {
-        return false;
+/// the cloud clipboard: neither the result nor the user's own copy put back
+/// is a new copy. With `only_ours`, writes only while our window still owns
+/// the clipboard. Ownership, not the sequence number: on Windows 11 the
+/// number had moved by then in every app tested, with nothing else copied.
+fn write(formats: &[(u32, Vec<u8>)], only_ours: bool) -> Write {
+    let ours = owner();
+    if unsafe { OpenClipboard(ours) }.is_err() {
+        return Write::Busy;
+    }
+    if only_ours && (ours.is_none() || unsafe { GetClipboardOwner() }.ok() != ours) {
+        let _ = unsafe { CloseClipboard() };
+        return Write::NotOurs;
     }
     let mut ok = unsafe { EmptyClipboard() }.is_ok();
     let zero = 0u32.to_le_bytes().to_vec();
@@ -308,22 +446,42 @@ fn write(formats: &[(u32, Vec<u8>)]) -> bool {
         (unsafe { RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")) }, zero),
     ];
     for (format, bytes) in formats.iter().chain(private.iter()) {
-        ok &= set(*format, bytes);
+        ok &= if *format == CF_ENHMETAFILE { set_metafile(bytes) } else { set(*format, bytes) };
     }
     let _ = unsafe { CloseClipboard() };
-    ok
+    if !ok {
+        config::log("convert key: a clipboard format was not written");
+    }
+    Write::Done
 }
 
 fn set(format: u32, bytes: &[u8]) -> bool {
     let Ok(mem) = (unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)) }) else { return false };
     let p = unsafe { GlobalLock(mem) };
     if p.is_null() {
+        let _ = unsafe { GlobalFree(Some(mem)) };
         return false;
     }
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.cast::<u8>(), bytes.len()) };
     let _ = unsafe { GlobalUnlock(mem) };
-    // The clipboard owns the memory once set.
-    unsafe { SetClipboardData(format, Some(HANDLE(mem.0))) }.is_ok()
+    // The clipboard owns the memory once set, and only then.
+    if unsafe { SetClipboardData(format, Some(HANDLE(mem.0))) }.is_err() {
+        let _ = unsafe { GlobalFree(Some(mem)) };
+        return false;
+    }
+    true
+}
+
+fn set_metafile(bytes: &[u8]) -> bool {
+    let emf = unsafe { SetEnhMetaFileBits(bytes) };
+    if emf.is_invalid() {
+        return false;
+    }
+    if unsafe { SetClipboardData(CF_ENHMETAFILE, Some(HANDLE(emf.0))) }.is_err() {
+        let _ = unsafe { DeleteEnhMetaFile(Some(emf)) };
+        return false;
+    }
+    true
 }
 
 fn utf16z(text: &str) -> Vec<u8> {
@@ -332,4 +490,43 @@ fn utf16z(text: &str) -> Vec<u8> {
 
 fn now() -> u64 {
     crate::service::now_ms()
+}
+
+unsafe extern "system" fn owner_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+/// A window of this thread to own what we put on the clipboard during a run:
+/// after EmptyClipboard with no owner, SetClipboardData may fail.
+fn owner() -> Option<HWND> {
+    if let Some(h) = OWNER.get() {
+        return Some(h);
+    }
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(owner_proc),
+        hInstance: crate::module(),
+        lpszClassName: w!("ngosen-convert"),
+        ..Default::default()
+    };
+    // Fails harmlessly when another thread of this process registered it.
+    unsafe { RegisterClassW(&class) };
+    let h = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("ngosen-convert"),
+            None,
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(crate::module()),
+            None,
+        )
+    }
+    .ok()?;
+    OWNER.set(Some(h));
+    Some(h)
 }

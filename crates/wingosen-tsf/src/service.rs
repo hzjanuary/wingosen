@@ -3555,6 +3555,8 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             self.attach_edit_sink(None);
             repost::close();
             clickwatch::stop();
+            crate::convert_key::cancel();
+            crate::notice::close();
             self.inner.borrow_mut().own_watch = false;
             forget_rescue(&mut self.inner.borrow_mut());
             let (tm, tid, cookie) = {

@@ -59,10 +59,15 @@ fn vietnamese_letters() -> impl Iterator<Item = char> {
 /// Whether `text` holds a Vietnamese letter that the source charset never
 /// writes, so it is not text in that charset: Unicode text converted "from
 /// TCVN3" would be broken, as some Unicode letters are TCVN3 codes ("xã"
-/// would become "xó"). False for a Unicode source.
+/// would become "xó"). A combining mark says Unicode too: the 8-bit
+/// charsets, Windows 1258 included, read as text never hold one. False for
+/// a Unicode source.
 pub fn not_in_source(text: &str, settings: &ConvertSettings) -> bool {
     if settings.from.starts_with("Unicode") {
         return false;
+    }
+    if text.chars().any(|c| MARKS.contains(&c)) {
+        return true;
     }
     let letters: String = vietnamese_letters().collect();
     let Some(written) = convert_text(&letters, "Unicode", &settings.from, LetterCase::Keep, false) else {
@@ -70,6 +75,10 @@ pub fn not_in_source(text: &str, settings: &ConvertSettings) -> bool {
     };
     text.chars().any(|c| letters.contains(c) && !written.contains(c))
 }
+
+/// The combining marks of Vietnamese: the five tones, circumflex, breve,
+/// horn.
+const MARKS: [char; 8] = ['\u{300}', '\u{301}', '\u{303}', '\u{309}', '\u{323}', '\u{302}', '\u{306}', '\u{31B}'];
 
 /// `text` converted with `settings`; `None` only for a charset the core
 /// does not know, which `convert_settings` never returns.
@@ -151,6 +160,12 @@ pub enum ConvertMiss {
     NotInSource { from: String },
     /// The clipboard stayed busy with another program.
     ClipboardBusy,
+    /// The clipboard holds more than can be kept to give back.
+    ClipboardTooBig,
+    /// The keys could not be sent to the app.
+    KeysNotSent,
+    /// Another window or field took the keys before the paste.
+    FocusMoved,
 }
 
 impl ConvertMiss {
@@ -168,6 +183,11 @@ impl ConvertMiss {
                 "Đoạn này có vẻ đã là chữ Unicode, không phải {from}, nên Ngó Sen để nguyên. Cần chuyển bảng mã khác thì chọn trong Cài đặt › Chuyển mã."
             ),
             ConvertMiss::ClipboardBusy => "App khác đang giữ clipboard. Thử lại sau giây lát.".into(),
+            ConvertMiss::ClipboardTooBig => {
+                "Clipboard đang giữ thứ quá lớn, Ngó Sen không cất hộ được nên chưa chuyển. Chép một đoạn chữ nhỏ bất kỳ rồi thử lại.".into()
+            }
+            ConvertMiss::KeysNotSent => "Windows không cho gửi phím vào app này, thường vì app chạy với quyền quản trị.".into(),
+            ConvertMiss::FocusMoved => "Con trỏ đã sang ô khác trước khi kịp dán. Bôi đen lại rồi bấm phím.".into(),
         }
     }
 }
@@ -204,6 +224,18 @@ mod key_tests {
         assert!(!not_in_source("xã", &s));
         let unicode = convert_settings(Some("Unicode"), Some("TCVN3 (ABC)"), None, None);
         assert!(!not_in_source("Cộng", &unicode));
+    }
+
+    #[test]
+    fn tone_marks_written_apart_are_not_tcvn3() {
+        let s = ConvertSettings::default();
+        // "xã hội" with the dot below and circumflex written apart.
+        assert!(not_in_source("xã ho\u{323}\u{302}i", &s));
+        // Windows 1258 writes marks apart as bytes, not as Unicode marks.
+        let to_cp1258 = convert_settings(Some("Unicode"), Some("Windows 1258 codepage"), None, None);
+        let written = convert("Cộng hoà xã hội", &to_cp1258).unwrap();
+        let cp1258 = convert_settings(Some("Windows 1258 codepage"), None, None, None);
+        assert!(!not_in_source(&written, &cp1258));
     }
 
     #[test]
