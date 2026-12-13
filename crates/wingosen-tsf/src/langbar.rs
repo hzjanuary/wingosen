@@ -27,6 +27,8 @@ const MENU_SWITCH: u32 = 1;
 const MENU_ABOUT: u32 = 2;
 const MENU_SETTINGS: u32 = 3;
 const MENU_MACROS: u32 = 4;
+const MENU_CAP_SENTENCE: u32 = 5;
+const MENU_CAP_LINE: u32 = 6;
 /// "Kiểu gõ" items: this plus the input method's place in the list.
 const MENU_METHOD: u32 = 100;
 
@@ -156,6 +158,8 @@ impl ModeButton {
             MENU_SETTINGS => run_settings(&[]),
             // The settings app flips it: two quick clicks give two flips.
             MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
+            MENU_CAP_SENTENCE => run_settings(&["--menu-toggle", "AutoCapitalizeAfterPunctuation"]),
+            MENU_CAP_LINE => run_settings(&["--menu-toggle", "CapitalizeStartOfText"]),
             id if id >= MENU_METHOD => {
                 if let Some(name) = wingosen_typing::offered_input_methods().nth((id - MENU_METHOD) as usize) {
                     run_settings(&["--menu-set", "InputMethod", name]);
@@ -220,6 +224,20 @@ impl ModeButton {
                 }
                 let macros = if config::macros_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
                 let _ = AppendMenuW(menu, macros, MENU_MACROS as usize, w!("Gõ tắt"));
+                if let Ok(caps) = CreatePopupMenu() {
+                    let on = config::capital_options();
+                    for (id, text, checked) in [
+                        (MENU_CAP_SENTENCE, w!("Sau . ! ? và Enter"), on.after_punctuation),
+                        (MENU_CAP_LINE, w!("Đầu dòng"), on.start_of_text),
+                    ] {
+                        let flags = if checked { MF_STRING | MF_CHECKED } else { MF_STRING };
+                        let _ = AppendMenuW(caps, flags, id as usize, text);
+                    }
+                    // Once attached, DestroyMenu below takes the submenu with it.
+                    if AppendMenuW(menu, MF_POPUP, caps.0 as usize, w!("Viết hoa tự động")).is_err() {
+                        let _ = DestroyMenu(caps);
+                    }
+                }
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
                 let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS as usize, w!("Cài đặt…"));
             }
@@ -327,6 +345,22 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                     }
                 }
                 add(MENU_MACROS, if config::macros_on() { TF_LBMENUF_CHECKED } else { 0 }, "Gõ tắt")?;
+                let name: Vec<u16> = "Viết hoa tự động".encode_utf16().collect();
+                let mut sub = None;
+                unsafe {
+                    menu.AddMenuItem(0, TF_LBMENUF_SUBMENU, HBITMAP::default(), HBITMAP::default(), &name, &mut sub)?
+                };
+                if let Some(sub) = sub {
+                    let on = config::capital_options();
+                    for (id, text, checked) in [
+                        (MENU_CAP_SENTENCE, "Sau . ! ? và Enter", on.after_punctuation),
+                        (MENU_CAP_LINE, "Đầu dòng", on.start_of_text),
+                    ] {
+                        let text: Vec<u16> = text.encode_utf16().collect();
+                        let flags = if checked { TF_LBMENUF_CHECKED } else { 0 };
+                        unsafe { sub.AddMenuItem(id, flags, HBITMAP::default(), HBITMAP::default(), &text, std::ptr::null_mut())? };
+                    }
+                }
                 add(0, TF_LBMENUF_SEPARATOR, "")?;
                 add(MENU_SETTINGS, 0, "Cài đặt…")?;
             }

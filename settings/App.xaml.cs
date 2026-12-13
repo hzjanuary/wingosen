@@ -83,6 +83,8 @@ namespace NgoSen.Settings
         {
             ["InputMethod"] = "Kiểu gõ",
             ["Macros"] = "Gõ tắt",
+            ["AutoCapitalizeAfterPunctuation"] = "Viết hoa sau dấu câu",
+            ["CapitalizeStartOfText"] = "Viết hoa đầu dòng",
         };
 
         /// Saves a choice from the tray menu. A toggle flips the value read

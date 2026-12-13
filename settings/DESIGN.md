@@ -155,4 +155,6 @@ the installer deletes (Store apps' own copies included). Turning the Log switch 
 empty log.
 
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
-search, which may not start programs; the item is left out there.
+search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
+has "Viết hoa tự động", a submenu with the two capital switches ("Sau . ! ? và Enter", "Đầu
+dòng"), as on Linux, saved through `--menu-toggle` like Gõ tắt.
