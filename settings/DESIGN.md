@@ -91,7 +91,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Kết quả side by side at the typed size, converted as the text changes, a status line, and Dán, Xoá,
   Chép kết quả (the one primary button). The window converts through the installed input method's DLL
   (`NgoSenConvertText`, which reads the saved settings), so the page and the conversion hotkey agree.
-  The swap saves each box, so Undo puts back one box at a time.
+  The swap is one change: Undo puts both boxes back.
 - Kiểm tra máy: one card with what the installer set up, read each time the page shows (Kiểm tra
   lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
   system's success colour, error circle in its critical colour; shape and words carry the state,

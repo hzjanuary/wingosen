@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -15,6 +16,9 @@ namespace NgoSen.Settings
         delegate int ConvertFn([In] char[] text, int len, [Out] char[] output, int cap);
 
         static ConvertFn convert;
+        // Looked up once: an older DLL without the export stays so until the
+        // window reopens, and each lookup would load it again.
+        static bool looked;
         bool loading;
 
         public ConvertPage()
@@ -60,12 +64,12 @@ namespace NgoSen.Settings
             Run();
         }
 
+        // One change, so Undo puts both boxes back.
         void OnSwap(object sender, RoutedEventArgs e)
         {
-            var from = From.SelectedItem;
-            // One save per box, so Undo puts back one box at a time.
-            From.SelectedItem = To.SelectedItem;
-            To.SelectedItem = from;
+            if (From.SelectedItem is not string from || To.SelectedItem is not string to) return;
+            Pages.Save(this, "Bảng mã", ("ConvertFrom", to), ("ConvertTo", from));
+            Reload();
         }
 
         void OnSource(object sender, TextChangedEventArgs e) => Run();
@@ -116,7 +120,11 @@ namespace NgoSen.Settings
                 Status.Text = "Kết quả hiện ngay khi dán hoặc gõ.";
                 return;
             }
-            convert ??= InputMethodDll.Proc<ConvertFn>("NgoSenConvertText");
+            if (!looked)
+            {
+                convert = InputMethodDll.Proc<ConvertFn>("NgoSenConvertText");
+                looked = InputMethodDll.Installed;
+            }
             if (convert == null)
             {
                 Result.Text = "";
@@ -142,7 +150,7 @@ namespace NgoSen.Settings
             }
             Result.Text = new string(output, 0, n);
             CopyResult.IsEnabled = n > 0;
-            Status.Text = $"{text.Length} ký tự.";
+            Status.Text = $"{new StringInfo(text).LengthInTextElements} ký tự.";
         }
     }
 }

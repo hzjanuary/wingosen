@@ -24,10 +24,12 @@ pub fn charsets() -> Vec<String> {
     charset_names()
 }
 
-/// The core's spelling of a charset name read in any letter case (the
-/// registry reader lowercases), or `None` for one the core does not know.
+/// The core's spelling of a charset name read in any letter case, as the
+/// settings window reads it ("Unicode tổ hợp" has letters beyond ASCII),
+/// or `None` for one the core does not know.
 pub fn charset(name: &str) -> Option<String> {
-    charset_names().into_iter().find(|c| c.eq_ignore_ascii_case(name))
+    let name = name.to_lowercase();
+    charset_names().into_iter().find(|c| c.to_lowercase() == name)
 }
 
 /// Settings from the stored values; a missing or unknown one keeps its
@@ -70,6 +72,11 @@ mod tests {
         assert_eq!(s.from, "VNI Windows");
         assert_eq!(s.to, "Unicode");
         assert_eq!(convert("Tie\u{e1}ng", &s).as_deref(), Some("TIENG"));
+    }
+
+    #[test]
+    fn names_beyond_ascii_are_read_in_any_case() {
+        assert_eq!(charset("UNICODE TỔ HỢP").as_deref(), Some("Unicode tổ hợp"));
     }
 
     #[test]

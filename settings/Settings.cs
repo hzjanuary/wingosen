@@ -29,6 +29,8 @@ namespace NgoSen.Settings
         public RegistryValueKind Kind;
         // False when running apps were not told: they keep the old settings.
         public bool Applied;
+        // A change saved together with this one, undone with it.
+        public Saved Also;
     }
 
     /// Reads and writes HKCU\Software\NgoSen. Every write tells the running
@@ -186,6 +188,7 @@ namespace NgoSen.Settings
         /// may have saved another since.
         public static bool StillSaved(Saved saved)
         {
+            if (saved.Also != null && !StillSaved(saved.Also)) return false;
             var now = Raw(saved.Path, saved.Name);
             if (now is string[] a && saved.After is string[] b) return a.SequenceEqual(b);
             return Equals(now, saved.After);
@@ -193,6 +196,7 @@ namespace NgoSen.Settings
 
         public static bool Undo(Saved saved)
         {
+            if (saved.Also != null) Undo(saved.Also);
             using (var k = saved.Path == MacrosPath ? OpenMacrosKey() : Registry.CurrentUser.CreateSubKey(KeyPath))
             {
                 if (saved.Before == null) k.DeleteValue(saved.Name, false);
