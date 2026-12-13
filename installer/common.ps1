@@ -1,10 +1,4 @@
 $ErrorActionPreference = 'Stop'
-# Refused here, before the paths below: 32-bit Windows has no ProgramFiles(x86).
-if (-not [Environment]::Is64BitOperatingSystem) {
-    Write-Host 'Nothing changed: this input method needs 64-bit Windows.' -ForegroundColor Red
-    if (-not $env:NGOSEN_QUIET) { Read-Host 'Press Enter to close' | Out-Null }
-    exit 2
-}
 $Clsid = '{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}'
 $ProfileId = '{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'
 $Tip = "042A:$Clsid$ProfileId"
@@ -789,7 +783,7 @@ function Remove-DiacriticsFiles {
     $left = 0
     foreach ($name in $DiacriticsFiles) {
         Remove-Item (Join-Path $Dest "$name.new") -Force -ErrorAction SilentlyContinue
-        [void](Remove-FileOrLater (Join-Path $Dest "$name.old"))
+        if (-not (Remove-FileOrLater (Join-Path $Dest "$name.old"))) { $left++ }
         $path = Join-Path $Dest $name
         if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
     }

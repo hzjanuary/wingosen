@@ -1,6 +1,13 @@
 # Exits 0 when installed, 3010 when installed but a sign-in is needed first,
 # 2 when refused before anything changed, 1 when it failed (see common.ps1).
 param([switch]$Quiet)
+# 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
+# from: refused before it is loaded, without changing anything.
+if (-not [Environment]::Is64BitOperatingSystem) {
+    Write-Host 'Nothing changed: this input method needs 64-bit Windows.' -ForegroundColor Red
+    if (-not ($Quiet -or $env:NGOSEN_QUIET)) { Read-Host 'Press Enter to close' | Out-Null }
+    exit 2
+}
 . (Join-Path $PSScriptRoot 'common.ps1')
 $quiet = Test-Quiet $Quiet
 $why = Get-UnsupportedReason -Install
@@ -41,6 +48,8 @@ try {
 
     $hadVietnamese = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -eq 'vi' }).Count -gt 0
     Add-TipToUser
+    # Recorded at once: a later step that fails must not hide the sign-in.
+    if (-not $hadVietnamese) { Set-SignInPending }
     # Last, so a failed install never leaves Windows without its Ctrl+Shift.
     $hotkeys = Get-HotkeyValues
     try { Disable-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
@@ -48,7 +57,6 @@ try {
     Remove-OldFiles
     [void](Remove-OldInstall)
     Write-Host "$AppName installed: $dll"
-    if (-not $hadVietnamese) { Set-SignInPending }
     if ($hadVietnamese -and -not (Test-SignInPending)) {
         Write-Host 'Switch to it with Win+Space. Apps that were already open may need a restart.'
         $code = $ExitDone
