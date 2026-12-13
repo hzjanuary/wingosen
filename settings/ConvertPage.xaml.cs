@@ -42,6 +42,8 @@ namespace NgoSen.Settings
             var c = Store.Get("ConvertCase");
             Case.SelectedItem = Case.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == c);
             Strip.IsChecked = Store.Get("ConvertStripDiacritics") == "1";
+            var hotkey = Store.Get("ConvertHotkey");
+            Hotkey.SelectedItem = Hotkey.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == hotkey);
             loading = false;
             Run();
         }
@@ -56,6 +58,9 @@ namespace NgoSen.Settings
             Changed("ConvertCase", (Case.SelectedItem as ComboBoxItem)?.Tag as string, "Chữ hoa, chữ thường");
 
         void OnStrip(object sender, RoutedEventArgs e) => Changed("ConvertStripDiacritics", Strip.IsChecked == true ? "1" : "0", "Bỏ dấu");
+
+        void OnHotkey(object sender, SelectionChangedEventArgs e) =>
+            Changed("ConvertHotkey", (Hotkey.SelectedItem as ComboBoxItem)?.Tag as string, "Phím chuyển mã");
 
         void Changed(string name, string value, string label)
         {

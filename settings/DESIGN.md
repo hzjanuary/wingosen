@@ -92,6 +92,13 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Chép kết quả (the one primary button). The window converts through the installed input method's DLL
   (`NgoSenConvertText`, which reads the saved settings), so the page and the conversion hotkey agree.
   The swap is one change: Undo puts both boxes back.
+  Then "Chuyển mã ngay trong app": Phím chuyển mã (Không dùng, the default as on Linux, Ctrl+Shift+F9 as
+  in UniKey, Ctrl+Alt+F9) and an informational bar saying that text in several styles takes the first
+  one's style. The key works through the clipboard: once the keys are up, the input method sends
+  Ctrl+C, converts, sends Ctrl+V, and puts the user's clipboard back, each write kept out of clipboard
+  history. Text the source charset cannot hold (Unicode taken for TCVN3) is left alone, and so is
+  VS Code's whole-line copy without a selection. When nothing is converted a notice in the screen's
+  corner says why, drawn by the input method: a taskbar balloon showed nothing on Windows 11.
 - Kiểm tra máy: one card with what the installer set up, read each time the page shows (Kiểm tra
   lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
   system's success colour, error circle in its critical colour; shape and words carry the state,
@@ -111,7 +118,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
   Xoá; Chuyển mã: Từ bảng mã, Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
-  Dán, Xoá, Chép kết quả; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
+  Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
   tra lại, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Mở website, Chép thông tin
   máy, Mở Messenger). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
