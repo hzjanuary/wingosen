@@ -605,6 +605,17 @@ impl Word {
         !is_append(&self.shown, &new, ch)
     }
 
+    /// Whether `ch` would change the word rather than follow it, as
+    /// `would_change` says, without announcing the key: VIQR's `.` is a tone
+    /// after "ban" and a period after "xong" when the word cannot take it.
+    pub fn takes_into_word(&mut self, ch: char) -> bool {
+        if self.literal || self.raw {
+            return false;
+        }
+        let peek = self.typing().peek(Key::Char(ch));
+        peek.took && !is_append(&self.shown, &format!("{}{}{}", self.committed, peek.commit, peek.preedit), ch)
+    }
+
     /// Lets Space drop the keys typed after a word ("đượcd" -> "được ") or
     /// split a kept word ("côngty" -> "công ty "). Turn it on only where the
     /// host rewrites the word at its end and calls `take_back` on the
@@ -2146,6 +2157,16 @@ mod tests {
         let mut q = word_with("VIQR");
         assert!(!q.is_word_end('\'') && !q.is_word_end('^') && q.is_word_end(' '));
         assert!(w.is_word_end('\''));
+    }
+
+    #[test]
+    fn a_viqr_tone_mark_is_taken_into_the_word() {
+        let mut v = word_with("VIQR");
+        v.sync("ca");
+        assert!(v.takes_into_word('?'));
+        let mut t = word_with("Telex");
+        t.sync("ca");
+        assert!(!t.takes_into_word('?') && !t.takes_into_word('.'));
     }
 
     #[test]

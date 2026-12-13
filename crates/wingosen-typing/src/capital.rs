@@ -22,6 +22,9 @@ pub enum CapitalKey {
     /// A key that types this character, with no Ctrl, Alt or Win.
     Typed(char),
     Enter,
+    /// A mark the input method takes into the word (VIQR's `.` and `?` after
+    /// a word that takes the tone): not a sentence end.
+    Composing,
     /// Any other key: an arrow, Backspace, a shortcut, a click.
     Other,
 }
@@ -45,7 +48,7 @@ impl Capitalizer {
         }
         let letter = matches!(key, CapitalKey::Typed(c) if c.is_ascii_lowercase());
         let word_start = letter && !self.after_letter;
-        self.after_letter = matches!(key, CapitalKey::Typed(c) if c.is_alphabetic());
+        self.after_letter = matches!(key, CapitalKey::Typed(c) if c.is_alphabetic()) || key == CapitalKey::Composing;
         let mut answer = None;
         if self.pending {
             if letter {
@@ -164,6 +167,17 @@ mod tests {
         c.key(CapitalKey::Typed(' '), AFTER);
         c.sentence_ended(AFTER);
         assert_eq!(c.key(CapitalKey::Typed('b'), AFTER), Some(true));
+    }
+
+    #[test]
+    fn a_tone_mark_is_not_a_sentence_end() {
+        let mut c = Capitalizer::default();
+        for ch in "ca".chars() {
+            c.key(CapitalKey::Typed(ch), AFTER);
+        }
+        c.key(CapitalKey::Composing, AFTER);
+        c.key(CapitalKey::Typed(' '), AFTER);
+        assert_eq!(c.key(CapitalKey::Typed('n'), AFTER), None);
     }
 
     #[test]

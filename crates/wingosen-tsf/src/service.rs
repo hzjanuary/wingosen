@@ -562,6 +562,9 @@ fn is_imm_emulated(ctx: &ITfContext) -> bool {
 
 static URL_SCOPE: [InputScope; 1] = [IS_URL];
 
+/// UTF-16 units read before the caret for the start of a line.
+const LINE_READ: usize = 64;
+
 /// The caret, when nothing is selected and `edit.from` is just before it.
 fn quick_at_caret(ctx: &ITfContext, ec: u32, edit: QuickEdit) -> Result<Option<ITfRange>> {
     if edit::selection_count(ctx, ec)? != 1 {
@@ -954,7 +957,11 @@ impl TextService_Impl {
         } else if vk == VK_RETURN.0 as usize {
             CapitalKey::Enter
         } else if let Some(c) = letter_for(vk).or_else(|| is_printable(vk).then(|| typed_char(vk)).flatten()) {
-            CapitalKey::Typed(c)
+            if matches!(c, '.' | '!' | '?') && self.inner.borrow_mut().word.takes_into_word(c) {
+                CapitalKey::Composing
+            } else {
+                CapitalKey::Typed(c)
+            }
         } else {
             CapitalKey::Other
         };
@@ -971,7 +978,8 @@ impl TextService_Impl {
                 return false;
             }
         }
-        if self.console_on() || read_only(ctx) || self.wants_window(ctx) {
+        // A code editor's terminal runs commands, which are lowercase.
+        if self.console_on() || self.web_terminal_here() || read_only(ctx) || self.wants_window(ctx) {
             return false;
         }
         // Not in addresses, numbers or passwords.
@@ -994,9 +1002,18 @@ impl TextService_Impl {
                 return Ok(());
             }
             let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
-            if edit::is_empty(&sel, ec)? {
-                start2.set(wingosen_typing::start_of_line(&edit::text_before(&sel, ec, 64)?));
+            if !edit::is_empty(&sel, ec)? {
+                return Ok(());
             }
+            // Not a letter typed before a word: it would join it.
+            if edit::char_after(&sel, ec)?.is_some_and(|c| !c.is_whitespace()) {
+                return Ok(());
+            }
+            let before = edit::text_before(&sel, ec, LINE_READ)?;
+            // Only blanks as far as read: the line may start further back.
+            let all_blank = before.trim_matches([' ', '\t']).is_empty();
+            let short = before.encode_utf16().count() < LINE_READ;
+            start2.set(wingosen_typing::start_of_line(&before) && (short || !all_blank));
             Ok(())
         });
         start.get()
@@ -5322,6 +5339,10 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
             // Called back while a key holds the state: left to the next focus change.
             if let Ok(mut inner) = self.inner.try_borrow_mut() {
                 forget_rescue(&mut inner);
+                // Another field: a sentence or a pair started here does not
+                // go on there.
+                inner.capital.forget();
+                inner.quick.forget();
             }
             Ok(())
         })
@@ -5332,6 +5353,10 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
             // Called back while a key holds the state: left to the next focus change.
             if let Ok(mut inner) = self.inner.try_borrow_mut() {
                 forget_rescue(&mut inner);
+                // Another field: a sentence or a pair started here does not
+                // go on there.
+                inner.capital.forget();
+                inner.quick.forget();
             }
             Ok(())
         })
