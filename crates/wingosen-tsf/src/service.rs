@@ -244,6 +244,9 @@ struct Inner {
     /// Quick punctuation: which replacements are on, and the last key.
     quick_options: QuickOptions,
     quick: QuickPunct,
+    /// Clicks seen at the last key: a click between the keys of a pair
+    /// breaks it, the caret may have moved to another such character.
+    quick_presses: Option<u32>,
     /// A composition was open when the lock key went down: it ends at the
     /// press (a modifier), so its release cannot see the word any more.
     lock_had_comp: bool,
@@ -425,6 +428,7 @@ impl TextService {
                 convert_preserved: None,
                 quick_options: QuickOptions::default(),
                 quick: QuickPunct::default(),
+                quick_presses: None,
                 lock_had_comp: false,
                 lock_boundary: false,
                 tap_clicks: 0,
@@ -923,8 +927,19 @@ impl TextService_Impl {
         // Shift+Space may be an editor command, as at a word end.
         let shifted_space = vk == 0x20 && key_down(VK_SHIFT.0);
         let typed = if modifier_down() || shifted_space || !is_printable(vk) { None } else { typed_char(vk) };
+        let presses = clickwatch::start().then(clickwatch::presses);
+        {
+            let mut inner = self.inner.borrow_mut();
+            if presses.is_none() || inner.quick_presses != presses {
+                inner.quick.forget();
+            }
+            inner.quick_presses = presses;
+        }
+        // A word typed as it is (a path after `/`) keeps its hyphens, as on
+        // Linux.
         let literal = typed == Some('-')
             && (self.inner.borrow().console
+                || self.inner.borrow().slash.raw()
                 || self.web_terminal_here()
                 || self.field_has_scope(ctx, &URL_SCOPE) == Some(true));
         let edit = self.inner.borrow_mut().quick.key(typed, options, literal)?;
@@ -935,6 +950,11 @@ impl TextService_Impl {
             }
         }
         if is_imm_emulated(ctx) || read_only(ctx) {
+            return None;
+        }
+        // Edits still queued would land after this one, before the text it
+        // replaces.
+        if self.has_queue(ctx) || !self.sync_now(ctx) {
             return None;
         }
         let ready = Rc::new(Cell::new(false));
@@ -959,10 +979,12 @@ impl TextService_Impl {
         self.edit(ctx, true, move |ec| {
             let Some(sel) = quick_at_caret(&ctx2, ec, edit)? else { return Ok(()) };
             let units = edit.from.encode_utf16().count();
-            if let Some(r) = edit::write_before(ec, &sel, units, edit.to, 0)? {
+            let r = edit::write_before(ec, &sel, units, edit.to, 0)?;
+            // Written: the key must not reach the app as well.
+            done2.set(true);
+            if let Some(r) = r {
                 edit::set_caret(&ctx2, ec, &r)?;
             }
-            done2.set(true);
             Ok(())
         });
         if done.get() {
@@ -971,6 +993,8 @@ impl TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             inner.word.forget_take_back();
             inner.word.moved();
+            // Nor may a hidden field's word come back over it.
+            inner.recall = None;
             config::detail("quick: replaced");
         }
         done.get()
@@ -3854,6 +3878,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if self.inner.borrow().english {
                 // Keys typed while off are not followed.
                 self.inner.borrow_mut().slash.moved();
+                self.inner.borrow_mut().quick.forget();
                 self.keep_key_while_off(pic.as_ref(), wparam.0, lparam.0);
                 self.inner.borrow_mut().kept_tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
                 return Ok(false.into());
@@ -3894,6 +3919,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             self.tap_down(wparam.0);
             if self.inner.borrow().english {
                 self.inner.borrow_mut().slash.moved();
+                self.inner.borrow_mut().quick.forget();
                 // Some apps send keys here without OnTestKeyDown (Notepad).
                 let tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
                 if tested.is_none() || self.inner.borrow_mut().kept_tested.take() != tested {
