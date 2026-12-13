@@ -176,10 +176,14 @@ fn end(run: &Run) {
     // Windows tells the clipboard's owner when it is emptied: no window of
     // ours may outlive the run, or the message could come after this DLL is
     // unloaded. What we wrote stays on the clipboard without an owner.
+    end_owner();
+    RUNNING.store(0, Ordering::Release);
+}
+
+fn end_owner() {
     if let Some(h) = OWNER.take() {
         let _ = unsafe { DestroyWindow(h) };
     }
-    RUNNING.store(0, Ordering::Release);
 }
 
 enum Next {
@@ -303,6 +307,82 @@ fn give_back(run: &mut Run) -> bool {
         run.saved = None;
     }
     done
+}
+
+/// The user's clipboard kept around an edit made in place: Word puts the
+/// text an input method edits inside the selection on the clipboard.
+pub struct Kept {
+    saved: Formats,
+    seq: u32,
+    timer: usize,
+}
+
+thread_local! {
+    static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) };
+}
+
+/// Keeps the clipboard before an edit in place; the miss when it cannot be.
+pub fn keep_clipboard() -> std::result::Result<Kept, ConvertMiss> {
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    match read_all() {
+        Ok(saved) => Ok(Kept { saved, seq, timer: 0 }),
+        Err(Keep::Busy) => Err(ConvertMiss::ClipboardBusy),
+        Err(Keep::TooBig) => Err(ConvertMiss::ClipboardTooBig),
+    }
+}
+
+/// After the edit: gives the clipboard back if this process wrote to it,
+/// now and once more a little later, in case the app writes late.
+pub fn after_edit(mut kept: Kept) {
+    if give_back_kept(&kept) {
+        end_owner();
+        return;
+    }
+    if let Some(old) = KEPT.take() {
+        let _ = unsafe { KillTimer(None, old.timer) };
+    }
+    kept.timer = unsafe { SetTimer(None, 0, KEPT_MS, Some(kept_tick)) };
+    if kept.timer != 0 {
+        KEPT.set(Some(kept));
+    }
+    end_owner();
+}
+
+/// How long after an edit in place a late write is looked for.
+const KEPT_MS: u32 = 600;
+
+unsafe extern "system" fn kept_tick(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
+    let Some(kept) = KEPT.take() else { return };
+    let _ = unsafe { KillTimer(None, kept.timer) };
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| give_back_kept(&kept)));
+    end_owner();
+}
+
+/// Puts `kept` back when this process wrote to the clipboard since; true
+/// once there is nothing more to wait for.
+fn give_back_kept(kept: &Kept) -> bool {
+    if unsafe { GetClipboardSequenceNumber() } == kept.seq {
+        return false;
+    }
+    // A copy from another program is the user's: leave it.
+    if copied_here() && !matches!(write(&kept.saved, false), Write::Busy) {
+        config::log("convert in place: clipboard given back");
+    }
+    true
+}
+
+/// Lets go of a kept clipboard no edit was made after.
+pub fn drop_kept() {
+    end_owner();
+}
+
+/// Drops a pending check: the service is going away.
+pub fn cancel_kept() {
+    if let Some(kept) = KEPT.take() {
+        let _ = unsafe { KillTimer(None, kept.timer) };
+        give_back_kept(&kept);
+        end_owner();
+    }
 }
 
 /// Whether the keys still go to the window and field the key was pressed in.

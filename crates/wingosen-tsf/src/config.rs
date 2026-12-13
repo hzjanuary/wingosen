@@ -122,6 +122,17 @@ pub fn route() -> Route {
 /// turned "té|t" + s into "test" in Notepad.
 const IGNORE_AFTER_CARET_PROCS: &str = "code.exe marktext.exe";
 
+/// Apps listed in ConvertInPlaceProcs (default winword.exe) get the
+/// conversion key's letters replaced where they stand, so each keeps its
+/// style, and undone in one step. Elsewhere the key goes through the
+/// clipboard: Notepad undid an edit in place in two steps, and plain text
+/// has no style to keep.
+const CONVERT_IN_PLACE_PROCS: &str = "winword.exe";
+
+pub fn convert_in_place() -> bool {
+    listed(&w!("ConvertInPlaceProcs"), CONVERT_IN_PLACE_PROCS)
+}
+
 pub fn ignore_after_caret() -> bool {
     listed(&w!("IgnoreAfterCaretProcs"), IGNORE_AFTER_CARET_PROCS)
 }
