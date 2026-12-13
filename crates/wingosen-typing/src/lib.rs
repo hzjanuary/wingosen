@@ -12,6 +12,7 @@ mod guess;
 mod learning;
 mod lists;
 mod macros;
+mod capital;
 mod quick;
 mod retype;
 mod shorthand;
@@ -30,6 +31,7 @@ pub use macros::{
     valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
+pub use capital::{CapitalKey, CapitalOptions, Capitalizer, start_of_line};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
 pub use retype::{KeptKeys, MAX_KEPT, retyped};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
