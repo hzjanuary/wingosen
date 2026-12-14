@@ -124,6 +124,49 @@ pub fn in_place_edits(text: &str, settings: &ConvertSettings) -> Option<Vec<Edit
     Some(edits)
 }
 
+/// The edits that turn `old` into `new` keeping the letters both share in
+/// place (a longest common run), in UTF-16 units of `old`, in order and
+/// apart: written in place, each letter kept keeps its own style. Long
+/// texts get one edit over the whole.
+pub fn letter_edits(old: &str, new: &str) -> Vec<Edit> {
+    let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+    let (n, m) = (a.len(), b.len());
+    if old == new {
+        return Vec::new();
+    }
+    if n * m > 40_000 {
+        return vec![Edit { start: 0, len: old.encode_utf16().count(), insert: new.to_owned() }];
+    }
+    // common[i][j]: the longest common run of a[i..] and b[j..].
+    let mut common = vec![vec![0u16; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            common[i][j] =
+                if a[i] == b[j] { common[i + 1][j + 1] + 1 } else { common[i + 1][j].max(common[i][j + 1]) };
+        }
+    }
+    let mut edits = Vec::new();
+    let mut open: Option<Edit> = None;
+    let (mut i, mut j, mut unit) = (0, 0, 0);
+    while i < n || j < m {
+        if i < n && j < m && a[i] == b[j] && common[i][j] == common[i + 1][j + 1] + 1 {
+            edits.extend(open.take());
+            unit += a[i].len_utf16();
+            i += 1;
+            j += 1;
+        } else if j < m && (i == n || common[i][j + 1] >= common[i + 1][j]) {
+            open.get_or_insert_with(|| Edit { start: unit, len: 0, insert: String::new() }).insert.push(b[j]);
+            j += 1;
+        } else {
+            open.get_or_insert_with(|| Edit { start: unit, len: 0, insert: String::new() }).len += a[i].len_utf16();
+            unit += a[i].len_utf16();
+            i += 1;
+        }
+    }
+    edits.extend(open);
+    edits
+}
+
 /// The mark an app gives in its text for an embedded object (a picture).
 pub const OBJECT: char = '\u{FFFC}';
 

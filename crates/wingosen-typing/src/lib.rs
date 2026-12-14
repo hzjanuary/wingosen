@@ -20,7 +20,7 @@ mod tap;
 mod terminal;
 pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
-    copied_without_selection, in_place_edits, not_in_source,
+    copied_without_selection, in_place_edits, letter_edits, not_in_source,
 };
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_strength, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};

@@ -80,6 +80,52 @@ pub fn convert(ctx: &ITfContext, ec: u32, settings: &ConvertSettings) -> Result<
     Ok(InPlace::Done)
 }
 
+/// Writes `new` over `old`, the text right before the caret, inside the
+/// edit session `ec`: only the letters that change, each where it stands
+/// (`replace`), so the letters kept keep their style and the new ones take
+/// the style of the letter they replace. None when nothing was written, the
+/// text before the caret not being exactly `old`; else whether the text read
+/// back ends with `new`, the caret after it.
+pub fn rewrite_before(ctx: &ITfContext, ec: u32, old: &str, new: &str) -> Result<Option<bool>> {
+    let Some(sel) = edit::selection(ctx, ec)? else { return Ok(None) };
+    if !edit::is_empty(&sel, ec)? {
+        return Ok(None);
+    }
+    let units: Vec<u16> = old.encode_utf16().collect();
+    let whole = unsafe { sel.Clone()? };
+    let mut moved = 0i32;
+    unsafe { whole.ShiftStart(ec, -(units.len() as i32), &mut moved, std::ptr::null())? };
+    // The app may have changed the text since (Word's AutoCorrect): then
+    // nothing is written.
+    if moved != -(units.len() as i32) || edit::read(&whole, ec, units.len() + 1)? != old {
+        return Ok(None);
+    }
+    let edits = wingosen_typing::letter_edits(old, new);
+    let Some(ranges) = ranges_of(&whole, ec, &edits, &units)? else { return Ok(None) };
+    // `whole` grows over what is written at its end, to end at the caret.
+    unsafe { whole.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };
+    // From the end, so the ranges still to write do not move.
+    for (i, (r, e)) in ranges.iter().zip(&edits).enumerate().rev() {
+        if let Err(err) = replace(ctx, r, ec, &e.insert) {
+            config::log(&format!("rewrite in place: stopped after {} of {} edits: {err:?}", edits.len() - 1 - i, edits.len()));
+            let _ = caret_after(ctx, ec, &whole);
+            return Ok((i + 1 < edits.len()).then_some(false));
+        }
+    }
+    caret_after(ctx, ec, &whole)?;
+    let back = match edit::selection(ctx, ec) {
+        Ok(Some(sel)) => edit::text_before(&sel, ec, units.len().max(new.encode_utf16().count()) + 1).unwrap_or_default(),
+        _ => String::new(),
+    };
+    Ok(Some(back.ends_with(new)))
+}
+
+fn caret_after(ctx: &ITfContext, ec: u32, range: &ITfRange) -> Result<()> {
+    let end = unsafe { range.Clone()? };
+    unsafe { end.Collapse(ec, TF_ANCHOR_END)? };
+    select(ctx, ec, &end)
+}
+
 /// Writes `insert` just after the letters of `r`, the caret moved there
 /// first, then deletes them: Word gives text written by an input method the
 /// style at the caret, as when typing, and the default style when the caret
