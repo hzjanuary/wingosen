@@ -2521,15 +2521,24 @@ impl TextService_Impl {
                 this.refuse_in_place(&ctx2);
                 return Ok(());
             }
-            eaten2.set(true);
             // Read back: an app that ignores the edit or hides its text gets
             // a composition from the next key on. A split word can be longer
             // than a word read before it.
             let read = READ_BACK.max(new.encode_utf16().count());
             let back = match edit::selection(&ctx2, ec)? {
-                Some(sel) => edit::text_before(&sel, ec, read).unwrap_or_default(),
-                None => String::new(),
+                Some(sel) => edit::text_before(&sel, ec, read).map_err(|_| ()),
+                None => Err(()),
             };
+            if back.as_ref().is_ok_and(|b| !b.ends_with(&new) && text.ends_with(b.as_str())) {
+                // The edit said it worked but changed nothing: as a failed
+                // edit, the app types the key, and a move is taken back.
+                config::log("in-place: edit left the text as it was");
+                this.inner.borrow_mut().word.field_edit_failed();
+                this.refuse_in_place(&ctx2);
+                return Ok(());
+            }
+            eaten2.set(true);
+            let back = back.unwrap_or_default();
             if back.ends_with(&new) {
                 config::detail("in-place: written and read back");
                 let can_take_back = this.inner.borrow().word.can_take_back();

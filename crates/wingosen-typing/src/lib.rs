@@ -216,6 +216,9 @@ pub struct Word {
     /// What the field shows if the host cannot write that move and keeps
     /// the key as typed: the text before the word, reversed, and the word.
     unslipped: Option<(String, String)>,
+    /// Word ends left before keys move again: one ended without writes
+    /// (Shift+Space) is a boundary, and so is the end of the word after it.
+    walled: u8,
 }
 
 /// A word kept by the lock key in both its forms, see `Word::tap_lock`.
@@ -303,6 +306,7 @@ impl Word {
             reach: 0,
             slipped: false,
             unslipped: None,
+            walled: 0,
             options: GuessOptions::default(),
             options_given: None,
         }
@@ -345,10 +349,13 @@ impl Word {
         typing.set_store(self.guess.as_ref());
         // The core moves nothing with fixing off or without a store. At once
         // too: the in-place route writes the change after any key.
-        if self.moves_given != Some(self.moves) {
-            typing.set_moving_slipped_keys(self.moves);
-            typing.set_moving_keys_at_once(self.moves);
-            self.moves_given = Some(self.moves);
+        // Nor across a word end that may not be written over (Shift+Space):
+        // a move the field drops stays open in the engine for the next end.
+        let moves = self.moves && self.guess_writes && self.walled == 0;
+        if self.moves_given != Some(moves) {
+            typing.set_moving_slipped_keys(moves);
+            typing.set_moving_keys_at_once(moves);
+            self.moves_given = Some(moves);
         }
         if self.macros_given != Some(want) {
             let current = if want.1 { macros::current() } else { None };
@@ -569,6 +576,7 @@ impl Word {
     /// the field shows it: the next word goes on with the sentence.
     fn word_ended(&mut self, ended: &str) {
         self.typing().end_word();
+        self.walled = if self.guess_writes { self.walled.saturating_sub(1) } else { 1 };
         self.between_words(ended);
     }
 
@@ -646,6 +654,8 @@ impl Word {
                 t.reset();
             }
         }
+        // The engine forgets the words a move could reach.
+        self.walled = 0;
         self.shown.clear();
         self.committed.clear();
         self.fixed_start = false;

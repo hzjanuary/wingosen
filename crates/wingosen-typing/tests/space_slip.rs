@@ -20,10 +20,16 @@ fn table() -> Arc<Vec<u8>> {
     static TABLE: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
     TABLE
         .get_or_init(|| {
+            // As Cargo finds its home: CARGO_HOME, else `.cargo` in the
+            // user's home (USERPROFILE on Windows).
             let home = std::env::var_os("CARGO_HOME")
                 .map(PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
-                .expect("CARGO_HOME or HOME");
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .or_else(|| std::env::var_os("USERPROFILE"))
+                        .map(|h| PathBuf::from(h).join(".cargo"))
+                })
+                .expect("CARGO_HOME, HOME or USERPROFILE");
             let checkouts = home.join("git").join("checkouts");
             let found = std::fs::read_dir(&checkouts)
                 .into_iter()
@@ -72,15 +78,15 @@ fn type_in_place(w: &mut Word, doc: &mut String, keys: &str, mut fails: usize) {
         w.expire_take_back();
         let before = trailing_word(doc).unwrap_or("").to_string();
         let end = ch == ' ' || ch.is_ascii_punctuation();
-        // As the service: a letter is claimed when it changes the word, and
-        // with no word before it only when it moves a key back.
+        // As the service: a letter is claimed when it changes the word; the
+        // word before the caret is empty, not missing, after a Space.
         let rewrite = if end {
             w.set_drop_tail(!shifted);
             w.set_gives_back(!shifted);
             w.set_guess_writes(!shifted);
             w.end_changes(ch) && !before.is_empty()
         } else {
-            w.would_change(ch) && (!before.is_empty() || w.moves_back(ch))
+            w.would_change(ch)
         };
         if !rewrite {
             doc.push(ch);
@@ -183,6 +189,12 @@ fn a_key_after_shift_space_is_kept() {
     // and the key after it is typed as it is.
     assert_eq!(typed("nguoif^w"), "nguoif w");
     assert_eq!(typed("truowc^s"), "truowc s");
+    // Nor does a move cross it once the next word ends.
+    let off = |keys| typed_with(GuessOptions::default(), false, 0, keys);
+    assert_eq!(typed("nguoif^wddi "), off("nguoif^wddi "));
+    assert_eq!(typed("truowc^sddi "), off("truowc^sddi "));
+    // Past the word after it, keys move again.
+    assert_eq!(typed("nguoif^ddi truowc s"), "nguoif đi trước ");
 }
 
 #[test]
