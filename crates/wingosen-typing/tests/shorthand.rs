@@ -299,7 +299,7 @@ fn abbreviations_stay_inside_addresses_and_identifiers() {
 fn a_users_macro_still_expands_at_any_punctuation() {
     let _turn = turn();
     set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
-    assert_eq!(typed("vn@"), "việt nam@");
+    assert_eq!(typed("vn@"), "Việt Nam@");
 }
 
 #[test]

@@ -54,13 +54,13 @@ fn typed(keys: &str) -> String {
 fn an_abbreviation_takes_the_case_it_was_typed_in() {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_macros(true, true, table());
-    assert_eq!(typed("vn "), "việt nam ");
+    assert_eq!(typed("vn "), "Việt Nam ");
     assert_eq!(typed("Vn "), "Việt Nam ");
     assert_eq!(typed("VN "), "VIỆT NAM ");
-    assert_eq!(typed("vn."), "việt nam.");
-    // A lower-case abbreviation lower-cases the text; a capital first letter
-    // keeps the text as written, its first letter a capital, as on Linux.
-    assert_eq!(typed("hn "), "hà nội ");
+    assert_eq!(typed("vn."), "Việt Nam.");
+    // A lower-case abbreviation keeps the text as written; a capital first
+    // letter or all capitals set its case, as on Linux.
+    assert_eq!(typed("hn "), "Hà Nội ");
     assert_eq!(typed("Hn "), "Hà Nội ");
     // Other words still type as usual.
     assert_eq!(typed("vieetj "), "việt ");
@@ -93,9 +93,9 @@ fn a_change_reaches_a_word_already_made_and_one_reloaded() {
     assert_eq!(type_keys(&mut w, "vn "), "vn ");
     // Saved from the window: the next word expands without a reload.
     set_macros(true, true, table());
-    assert_eq!(type_keys(&mut w, "vn "), "việt nam ");
+    assert_eq!(type_keys(&mut w, "vn "), "Việt Nam ");
     w.reload();
-    assert_eq!(type_keys(&mut w, "vn "), "việt nam ");
+    assert_eq!(type_keys(&mut w, "vn "), "Việt Nam ");
     set_macros(true, true, vec!["vn\tViệt Nam".to_string()]);
     assert_eq!(type_keys(&mut w, "Vn "), "Việt Nam ");
     assert_eq!(type_keys(&mut w, "hn "), "hn ");
@@ -105,9 +105,9 @@ fn a_change_reaches_a_word_already_made_and_one_reloaded() {
 fn enter_expands_a_macro_before_the_line_break() {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_macros(true, true, table());
-    assert_eq!(typed("vn\n"), "việt nam\n");
+    assert_eq!(typed("vn\n"), "Việt Nam\n");
     assert_eq!(typed("Vn\n"), "Việt Nam\n");
-    assert_eq!(typed("xin vn\nhn "), "xin việt nam\nhà nội ");
+    assert_eq!(typed("xin vn\nhn "), "xin Việt Nam\nHà Nội ");
     // An English word comes back as at Space.
     assert_eq!(typed("issue\n"), "issue\n");
     // Other words, a locked one, and a word rebuilt from the field stay.
@@ -135,7 +135,7 @@ fn only_a_whole_typed_word_expands() {
     // The lock does not leave macros off for the next word.
     let mut w = Word::new();
     assert_eq!(type_keys(&mut w, "a|vn "), "avn ");
-    assert_eq!(type_keys(&mut w, "vn "), "việt nam ");
+    assert_eq!(type_keys(&mut w, "vn "), "Việt Nam ");
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn a_word_composed_after_a_locked_one_stays() {
     assert_eq!(type_keys(&mut w, "vn "), "vn ");
     // A new word after the boundary is gone expands again.
     w.set_joined(false);
-    assert_eq!(type_keys(&mut w, "vn "), "việt nam ");
+    assert_eq!(type_keys(&mut w, "vn "), "Việt Nam ");
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn a_word_after_a_start_the_engine_committed_at_a_mark_expands() {
     }
     let ended = w.end_word(' ');
     set_settings(TypingSettings::default());
-    assert_eq!(ended, "file[việt nam ");
+    assert_eq!(ended, "file[Việt Nam ");
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn a_word_taken_back_keeps_a_start_found_in_the_field() {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_macros(true, true, vec!["đượcd\tX".to_string()]);
     // Control: typed whole, the abbreviation expands.
-    assert_eq!(typed("dduowjcd "), "x ");
+    assert_eq!(typed("dduowjcd "), "X ");
     // Started from a letter already in the field, it does not, and Space
     // drops the extra key instead.
     let mut w = Word::new();
@@ -298,7 +298,7 @@ fn a_word_taken_back_keeps_letters_joined_before_it() {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_macros(true, true, vec!["côngty\tX".to_string()]);
     // Control: typed alone, the abbreviation expands.
-    assert_eq!(typed("coongty "), "x ");
+    assert_eq!(typed("coongty "), "X ");
     // Joined to letters before it (a locked word), it does not, and Space
     // splits it instead.
     let mut w = Word::new();
@@ -349,9 +349,9 @@ fn a_terminal_line_end_brings_english_back_without_macros() {
     // Space still expands them.
     let mut w = Word::new();
     w.set_line_macros(false);
-    assert_eq!(type_keys(&mut w, "vn \n"), "việt nam \n");
+    assert_eq!(type_keys(&mut w, "vn \n"), "Việt Nam \n");
     // Elsewhere Enter expands them as before.
-    assert_eq!(typed("vn\n"), "việt nam\n");
+    assert_eq!(typed("vn\n"), "Việt Nam\n");
 }
 
 /// Types `keys` as the console route does: the word is synced from the

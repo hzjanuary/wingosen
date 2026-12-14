@@ -173,7 +173,7 @@ namespace NgoSen.Settings
         void ShowExample()
         {
             CapitalizeExample.Text = Capitalize.IsChecked == true
-                ? "vn → việt nam    Vn → Việt Nam    VN → VIỆT NAM"
+                ? "vn, Vn → Việt Nam    VN → VIỆT NAM"
                 : "vn, Vn, VN → Việt Nam";
         }
 
