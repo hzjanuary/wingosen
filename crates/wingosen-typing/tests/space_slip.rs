@@ -41,7 +41,7 @@ fn table() -> Arc<Vec<u8>> {
 }
 
 /// The core commit Cargo.toml pins.
-const CORE_REV: &str = "04ed33f3481a";
+const CORE_REV: &str = "115b9def4a8b";
 
 fn store(name: &str) -> Store {
     let dir = std::env::temp_dir().join(format!("wingosen-slip-{name}-{}", std::process::id()));
