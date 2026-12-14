@@ -34,7 +34,7 @@
             <TextBlock Text="Bấm Ctrl+Shift (hoặc Win+Space) để đổi giữa bàn phím tiếng Anh (ENG) và Ngó Sen (VIE). Windows lo việc đổi này, nên phím dùng được trong mọi app."
                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <TextBlock x:Name="Win10Note" Visibility="Collapsed" Margin="0,4,0,0"
-                       Text="Trên Windows 10, Win+Space có thể dừng ở mục &#x201C;Vietnamese – US keyboard&#x201D;, không có Ngó Sen: bấm tiếp tới Ngó Sen, hoặc dùng Ctrl+Shift."
+                       Text="Trên Windows 10, Win+Space có thể dừng ở mục &#x201C;Vietnamese – US keyboard&#x201D;, không có Ngó Sen. Biểu tượng Ngó Sen cạnh đồng hồ tự đưa về Ngó Sen ngay sau đó."
                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           </StackPanel>
         </ui:CardControl.Header>

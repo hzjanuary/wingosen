@@ -81,6 +81,7 @@ namespace NgoSen.Settings
         {
             var checks = new List<Check> { Registered(), InKeyboardList() };
             checks.Add(CtrlShiftSwitches());
+            checks.Add(TrayRunning());
             checks.Add(AppContainersRead());
             checks.Add(NoOtherVietnameseKeyboard());
             checks.Add(NoOtherVietnameseApp());
@@ -230,6 +231,23 @@ namespace NgoSen.Settings
             }
             catch (COMException) { return null; }
             catch (InvalidCastException) { return null; }
+        }
+
+        /// The background program the installer starts at sign-in: the icon
+        /// by the clock, and on Windows 10 the move back to Ngo Sen.
+        static Check TrayRunning()
+        {
+            var session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+            var running = System.Diagnostics.Process.GetProcessesByName("ngosen-tray").Any(p => p.SessionId == session);
+            return new Check
+            {
+                Title = "Biểu tượng Ngó Sen cạnh đồng hồ đang chạy",
+                Ok = running,
+                Detail = running
+                    ? "Biểu tượng cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E); bấm vào để đổi."
+                    : "Chương trình nhỏ hiện biểu tượng chưa chạy. Đăng xuất rồi đăng nhập lại, hoặc cài lại Ngó Sen.",
+                Report = running ? "tray running" : "tray not running",
+            };
         }
 
         static Check CtrlShiftSwitches()

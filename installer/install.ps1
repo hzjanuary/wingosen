@@ -56,6 +56,7 @@ try {
 
     Remove-OldFiles
     [void](Remove-OldInstall)
+    Start-Tray
     Write-Host "$AppName installed: $dll"
     if ($hadVietnamese -and -not (Test-SignInPending)) {
         Write-Host 'Ctrl+Shift (or Win+Space) switches between English and Vietnamese. Apps that were already open may need a restart.'

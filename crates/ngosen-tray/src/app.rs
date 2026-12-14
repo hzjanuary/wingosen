@@ -51,11 +51,12 @@ const ICON_ID: u32 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 const TIMER_FIX: usize = 1;
-const TIMER_RIVALS: usize = 2;
 /// Lets a switch settle: Ngo Sen leaves a thread before Windows changes its
 /// keyboard, so a check right away would see Vietnamese without Ngo Sen.
 const FIX_DELAY_MS: u32 = 400;
-const RIVALS_EVERY_MS: u32 = 10_000;
+/// Rivals are looked for when another window comes to the front, not on a
+/// timer, so an idle machine never wakes the program; at most this often.
+const RIVALS_EVERY: Duration = Duration::from_secs(10);
 /// At most one warning in this time, should several start one by one.
 const WARN_GAP: Duration = Duration::from_secs(30);
 
@@ -82,6 +83,7 @@ struct App {
     tried: bool,
     warned: Vec<&'static str>,
     last_warn: Option<Instant>,
+    last_scan: Instant,
     taskbar_created: u32,
 }
 
@@ -139,6 +141,7 @@ pub fn main() {
             tried: false,
             warned: Vec::new(),
             last_warn: None,
+            last_scan: Instant::now(),
             taskbar_created,
         })
     });
@@ -159,7 +162,6 @@ pub fn main() {
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
     });
-    unsafe { SetTimer(Some(hwnd), TIMER_RIVALS, RIVALS_EVERY_MS, None) };
     sys::trim_memory();
 
     let mut msg = MSG::default();
@@ -238,9 +240,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         let _ = KillTimer(Some(hwnd), TIMER_FIX);
                     }
                     with(|app| app.fix_up());
-                }
-                TIMER_RIVALS => {
-                    with(|app| app.check_rivals());
                 }
                 _ => {}
             }
@@ -379,6 +378,9 @@ impl App {
             self.threads.retain(thread_alive);
         }
         self.show(false);
+        if self.last_scan.elapsed() >= RIVALS_EVERY {
+            self.check_rivals();
+        }
     }
 
     fn reported(&mut self, tid: u32, on: bool) {
@@ -410,6 +412,7 @@ impl App {
     }
 
     fn check_rivals(&mut self) {
+        self.last_scan = Instant::now();
         let running = running_rivals();
         let new = rivals::to_warn(&running, &mut self.warned);
         if new.is_empty() || self.last_warn.is_some_and(|t| t.elapsed() < WARN_GAP) {
