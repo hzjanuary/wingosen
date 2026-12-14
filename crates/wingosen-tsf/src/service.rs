@@ -744,16 +744,27 @@ impl TextService_Impl {
         inner.word.set_guess(store);
         inner.word.set_guess_options(options);
         drop(inner);
-        // A key typed on the wrong side of a Space moves back only in place:
-        // that route rewrites the text before the word with the key and takes
-        // the move back on Backspace. A composition, an app's window, a
-        // console or keys sent as keys cannot reach before the word. Nor
-        // where clicks go unseen: the text before the caret may be another.
-        let moves = here && !self.uses_composition(ctx) && !self.wants_window(ctx) && {
-            let mut inner = self.inner.borrow_mut();
-            !inner.as_keys && !inner.console && check_clicks(&mut inner)
-        };
-        self.inner.borrow_mut().word.set_moves(moves);
+        // A key typed on the wrong side of a Space moves back only where the
+        // text before the word can be rewritten and the move taken back on
+        // Backspace: in place, and on a composition route that gives back,
+        // which composes over that text (`rewrite_before_caret`). An app's
+        // window, a console or keys sent as keys cannot reach before the
+        // word. Nor where clicks go unseen: the text there may be another.
+        let composing = self.uses_composition(ctx);
+        let moves = here
+            && !self.wants_window(ctx)
+            && (!composing || self.composition_route_gives_back(ctx))
+            && {
+                let mut inner = self.inner.borrow_mut();
+                // A composition still holds its word after a click.
+                let watched =
+                    if inner.composition.is_some() { check_clicks_composing(&mut inner) } else { check_clicks(&mut inner) };
+                !inner.as_keys && !inner.console && watched
+            };
+        // At once only in place: a key after a Space starts a composition,
+        // and a move then would have to end it and rewrite the word before
+        // in the same key.
+        self.inner.borrow_mut().word.set_moves(moves, !composing);
     }
 
     /// Whether the field turned the keyboard off, as browsers do for
@@ -3221,6 +3232,15 @@ impl TextService_Impl {
                 // Where Space may drop keys and changes the word, it is typed
                 // once written, so the word keeps what Backspace brings back.
                 let mut drops = inner.word.drops_tail() && changed;
+                // A key moved back across the Space before the word changes
+                // text before the composition: written once it commits, over
+                // the word as the engine ends it without the move ("rôi"
+                // ends as "rooi ").
+                let moves_back = inner.word.end_moves_back();
+                if moves_back {
+                    drops = false;
+                }
+                let ended = if moves_back { inner.word.end_without_move().to_owned() } else { ended };
                 let text = match ended.strip_prefix(inner.prefix.as_str()) {
                     Some(rest) => rest.to_owned(),
                     None => {
@@ -3242,10 +3262,13 @@ impl TextService_Impl {
             // an abbreviation it expanded at punctuation was used, so a
             // take-back before it and one after are not in a row. Only a
             // Space that may drop keys is taken back.
+            let mut moved = None;
             if changed {
                 let mut inner = this.inner.borrow_mut();
-                inner.word.type_key(c, &shown);
-                if !drops {
+                let whole = inner.word.type_key(c, &shown).to_owned();
+                if inner.word.take_reach() > 0 {
+                    moved = Some((inner.word.take_replaced(), whole));
+                } else if !drops {
                     // A guess written stays for Backspace to take back.
                     inner.word.forget_dropped();
                 }
@@ -3270,6 +3293,22 @@ impl TextService_Impl {
             this.inner.borrow_mut().after_commit = true;
             this.inner.borrow_mut().back_lock = locked;
             this.inner.borrow_mut().back_prefix = outside;
+            let mut text = text;
+            if let Some((replaced, whole)) = moved {
+                let sink: ITfCompositionSink = this.to_interface();
+                match rewrite_before_caret(&ctx2, ec, &sink, &replaced, &whole) {
+                    Ok(Some(true)) => {
+                        config::detail("composition: key moved back across a Space");
+                        text = whole;
+                    }
+                    written => {
+                        // The key stays as typed; the engine hears the move
+                        // was dropped.
+                        config::log(&format!("composition: move not written: {written:?}"));
+                        this.inner.borrow_mut().word.field_edit_failed();
+                    }
+                }
+            }
             // Where the Space dropped keys, the Backspace right after brings
             // them back while the caret and the text before it are as left.
             let can_take_back = this.inner.borrow().word.can_take_back();
@@ -3277,7 +3316,7 @@ impl TextService_Impl {
             if can_take_back
                 && let Ok(Some(sel)) = edit::selection(&ctx2, ec)
                 && let Ok(left) = edit::text_before(&sel, ec, LEAD_READ)
-                && left.ends_with(&text)
+                && wingosen_typing::ends_as_typed(&left, &text)
                 && let Ok(caret) = unsafe { sel.Clone() }
                 && unsafe { caret.Collapse(ec, TF_ANCHOR_START) }.is_ok()
             {
@@ -3365,11 +3404,37 @@ impl TextService_Impl {
                 config::detail("take back: caret not where the Space left it");
                 return Ok(());
             };
+            let moved = this.inner.borrow().word.takes_back_move();
+            // A Space Chromium reports as U+00A0 is the one typed.
+            let text = wingosen_typing::as_typed(&text);
             let Some((del_chars, insert)) = this.inner.borrow_mut().word.take_back(&text) else {
                 config::detail("take back: field changed, left to the app");
                 return Ok(());
             };
             reopened2.set(true);
+            if moved {
+                // The words a move changed come back as typed, composed over
+                // as the move wrote them. A word end moved it: no word is left
+                // open after them.
+                let tail: String = {
+                    let mut t: Vec<char> = text.chars().rev().take(del_chars).collect();
+                    t.reverse();
+                    t.into_iter().collect()
+                };
+                let sink: ITfCompositionSink = this.to_interface();
+                match rewrite_before_caret(&ctx2, ec, &sink, &tail, &insert) {
+                    Ok(Some(shown)) => {
+                        // Written, the Backspace is spent.
+                        eaten2.set(true);
+                        config::detail("take back: move put back");
+                        if !shown || !this.inner.borrow().word.shown().is_empty() {
+                            this.inner.borrow_mut().word.moved();
+                        }
+                    }
+                    written => config::log(&format!("take back: move not put back: {written:?}")),
+                }
+                return Ok(());
+            }
             // The composition holds the engine's whole word again, not only
             // the part that changes: Backspaces after it then stay in the
             // word as typed, a locked start with them.
@@ -3788,6 +3853,22 @@ fn check_clicks(inner: &mut Inner) -> bool {
     true
 }
 
+/// As `check_clicks`, while a composition is open: a click keeps the word it
+/// shows, which the next key types on, and forgets only the text before it,
+/// so no key moves back across a Space into text the caret may have left.
+fn check_clicks_composing(inner: &mut Inner) -> bool {
+    if !clickwatch::start() {
+        return false;
+    }
+    let (starts, presses) = (clickwatch::starts(), clickwatch::presses());
+    if starts != inner.word_watch || presses != inner.word_presses {
+        inner.word_watch = starts;
+        inner.word_presses = presses;
+        inner.word.forget_lead();
+    }
+    true
+}
+
 /// Forgets the word's keys when a Scintilla editor's caret is in another
 /// document or on another line: a tab change (Ctrl+wheel over the tabs)
 /// keeps the same window, Backspace can join lines, and the feed shows one
@@ -3880,6 +3961,51 @@ fn word_range(sel: &ITfRange, ec: u32, word: &str) -> Result<Option<ITfRange>> {
     }
     config::detail(&format!("composition: composed over {units} units before the caret"));
     Ok(Some(r))
+}
+
+/// Writes `new` over `replaced`, the text right before the caret, by
+/// composing over it and ending the composition at once: fields on a
+/// composition route drop edits outside one. None when nothing was
+/// written; else whether the text read back ends with `new`.
+fn rewrite_before_caret(
+    ctx: &ITfContext,
+    ec: u32,
+    sink: &ITfCompositionSink,
+    replaced: &str,
+    new: &str,
+) -> Result<Option<bool>> {
+    let Some(sel) = edit::selection(ctx, ec)? else { return Ok(None) };
+    if !edit::is_empty(&sel, ec)? {
+        return Ok(None);
+    }
+    // The words before the composition are the engine's, not read: the app
+    // may have changed them (Word capitalizes a sentence's first word).
+    if !wingosen_typing::ends_as_typed(&edit::text_before(&sel, ec, LEAD_READ)?, replaced) {
+        config::detail("composition: text before the caret is not what the move replaces");
+        return Ok(None);
+    }
+    let Some(range) = word_range(&sel, ec, replaced)? else { return Ok(None) };
+    let cc: ITfContextComposition = ctx.cast()?;
+    let comp = unsafe { cc.StartComposition(ec, &range, sink)? };
+    let wide: Vec<u16> = new.encode_utf16().collect();
+    let written = unsafe { comp.GetRange() }.and_then(|r| unsafe { r.SetText(ec, 0, &wide) }.map(|()| r));
+    if let Ok(r) = &written {
+        let caret = unsafe { r.Collapse(ec, TF_ANCHOR_END) }.and_then(|()| edit::set_caret(ctx, ec, r));
+        if let Err(e) = caret {
+            config::log(&format!("composition: caret not moved after a rewrite: {e:?}"));
+        }
+    }
+    let _ = unsafe { comp.EndComposition(ec) };
+    if let Err(e) = written {
+        config::log(&format!("composition: rewrite failed: {e:?}"));
+        return Ok(None);
+    }
+    // Written: a failed read only says the text cannot be checked.
+    let back = match edit::selection(ctx, ec) {
+        Ok(Some(sel)) => edit::text_before(&sel, ec, LEAD_READ).unwrap_or_default(),
+        _ => String::new(),
+    };
+    Ok(Some(wingosen_typing::ends_as_typed(&back, new)))
 }
 
 fn set_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<()> {

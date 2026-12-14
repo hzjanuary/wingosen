@@ -113,13 +113,94 @@ fn typed_with(options: GuessOptions, moves: bool, fails: usize, keys: &str) -> S
 fn typed_full(options: GuessOptions, moves: bool, fails: usize, chat: bool, keys: &str) -> String {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_chat_shorthand(chat, None);
-    let s = store(&format!("{}{moves}{fails}", keys.len()));
+    let s = store(&format!("p{}{moves}{fails}", keys.len()));
     let mut w = Word::new();
     w.set_guess(Some(&s));
     w.set_guess_options(options);
-    w.set_moves(moves);
+    w.set_moves(moves, moves);
     let mut doc = String::new();
     type_in_place(&mut w, &mut doc, keys, fails);
+    doc
+}
+
+/// Types `keys` after `doc` the way a composition route that gives back
+/// (Chromium) does: each word is composed, a word end commits it as
+/// `end_word` leaves it, and a key moved back across the Space before it is
+/// written over the text before the caret once the composition commits.
+/// `<` right after a word end is Backspace there, `|` a click. With `fails`, the field
+/// drops that second edit.
+fn type_composed(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
+    for ch in keys.chars() {
+        if ch == '|' {
+            // A click while the composition is open: it keeps its word.
+            w.forget_lead();
+            continue;
+        }
+        if ch == '<' {
+            match w.can_take_back().then(|| w.take_back(doc)).flatten() {
+                Some((del, insert)) => {
+                    // The service closes the composition it writes this in.
+                    assert_eq!(w.shown(), "", "a move put back at a word end leaves no word open");
+                    let keep: String = doc.chars().take(doc.chars().count() - del).collect();
+                    *doc = format!("{keep}{insert}");
+                }
+                None => {
+                    doc.pop();
+                    w.moved();
+                }
+            }
+            continue;
+        }
+        w.expire_take_back();
+        let shown = w.shown().to_string();
+        let keep = doc.chars().count() - shown.chars().count();
+        let kept: String = doc.chars().take(keep).collect();
+        let end = ch == ' ' || ch.is_ascii_punctuation();
+        if !end {
+            let new = w.type_key(ch, &shown).to_string();
+            assert_eq!(w.take_reach(), 0, "no move at once in a composition");
+            *doc = format!("{kept}{new}");
+            continue;
+        }
+        w.set_drop_tail(true);
+        w.set_gives_back(true);
+        w.set_guess_writes(true);
+        let ended = w.end_word(ch);
+        // The composition holds the word only: a move is written after it.
+        let plain = if w.end_moves_back() { w.end_without_move().to_string() } else { format!("{shown}{ch}") };
+        let text = if w.end_moves_back() { plain.clone() } else { ended };
+        *doc = format!("{kept}{text}");
+        let whole = w.type_key(ch, &shown).to_string();
+        let reach = w.take_reach();
+        w.reset_word();
+        if reach == 0 {
+            continue;
+        }
+        assert_eq!(text, plain);
+        // What the service checks against the text read back.
+        let replaced = w.take_replaced();
+        assert_eq!(replaced.chars().count(), reach + plain.chars().count());
+        assert!(doc.ends_with(&replaced), "the field ends with what the move replaces");
+        if fails {
+            w.field_edit_failed();
+            continue;
+        }
+        let keep = doc.chars().count() - plain.chars().count() - reach;
+        *doc = format!("{}{whole}", doc.chars().take(keep).collect::<String>());
+    }
+}
+
+fn composed(moves: bool, fails: bool, keys: &str) -> String {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_chat_shorthand(false, None);
+    let s = store(&format!("c{}{moves}{fails}", keys.len()));
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::default());
+    // At once needs a write after any key: a composition gets none.
+    w.set_moves(moves, false);
+    let mut doc = String::new();
+    type_composed(&mut w, &mut doc, keys, fails);
     doc
 }
 
@@ -208,4 +289,48 @@ fn with_chat_abbreviations_on_a_key_one_may_start_waits_for_the_word() {
     assert_eq!(chat("vieej c"), "vieej c");
     assert_eq!(chat("nguoif w"), "người ");
     assert_eq!(chat("nguoif w<"), "nguoif w");
+}
+
+#[test]
+fn in_a_composition_a_key_goes_back_once_the_next_word_ends() {
+    assert_eq!(composed(true, false, "nguoif wddi "), "người đi ");
+    assert_eq!(composed(true, false, "truowc sddi "), "trước đi ");
+    assert_eq!(composed(true, false, "lamfv ieecj "), "làm việc ");
+    assert_eq!(composed(true, false, "biet sao "), "biet sao ");
+}
+
+#[test]
+fn in_a_composition_nothing_moves_at_once() {
+    assert_eq!(composed(true, false, "truowc s"), "truowc s");
+    assert_eq!(composed(true, false, "nguoif w"), "nguoif w");
+}
+
+#[test]
+fn in_a_composition_backspace_puts_a_move_back() {
+    assert_eq!(composed(true, false, "nguoif wddi <"), "nguoif wddi ");
+    assert_eq!(composed(true, false, "lamfv ieecj <"), "làm v ieecj ");
+}
+
+#[test]
+fn in_a_composition_a_move_the_field_drops_leaves_the_keys() {
+    assert_eq!(composed(true, true, "nguoif wddi "), composed(false, false, "nguoif wddi "));
+    assert_eq!(composed(true, true, "truowc sddi "), composed(false, false, "truowc sddi "));
+}
+
+#[test]
+fn in_a_composition_a_move_replaces_what_the_word_end_commits() {
+    // The word end commits the word as it would without the move ("rooi"
+    // comes back from "rôi"), not as the composition showed it, and the
+    // move is written over that. "hiểu ôi" pins the core's choice today,
+    // the same in place.
+    assert_eq!(composed(true, false, "hieeu rooi "), "hiểu ôi ");
+    assert_eq!(typed("hieeu rooi "), "hiểu ôi ");
+}
+
+#[test]
+fn in_a_composition_a_click_keeps_the_word_but_stops_the_move() {
+    assert_eq!(composed(true, false, "nguoif w|ddi "), composed(false, false, "nguoif wddi "));
+    assert_eq!(composed(true, false, "truowc s|ddi "), composed(false, false, "truowc sddi "));
+    // The next word moves again.
+    assert!(composed(true, false, "an|ddi truowc sddi ").ends_with(" trước đi "));
 }
