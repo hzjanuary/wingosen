@@ -47,7 +47,7 @@ fn table() -> Arc<Vec<u8>> {
 }
 
 /// The core commit Cargo.toml pins.
-const CORE_REV: &str = "115b9def4a8b";
+const CORE_REV: &str = "3c3cd8ab3a8e";
 
 fn store(name: &str) -> Store {
     let dir = std::env::temp_dir().join(format!("wingosen-slip-{name}-{}", std::process::id()));
@@ -342,11 +342,15 @@ fn in_a_composition_a_move_the_field_drops_leaves_the_keys() {
 #[test]
 fn in_a_composition_a_move_replaces_what_the_word_end_commits() {
     // The word end commits the word as it would without the move ("rooi"
-    // comes back from "rôi"), not as the composition showed it, and the
-    // move is written over that. "hiểu ôi" pins the core's choice today,
-    // the same in place.
-    assert_eq!(composed(true, false, "hieeu rooi "), "hiểu ôi ");
-    assert_eq!(typed("hieeu rooi "), "hiểu ôi ");
+    // comes back from "rôi"), not as the composition showed it. The core
+    // keeps a word that only lacks its tone where it was typed, so nothing
+    // moves here, the same in place.
+    assert_eq!(composed(true, false, "hieeu rooi "), "hieeu rooi ");
+    assert_eq!(typed("hieeu rooi "), "hieeu rooi ");
+    for (keys, want) in [("hieeu rooif ", "hiểu rồi "), ("truowc sddi ", "trước đi "), ("ddi truowc sem ", "đi trước em ")] {
+        assert_eq!(composed(true, false, keys), want, "{keys}");
+        assert_eq!(typed(keys), want, "{keys}");
+    }
 }
 
 #[test]
