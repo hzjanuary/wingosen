@@ -743,6 +743,17 @@ impl TextService_Impl {
         let options = inner.guess;
         inner.word.set_guess(store);
         inner.word.set_guess_options(options);
+        drop(inner);
+        // A key typed on the wrong side of a Space moves back only in place:
+        // that route rewrites the text before the word with the key and takes
+        // the move back on Backspace. A composition, an app's window, a
+        // console or keys sent as keys cannot reach before the word. Nor
+        // where clicks go unseen: the text before the caret may be another.
+        let moves = here && !self.uses_composition(ctx) && !self.wants_window(ctx) && {
+            let mut inner = self.inner.borrow_mut();
+            !inner.as_keys && !inner.console && check_clicks(&mut inner)
+        };
+        self.inner.borrow_mut().word.set_moves(moves);
     }
 
     /// Whether the field turned the keyboard off, as browsers do for
@@ -2344,8 +2355,17 @@ impl TextService_Impl {
                     Some(before) => {
                         sync_word(&mut self.inner.borrow_mut(), &text);
                         let new = self.inner.borrow_mut().word.type_key(ch, before).to_owned();
-                        let (del_chars, insert) = suffix_edit(before, &new);
-                        (utf16_len_of_last_chars(before, del_chars), insert.to_owned())
+                        let reach = self.inner.borrow_mut().word.take_reach();
+                        match reached(&text, before, reach) {
+                            Some(replaced) => {
+                                let (del_chars, insert) = suffix_edit(replaced, &new);
+                                (utf16_len_of_last_chars(replaced, del_chars), insert.to_owned())
+                            }
+                            None => {
+                                self.inner.borrow_mut().word.field_edit_failed();
+                                (0, ch.to_string())
+                            }
+                        }
                     }
                     None => (0, ch.to_string()),
                 }
@@ -2450,6 +2470,14 @@ impl TextService_Impl {
                 // Starts a word: typed by us too where the app takes passed
                 // letters late, see `types_all`.
                 None if this.inner.borrow().types_all => "",
+                // Or where it moves a key back across the Space before it:
+                // the word before is rewritten with it.
+                None if {
+                    let mut inner = this.inner.borrow_mut();
+                    let watched = check_clicks(&mut inner);
+                    sync_word(&mut inner, &text);
+                    watched && inner.word.moves_back(ch)
+                } => "",
                 None => {
                     config::detail("in-place: no word before the caret");
                     return Ok(());
@@ -2476,22 +2504,41 @@ impl TextService_Impl {
             }
             let new = this.inner.borrow_mut().word.type_key(ch, before).to_owned();
             this.inner.borrow_mut().back_at = None;
-            let (del_chars, insert) = suffix_edit(before, &new);
-            let delete = utf16_len_of_last_chars(before, del_chars);
+            let reach = this.inner.borrow_mut().word.take_reach();
+            let Some(replaced) = reached(&text, before, reach) else {
+                config::log("in-place: a move reaches past the text read");
+                this.inner.borrow_mut().word.field_edit_failed();
+                return Ok(());
+            };
+            if reach > 0 {
+                config::detail(&format!("in-place: key moved back across a Space, {reach} chars before the word"));
+            }
+            let (del_chars, insert) = suffix_edit(replaced, &new);
+            let delete = utf16_len_of_last_chars(replaced, del_chars);
             if let Err(e) = edit::replace_before(&ctx2, ec, &sel, delete, insert, TF_ST_CORRECTION) {
                 config::log(&format!("in-place edit failed: {e:?}"));
+                this.inner.borrow_mut().word.field_edit_failed();
                 this.refuse_in_place(&ctx2);
                 return Ok(());
             }
-            eaten2.set(true);
             // Read back: an app that ignores the edit or hides its text gets
             // a composition from the next key on. A split word can be longer
             // than a word read before it.
             let read = READ_BACK.max(new.encode_utf16().count());
             let back = match edit::selection(&ctx2, ec)? {
-                Some(sel) => edit::text_before(&sel, ec, read).unwrap_or_default(),
-                None => String::new(),
+                Some(sel) => edit::text_before(&sel, ec, read).map_err(|_| ()),
+                None => Err(()),
             };
+            if back.as_ref().is_ok_and(|b| !b.ends_with(&new) && text.ends_with(b.as_str())) {
+                // The edit said it worked but changed nothing: as a failed
+                // edit, the app types the key, and a move is taken back.
+                config::log("in-place: edit left the text as it was");
+                this.inner.borrow_mut().word.field_edit_failed();
+                this.refuse_in_place(&ctx2);
+                return Ok(());
+            }
+            eaten2.set(true);
+            let back = back.unwrap_or_default();
             if back.ends_with(&new) {
                 config::detail("in-place: written and read back");
                 let can_take_back = this.inner.borrow().word.can_take_back();
@@ -3667,6 +3714,21 @@ fn take_over_composition(cc: &ITfContextComposition, ec: u32, sink: &ITfComposit
 }
 
 /// See `Word::sync_text`.
+/// The end of `text` a `type_key` result replaces: `before`, the word
+/// given to it, and `reach` characters before that (a key moved back across
+/// a Space). None when the text read does not hold them.
+fn reached<'a>(text: &'a str, before: &str, reach: usize) -> Option<&'a str> {
+    let word_start = text.len().checked_sub(before.len())?;
+    if !text.ends_with(before) {
+        return None;
+    }
+    let start = match reach {
+        0 => word_start,
+        n => text[..word_start].char_indices().rev().nth(n - 1)?.0,
+    };
+    Some(&text[start..])
+}
+
 fn sync_word(inner: &mut Inner, text: &str) {
     inner.word.sync_text(text);
     let note = inner.word.lead_note();
