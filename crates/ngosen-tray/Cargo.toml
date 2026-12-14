@@ -10,6 +10,9 @@ description = "Ngo Sen's small background program: the V/E tray icon, the Window
 name = "ngosen-tray"
 path = "src/main.rs"
 
+[dependencies]
+wingosen-typing = { path = "../wingosen-typing" }
+
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.101"
 windows = { version = "0.101", features = [
@@ -31,6 +34,3 @@ windows = { version = "0.101", features = [
     "Win32_UI_TextServices",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-[dev-dependencies]
-wingosen-typing = { path = "../wingosen-typing" }

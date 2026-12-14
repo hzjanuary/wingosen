@@ -55,9 +55,10 @@ impl Threads {
 }
 
 /// Whether the icon shows V: what the DLL reported, else whether the
-/// keyboard is Vietnamese, which on Windows 11 only Ngo Sen gives.
-pub fn shows_on(known: Option<bool>, lang: u16) -> bool {
-    known.unwrap_or(lang == LANG_VI)
+/// keyboard is the layout Ngo Sen runs over (Windows' own Vietnamese
+/// keyboard, 042A042A, is not Ngo Sen).
+pub fn shows_on(known: Option<bool>, hkl: u32) -> bool {
+    known.unwrap_or(hkl == HKL_PLAIN)
 }
 
 /// Whether Windows 10 typed with its extra "Vietnamese - US keyboard" entry:
@@ -98,10 +99,11 @@ mod tests {
 
     #[test]
     fn icon() {
-        assert!(shows_on(Some(true), 0x0409));
-        assert!(!shows_on(Some(false), LANG_VI));
-        assert!(shows_on(None, LANG_VI));
-        assert!(!shows_on(None, 0x0409));
+        assert!(shows_on(Some(true), 0x0409_0409));
+        assert!(!shows_on(Some(false), HKL_PLAIN));
+        assert!(shows_on(None, HKL_PLAIN));
+        assert!(!shows_on(None, 0x0409_0409));
+        assert!(!shows_on(None, 0x042A_042A));
     }
 
     #[test]

@@ -16,7 +16,6 @@ use windows::Win32::System::Threading::{
     CreateMutexW, GetExitCodeThread, GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
-use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
 use windows::Win32::UI::Shell::{
@@ -117,7 +116,7 @@ pub fn main() {
         return;
     }
     unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        sys::dpi_aware();
         // The input method would otherwise load into this program when its
         // menu takes the focus, and keep its word lists in memory.
         let _ = ImmDisableIME(u32::MAX);
@@ -329,7 +328,7 @@ impl App {
 
     /// The field typed in: the focused window's thread in the last app
     /// window (not the taskbar a click just brought forward), and its
-    /// keyboard's language.
+    /// keyboard layout.
     fn field(&self) -> (u32, u32, u32) {
         let fg = if unsafe { IsWindow(Some(self.last_app)) }.as_bool() { self.last_app } else { unsafe { GetForegroundWindow() } };
         let mut pid = 0u32;
@@ -356,10 +355,9 @@ impl App {
             }
         }
         let (tid, pid, hkl) = self.field();
-        let lang = (hkl & 0xFFFF) as u16;
         let known = if pid == self.fg_pid { self.threads.lookup(tid, pid) } else { None };
-        let on = state::shows_on(known, lang);
-        sys::log(&format!("tray: show thread {tid} of {pid} lang {lang:04x} known {known:?} -> {}", if on { 'V' } else { 'E' }));
+        let on = state::shows_on(known, hkl);
+        sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {known:?} -> {}", if on { 'V' } else { 'E' }));
         self.set_icon(on);
         if state::on_plain_vietnamese(self.win10, known, hkl) && !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
@@ -451,7 +449,13 @@ impl App {
         self.last_scan = Instant::now();
         let running = running_rivals();
         let new = rivals::to_warn(&running, &mut self.warned);
-        if new.is_empty() || self.last_warn.is_some_and(|t| t.elapsed() < WARN_GAP) {
+        if new.is_empty() {
+            return;
+        }
+        if let Some(gap) = self.last_warn.map(|t| t.elapsed()).filter(|&e| e < WARN_GAP) {
+            // Warned a moment ago: this one is told once the gap is over.
+            let wait = (WARN_GAP - gap).as_millis() as u32 + 1;
+            unsafe { SetTimer(Some(self.hwnd), TIMER_RIVALS, wait, None) };
             return;
         }
         let names = new.join(", ");
@@ -576,10 +580,10 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         if let Ok(methods) = CreatePopupMenu() {
             let current = methods::current(sys::string(w!("InputMethod")).as_deref());
             let mut checked = None;
-            for (i, name) in methods::OFFERED.iter().enumerate() {
+            for (i, name) in methods::offered().enumerate() {
                 let id = MENU_METHOD + i;
-                let _ = AppendMenuW(methods, MF_STRING, id, &HSTRING::from(*name));
-                if *name == current {
+                let _ = AppendMenuW(methods, MF_STRING, id, &HSTRING::from(name));
+                if name == current {
                     checked = Some(id as u32);
                 }
             }
@@ -634,7 +638,7 @@ fn select(id: usize) {
         MENU_CAP_SENTENCE => run_settings(&["--menu-toggle", "AutoCapitalizeAfterPunctuation"]),
         MENU_CAP_LINE => run_settings(&["--menu-toggle", "CapitalizeStartOfText"]),
         id if id >= MENU_METHOD => {
-            if let Some(name) = methods::OFFERED.get(id - MENU_METHOD) {
+            if let Some(name) = methods::offered().nth(id - MENU_METHOD) {
                 run_settings(&["--menu-set", "InputMethod", name]);
             }
         }

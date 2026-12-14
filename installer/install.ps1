@@ -70,5 +70,10 @@ try {
     }
 } catch {
     Write-Host "Install failed: $_" -ForegroundColor Red
+    # The tray program was stopped to replace it; the copy left in place
+    # runs again rather than waiting for the next sign-in.
+    if ((Test-Path (Join-Path $Dest $TrayExe)) -and -not (Get-Process ngosen-tray -ErrorAction SilentlyContinue)) {
+        try { Start-Tray } catch { }
+    }
 }
 Exit-Installer $code $quiet
