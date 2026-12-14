@@ -14,7 +14,6 @@ mod lists;
 mod macros;
 mod capital;
 mod quick;
-mod retype;
 mod shorthand;
 mod slash;
 mod tap;
@@ -33,10 +32,9 @@ pub use macros::{
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use capital::{CapitalKey, CapitalOptions, Capitalizer, start_of_line};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
-pub use retype::{KeptKeys, MAX_KEPT, retyped};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
-pub use tap::{MAX_TAP_MS, ModifierTap, SwitchKey, Tap, TapKey, lock_word_key, switch_key, tray_letters};
+pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_letters};
 pub use terminal::{TERMINAL_READ, TerminalCheck};
 
 static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);

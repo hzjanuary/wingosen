@@ -13,7 +13,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
-    VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use windows::Win32::UI::TextServices::{
@@ -34,7 +34,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, 
-    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, ModifierTap, SlashRun, SwitchKey, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
+    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, ModifierTap, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
 
@@ -231,15 +231,12 @@ struct Inner {
     types_all: bool,
     /// When the open composition started.
     comp_started: Option<std::time::Instant>,
-    /// Ctrl+Shift tapped on their own switches Vietnamese and English.
+    /// Ctrl or Shift tapped alone, for the lock key. Ctrl+Shift belongs to
+    /// Windows, which switches between its keyboards with it.
     tap: ModifierTap,
     /// The key whose tap alone keeps the word as shown, see
     /// `config::lock_word_key`.
     lock_key: Option<TapKey>,
-    /// The key that switches the mode, see `config::switch_key`.
-    switch_key: SwitchKey,
-    /// The switch key TSF keeps for this thread (Alt+Z, Ctrl+Space).
-    preserved: Option<SwitchKey>,
     /// The conversion hotkey chosen, and the one TSF keeps for this thread.
     convert_key: Option<ConvertKey>,
     convert_preserved: Option<ConvertKey>,
@@ -261,34 +258,15 @@ struct Inner {
     /// The word being composed started right after a locked word: emptied
     /// with Backspace, the next letter must not compose over that word.
     lock_boundary: bool,
-    /// Clicks seen when the chord began: a click while it is held makes it
-    /// a Ctrl+Shift+click, not a switch.
+    /// Clicks seen when the tap began: a click while it is held makes it
+    /// a Ctrl+click, not a tap.
     tap_clicks: u32,
-    /// English: every key goes to the app untouched.
-    english: bool,
-    /// Cứu chữ: the keys typed while English, for the field they went to.
-    kept: wingosen_typing::KeptKeys,
-    /// Clicks seen when a key was last kept (`click_mark`).
-    kept_clicks: Option<(u32, u32)>,
-    /// The key OnTestKeyDown kept and its field, so OnKeyDown does not keep
-    /// it again.
-    kept_tested: Option<(usize, usize)>,
-    /// Whether the field keys were last kept for is no password field.
-    kept_scope: Option<(usize, bool)>,
-    /// The key last kept and not yet let go: another down for it is a repeat.
-    kept_held: Option<usize>,
-    /// The text Cứu chữ just changed: Esc right after puts it back.
-    rescued: Option<Rescued>,
-    /// RetypeAfterSwitch.
-    retype: bool,
     /// The focused field turned the keyboard off, see `keyboard_off`.
     keyboard_off: bool,
     /// Whether the context asks not to be learned from, read once per
     /// focus, see `private_field`.
     private: Option<(usize, bool)>,
-    /// The mode shared by every process, and the cookie of our sink on it.
-    shared: Option<(ITfCompartment, u32)>,
-    /// The V/E button in the taskbar.
+    /// The V button in the taskbar.
     button: Option<windows_core::ComObject<ModeButton>>,
     /// Keys and length of a word whose composition a new context cut short,
     /// and when.
@@ -432,8 +410,6 @@ impl TextService {
                 comp_started: None,
                 tap: ModifierTap::new(),
                 lock_key: Some(TapKey::Ctrl),
-                switch_key: SwitchKey::CtrlShift,
-                preserved: None,
                 convert_key: None,
                 convert_preserved: None,
                 quick_options: QuickOptions::default(),
@@ -446,17 +422,8 @@ impl TextService {
                 lock_had_comp: false,
                 lock_boundary: false,
                 tap_clicks: 0,
-                english: false,
-                kept: wingosen_typing::KeptKeys::default(),
-                kept_clicks: None,
-                kept_tested: None,
-                kept_scope: None,
-                kept_held: None,
-                rescued: None,
-                retype: true,
                 keyboard_off: false,
                 private: None,
-                shared: None,
                 button: None,
                 carry: None,
                 adopt: None,
@@ -648,9 +615,8 @@ fn reload_learned() {
 static PRIVATE_SCOPES: [InputScope; 6] =
     [IS_PRIVATE, IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET];
 
-/// Input scopes Cứu chữ keeps out of: passwords and PINs, whose keys are
-/// not kept, and numbers, phone numbers and addresses, where English is
-/// meant and a field may refuse marked text after taking the old text out.
+/// Input scopes auto capitals keep out of: passwords and PINs, and numbers,
+/// phone numbers and addresses, where a capital is not meant.
 static NO_RETYPE_SCOPES: [InputScope; 12] = [
     IS_PASSWORD,
     IS_NUMERIC_PASSWORD,
@@ -847,12 +813,6 @@ impl TextService_Impl {
     /// private.
     fn private_field(&self, ctx: &ITfContext) -> Option<bool> {
         self.field_has_scope(ctx, &PRIVATE_SCOPES)
-    }
-
-    /// Whether the field is one Cứu chữ keeps out of, by its input scope;
-    /// None when that could not be read. An Incognito field is not one.
-    fn no_retype_field(&self, ctx: &ITfContext) -> Option<bool> {
-        self.field_has_scope(ctx, &NO_RETYPE_SCOPES)
     }
 
     /// Whether the field's input scope is one of `scopes`, see `private_field`.
@@ -3601,7 +3561,6 @@ impl TextService_Impl {
             inner.slash.moved();
             inner.queued = None;
             inner.terminal.focus();
-            forget_rescue(&mut inner);
             // A word kept for its window is checked at the next key instead.
             if inner.recall.as_ref().is_some_and(|r| r.hwnd == 0) {
                 inner.recall = None;
@@ -3903,7 +3862,6 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             crate::convert_key::settle_kept();
             crate::notice::close();
             self.inner.borrow_mut().own_watch = false;
-            forget_rescue(&mut self.inner.borrow_mut());
             let (tm, tid, cookie) = {
                 let mut inner = self.inner.borrow_mut();
                 inner.composition = None;
@@ -3923,16 +3881,11 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             if let Some(tm) = tm {
                 if let Ok(km) = tm.cast::<ITfKeystrokeMgr>() {
                     // Taken first: TSF may call back into this service.
-                    let preserved = self.inner.borrow_mut().preserved.take();
-                    if let Some(key) = preserved {
-                        unpreserve(&km, key);
-                    }
                     let convert = self.inner.borrow_mut().convert_preserved.take();
                     if let Some(key) = convert {
                         unpreserve_convert(&km, key);
                     }
                     forget_switch_held();
-                    APPLIED_SWITCH.set(None);
                     let _ = unsafe { km.UnadviseKeyEventSink(tid) };
                 }
                 if let (Some(cookie), Ok(source)) = (cookie, tm.cast::<ITfSource>()) {
@@ -3942,7 +3895,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             // Taken first: a borrow in the loop head would live through the loop.
             let watches = {
                 let mut inner = self.inner.borrow_mut();
-                [inner.shared.take(), inner.settings_watch.take()]
+                [inner.settings_watch.take()]
             };
             for watch in watches {
                 if let Some((comp, cookie)) = watch
@@ -3976,11 +3929,9 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.force_console = config::listed_console();
                     inner.console_erase = config::console_erase();
                     inner.lock_key = config::lock_word_key();
-                    inner.switch_key = config::switch_key();
                     inner.convert_key = config::convert_key();
                     inner.quick_options = config::quick_options();
                     inner.capital_options = config::capital_options();
-                    inner.retype = config::retype_after_switch();
                     inner.guess = config::guess_options();
                     inner.logging = config::reload_log_level() >= 1;
                     wingosen_typing::set_settings(config::typing_settings());
@@ -3996,7 +3947,6 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let km: ITfKeystrokeMgr = tm.cast()?;
                 let key_sink: ITfKeyEventSink = self.to_interface();
                 unsafe { km.AdviseKeyEventSink(tid, &key_sink, true)? };
-                self.preserve_switch_key();
                 self.preserve_convert_key();
 
                 let source: ITfSource = tm.cast()?;
@@ -4005,7 +3955,6 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
                 self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
-                self.watch_mode(&tm);
                 self.add_button(&tm);
                 let focus = unsafe { tm.GetFocus() }.ok();
                 self.focus_changed(focus.as_ref());
@@ -4019,17 +3968,14 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             if activated.is_err() {
                 // Deactivate does not follow a failed activation.
                 self.unwatch_settings();
-                let (tm, preserved, convert) = {
+                let (tm, convert) = {
                     let mut inner = self.inner.borrow_mut();
-                    (inner.thread_mgr.clone(), inner.preserved.take(), inner.convert_preserved.take())
+                    (inner.thread_mgr.clone(), inner.convert_preserved.take())
                 };
-                if let Some(km) = tm.and_then(|tm| tm.cast::<ITfKeystrokeMgr>().ok()) {
-                    if let Some(key) = preserved {
-                        unpreserve(&km, key);
-                    }
-                    if let Some(key) = convert {
-                        unpreserve_convert(&km, key);
-                    }
+                if let Some(km) = tm.and_then(|tm| tm.cast::<ITfKeystrokeMgr>().ok())
+                    && let Some(key) = convert
+                {
+                    unpreserve_convert(&km, key);
                 }
             }
             activated
@@ -4051,7 +3997,6 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.word.forget_take_back();
                 inner.back_at = None;
                 inner.window_back_at = None;
-                forget_rescue(&mut inner);
             }
             if foreground.as_bool() {
                 let mut inner = self.inner.borrow_mut();
@@ -4064,18 +4009,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyDown", || {
             self.tap_down(wparam.0);
-            if self.inner.borrow().english {
-                // Keys typed while off are not followed.
-                self.inner.borrow_mut().slash.moved();
-                self.inner.borrow_mut().quick.forget();
-                self.inner.borrow_mut().capital.forget();
-                self.keep_key_while_off(pic.as_ref(), wparam.0, lparam.0);
-                self.inner.borrow_mut().kept_tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
-                return Ok(false.into());
-            }
             if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
                 config::log(&format!("first key after focus, context {}", yes_no(pic.is_some())));
             }
@@ -4087,9 +4023,6 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             };
             if self.keyboard_off(ctx) {
                 return Ok(false.into());
-            }
-            if self.rescue_key(ctx, wparam.0) {
-                return Ok(true.into());
             }
             if self.confirm_vanished(ctx, wparam.0) {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
@@ -4110,25 +4043,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard("OnKeyDown", || {
             // Ctrl and Shift come here without OnTestKeyDown.
             self.tap_down(wparam.0);
-            if self.inner.borrow().english {
-                self.inner.borrow_mut().slash.moved();
-                self.inner.borrow_mut().quick.forget();
-                self.inner.borrow_mut().capital.forget();
-                // Some apps send keys here without OnTestKeyDown (Notepad).
-                let tested = pic.as_ref().map(|c| (ctx_id(c), wparam.0));
-                if tested.is_none() || self.inner.borrow_mut().kept_tested.take() != tested {
-                    self.keep_key_while_off(pic.as_ref(), wparam.0, lparam.0);
-                }
-                return Ok(false.into());
-            }
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
             if self.keyboard_off(ctx) {
                 return Ok(false.into());
             }
             if self.inner.borrow_mut().swallow.take() == Some(wparam.0) {
-                return Ok(true.into());
-            }
-            if self.take_back_rescue(ctx, wparam.0) {
                 return Ok(true.into());
             }
             let tested = self.inner.borrow_mut().tested.take();
@@ -4262,13 +4181,6 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyUp", || {
             self.tap_up(pic.as_ref(), w.0);
-            // Its down went by: the next one is another key.
-            let mut inner = self.inner.borrow_mut();
-            inner.kept_tested = None;
-            if inner.kept_held == Some(w.0) {
-                inner.kept_held = None;
-            }
-            drop(inner);
             Ok(false.into())
         })
     }
@@ -4276,13 +4188,6 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnKeyUp", || {
             self.tap_up(pic.as_ref(), w.0);
-            // Its down went by: the next one is another key.
-            let mut inner = self.inner.borrow_mut();
-            inner.kept_tested = None;
-            if inner.kept_held == Some(w.0) {
-                inner.kept_held = None;
-            }
-            drop(inner);
             Ok(false.into())
         })
     }
@@ -4311,18 +4216,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 return Ok(true.into());
             }
-            let key = self.inner.borrow().preserved;
-            let Some(key) = key.filter(|k| !guid.is_null() && unsafe { *guid } == preserved_guid(*k)) else {
-                return Ok(false.into());
-            };
-            // Ctrl goes up next with nothing in between, as far as the key
-            // sink knows: no lock key tap.
-            self.inner.borrow_mut().tap.spoil();
-            // A key held down repeats: one switch until it is let go.
-            if !switch_key_held(key) {
-                self.switch_mode(pic.as_ref(), key.label().unwrap_or_default());
-            }
-            Ok(true.into())
+            Ok(false.into())
         })
     }
 }
@@ -4332,44 +4226,21 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
         guard("OnChange", || {
             if !guid.is_null() && unsafe { *guid } == SETTINGS_COMPARTMENT {
                 self.reload_settings();
-                return Ok(());
             }
-            let Some(vietnamese) = self.shared_mode() else { return Ok(()) };
-            let mut inner = self.inner.borrow_mut();
-            if inner.english == !vietnamese {
-                return Ok(());
-            }
-            inner.english = !vietnamese;
-            drop(inner);
-            self.end_any_composition(None);
-            forget_for_mode(&mut self.inner.borrow_mut());
-            self.show_mode();
-            // The app that switched may not be able to save it.
-            config::save_vietnamese(vietnamese);
-            config::log(&format!("mode: {} (switched in another window)", mode_name(vietnamese)));
             Ok(())
         })
     }
 }
-
-/// Vietnamese (1) or English (0), shared by every process through a global
-/// compartment: a switch in one app reaches all of them, elevated and
-/// sandboxed ones included (measured 2026-12-07).
-const MODE_COMPARTMENT: GUID = GUID::from_u128(0x5e0f1c2a_8b7d_4e63_a1f4_3c9d2b6e7a10);
 
 /// The settings window bumps this global compartment after it saves a
 /// setting; every process reads its settings again (measured 2026-12-09,
 /// Start search included once it may read the key).
 const SETTINGS_COMPARTMENT: GUID = GUID::from_u128(0xe4c81f5d_fcd7_439d_b220_ae29997eae1e);
 
-/// What a switch makes stale: words and keys kept for the caret's place.
-/// In English keys pass without the checks that would clear them when the
-/// caret moves, so after a switch the caret may be anywhere.
-fn forget_for_mode(inner: &mut Inner) {
-    // Keys typed in the other mode were not seen: the caret may be anywhere.
+/// What new typing settings make stale: words and keys kept for the
+/// caret's place, which were typed for the old settings.
+fn forget_kept_words(inner: &mut Inner) {
     inner.word.moved();
-    inner.kept.clear();
-    inner.rescued = None;
     inner.tail.reset();
     inner.recall = None;
     inner.replay = None;
@@ -4397,10 +4268,6 @@ fn focused_window(tm: &ITfThreadMgr) -> Option<HWND> {
     (!hwnd.0.is_null()).then_some(hwnd)
 }
 
-fn mode_name(vietnamese: bool) -> &'static str {
-    if vietnamese { "Vietnamese" } else { "English" }
-}
-
 fn tap_key(vk: usize) -> TapKey {
     match vk {
         v if v == VK_CONTROL.0 as usize => TapKey::Ctrl,
@@ -4410,31 +4277,15 @@ fn tap_key(vk: usize) -> TapKey {
 }
 
 thread_local! {
-    /// The key (Z or Space) of a switch key press not yet let go, and the
+    /// The key (F9) of a conversion hotkey press not yet let go, and the
     /// timer that watches for its release.
     static SWITCH_HELD: Cell<Option<(i32, usize)>> = const { Cell::new(None) };
-    /// The switch key in force on this thread, for the taskbar's labels.
-    static APPLIED_SWITCH: Cell<Option<SwitchKey>> = const { Cell::new(None) };
-}
-
-/// How the taskbar names the switch key in force on this thread: Alt+Z and
-/// Ctrl+Space only once TSF keeps them.
-pub fn switch_key_label() -> Option<&'static str> {
-    APPLIED_SWITCH.get().and_then(SwitchKey::label)
-}
-
-/// Whether the kept switch key came again before its key went up: held down,
-/// it repeats. Otherwise notes the press and watches for its release.
-/// A key's state, not a time: Filter Keys may delay the first repeat by
-/// seconds, and a held chord may outlast a focus change. The sink never sees
-/// Z go up while Alt is held, so the release is read from the keyboard.
-/// Left open: a chord still held when the keys move to another app's thread,
-/// or read while an elevated window has the keyboard, may switch once more.
-fn switch_key_held(key: SwitchKey) -> bool {
-    held_since_press(if key == SwitchKey::AltZ { 0x5A } else { 0x20 })
 }
 
 /// Whether `vk` is still down since a press already handled: a repeat.
+/// Otherwise notes the press and watches for its release. A key's state,
+/// not a time: Filter Keys may delay the first repeat by seconds. The sink
+/// never sees a key go up while Alt is held, so it is read from the keyboard.
 fn held_since_press(vk: i32) -> bool {
     if SWITCH_HELD.get().is_some_and(|(held, _)| held == vk && key_is_down(vk)) {
         return true;
@@ -4465,24 +4316,6 @@ fn key_is_down(vk: i32) -> bool {
     state < 0
 }
 
-fn preserved_guid(key: SwitchKey) -> GUID {
-    match key {
-        SwitchKey::AltZ => GUID::from_u128(0x3c1d7e52_a0b4_4c8f_9d26_51e8f0b7a301),
-        _ => GUID::from_u128(0x3c1d7e52_a0b4_4c8f_9d26_51e8f0b7a302),
-    }
-}
-
-/// The key TSF keeps for a switch key that is not a tap. Registered for the
-/// press: both keys then never reach the app, measured in Notepad, Notepad++,
-/// Chrome, VS Code and Windows Terminal; Alt+Z opens no menu.
-fn preserved_key(key: SwitchKey) -> Option<TF_PRESERVEDKEY> {
-    match key {
-        SwitchKey::AltZ => Some(TF_PRESERVEDKEY { uVKey: 0x5A, uModifiers: TF_MOD_ALT }),
-        SwitchKey::CtrlSpace => Some(TF_PRESERVEDKEY { uVKey: 0x20, uModifiers: TF_MOD_CONTROL }),
-        SwitchKey::CtrlShift | SwitchKey::Off => None,
-    }
-}
-
 fn convert_guid(key: ConvertKey) -> GUID {
     match key {
         ConvertKey::CtrlShiftF9 => GUID::from_u128(0x3c1d7e52_a0b4_4c8f_9d26_51e8f0b7a303),
@@ -4500,12 +4333,6 @@ fn convert_prekey(key: ConvertKey) -> TF_PRESERVEDKEY {
 
 fn unpreserve_convert(km: &ITfKeystrokeMgr, key: ConvertKey) {
     let _ = unsafe { km.UnpreserveKey(&convert_guid(key), &convert_prekey(key)) };
-}
-
-fn unpreserve(km: &ITfKeystrokeMgr, key: SwitchKey) {
-    if let Some(prekey) = preserved_key(key) {
-        let _ = unsafe { km.UnpreserveKey(&preserved_guid(key), &prekey) };
-    }
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -4579,29 +4406,22 @@ impl TextService_Impl {
             self.end_any_composition(None);
             let mut inner = self.inner.borrow_mut();
             // Keys kept to replay a word were typed for the old settings.
-            forget_for_mode(&mut inner);
+            forget_kept_words(&mut inner);
             inner.word.reload();
         }
         // Macros reach the word being typed without ending it.
         config::load_macros();
         let mut inner = self.inner.borrow_mut();
         inner.lock_key = config::lock_word_key();
-        inner.switch_key = config::switch_key();
         inner.convert_key = config::convert_key();
         inner.quick_options = config::quick_options();
         inner.quick.forget();
         inner.capital_options = config::capital_options();
         inner.capital.forget();
-        inner.retype = config::retype_after_switch();
-        if !inner.retype {
-            inner.kept.clear();
-            inner.rescued = None;
-        }
         inner.guess = guess;
         preload_store_if_used(inner.guess);
         let button = inner.button.clone();
         drop(inner);
-        self.preserve_switch_key();
         self.preserve_convert_key();
         // Quên hết rings this too, once the files are forgotten.
         reload_learned();
@@ -4612,55 +4432,10 @@ impl TextService_Impl {
         config::log("settings: read again");
     }
 
-    /// Subscribes to the shared mode; the first process after sign-in sets
-    /// it from the saved value.
-    fn watch_mode(&self, tm: &ITfThreadMgr) {
-        let got = (|| -> Result<(ITfCompartment, u32)> {
-            let comp = unsafe { tm.GetGlobalCompartment()?.GetCompartment(&MODE_COMPARTMENT)? };
-            let sink: ITfCompartmentEventSink = self.to_interface();
-            let unknown: IUnknown = sink.cast()?;
-            let cookie = unsafe { comp.cast::<ITfSource>()?.AdviseSink(&ITfCompartmentEventSink::IID, &unknown)? };
-            Ok((comp, cookie))
-        })();
-        match got {
-            Ok(shared) => self.inner.borrow_mut().shared = Some(shared),
-            Err(e) => {
-                config::log(&format!("mode: shared compartment unavailable: {e:?}"));
-                return;
-            }
-        }
-        let vietnamese = match self.shared_mode() {
-            Some(v) => {
-                // Start search may have switched with no app able to save it.
-                config::save_vietnamese(v);
-                v
-            }
-            None => {
-                let v = config::saved_vietnamese();
-                // Set first: our own sink hears this change too.
-                self.inner.borrow_mut().english = !v;
-                self.set_shared_mode(v);
-                v
-            }
-        };
-        self.inner.borrow_mut().english = !vietnamese;
-        config::log(&format!("mode: {}", mode_name(vietnamese)));
-    }
-
-    /// Puts the V/E button in the taskbar's input indicator.
+    /// Puts the V button in the taskbar's input indicator.
     fn add_button(&self, tm: &ITfThreadMgr) {
-        let english = self.inner.borrow().english;
-        let this = self.to_object();
         let tm2 = tm.clone();
-        let button = windows_core::ComObject::new(ModeButton::new(
-            english,
-            Box::new(move |english| {
-                if this.inner.borrow().english != english {
-                    this.switch_mode(None, "taskbar");
-                }
-            }),
-            Box::new(move || focused_window(&tm2)),
-        ));
+        let button = windows_core::ComObject::new(ModeButton::new(Box::new(move || focused_window(&tm2))));
         let item: ITfLangBarItemButton = button.to_interface();
         match tm.cast::<ITfLangBarItemMgr>().and_then(|mgr| unsafe { mgr.AddItem(&item) }) {
             Ok(()) => {
@@ -4688,40 +4463,6 @@ impl TextService_Impl {
         }
     }
 
-    fn show_mode(&self) {
-        let (button, english) = {
-            let inner = self.inner.borrow();
-            (inner.button.clone(), inner.english)
-        };
-        if let Some(button) = button {
-            button.set_english(english);
-        }
-    }
-
-    fn shared_mode(&self) -> Option<bool> {
-        let inner = self.inner.borrow();
-        let comp = &inner.shared.as_ref()?.0;
-        let value = unsafe { comp.GetValue().ok()? };
-        let v = unsafe { &value.Anonymous.Anonymous };
-        (v.vt == VT_I4).then(|| unsafe { v.Anonymous.lVal } != 0)
-    }
-
-    fn set_shared_mode(&self, vietnamese: bool) -> bool {
-        let (comp, tid) = {
-            let inner = self.inner.borrow();
-            (inner.shared.as_ref().map(|m| m.0.clone()), inner.tid)
-        };
-        let Some(comp) = comp else { return false };
-        let value = windows::Win32::System::Variant::VARIANT::from(i32::from(vietnamese));
-        match unsafe { comp.SetValue(tid, &value) } {
-            Ok(()) => true,
-            Err(e) => {
-                config::log(&format!("mode: not shared: {e:?}"));
-                false
-            }
-        }
-    }
-
     fn tap_down(&self, vk: usize) {
         let key = tap_key(vk);
         let mut inner = self.inner.borrow_mut();
@@ -4736,7 +4477,7 @@ impl TextService_Impl {
             inner.lock_had_comp = inner.composition.is_some();
         }
         inner.tap.down(key, now_ms());
-        // Alt or Win held from before: Ctrl+Shift+Alt is a shortcut too, and
+        // Alt or Win held from before: Ctrl+Alt is a shortcut, and
         // Windows may not pass Alt or Win to this sink.
         if starts && other_modifier_down() {
             inner.tap.down(TapKey::Other, now_ms());
@@ -4744,7 +4485,7 @@ impl TextService_Impl {
     }
 
     fn tap_up(&self, ctx: Option<&ITfContext>, vk: usize) {
-        let (tap, lock_key, switch_key) = {
+        let (tap, lock_key) = {
             let mut inner = self.inner.borrow_mut();
             // Also when the app does not dispatch the timer's messages.
             if SWITCH_HELD.get().is_some_and(|(held, _)| !key_is_down(held)) {
@@ -4759,14 +4500,16 @@ impl TextService_Impl {
             // u32::MAX: clicks could not be watched; take the tap anyway.
             let clean = !other_modifier_down()
                 && (inner.tap_clicks == u32::MAX || inner.tap_clicks == clickwatch::count());
-            (if clean { tap } else { Tap::None }, inner.lock_key, inner.switch_key)
+            (if clean { tap } else { Tap::None }, inner.lock_key)
         };
-        match tap {
-            Tap::CtrlShift if switch_key == SwitchKey::CtrlShift => self.switch_mode(ctx, "Ctrl+Shift"),
-            // The lock rewrites the word: never in a field that turned the
-            // keyboard off. Ctrl+Shift still switches the mode there.
-            Tap::Single(key) if Some(key) == lock_key && !ctx.is_some_and(keyboard_disabled) => self.lock_word(ctx),
-            _ => {}
+        // Ctrl+Shift (Tap::CtrlShift) is Windows' switch between its
+        // keyboards: not a lock tap. The lock rewrites the word: never in a
+        // field that turned the keyboard off.
+        if let Tap::Single(key) = tap
+            && Some(key) == lock_key
+            && !ctx.is_some_and(keyboard_disabled)
+        {
+            self.lock_word(ctx);
         }
     }
 
@@ -4777,9 +4520,6 @@ impl TextService_Impl {
         let (had_comp, seeded, watched) = {
             let mut inner = self.inner.borrow_mut();
             let had_comp = std::mem::take(&mut inner.lock_had_comp);
-            if inner.english {
-                return;
-            }
             // A click before the tap moved the caret then, not after the lock.
             let watched = check_clicks(&mut inner);
             clickwatch::take();
@@ -5035,24 +4775,6 @@ impl TextService_Impl {
         }
     }
 
-    /// Keeps the chosen switch key from the app, or gives back the one kept
-    /// before, on activation and when the settings change.
-    fn preserve_switch_key(&self) {
-        let (tm, tid, want, had) = {
-            let inner = self.inner.borrow();
-            (inner.thread_mgr.clone(), inner.tid, inner.switch_key, inner.preserved)
-        };
-        let chosen = want;
-        let want = preserved_key(want).map(|_| want);
-        if want != had {
-            self.represerve(tm, tid, want, had);
-            // A press of the old key is no press of the new one.
-            forget_switch_held();
-        }
-        let kept = self.inner.borrow().preserved;
-        APPLIED_SWITCH.set(if chosen == SwitchKey::CtrlShift { Some(chosen) } else { kept });
-    }
-
     /// Keeps the conversion hotkey from the app, or gives back the one kept
     /// before, on activation and when the settings change.
     fn preserve_convert_key(&self) {
@@ -5078,326 +4800,6 @@ impl TextService_Impl {
         self.inner.borrow_mut().convert_preserved = kept;
     }
 
-    fn represerve(&self, tm: Option<ITfThreadMgr>, tid: u32, want: Option<SwitchKey>, had: Option<SwitchKey>) {
-        let Some(km) = tm.and_then(|tm| tm.cast::<ITfKeystrokeMgr>().ok()) else { return };
-        if let Some(had) = had {
-            unpreserve(&km, had);
-        }
-        let mut kept = None;
-        if let Some(key) = want
-            && let Some(prekey) = preserved_key(key)
-        {
-            let label = key.label().unwrap_or_default();
-            let desc: Vec<u16> = label.encode_utf16().collect();
-            match unsafe { km.PreserveKey(tid, &preserved_guid(key), &prekey, &desc) } {
-                Ok(()) => kept = Some(key),
-                Err(e) => config::log(&format!("switch key {label}: not kept ({e})")),
-            }
-        }
-        self.inner.borrow_mut().preserved = kept;
-    }
-
-    fn switch_mode(&self, ctx: Option<&ITfContext>, how: &str) {
-        let vietnamese = self.inner.borrow().english;
-        let (kept, clicks) = {
-            let mut inner = self.inner.borrow_mut();
-            (std::mem::take(&mut inner.kept), inner.kept_clicks)
-        };
-        // The word typed so far stays as it is.
-        self.end_any_composition(ctx);
-        self.inner.borrow_mut().english = !vietnamese;
-        forget_for_mode(&mut self.inner.borrow_mut());
-        self.show_mode();
-        self.set_shared_mode(vietnamese);
-        config::save_vietnamese(vietnamese);
-        config::log(&format!("mode: {} ({how})", mode_name(vietnamese)));
-        // Not from the taskbar: the field the keys went to is not known.
-        if vietnamese && let Some(ctx) = ctx {
-            self.retype_kept(ctx, kept, clicks);
-        }
-    }
-
-    /// Keeps a key typed while English for Cứu chữ (`retype_kept`). Only
-    /// while the text before the caret is known to be those keys: a click,
-    /// a shortcut or a key that types no character starts over. Never in a
-    /// password field or a code editor, never logged.
-    fn keep_key_while_off(&self, ctx: Option<&ITfContext>, vk: usize, lparam: isize) {
-        if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
-            return;
-        }
-        // A held key's repeats may come one or several to a message, through
-        // either sink, and WPF sends each as a new press: the keys typed can
-        // no longer be counted.
-        let held = std::mem::replace(&mut self.inner.borrow_mut().kept_held, Some(vk)) == Some(vk);
-        if held || lparam & 0x4000_0000 != 0 || lparam & 0xFFFF != 1 {
-            self.inner.borrow_mut().kept.clear();
-            return;
-        }
-        // A code editor's terminal cannot always be told apart: in a screen
-        // reader's mode it shows the keys it sends to the shell.
-        let ctx = ctx.filter(|c| self.inner.borrow().retype && self.retype_route(c) && !keyboard_disabled(c));
-        let Some(ctx) = ctx else {
-            self.inner.borrow_mut().kept.clear();
-            return;
-        };
-        let id = ctx_id(ctx);
-        // Asked once per field: reading the scope takes an edit session.
-        let known = self.inner.borrow().kept_scope.filter(|(f, _)| *f == id).map(|(_, ok)| ok);
-        let not_password = known.or_else(|| {
-            let ok = self.no_retype_field(ctx).map(|p| !p);
-            if let Some(ok) = ok {
-                self.inner.borrow_mut().kept_scope = Some((id, ok));
-            }
-            ok
-        });
-        let clicks = click_mark();
-        let mut inner = self.inner.borrow_mut();
-        let moved = clicks.is_none() || clicks != std::mem::replace(&mut inner.kept_clicks, clicks);
-        if not_password != Some(true) || moved || modifier_down() {
-            inner.kept.clear();
-        }
-        if not_password != Some(true) || clicks.is_none() || modifier_down() {
-            return;
-        }
-        if vk == VK_BACK.0 as usize {
-            inner.kept.back(id);
-            return;
-        }
-        match typed_char(vk) {
-            Some(c) => inner.kept.typed(id, c),
-            None => inner.kept.clear(),
-        }
-    }
-
-    /// Cứu chữ, as Vietnamese is switched on: the keys typed while English,
-    /// typed again with marks in place of what they typed, when they are
-    /// surely Vietnamese (`wingosen_typing::retyped`), where
-    /// `retype_route` allows.
-    fn retype_kept(&self, ctx: &ITfContext, mut kept: wingosen_typing::KeptKeys, clicks: Option<(u32, u32)>) {
-        let id = ctx_id(ctx);
-        let Some(typed) = kept.take(id) else { return };
-        if !self.inner.borrow().retype || !self.retype_route(ctx) {
-            return;
-        }
-        let n = typed.chars().count();
-        if clicks.is_none() || click_mark() != clicks {
-            config::detail("retype: a click since the last key, left as typed");
-            return;
-        }
-        if read_only(ctx) {
-            return;
-        }
-        // Read again: "show password" may have changed it.
-        if keyboard_disabled(ctx) || self.no_retype_field(ctx) != Some(false) {
-            config::log("retype: not in a password, number or address field");
-            return;
-        }
-        let Some(marked) = wingosen_typing::retyped(&typed) else {
-            config::detail(&format!("retype: {n} keys left as typed"));
-            return;
-        };
-        match self.replace_typed(ctx, &typed, &marked, None, true) {
-            Replaced::Checked(caret) => {
-                config::log(&format!("retype: {n} keys typed again with marks"));
-                let mut inner = self.inner.borrow_mut();
-                inner.word.moved();
-                inner.rescued = Some(Rescued {
-                    field: id,
-                    typed,
-                    marked,
-                    at: std::time::Instant::now(),
-                    clicks,
-                    caret,
-                    claimed: None,
-                });
-            }
-            Replaced::Written => {
-                config::log(&format!("retype: {n} keys typed again, not read back: nothing to put back"));
-                self.inner.borrow_mut().word.moved();
-            }
-            Replaced::No => config::log(&format!("retype: {n} keys not found as a word before the caret, left as typed")),
-        }
-    }
-
-    /// Whether Cứu chữ works in this field: one whose text can be read and
-    /// checked first, so not consoles, code editors (a terminal in a screen
-    /// reader's mode shows the keys it sends), Notepad++ (read through its
-    /// window), IMM32 apps or apps typed as keys.
-    fn retype_route(&self, ctx: &ITfContext) -> bool {
-        let inner = self.inner.borrow();
-        !inner.console
-            && !inner.as_keys
-            && !config::code_editor()
-            && !inner.via_window.contains(&ctx_id(ctx))
-            && !is_imm_emulated(ctx)
-    }
-
-    /// Whether Esc may put back what Cứu chữ changed: right after it, within
-    /// `RESCUE_TAKE_BACK`, in the same field, with no click between. Not Tab:
-    /// in a form it moves to the next field. A key claimed in time at its
-    /// test is still in time at its dispatch.
-    fn rescue_undo_key(&self, ctx: &ITfContext, vk: usize, r: &Rescued) -> bool {
-        vk == VK_ESCAPE.0 as usize
-            && !modifier_down()
-            && !key_down(VK_SHIFT.0)
-            && self.inner.borrow().retype
-            && r.field == ctx_id(ctx)
-            && (r.at.elapsed() <= RESCUE_TAKE_BACK || r.claimed == Some(vk))
-            && click_mark() == r.clicks
-    }
-
-    /// OnTestKeyDown's part of `take_back_rescue`: whether to claim the key.
-    /// The text changes only when the key is dispatched: a WPF handler may
-    /// take it between the two. Any other key keeps the new text.
-    fn rescue_key(&self, ctx: &ITfContext, vk: usize) -> bool {
-        if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
-            return false;
-        }
-        let r = self.inner.borrow_mut().rescued.take();
-        let Some(r) = r else { return false };
-        let r = Rescued { claimed: None, ..r };
-        // Checked before the key is claimed: a WPF control does not get it back.
-        let claim = self.rescue_undo_key(ctx, vk, &r)
-            && !read_only(ctx)
-            && self.no_retype_field(ctx) == Some(false)
-            && !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret.clone()), false), Replaced::No);
-        if claim {
-            self.inner.borrow_mut().rescued = Some(Rescued { claimed: Some(vk), ..r });
-        }
-        claim
-    }
-
-    /// Esc right after Cứu chữ puts back the keys as typed, with the
-    /// caret where Cứu chữ left it and the new text still before it.
-    /// Otherwise the key goes to the app.
-    fn take_back_rescue(&self, ctx: &ITfContext, vk: usize) -> bool {
-        if is_toggle_or_shift(vk) || matches!(vk, 0x5B | 0x5C) {
-            return false;
-        }
-        let r = self.inner.borrow_mut().rescued.take();
-        let Some(r) = r else { return false };
-        if !self.rescue_undo_key(ctx, vk, &r) || read_only(ctx) || self.no_retype_field(ctx) != Some(false) {
-            return false;
-        }
-        let back = !matches!(self.replace_typed(ctx, &r.marked, &r.typed, Some(r.caret), true), Replaced::No);
-        config::log(if back { "retype: put back as typed" } else { "retype: not put back, the text changed" });
-        if back {
-            self.inner.borrow_mut().word.moved();
-        }
-        back
-    }
-
-    /// Replaces `from` before the caret with `to`, when the field has one
-    /// selection, empty, at `at` if given, and `from` starts a word there:
-    /// after whitespace, ASCII punctuation or nothing, not joined to text
-    /// typed before the keys were kept. With `write` false, only says
-    /// whether it would (`Written`).
-    fn replace_typed(&self, ctx: &ITfContext, from: &str, to: &str, at: Option<ITfRange>, write: bool) -> Replaced {
-        let done = Rc::new(RefCell::new(Replaced::No));
-        let out = done.clone();
-        let (ctx2, from, mut to) = (ctx.clone(), from.to_owned(), to.to_owned());
-        self.edit(ctx, write, move |ec| {
-            if edit::selection_count(&ctx2, ec)? != 1 {
-                return Ok(());
-            }
-            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
-            if !edit::is_empty(&sel, ec)? {
-                config::detail("retype: text is selected");
-                return Ok(());
-            }
-            if let Some(at) = &at
-                && !unsafe { sel.IsEqualStart(ec, at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
-            {
-                return Ok(());
-            }
-            let units = from.encode_utf16().count();
-            let before = edit::text_before(&sel, ec, units + 1)?;
-            // Chromium's contenteditable reports a trailing space as U+00A0;
-            // it is written back as it was.
-            let nbsp = from.ends_with(' ') && before.ends_with('\u{a0}');
-            let read = if nbsp { format!("{} ", &before[..before.len() - '\u{a0}'.len_utf8()]) } else { before };
-            let Some(lead) = read.strip_suffix(from.as_str()) else { return Ok(()) };
-            // A lone half of a surrogate pair reads as U+FFFD: not a word start.
-            let joined = !from.starts_with(char::is_whitespace)
-                && lead.chars().next_back().is_some_and(joins);
-            // Nor to text after the caret: `boo` typed before a `k` is `book`.
-            let continues = !from.ends_with(char::is_whitespace)
-                && edit::char_after(&sel, ec)?.is_some_and(joins);
-            if joined || continues {
-                config::detail("retype: joined to the text around it");
-                return Ok(());
-            }
-            if nbsp && to.ends_with(' ') {
-                to.pop();
-                to.push('\u{a0}');
-            }
-            if !write {
-                *out.borrow_mut() = Replaced::Written;
-                return Ok(());
-            }
-            let r = edit::write_before(ec, &sel, units, &to, 0)?;
-            *out.borrow_mut() = Replaced::Written;
-            // Written: a failure from here on must not say it was not.
-            let checked = (|| -> Result<Option<ITfRange>> {
-                let Some(r) = r else { return Ok(None) };
-                edit::set_caret(&ctx2, ec, &r)?;
-                let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(None) };
-                if edit::text_before(&sel, ec, to.encode_utf16().count())? != to {
-                    return Ok(None);
-                }
-                Ok(caret_at(&ctx2, &sel, ec).map(|(_, caret)| caret))
-            })();
-            if let Ok(Some(caret)) = checked {
-                *out.borrow_mut() = Replaced::Checked(caret);
-            }
-            Ok(())
-        });
-        done.replace(Replaced::No)
-    }
-}
-
-/// Whether `c` next to the kept keys makes them part of a longer word:
-/// anything but whitespace and punctuation, and the brackets that type
-/// ư and ơ in Microsoft layout.
-fn joins(c: char) -> bool {
-    !c.is_whitespace() && (!c.is_ascii_punctuation() || matches!(c, '[' | ']'))
-}
-
-/// What `replace_typed` did.
-enum Replaced {
-    No,
-    /// Written, but the caret or the text after it could not be read.
-    Written,
-    /// Written and read back, the caret after it.
-    Checked(ITfRange),
-}
-
-/// How long after Cứu chữ Esc still puts the keys back.
-const RESCUE_TAKE_BACK: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// What Cứu chữ changed, for Esc right after (`take_back_rescue`).
-struct Rescued {
-    field: usize,
-    typed: String,
-    marked: String,
-    at: std::time::Instant,
-    clicks: Option<(u32, u32)>,
-    caret: ITfRange,
-    /// Esc claimed at its test, to be taken at its dispatch.
-    claimed: Option<usize>,
-}
-
-/// Cứu chữ starts over in another field or context.
-fn forget_rescue(inner: &mut Inner) {
-    inner.kept.clear();
-    inner.kept_scope = None;
-    inner.rescued = None;
-}
-
-/// The clicks seen on this thread, to tell whether one came between two
-/// looks; None when they cannot be watched.
-fn click_mark() -> Option<(u32, u32)> {
-    clickwatch::start().then(|| (clickwatch::starts(), clickwatch::presses()))
 }
 
 impl ITfThreadMgrEventSink_Impl for TextService_Impl {
@@ -5420,7 +4822,6 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
         guard("OnPushContext", || {
             // Called back while a key holds the state: left to the next focus change.
             if let Ok(mut inner) = self.inner.try_borrow_mut() {
-                forget_rescue(&mut inner);
                 // Another field: a sentence or a pair started here does not
                 // go on there.
                 inner.capital.forget();
@@ -5434,7 +4835,6 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
         guard("OnPopContext", || {
             // Called back while a key holds the state: left to the next focus change.
             if let Ok(mut inner) = self.inner.try_borrow_mut() {
-                forget_rescue(&mut inner);
                 // Another field: a sentence or a pair started here does not
                 // go on there.
                 inner.capital.forget();

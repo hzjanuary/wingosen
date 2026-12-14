@@ -286,25 +286,10 @@ pub fn macros_on() -> bool {
 /// The key whose tap alone keeps the word as shown: LockWordKey=ctrl (the
 /// default, as on Linux), shift or off. Alt is not offered: Windows does not
 /// pass it to the input method's key sink.
-/// Cứu chữ, on unless RetypeAfterSwitch is 0, as on Linux, which has no
-/// switch for it in its settings either.
-pub fn retype_after_switch() -> bool {
-    dword_value(&w!("RetypeAfterSwitch")) != Some(0)
-}
-
 pub fn lock_word_key() -> Option<wingosen_typing::TapKey> {
     wingosen_typing::lock_word_key(string_value(&w!("LockWordKey")).as_deref()).unwrap_or_else(|| {
         log("LockWordKey not known, using Ctrl");
         Some(wingosen_typing::TapKey::Ctrl)
-    })
-}
-
-/// The key that switches between Vietnamese and English: SwitchKey=ctrl+shift
-/// (the default), alt+z, ctrl+space or off (the taskbar icon only).
-pub fn switch_key() -> wingosen_typing::SwitchKey {
-    wingosen_typing::switch_key(string_value(&w!("SwitchKey")).as_deref()).unwrap_or_else(|| {
-        log("SwitchKey not known, using Ctrl+Shift");
-        wingosen_typing::SwitchKey::CtrlShift
     })
 }
 
@@ -432,19 +417,10 @@ pub fn guess_options() -> wingosen_typing::GuessOptions {
     wingosen_typing::guess_options(dword_value(&w!("GuessDiacritics")), dword_value(&w!("FixTypos")), level)
 }
 
-/// TrayIcon=letters shows plain V / E in the taskbar instead of the colour
-/// logos.
+/// TrayIcon=letters shows a plain V in the taskbar instead of the colour
+/// logo.
 pub fn tray_letters() -> bool {
     wingosen_typing::tray_letters(string_value(&w!("TrayIcon")).as_deref())
-}
-
-/// Where the mode is remembered across sign-ins: a file, not the registry.
-/// A packaged app (Windows 11 Notepad) writes HKCU into a private copy only
-/// it reads, but changes to a file that already exists in AppData reach the
-/// real file. The installer creates it; a packaged app never creates it, as
-/// a new file would also be private.
-fn mode_file() -> Option<std::path::PathBuf> {
-    data_dir().map(|d| d.join("mode"))
 }
 
 /// Where Đoán dấu keeps what it learned, as Linux names it. Packaged apps
@@ -474,33 +450,6 @@ fn kept_shorthand_file() -> Option<std::path::PathBuf> {
 pub fn forget_learned() -> Result<(), String> {
     let dir = data_dir().ok_or("no LOCALAPPDATA")?;
     wingosen_typing::forget_all(&dir.join("learned-diacritics"))
-}
-
-/// Whether typing starts in Vietnamese after sign-in. No file (a new
-/// install) means Vietnamese.
-pub fn saved_vietnamese() -> bool {
-    let text = mode_file().and_then(|f| std::fs::read_to_string(f).ok());
-    text.as_deref().map(str::trim) != Some("english")
-}
-
-/// Remembers the mode for the next sign-in. Sandboxed apps (Start search)
-/// cannot write; every app that hears of a switch also saves it.
-pub fn save_vietnamese(on: bool) {
-    if saved_vietnamese() == on {
-        return;
-    }
-    let Some(file) = mode_file() else { return };
-    if !packaged()
-        && let Some(dir) = file.parent()
-    {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let text = if on { "vietnamese" } else { "english" };
-    let opened = std::fs::OpenOptions::new().write(true).truncate(true).create(!packaged()).open(&file);
-    let written = opened.and_then(|mut f| f.write_all(text.as_bytes()));
-    if let Err(e) = written {
-        log(&format!("mode: not saved ({e})"));
-    }
 }
 
 fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
