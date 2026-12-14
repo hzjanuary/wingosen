@@ -3225,7 +3225,7 @@ impl TextService_Impl {
             inner.word.end_moves_back()
         } {
             crate::convert_key::settle_kept();
-            match crate::convert_key::keep_clipboard() {
+            match crate::convert_key::keep_clipboard_typing() {
                 Ok(kept) => Some(kept),
                 Err(_) => {
                     config::log("rewrite: clipboard cannot be kept, a move is not written");
@@ -3465,7 +3465,7 @@ impl TextService_Impl {
         let kept = if styled {
             crate::convert_key::settle_kept();
             // A conversion running would take Word's copy for the user's.
-            match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard) {
+            match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
                 Some(Ok(kept)) => Some(kept),
                 _ => {
                     config::log("take back: clipboard cannot be kept, left to the app");

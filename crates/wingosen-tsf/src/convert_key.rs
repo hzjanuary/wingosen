@@ -316,7 +316,8 @@ fn give_back(run: &mut Run) -> bool {
 /// The user's clipboard kept around an edit made in place: Word puts the
 /// text an input method edits inside the selection on the clipboard.
 pub struct Kept {
-    saved: Formats,
+    /// None when not read: the clipboard was this process's own.
+    saved: Option<Formats>,
     seq: u32,
     timer: usize,
     /// Checks left while the clipboard stays busy.
@@ -344,7 +345,7 @@ pub fn keep_clipboard() -> std::result::Result<Kept, ConvertMiss> {
         Err(Keep::Busy) => config::log(&format!("clipboard not kept: busy, {state}")),
     }
     let kept = match read {
-        Ok(saved) => Ok(Kept { saved, seq, timer: 0, tries: KEPT_TRIES }),
+        Ok(saved) => Ok(Kept { saved: Some(saved), seq, timer: 0, tries: KEPT_TRIES }),
         Err(Keep::Busy) => Err(ConvertMiss::ClipboardBusy),
         Err(Keep::TooBig) => Err(ConvertMiss::ClipboardTooBig),
     };
@@ -352,6 +353,31 @@ pub fn keep_clipboard() -> std::result::Result<Kept, ConvertMiss> {
         end_owner();
     }
     kept
+}
+
+/// As `keep_clipboard`, for an edit made while typing (a move, a take-back).
+/// A clipboard this process owns is not opened: Word renders its own
+/// delayed copy inside our key handling when read, then refuses edits and
+/// loses keys. Word was not seen writing for these edits; a write is only
+/// noted, as there is nothing to put back.
+pub fn keep_clipboard_typing() -> std::result::Result<Kept, ConvertMiss> {
+    if owned_here() {
+        let seq = unsafe { GetClipboardSequenceNumber() };
+        config::log(&format!("clipboard not read: owned here, {}", clip_state()));
+        return Ok(Kept { saved: None, seq, timer: 0, tries: KEPT_TRIES });
+    }
+    keep_clipboard()
+}
+
+/// Whether a window of this process owns the clipboard. Opens nothing.
+fn owned_here() -> bool {
+    let Ok(owner) = (unsafe { GetClipboardOwner() }) else { return false };
+    if owner.is_invalid() {
+        return false;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(owner, Some(&mut pid)) };
+    pid == std::process::id()
 }
 
 thread_local! {
@@ -477,8 +503,12 @@ fn give_back_kept(kept: &Kept) -> Settled {
         return Settled::Yes;
     }
     config::log(&format!("clipboard written here since kept (seq {}), {}", kept.seq, clip_state()));
+    let Some(saved) = kept.saved.as_ref() else {
+        config::log("clipboard written by the app during a rewrite (owner this app)");
+        return Settled::Yes;
+    };
     // Checked again under the lock: a copy may come in before it is taken.
-    match write(&kept.saved, Only::FromHere) {
+    match write(saved, Only::FromHere) {
         Write::Busy => {
             config::log("clipboard busy, not given back yet");
             return Settled::Busy;
