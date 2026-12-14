@@ -119,6 +119,9 @@ pub fn rewrite_before(ctx: &ITfContext, ec: u32, old: &str, new: &str) -> Result
             Err(err) => {
                 config::log(&format!("rewrite in place: refused after {} of {} edits: {err:?}", written.len(), edits.len()));
                 if written.is_empty() {
+                    // Nothing written: the caret back where it was, at the
+                    // end of `whole`, after `replace` moved it.
+                    let _ = caret_after(ctx, ec, &whole);
                     return Ok(None);
                 }
                 // The edits made are taken back. Still written: the app may

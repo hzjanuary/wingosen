@@ -3364,7 +3364,7 @@ impl TextService_Impl {
         // Nothing written: no restore is due, which could take a copy the
         // user makes meanwhile for Word's.
         if let Some(kept) = kept {
-            if ran && wrote.get() { crate::convert_key::after_edit(kept) } else { crate::convert_key::drop_kept() }
+            if ran && wrote.get() { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
         }
         ran
     }
@@ -3635,7 +3635,7 @@ impl TextService_Impl {
         drop(inner);
         // The styled take-back eats the Backspace only once it wrote.
         if let Some(kept) = kept {
-            if eaten { crate::convert_key::after_edit(kept) } else { crate::convert_key::drop_kept() }
+            if eaten { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
         }
         eaten
     }
@@ -4776,6 +4776,9 @@ impl TextService_Impl {
     }
 
     fn tap_down(&self, vk: usize) {
+        // Any key after a move or take-back, Ctrl for Ctrl+C included, stops
+        // the clipboard checks it left: a copy now is the user's.
+        crate::convert_key::key_after_typing_edit();
         let key = tap_key(vk);
         let mut inner = self.inner.borrow_mut();
         // Any key but a modifier ends the lock's hold on the word, as on

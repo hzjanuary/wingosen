@@ -371,6 +371,7 @@ pub fn running() -> bool {
 /// now and again a little later, in case the app writes late or the
 /// clipboard is busy.
 pub fn after_edit(mut kept: Kept) {
+    TYPING_RESTORE.set(false);
     if let Some(old) = KEPT.take() {
         let _ = unsafe { KillTimer(None, old.timer) };
     }
@@ -383,6 +384,30 @@ pub fn after_edit(mut kept: Kept) {
         KEPT.set(Some(kept));
     }
     end_owner();
+}
+
+thread_local! {
+    /// The restore due was set by an edit made while typing (`after_typing_edit`).
+    static TYPING_RESTORE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// As `after_edit`, for an edit made while typing (a move, a take-back): the
+/// next key cancels the later checks (`key_after_typing_edit`).
+pub fn after_typing_edit(kept: Kept) {
+    after_edit(kept);
+    TYPING_RESTORE.set(KEPT.with(|k| k.borrow().is_some()));
+}
+
+/// A key came after an edit made while typing: a copy it makes (Ctrl+C in
+/// the same editor) must not be taken for the app's own and replaced, so the
+/// later checks for one are dropped. Opens nothing.
+pub fn key_after_typing_edit() {
+    if !TYPING_RESTORE.replace(false) {
+        return;
+    }
+    if let Some(kept) = KEPT.take() {
+        let _ = unsafe { KillTimer(None, kept.timer) };
+    }
 }
 
 /// When a late write is looked for after an edit in place, and how often
