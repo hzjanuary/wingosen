@@ -219,6 +219,16 @@ function Add-TipToUser {
         foreach ($o in $others) { [void]$vi.InputMethodTips.Remove($o) }
     }
     if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $Tip })) { $vi.InputMethodTips.Add($Tip) }
+    # English is typed with another language's keyboard, chosen by Ctrl+Shift
+    # or Win+Space. A list of Vietnamese alone gets US English, last so the
+    # display language and the languages apps are told stay first.
+    $plain = @($list | Where-Object { $_.LanguageTag -ne 'vi' -and $_.InputMethodTips.Count -gt 0 })
+    if ($plain.Count -eq 0) {
+        $list.Add('en-US')
+        if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
+        Set-ItemProperty $SettingsKey 'AddedEnglish' 1 -Type DWord
+        Write-Host 'English (US keyboard) was added to your languages, to type English with Ctrl+Shift.'
+    }
     Set-WinUserLanguageList $list -Force
     # A default that is one of the removed keyboards becomes Ngo Sen, also
     # when an earlier install removed it but failed before this step.
@@ -245,6 +255,17 @@ function Remove-TipFromUser {
             -not ($restore.Count -gt 0 -and $lang -eq $vi)) { $emptied += $lang }
     }
     foreach ($e in $emptied) { [void]$list.Remove($e) }
+    # English that install added, while it still has only the US keyboard.
+    $added = Get-ItemProperty $SettingsKey -Name 'AddedEnglish' -ErrorAction SilentlyContinue
+    if ($added) {
+        $en = $list | Where-Object { $_.LanguageTag -eq 'en-US' } | Select-Object -First 1
+        # Kept when it is the last language with a keyboard: Windows needs one.
+        $rest = @($list | Where-Object { $_ -ne $en -and $_.InputMethodTips.Count -gt 0 })
+        if ($en -and $rest.Count -gt 0 -and @($en.InputMethodTips).Count -eq 1 -and $en.InputMethodTips[0] -ieq '0409:00000409') {
+            [void]$list.Remove($en); $changed = $true
+        }
+        Remove-ItemProperty $SettingsKey 'AddedEnglish' -ErrorAction SilentlyContinue
+    }
     foreach ($r in $restore) {
         if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $r })) { $vi.InputMethodTips.Add($r); $changed = $true }
     }
@@ -310,10 +331,12 @@ function Remove-OldFiles {
     }
 }
 
-# Windows switches keyboards on Ctrl+Shift by default ("Layout Hotkey", or
-# "Language Hotkey" when set to Ctrl+Shift), before the input method sees
-# Shift; the input method uses that tap to switch Vietnamese and English. Values:
-# 1 Left Alt+Shift, 2 Ctrl+Shift, 3 none. Win+Space still switches keyboards.
+# English and Vietnamese are switched by Windows, between its English
+# keyboard and Ngo Sen. Ctrl+Shift, the key Vietnamese typists know, becomes
+# Windows' switch between languages ("Language Hotkey"); the switch between
+# keyboards of one language ("Layout Hotkey", Ctrl+Shift by default) gives
+# it up. Values: 1 Left Alt+Shift, 2 Ctrl+Shift, 3 none. Win+Space still
+# switches too.
 $ToggleKey = 'HKCU:\Keyboard Layout\Toggle'
 $SavedHotkeysKey = 'HKCU:\Software\NgoSen\WindowsHotkeys'
 
@@ -355,30 +378,47 @@ function Update-WindowsHotkeys {
     [void][NgoSen.Native]::SystemParametersInfo(0x5B, 0, [IntPtr]::Zero, 0)
 }
 
-function Disable-WindowsCtrlShift {
+# The value install sets for each toggle; 'Hotkey' is the older name of
+# 'Language Hotkey', which some Windows versions still read.
+function Get-OurHotkey([string]$name) {
+    if ($name -eq 'Layout Hotkey') { '3' } else { '2' }
+}
+
+function Set-WindowsCtrlShift {
     if (-not (Test-Path $ToggleKey)) { New-Item $ToggleKey -Force | Out-Null }
     if (-not (Test-Path $SavedHotkeysKey)) { New-Item $SavedHotkeysKey -Force | Out-Null }
     $saved = Get-ItemProperty $SavedHotkeysKey
     foreach ($name in 'Language Hotkey', 'Hotkey', 'Layout Hotkey') {
-        if ((Get-EffectiveHotkey $name) -ne '2') { continue }
-        # A reinstall keeps the value saved by the first install, not our own 3.
-        if (-not $saved.PSObject.Properties[$name]) {
-            $old = Get-HotkeyValue $name
+        $ours = Get-OurHotkey $name
+        # Only a layout switch on Ctrl+Shift is in the way; Alt+Shift stays.
+        if ($name -eq 'Layout Hotkey' -and (Get-EffectiveHotkey $name) -ne '2') { continue }
+        $old = Get-HotkeyValue $name
+        if ($old -eq $ours) { continue }
+        # A reinstall keeps the value saved by the first install, unless the
+        # user changed the toggle since: that choice is what uninstall puts back.
+        $changed = if ($saved.PSObject.Properties['Written']) { $true } else { $old -ne '3' }
+        if (-not $saved.PSObject.Properties[$name] -or $changed) {
             $keep = if ($null -eq $old) { '' } else { $old }
             Set-ItemProperty $SavedHotkeysKey $name $keep -Type String
         }
-        Set-ItemProperty $ToggleKey $name '3' -Type String
+        Set-ItemProperty $ToggleKey $name $ours -Type String
     }
+    # Uninstall compares with what this install wrote, not the 3 that
+    # installs before the switch moved to Windows wrote.
+    Set-ItemProperty $SavedHotkeysKey 'Written' 'ctrl+shift' -Type String
     Update-WindowsHotkeys
 }
 
 function Restore-WindowsCtrlShift {
     if (-not (Test-Path $SavedHotkeysKey)) { return }
     $saved = Get-ItemProperty $SavedHotkeysKey
+    $current = [bool]$saved.PSObject.Properties['Written']
     foreach ($p in $saved.PSObject.Properties) {
-        if ($p.Name -like 'PS*') { continue }
+        if ($p.Name -like 'PS*' -or $p.Name -eq 'Written') { continue }
         # A value the user changed since the install stays as they set it.
-        if ((Get-HotkeyValue $p.Name) -ne '3') { continue }
+        # Installs before the switch moved to Windows set every toggle to 3.
+        $ours = if ($current) { Get-OurHotkey $p.Name } else { '3' }
+        if ((Get-HotkeyValue $p.Name) -ne $ours) { continue }
         if ($p.Value -eq '') { Remove-ItemProperty $ToggleKey $p.Name -ErrorAction SilentlyContinue }
         else { Set-ItemProperty $ToggleKey $p.Name $p.Value -Type String }
     }
@@ -386,9 +426,8 @@ function Restore-WindowsCtrlShift {
     Update-WindowsHotkeys
 }
 
-# The service remembers Vietnamese or English in this file. It must exist
-# before any app runs: Windows 11 Notepad and other packaged apps may change
-# an existing file in AppData, but a file they create is private to them.
+# Builds that switched English themselves kept the mode in this file; it
+# is removed now that Windows switches.
 $DataDir = Join-Path $env:LOCALAPPDATA 'NgoSen'
 $OldDataDir = Join-Path $env:LOCALAPPDATA 'wingosen'
 $ModeFile = Join-Path $DataDir 'mode'
@@ -671,15 +710,6 @@ function Remove-LearnedFiles {
             }
     }
     $problem
-}
-
-function New-ModeFile {
-    if (Test-Path $ModeFile) { return }
-    # An old mode file Move-OldData could not take yet: a default here would
-    # win over it at the next install.
-    if (Test-Path (Join-Path $OldDataDir 'mode')) { return }
-    New-Item -ItemType Directory -Force (Split-Path $ModeFile) | Out-Null
-    [IO.File]::WriteAllText($ModeFile, 'vietnamese')
 }
 
 # The settings window lives next to the 64-bit DLL; the tray menu starts it

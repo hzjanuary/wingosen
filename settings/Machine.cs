@@ -80,8 +80,7 @@ namespace NgoSen.Settings
         public static List<Check> Checks()
         {
             var checks = new List<Check> { Registered(), InKeyboardList() };
-            // Windows taking Ctrl+Shift matters only while it is the switch key.
-            if (Store.Get("SwitchKey") == "ctrl+shift") checks.Add(CtrlShiftFree());
+            checks.Add(CtrlShiftSwitches());
             checks.Add(AppContainersRead());
             checks.Add(NoOtherVietnameseKeyboard());
             checks.Add(NoOtherVietnameseApp());
@@ -233,26 +232,27 @@ namespace NgoSen.Settings
             catch (InvalidCastException) { return null; }
         }
 
-        static Check CtrlShiftFree()
+        static Check CtrlShiftSwitches()
         {
             // As Get-EffectiveHotkey in installer/common.ps1: 2 is Ctrl+Shift.
-            string value;
+            // The installer makes it Windows' switch between languages, and
+            // takes it from the switch between keyboards of one language.
+            bool ok;
             using (var k = Registry.CurrentUser.OpenSubKey(@"Keyboard Layout\Toggle"))
             {
                 string Get(string name) => k?.GetValue(name) as string;
                 var layout = Get("Layout Hotkey") ?? "2";
                 var language = Get("Language Hotkey") ?? Get("Hotkey") ?? "1";
-                var old = Get("Hotkey");
-                value = layout == "2" ? "Layout Hotkey" : language == "2" ? "Language Hotkey" : old == "2" ? "Hotkey" : null;
+                ok = language == "2" && layout != "2";
             }
             return new Check
             {
-                Title = "Phím Ctrl+Shift của Windows đã tắt",
-                Ok = value == null,
-                Detail = value == null
-                    ? "Bấm Ctrl+Shift để đổi tiếng Việt và tiếng Anh."
-                    : "Windows đang dùng Ctrl+Shift để đổi bàn phím, nên phím này không đổi được tiếng Việt và tiếng Anh.",
-                Report = value == null ? "Ctrl+Shift free" : $"Ctrl+Shift taken by Windows ({value})",
+                Title = "Ctrl+Shift đổi tiếng Anh và tiếng Việt",
+                Ok = ok,
+                Detail = ok
+                    ? "Bấm Ctrl+Shift để đổi giữa tiếng Anh và Ngó Sen."
+                    : "Ctrl+Shift của Windows đang không đổi ngôn ngữ, hoặc đang đổi bàn phím trong cùng một ngôn ngữ. Win+Space vẫn đổi được.",
+                Report = ok ? "Ctrl+Shift switches languages" : "Ctrl+Shift not Windows' language switch",
             };
         }
 

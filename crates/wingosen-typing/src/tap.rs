@@ -1,6 +1,6 @@
-//! Recognizes a tap of Ctrl+Shift on their own (both pressed, both released,
-//! nothing else in between) and a tap of Ctrl or Shift alone. Ctrl+Shift+T,
-//! Ctrl+C and Shift+A stay shortcuts and capitals.
+//! Recognizes a tap of Ctrl or Shift alone, for the lock key, and tells it
+//! from Ctrl+Shift tapped together, which is Windows' switch between its
+//! keyboards. Ctrl+Shift+T, Ctrl+C and Shift+A stay shortcuts and capitals.
 
 /// A held chord let go after this long was not meant as a switch.
 pub const MAX_TAP_MS: u64 = 1000;
@@ -26,44 +26,7 @@ pub fn lock_word_key(value: Option<&str>) -> Option<Option<TapKey>> {
     }
 }
 
-/// The key that switches between Vietnamese and English (SwitchKey).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwitchKey {
-    /// Ctrl and Shift tapped together, the default.
-    CtrlShift,
-    /// Alt+Z, as UniKey.
-    AltZ,
-    CtrlSpace,
-    /// Only the taskbar icon switches.
-    Off,
-}
-
-impl SwitchKey {
-    /// How menus and tooltips name it; None for Off.
-    pub fn label(self) -> Option<&'static str> {
-        match self {
-            SwitchKey::CtrlShift => Some("Ctrl+Shift"),
-            SwitchKey::AltZ => Some("Alt+Z"),
-            SwitchKey::CtrlSpace => Some("Ctrl+Space"),
-            SwitchKey::Off => None,
-        }
-    }
-}
-
-/// The SwitchKey setting: ctrl+shift (also when unset), alt+z, ctrl+space
-/// or off. None when the value is not one of them. Case is ignored.
-pub fn switch_key(value: Option<&str>) -> Option<SwitchKey> {
-    let Some(value) = value else { return Some(SwitchKey::CtrlShift) };
-    match value.to_ascii_lowercase().as_str() {
-        "ctrl+shift" => Some(SwitchKey::CtrlShift),
-        "alt+z" => Some(SwitchKey::AltZ),
-        "ctrl+space" => Some(SwitchKey::CtrlSpace),
-        "off" => Some(SwitchKey::Off),
-        _ => None,
-    }
-}
-
-/// TrayIcon=letters shows plain V / E instead of the colour logos.
+/// TrayIcon=letters shows a plain V instead of the colour logo.
 pub fn tray_letters(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.eq_ignore_ascii_case("letters"))
 }
@@ -72,7 +35,7 @@ pub fn tray_letters(value: Option<&str>) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tap {
     None,
-    /// Ctrl and Shift together: the mode switch.
+    /// Ctrl and Shift together: Windows' switch, never a lock tap.
     CtrlShift,
     /// Ctrl or Shift alone.
     Single(TapKey),
@@ -108,8 +71,9 @@ impl ModifierTap {
     }
 
     /// A key this tracker cannot see was pressed with the held modifier:
-    /// a key the input method keeps for itself (Ctrl+Space), or one held
-    /// with Alt, of which only Alt's release reaches the input method.
+    /// a key the input method keeps for itself (the conversion hotkey), or
+    /// one held with Alt, of which only Alt's release reaches the input
+    /// method.
     pub fn spoil(&mut self) {
         if self.held() {
             self.spoiled = true;
@@ -277,8 +241,8 @@ mod tests {
 
     #[test]
     fn a_key_kept_from_the_sink_spoils_the_tap() {
-        // Ctrl+Space as the switch key, or Ctrl+Alt+Z: Ctrl goes up alone
-        // as far as the sink knows.
+        // A preserved hotkey, or Ctrl+Alt+Z: Ctrl goes up alone as far as
+        // the sink knows.
         let mut t = ModifierTap::new();
         t.down(Ctrl, 0);
         t.spoil();

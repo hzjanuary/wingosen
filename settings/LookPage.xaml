@@ -30,19 +30,11 @@
                  keeps readable on whatever it draws behind the item. -->
             <DataTemplate>
               <StackPanel Orientation="Horizontal">
-                <Grid Width="20" Height="20" Margin="0,0,4,0">
+                <Grid Width="20" Height="20" Margin="0,0,10,0">
                   <Image Source="{Binding V}" Visibility="{Binding Picture}" />
                   <Rectangle Fill="{Binding Foreground, ElementName=Label}" Visibility="{Binding Letter}">
                     <Rectangle.OpacityMask>
                       <ImageBrush ImageSource="{Binding V}" />
-                    </Rectangle.OpacityMask>
-                  </Rectangle>
-                </Grid>
-                <Grid Width="20" Height="20" Margin="0,0,10,0">
-                  <Image Source="{Binding E}" Visibility="{Binding Picture}" />
-                  <Rectangle Fill="{Binding Foreground, ElementName=Label}" Visibility="{Binding Letter}">
-                    <Rectangle.OpacityMask>
-                      <ImageBrush ImageSource="{Binding E}" />
                     </Rectangle.OpacityMask>
                   </Rectangle>
                 </Grid>

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -20,15 +21,6 @@ namespace NgoSen.Settings
             ["Microsoft layout"] = ("a", "8", "a8"),
         };
 
-        // What each switch key does, and the apps that lose it.
-        static readonly Dictionary<string, string> switchHints = new Dictionary<string, string>
-        {
-            ["ctrl+shift"] = "Nhấp Ctrl và Shift cùng lúc, không kèm phím khác. Bấm biểu tượng trên thanh tác vụ cũng chuyển.",
-            ["alt+z"] = "Bấm Alt+Z, như UniKey. App đang mở không nhận Alt+Z nữa. Máy có NVIDIA GeForce Experience hay app khác giữ Alt+Z cho cả máy thì phím này không chuyển được: đổi phím trong app đó hoặc chọn phím khác. Bấm biểu tượng trên thanh tác vụ cũng chuyển.",
-            ["ctrl+space"] = "Bấm Ctrl+Space. VS Code và các app dùng Ctrl+Space để gợi ý không nhận phím này nữa. Bấm biểu tượng trên thanh tác vụ cũng chuyển.",
-            ["off"] = "Chỉ chuyển bằng cách bấm biểu tượng trên thanh tác vụ.",
-        };
-
         bool loading;
 
         public KeysPage()
@@ -44,8 +36,9 @@ namespace NgoSen.Settings
             var key = Store.Get("LockWordKey");
             Lock.SelectedItem = Lock.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == key);
             ShowExample();
-            var switchKey = Store.Get("SwitchKey");
-            Switch.SelectedItem = Switch.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == switchKey);
+            // Windows 10 lists the keyboard under Vietnamese as its own entry
+            // beside Ngo Sen (Windows 11 hides it).
+            Win10Note.Visibility = Environment.OSVersion.Version.Build < 22000 ? Visibility.Visible : Visibility.Collapsed;
             loading = false;
         }
 
@@ -71,13 +64,6 @@ namespace NgoSen.Settings
             if (Lock.SelectedItem is not ComboBoxItem item) return;
             ShowExample();
             if (!loading) Pages.Save(this, "LockWordKey", (string)item.Tag, "Phím chốt chữ");
-        }
-
-        void OnSwitch(object sender, SelectionChangedEventArgs e)
-        {
-            if (Switch.SelectedItem is not ComboBoxItem item) return;
-            SwitchHint.Text = switchHints[(string)item.Tag];
-            if (!loading) Pages.Save(this, "SwitchKey", (string)item.Tag, "Phím chuyển Anh/Việt");
         }
     }
 }

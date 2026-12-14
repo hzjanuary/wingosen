@@ -17,7 +17,6 @@ DoubleHyphenToEmDash	dword	0	1|0
 AutoCapitalizeAfterPunctuation	dword	0	1|0
 CapitalizeStartOfText	dword	0	1|0
 LockWordKey	string	ctrl	ctrl|shift|off
-SwitchKey	string	ctrl+shift	ctrl+shift|alt+z|ctrl+space|off
 TrayIcon	string	colour	colour|letters
 Macros	dword	1	1|0
 CapitalizeMacros	dword	1	1|0

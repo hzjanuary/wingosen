@@ -1,5 +1,6 @@
-//! The V/E button in the taskbar's input indicator: it shows the mode, a left
-//! click switches it, and a right click opens a small menu.
+//! The V button in the taskbar's input indicator. Windows switches between
+//! Vietnamese and English with its own keyboards (ENG/VIE), so the button
+//! only shows Ngó Sen is on; either click opens a small menu.
 use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -9,7 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus};
 use windows::Win32::UI::TextServices::{
     GUID_LBI_INPUTMODE, ITfLangBarItem_Impl, ITfLangBarItemButton, ITfLangBarItemButton_Impl, ITfLangBarItemSink,
     ITfMenu, ITfSource_Impl, TF_LANGBARITEMINFO, TF_LBI_CLK_LEFT, TF_LBI_CLK_RIGHT, TF_LBI_ICON,
-    TF_LBI_STYLE_BTN_BUTTON, TF_LBI_STYLE_BTN_MENU, TF_LBI_STYLE_SHOWNINTRAY, TF_LBI_TEXT, TF_LBI_TOOLTIP,
+    TF_LBI_STYLE_BTN_BUTTON, TF_LBI_STYLE_BTN_MENU, TF_LBI_STYLE_SHOWNINTRAY,
     TF_LBMENUF_CHECKED, TF_LBMENUF_RADIOCHECKED, TF_LBMENUF_SEPARATOR, TF_LBMENUF_SUBMENU, TfLBIClick,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -23,7 +24,6 @@ use windows_core::{BSTR, GUID, HSTRING, IUnknown, Interface, PCWSTR, Ref, Result
 use crate::sta::Sta;
 use crate::{CLSID_WINGOSEN, config, guard};
 
-const MENU_SWITCH: u32 = 1;
 const MENU_ABOUT: u32 = 2;
 const MENU_SETTINGS: u32 = 3;
 const MENU_MACROS: u32 = 4;
@@ -31,11 +31,6 @@ const MENU_CAP_SENTENCE: u32 = 5;
 const MENU_CAP_LINE: u32 = 6;
 /// "Kiểu gõ" items: this plus the input method's place in the list.
 const MENU_METHOD: u32 = 100;
-
-/// One line that names the mode a click goes to.
-fn switch_label(english: bool) -> &'static str {
-    if english { "Chuyển sang tiếng Việt" } else { "Chuyển sang tiếng Anh" }
-}
 
 /// Cookie handed out for the one sink TSF advises.
 const SINK_COOKIE: u32 = 1;
@@ -69,12 +64,9 @@ macro_rules! icon_set {
 
 // Ngo Sen's colour logos, the default.
 static V_COLOUR: [&[u8]; 6] = icon_set!("v");
-static E_COLOUR: [&[u8]; 6] = icon_set!("e");
 // Plain letters (TrayIcon=letters), one colour as Windows draws its own.
 static V_WHITE: [&[u8]; 6] = icon_set!("v-white");
 static V_BLACK: [&[u8]; 6] = icon_set!("v-black");
-static E_WHITE: [&[u8]; 6] = icon_set!("e-white");
-static E_BLACK: [&[u8]; 6] = icon_set!("e-black");
 
 #[implement(ITfLangBarItemButton, windows::Win32::UI::TextServices::ITfSource, Agile = false)]
 pub struct ModeButton {
@@ -82,78 +74,35 @@ pub struct ModeButton {
 }
 
 struct State {
-    english: bool,
     sink: Option<ITfLangBarItemSink>,
-    /// Switches the mode; set by the text service, cleared when it stops
-    /// so the two do not keep each other alive.
-    on_switch: Option<Box<dyn Fn(bool)>>,
-    /// The window of the field being typed in, to hold the menu.
+    /// The window of the field being typed in, to hold the menu; cleared
+    /// when the text service stops so the two do not keep each other alive.
     window: Option<Box<dyn Fn() -> Option<HWND>>>,
     detached: bool,
 }
 
 impl ModeButton {
-    pub fn new(english: bool, on_switch: Box<dyn Fn(bool)>, window: Box<dyn Fn() -> Option<HWND>>) -> Self {
-        let state = State { english, sink: None, on_switch: Some(on_switch), window: Some(window), detached: false };
+    pub fn new(window: Box<dyn Fn() -> Option<HWND>>) -> Self {
+        let state = State { sink: None, window: Some(window), detached: false };
         Self { state: Sta::new(state) }
-    }
-
-    fn english(&self) -> bool {
-        self.state.borrow().english
-    }
-
-    /// Shows the new mode in the taskbar.
-    pub fn set_english(&self, english: bool) {
-        let sink = {
-            let mut st = self.state.borrow_mut();
-            if std::mem::replace(&mut st.english, english) == english {
-                return;
-            }
-            st.sink.clone()
-        };
-        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP) });
-        config::detail(&format!("button: now {}, update {updated:?}", if english { "E" } else { "V" }));
     }
 
     /// Asks the taskbar for the icon again, after TrayIcon changed.
     pub fn redraw_icon(&self) {
         let sink = self.state.borrow().sink.clone();
-        // The tooltip names the switch key, which a settings change may change.
-        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON | TF_LBI_TOOLTIP) });
+        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON) });
         config::detail(&format!("button: icon redrawn, update {updated:?}"));
     }
 
     pub fn detach(&self) {
         let mut st = self.state.borrow_mut();
-        st.on_switch = None;
         st.window = None;
         st.sink = None;
         st.detached = true;
     }
 
-    fn switch_to(&self, english: bool) {
-        if english == self.english() {
-            return;
-        }
-        // Taken out while it runs: it calls set_english back.
-        let f = self.state.borrow_mut().on_switch.take();
-        if let Some(f) = f {
-            f(english);
-            // Not put back if detach ran meanwhile.
-            let mut st = self.state.borrow_mut();
-            if !st.detached {
-                st.on_switch = Some(f);
-            }
-        }
-    }
-
-    fn label(&self) -> &'static str {
-        if self.english() { "Tiếng Anh" } else { "Tiếng Việt" }
-    }
-
     fn select(&self, id: u32) {
         match id {
-            MENU_SWITCH => self.switch_to(!self.english()),
             MENU_ABOUT => show_about_later(),
             MENU_SETTINGS => run_settings(&[]),
             // The settings app flips it: two quick clicks give two flips.
@@ -169,8 +118,8 @@ impl ModeButton {
         }
     }
 
-    /// Windows 11 no longer asks for the menu (InitMenu); a right click
-    /// shows it here instead.
+    /// Windows 11 no longer asks for the menu (InitMenu); a click shows it
+    /// here instead.
     fn popup_menu(&self, pt: &POINT) {
         // The taskbar has the focus now, so this thread's active window is
         // gone; the focused field's window is still known to TSF.
@@ -194,14 +143,7 @@ impl ModeButton {
             return;
         };
         let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-        let switch = match crate::service::switch_key_label() {
-            Some(key) => format!("{}\t{key}", switch_label(self.english())),
-            None => switch_label(self.english()).to_string(),
-        };
-        let switch = HSTRING::from(switch);
         unsafe {
-            let _ = AppendMenuW(menu, MF_STRING, MENU_SWITCH as usize, &switch);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             // An app container can neither save a setting nor start the window.
             if !sandboxed() {
                 if let Ok(methods) = CreatePopupMenu() {
@@ -288,13 +230,7 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     }
 
     fn GetTooltipString(&self) -> Result<BSTR> {
-        guard("GetTooltipString", || {
-            let tip = match crate::service::switch_key_label() {
-                Some(key) => format!("Ngó Sen: {} ({key} để đổi)", self.label()),
-                None => format!("Ngó Sen: {}", self.label()),
-            };
-            Ok(BSTR::from(tip))
-        })
+        guard("GetTooltipString", || Ok(BSTR::from("Ngó Sen")))
     }
 }
 
@@ -302,9 +238,7 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
     fn OnClick(&self, click: TfLBIClick, pt: &POINT, _area: *const RECT) -> Result<()> {
         guard("OnClick", || {
             config::detail(&format!("button: click {} at {},{}", click.0, pt.x, pt.y));
-            if click == TF_LBI_CLK_LEFT {
-                self.switch_to(!self.english());
-            } else if click == TF_LBI_CLK_RIGHT {
+            if click == TF_LBI_CLK_LEFT || click == TF_LBI_CLK_RIGHT {
                 self.popup_menu(pt);
             }
             Ok(())
@@ -314,13 +248,10 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
     fn InitMenu(&self, menu: Ref<ITfMenu>) -> Result<()> {
         guard("InitMenu", || {
             let Some(menu) = menu.as_ref() else { return Ok(()) };
-            let english = self.english();
             let add = |id: u32, flags: u32, text: &str| {
                 let text: Vec<u16> = text.encode_utf16().collect();
                 unsafe { menu.AddMenuItem(id, flags, HBITMAP::default(), HBITMAP::default(), &text, std::ptr::null_mut()) }
             };
-            add(MENU_SWITCH, 0, switch_label(english))?;
-            add(0, TF_LBMENUF_SEPARATOR, "")?;
             if !sandboxed() {
                 let name: Vec<u16> = "Kiểu gõ".encode_utf16().collect();
                 let mut sub = None;
@@ -378,29 +309,23 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
 
     fn GetIcon(&self) -> Result<HICON> {
         guard("GetIcon", || {
-            let english = self.english();
-            let set = if !config::tray_letters() {
-                if english { &E_COLOUR } else { &V_COLOUR }
-            } else {
-                match (english, light_taskbar()) {
-                    (false, false) => &V_WHITE,
-                    (false, true) => &V_BLACK,
-                    (true, false) => &E_WHITE,
-                    (true, true) => &E_BLACK,
-                }
+            let set = match (config::tray_letters(), light_taskbar()) {
+                (false, _) => &V_COLOUR,
+                (true, false) => &V_WHITE,
+                (true, true) => &V_BLACK,
             };
             let want = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
             let i = SIZES.iter().position(|&s| s >= want).unwrap_or(SIZES.len() - 1);
             let size = SIZES[i];
             // The caller owns and destroys the icon.
             let icon = unsafe { CreateIconFromResourceEx(set[i], true, 0x0003_0000, size, size, LR_DEFAULTCOLOR) };
-            config::detail(&format!("button: icon {} {size}px: {}", if self.english() { "E" } else { "V" }, icon.is_ok()));
+            config::detail(&format!("button: icon V {size}px: {}", icon.is_ok()));
             icon
         })
     }
 
     fn GetText(&self) -> Result<BSTR> {
-        guard("GetText", || Ok(BSTR::from(self.label())))
+        guard("GetText", || Ok(BSTR::from("Tiếng Việt")))
     }
 }
 
@@ -618,8 +543,10 @@ fn run_settings(args: &[&str]) {
 /// The click comes from the taskbar through a call that waits for it to
 /// return; the box is shown once that call is done.
 fn show_about_later() {
-    let key = crate::service::switch_key_label().map(|k| format!("\n{k}: đổi Việt/Anh.")).unwrap_or_default();
-    show_later(format!("Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.{key}", env!("CARGO_PKG_VERSION")), MB_ICONINFORMATION);
+    show_later(
+        format!("Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.\nCtrl+Shift hoặc Win+Space: đổi Việt/Anh.", env!("CARGO_PKG_VERSION")),
+        MB_ICONINFORMATION,
+    );
 }
 
 fn show_message_later(text: &str) {
