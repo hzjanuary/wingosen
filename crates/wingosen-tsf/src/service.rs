@@ -756,7 +756,10 @@ impl TextService_Impl {
             && (!composing || self.composition_route_gives_back(ctx))
             && {
                 let mut inner = self.inner.borrow_mut();
-                !inner.as_keys && !inner.console && check_clicks(&mut inner)
+                // A composition still holds its word after a click.
+                let watched =
+                    if inner.composition.is_some() { check_clicks_composing(&mut inner) } else { check_clicks(&mut inner) };
+                !inner.as_keys && !inner.console && watched
             };
         // At once only in place: a key after a Space starts a composition,
         // and a move then would have to end it and rewrite the word before
@@ -3230,9 +3233,15 @@ impl TextService_Impl {
                 // once written, so the word keeps what Backspace brings back.
                 let mut drops = inner.word.drops_tail() && changed;
                 // A key moved back across the Space before the word changes
-                // text before the composition: written once it commits.
+                // text before the composition: written once it commits, over
+                // the word as the engine ends it without the move ("rôi"
+                // ends as "rooi ").
                 let moves_back = inner.word.end_moves_back();
-                let text = match ended.strip_prefix(inner.prefix.as_str()).filter(|_| !moves_back) {
+                if moves_back {
+                    drops = false;
+                }
+                let ended = if moves_back { inner.word.end_without_move().to_owned() } else { ended };
+                let text = match ended.strip_prefix(inner.prefix.as_str()) {
                     Some(rest) => rest.to_owned(),
                     None => {
                         // The part before the composition cannot change here.
@@ -3842,6 +3851,22 @@ fn check_clicks(inner: &mut Inner) -> bool {
     true
 }
 
+/// As `check_clicks`, while a composition is open: a click keeps the word it
+/// shows, which the next key types on, and forgets only the text before it,
+/// so no key moves back across a Space into text the caret may have left.
+fn check_clicks_composing(inner: &mut Inner) -> bool {
+    if !clickwatch::start() {
+        return false;
+    }
+    let (starts, presses) = (clickwatch::starts(), clickwatch::presses());
+    if starts != inner.word_watch || presses != inner.word_presses {
+        inner.word_watch = starts;
+        inner.word_presses = presses;
+        inner.word.forget_lead();
+    }
+    true
+}
+
 /// Forgets the word's keys when a Scintilla editor's caret is in another
 /// document or on another line: a tab change (Ctrl+wheel over the tabs)
 /// keeps the same window, Backspace can join lines, and the feed shows one
@@ -3973,9 +3998,10 @@ fn rewrite_before_caret(
         config::log(&format!("composition: rewrite failed: {e:?}"));
         return Ok(None);
     }
-    let back = match edit::selection(ctx, ec)? {
-        Some(sel) => edit::text_before(&sel, ec, LEAD_READ).unwrap_or_default(),
-        None => String::new(),
+    // Written: a failed read only says the text cannot be checked.
+    let back = match edit::selection(ctx, ec) {
+        Ok(Some(sel)) => edit::text_before(&sel, ec, LEAD_READ).unwrap_or_default(),
+        _ => String::new(),
     };
     Ok(Some(back.ends_with(new)))
 }

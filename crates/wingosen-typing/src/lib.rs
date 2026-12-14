@@ -208,6 +208,8 @@ pub struct Word {
     moves_at_once: bool,
     /// The last `end_word` moved a key back across the Space before the word.
     end_reaches: bool,
+    /// What that word end commits without the move, see `end_without_move`.
+    end_unmoved: String,
     /// What the engine was last told of `moves`: telling it again would
     /// end the Backspace that puts a move back.
     moves_given: Option<(bool, bool)>,
@@ -310,6 +312,7 @@ impl Word {
             moves: false,
             moves_at_once: false,
             end_reaches: false,
+            end_unmoved: String::new(),
             moves_given: None,
             reach: 0,
             replaced: String::new(),
@@ -434,6 +437,14 @@ impl Word {
     /// the word too, as `take_reach` tells once the key is typed.
     pub fn end_moves_back(&self) -> bool {
         self.end_reaches
+    }
+
+    /// What the word end last given to `end_word` commits in place of the
+    /// word when it moves a key back (`end_moves_back`): the word as the
+    /// engine ends it, which may not be the word shown ("rôi" ends as
+    /// "rooi "), with the key. The move then replaces that text.
+    pub fn end_without_move(&self) -> &str {
+        &self.end_unmoved
     }
 
     /// How many characters before the word given to the last `type_key` its
@@ -648,6 +659,13 @@ impl Word {
         self.slipped = false;
         self.announced = None;
         self.reset();
+        self.lead.clear();
+    }
+
+    /// The caret may have moved while a composition keeps the word: the
+    /// word stays as it is, and the text before it is no longer known, so no
+    /// key moves back across a Space into it.
+    pub fn forget_lead(&mut self) {
         self.lead.clear();
     }
 
@@ -1133,6 +1151,7 @@ impl Word {
             && let Some((_, whole)) = self.reach_edit(&out, old, new)
         {
             self.end_reaches = true;
+            self.end_unmoved = out;
             return whole;
         }
         with_change(out, change)

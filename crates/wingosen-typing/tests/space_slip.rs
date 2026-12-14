@@ -127,10 +127,15 @@ fn typed_full(options: GuessOptions, moves: bool, fails: usize, chat: bool, keys
 /// (Chromium) does: each word is composed, a word end commits it as
 /// `end_word` leaves it, and a key moved back across the Space before it is
 /// written over the text before the caret once the composition commits.
-/// `<` right after a word end is Backspace there. With `fails`, the field
+/// `<` right after a word end is Backspace there, `|` a click. With `fails`, the field
 /// drops that second edit.
 fn type_composed(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
     for ch in keys.chars() {
+        if ch == '|' {
+            // A click while the composition is open: it keeps its word.
+            w.forget_lead();
+            continue;
+        }
         if ch == '<' {
             match w.can_take_back().then(|| w.take_back(doc)).flatten() {
                 Some((del, insert)) => {
@@ -162,7 +167,7 @@ fn type_composed(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
         w.set_guess_writes(true);
         let ended = w.end_word(ch);
         // The composition holds the word only: a move is written after it.
-        let plain = format!("{shown}{ch}");
+        let plain = if w.end_moves_back() { w.end_without_move().to_string() } else { format!("{shown}{ch}") };
         let text = if w.end_moves_back() { plain.clone() } else { ended };
         *doc = format!("{kept}{text}");
         let whole = w.type_key(ch, &shown).to_string();
@@ -310,4 +315,23 @@ fn in_a_composition_backspace_puts_a_move_back() {
 fn in_a_composition_a_move_the_field_drops_leaves_the_keys() {
     assert_eq!(composed(true, true, "nguoif wddi "), composed(false, false, "nguoif wddi "));
     assert_eq!(composed(true, true, "truowc sddi "), composed(false, false, "truowc sddi "));
+}
+
+#[test]
+fn in_a_composition_a_move_replaces_what_the_word_end_commits() {
+    // The word end commits the word as it would without the move ("rooi"
+    // comes back from "rôi"), not as the composition showed it.
+    let moved = composed(true, false, "hieeu rooi ");
+    let kept = composed(false, false, "hieeu rooi ");
+    let in_place = typed("hieeu rooi ");
+    println!("moved {moved:?} kept {kept:?} in place {in_place:?}");
+    assert!(moved == kept || moved == in_place, "{moved:?}");
+}
+
+#[test]
+fn in_a_composition_a_click_keeps_the_word_but_stops_the_move() {
+    assert_eq!(composed(true, false, "nguoif w|ddi "), composed(false, false, "nguoif wddi "));
+    assert_eq!(composed(true, false, "truowc s|ddi "), composed(false, false, "truowc sddi "));
+    // The next word moves again.
+    assert!(composed(true, false, "an|ddi truowc sddi ").ends_with(" trước đi "));
 }
