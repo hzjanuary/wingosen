@@ -329,7 +329,13 @@ thread_local! {
 /// Keeps the clipboard before an edit in place; the miss when it cannot be.
 pub fn keep_clipboard() -> std::result::Result<Kept, ConvertMiss> {
     let seq = unsafe { GetClipboardSequenceNumber() };
-    let kept = match read_all() {
+    let read = read_all();
+    match &read {
+        Ok(_) => KEEPABLE.set(Some((seq, true))),
+        Err(Keep::TooBig) => KEEPABLE.set(Some((seq, false))),
+        Err(Keep::Busy) => {}
+    }
+    let kept = match read {
         Ok(saved) => Ok(Kept { saved, seq, timer: 0, tries: KEPT_TRIES }),
         Err(Keep::Busy) => Err(ConvertMiss::ClipboardBusy),
         Err(Keep::TooBig) => Err(ConvertMiss::ClipboardTooBig),
@@ -341,47 +347,17 @@ pub fn keep_clipboard() -> std::result::Result<Kept, ConvertMiss> {
 }
 
 thread_local! {
-    /// The clipboard sequence number last checked, and whether it could be kept.
+    /// The clipboard sequence number of the last `keep_clipboard`, and
+    /// whether it could keep it.
     static KEEPABLE: Cell<Option<(u32, bool)>> = const { Cell::new(None) };
 }
 
-/// Whether `keep_clipboard` could keep the clipboard as it is now: not over
-/// the size kept. Sizes only, checked again only once it changes. A busy
-/// clipboard says no, unremembered.
+/// Whether `keep_clipboard` could keep the clipboard as it is now, as far as
+/// known without touching it: no, only when it last failed on this very
+/// clipboard (too big). Called on every word end, it opens nothing: reading
+/// the clipboard makes its owner render it, Word too, which then lost keys.
 pub fn clipboard_keepable() -> bool {
-    let seq = unsafe { GetClipboardSequenceNumber() };
-    if let Some((checked, keepable)) = KEEPABLE.get()
-        && checked == seq
-    {
-        return keepable;
-    }
-    let Some(keepable) = fits() else { return false };
-    KEEPABLE.set(Some((seq, keepable)));
-    keepable
-}
-
-/// Whether every format kept fits in what is kept; None when busy.
-fn fits() -> Option<bool> {
-    // Reading needs no owner: a run's window stays as it is.
-    unsafe { OpenClipboard(None) }.ok()?;
-    let (mut total, mut format) = (0usize, 0);
-    loop {
-        format = unsafe { EnumClipboardFormats(format) };
-        if format == 0 || total > KEEP_BYTES {
-            break;
-        }
-        if !keepable(format) {
-            continue;
-        }
-        let Ok(handle) = (unsafe { GetClipboardData(format) }) else { continue };
-        total += if format == CF_ENHMETAFILE {
-            unsafe { GetEnhMetaFileBits(HENHMETAFILE(handle.0), None) as usize }
-        } else {
-            unsafe { GlobalSize(HGLOBAL(handle.0)) }
-        };
-    }
-    let _ = unsafe { CloseClipboard() };
-    Some(total <= KEEP_BYTES)
+    KEEPABLE.get().is_none_or(|(seq, keepable)| keepable || seq != unsafe { GetClipboardSequenceNumber() })
 }
 
 /// Whether a clipboard-route run is going on in this process: an edit in
