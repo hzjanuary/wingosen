@@ -347,17 +347,67 @@ pub fn keep_clipboard() -> std::result::Result<Kept, ConvertMiss> {
 }
 
 thread_local! {
-    /// The clipboard sequence number of the last `keep_clipboard`, and
-    /// whether it could keep it.
+    /// The clipboard sequence number last measured, and whether
+    /// `keep_clipboard` could keep the clipboard then.
     static KEEPABLE: Cell<Option<(u32, bool)>> = const { Cell::new(None) };
+    /// The timer that measures it, while one is due.
+    static MEASURE: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Whether `keep_clipboard` could keep the clipboard as it is now, as far as
-/// known without touching it: no, only when it last failed on this very
-/// clipboard (too big). Called on every word end, it opens nothing: reading
-/// the clipboard makes its owner render it, Word too, which then lost keys.
+/// When the clipboard is measured after it changes: outside the key that
+/// asked, from the message loop.
+const MEASURE_MS: u32 = 200;
+
+/// Whether `keep_clipboard` could keep the clipboard as it is now. Called on
+/// every word end, it opens nothing: reading the clipboard makes its owner
+/// render it, Word too, which then lost keys. Not known since it changed: no,
+/// and a measure is due shortly, outside the key.
 pub fn clipboard_keepable() -> bool {
-    KEEPABLE.get().is_none_or(|(seq, keepable)| keepable || seq != unsafe { GetClipboardSequenceNumber() })
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    match KEEPABLE.get() {
+        Some((measured, keepable)) if measured == seq => keepable,
+        _ => {
+            if MEASURE.get() == 0 {
+                MEASURE.set(unsafe { SetTimer(None, 0, MEASURE_MS, Some(measure_tick)) });
+            }
+            false
+        }
+    }
+}
+
+unsafe extern "system" fn measure_tick(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
+    let _ = unsafe { KillTimer(None, MEASURE.replace(0)) };
+    let _ = std::panic::catch_unwind(|| {
+        let seq = unsafe { GetClipboardSequenceNumber() };
+        // Busy: still unknown, measured again at a later word end.
+        if let Some(fits) = fits() {
+            KEEPABLE.set(Some((seq, fits)));
+        }
+    });
+}
+
+/// Whether every format kept fits in what is kept, by sizes; None when busy.
+fn fits() -> Option<bool> {
+    // Reading needs no owner: a run's window stays as it is.
+    unsafe { OpenClipboard(None) }.ok()?;
+    let (mut total, mut format) = (0usize, 0);
+    loop {
+        format = unsafe { EnumClipboardFormats(format) };
+        if format == 0 || total > KEEP_BYTES {
+            break;
+        }
+        if !keepable(format) {
+            continue;
+        }
+        let Ok(handle) = (unsafe { GetClipboardData(format) }) else { continue };
+        total += if format == CF_ENHMETAFILE {
+            unsafe { GetEnhMetaFileBits(HENHMETAFILE(handle.0), None) as usize }
+        } else {
+            unsafe { GlobalSize(HGLOBAL(handle.0)) }
+        };
+    }
+    let _ = unsafe { CloseClipboard() };
+    Some(total <= KEEP_BYTES)
 }
 
 /// Whether a clipboard-route run is going on in this process: an edit in
@@ -452,6 +502,11 @@ pub fn drop_kept() {
 /// Settles a pending check at once, waiting a little for a busy
 /// clipboard: before the next conversion, or when the service goes away.
 pub fn settle_kept() {
+    // A measure due is dropped: the timer must not outlive the service.
+    let measure = MEASURE.replace(0);
+    if measure != 0 {
+        let _ = unsafe { KillTimer(None, measure) };
+    }
     let Some(kept) = KEPT.take() else { return };
     let _ = unsafe { KillTimer(None, kept.timer) };
     for _ in 0..10 {

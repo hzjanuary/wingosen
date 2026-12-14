@@ -118,11 +118,16 @@ pub fn rewrite_before(ctx: &ITfContext, ec: u32, old: &str, new: &str) -> Result
             Ok(new) => written.push((new, &units[e.start..e.start + e.len])),
             Err(err) => {
                 config::log(&format!("rewrite in place: refused after {} of {} edits: {err:?}", written.len(), edits.len()));
-                // The edits made are taken back: nothing changed, or the
-                // caller hears the text is not what it asked for.
-                let back = written.iter().all(|(new, old)| replace(ctx, new, ec, &String::from_utf16_lossy(old)).is_ok());
+                if written.is_empty() {
+                    return Ok(None);
+                }
+                // The edits made are taken back. Still written: the app may
+                // have copied them, and the word is read afresh.
+                for (new, old) in &written {
+                    let _ = replace(ctx, new, ec, &String::from_utf16_lossy(old));
+                }
                 let _ = caret_after(ctx, ec, &whole);
-                return Ok((!back).then_some(false));
+                return Ok(Some(false));
             }
         }
     }

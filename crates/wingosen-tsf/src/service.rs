@@ -1276,8 +1276,8 @@ impl TextService_Impl {
                         // Not at Shift+Space, which may be an editor command.
                         let shifted_space = c == ' ' && key_down(VK_SHIFT.0);
                         // Word's take-back keeps the clipboard around its edit:
-                        // none where it was found too big to keep. Nothing is
-                        // read here, on every word end.
+                        // none until it is known to fit. Nothing is read here,
+                        // on every word end (`clipboard_keepable`).
                         let gives_back = !shifted_space
                             && self.composition_gives_back(ctx)
                             && (!self.rewrites_committed(ctx) || crate::convert_key::clipboard_keepable());
@@ -3236,6 +3236,8 @@ impl TextService_Impl {
             None
         };
         let can_write = kept.is_some();
+        let wrote = Rc::new(Cell::new(false));
+        let wrote2 = wrote.clone();
         let ran = self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
             let (text, chars, changed, shown, drops) = {
@@ -3327,6 +3329,7 @@ impl TextService_Impl {
                 } else {
                     Ok(None)
                 };
+                wrote2.set(matches!(written, Ok(Some(_))));
                 match written {
                     Ok(Some(true)) => {
                         config::detail("rewrite: key moved back across a Space");
@@ -3358,8 +3361,10 @@ impl TextService_Impl {
             this.arm_take_back(&ctx2, ec, &text);
             Ok(())
         });
+        // Nothing written: no restore is due, which could take a copy the
+        // user makes meanwhile for Word's.
         if let Some(kept) = kept {
-            if ran { crate::convert_key::after_edit(kept) } else { crate::convert_key::drop_kept() }
+            if ran && wrote.get() { crate::convert_key::after_edit(kept) } else { crate::convert_key::drop_kept() }
         }
         ran
     }
@@ -3628,8 +3633,9 @@ impl TextService_Impl {
             inner.seed_next = None;
         }
         drop(inner);
+        // The styled take-back eats the Backspace only once it wrote.
         if let Some(kept) = kept {
-            if ran { crate::convert_key::after_edit(kept) } else { crate::convert_key::drop_kept() }
+            if eaten { crate::convert_key::after_edit(kept) } else { crate::convert_key::drop_kept() }
         }
         eaten
     }
