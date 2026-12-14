@@ -16,6 +16,8 @@ cp "$root"/installer/*.cmd "$root"/installer/*.ps1 "$out/"
 # A rebuild in the same minute reuses $out: replace the folder, not nest in it.
 rm -rf "$out/settings"
 cp -r "$root/dist/settings" "$out/settings"
+# Installed and removed with the settings window, beside it.
+cp "$root/dist/ngosen-tray.exe" "$out/settings/"
 # Doan dau's table and lists, from the core at the pinned commit; the DLL maps the table.
 # Copied inside the build container, from the checkout the DLLs were built with.
 docker run --rm --user "$(id -u):$(id -g)" -v "$root:/src" -w /src -v "$out:/out" \

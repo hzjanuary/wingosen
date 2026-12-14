@@ -3853,6 +3853,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 
     fn Deactivate(&self) -> Result<()> {
         guard("Deactivate", || {
+            crate::tray::tell(false);
             // Needs the thread manager, which is let go further down.
             self.remove_button();
             self.attach_edit_sink(None);
@@ -3955,7 +3956,11 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
                 self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
+                // Kept with the background program running too: Windows hides
+                // its notification-area icon behind the overflow arrow, so this
+                // V beside VIE is what people see.
                 self.add_button(&tm);
+                crate::tray::tell(true);
                 let focus = unsafe { tm.GetFocus() }.ok();
                 self.focus_changed(focus.as_ref());
                 let (mode, transitory) = {

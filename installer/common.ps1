@@ -715,10 +715,16 @@ function Remove-LearnedFiles {
 # The settings window lives next to the 64-bit DLL; the tray menu starts it
 # from there (32-bit apps look in the 64-bit folder too).
 $SettingsExe = 'NgoSen.Settings.exe'
+# The small background program: Ngo Sen's icon by the clock, the Windows 10
+# fix-up when Win+Space stops on Vietnamese without Ngo Sen, and the warning
+# when another Vietnamese typing program starts. Started at sign-in.
+$TrayExe = 'ngosen-tray.exe'
+$RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$RunValue = 'NgoSen'
 $SettingsFiles = @($SettingsExe, "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
     'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
     'System.Runtime.CompilerServices.Unsafe.dll',
-    'WPF-UI-LICENSE.md', 'WPF-UI-ThirdPartyNotices.txt', 'NET-PACKAGES-LICENSE.txt')
+    'WPF-UI-LICENSE.md', 'WPF-UI-ThirdPartyNotices.txt', 'NET-PACKAGES-LICENSE.txt', $TrayExe)
 $Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk"
 # Apps in an app container (Start search) read the settings only when the key
 # lets ALL APPLICATION PACKAGES read it (measured 2026-12-09).
@@ -726,11 +732,19 @@ $AppPackagesSid = 'S-1-15-2-1'
 
 function Stop-SettingsWindow {
     # A window started from the folder of a build before the rename counts too.
-    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe))
-    $running = @(Get-Process ([IO.Path]::GetFileNameWithoutExtension($SettingsExe)) -ErrorAction SilentlyContinue |
+    # The tray program shares the folder and is replaced with it.
+    $exes = @((Join-Path $Dest $SettingsExe), (Join-Path $OldDest $SettingsExe), (Join-Path $Dest $TrayExe))
+    $names = @($SettingsExe, $TrayExe) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
+    $running = @(Get-Process $names -ErrorAction SilentlyContinue |
         Where-Object { $exes -contains $_.Path })
     if ($running.Count -eq 0) { return }
-    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    # Asked first, so it takes its icon off the taskbar; killed if it stays.
+    $tray = Join-Path $Dest $TrayExe
+    if (@($running | Where-Object { $_.Path -eq $tray }).Count -gt 0) {
+        & $tray --quit
+        $running | Where-Object { $_.Path -eq $tray } | Wait-Process -Timeout 3 -ErrorAction SilentlyContinue
+    }
+    $running | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue
     # Stop-Process returns before Windows lets go of the files.
     $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
     if (@($running | Where-Object { -not $_.HasExited }).Count -gt 0) {
@@ -868,8 +882,19 @@ function Install-SettingsWindow([string]$from) {
     $link.Save()
 }
 
+# Started at sign-in from the Run key, and now for the signed-in user: from
+# Explorer, so it runs with the user's rights, not this script's elevated ones.
+function Start-Tray {
+    $exe = Join-Path $Dest $TrayExe
+    # A new profile may not have the Run key yet.
+    if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
+    Set-ItemProperty $RunKey $RunValue "`"$exe`"" -Type String
+    if (Test-SignedInUser) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" }
+}
+
 function Remove-SettingsWindow {
     Stop-SettingsWindow
+    Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
     Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
     # The number left for a restart: the folder cannot go before them.
     $left = 0

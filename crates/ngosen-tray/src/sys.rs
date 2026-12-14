@@ -1,0 +1,112 @@
+//! Registry reads, the log and other small calls to Windows.
+
+use std::io::Write;
+
+use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+};
+use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+use windows_core::{HSTRING, PCWSTR, w};
+
+const OURS: PCWSTR = w!("Software\\NgoSen");
+
+fn read(root: HKEY, key: PCWSTR, name: PCWSTR, kind: REG_ROUTINE_FLAGS, buf: &mut [u8]) -> Option<usize> {
+    let mut size = buf.len() as u32;
+    let rc = unsafe { RegGetValueW(root, key, name, kind, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) };
+    rc.is_ok().then_some(size as usize)
+}
+
+fn dword_at(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let mut buf = [0u8; 4];
+    read(root, key, name, RRF_RT_REG_DWORD, &mut buf).map(|_| u32::from_ne_bytes(buf))
+}
+
+fn string_at(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<String> {
+    let mut buf = [0u16; 256];
+    let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), std::mem::size_of_val(&buf)) };
+    read(root, key, name, RRF_RT_REG_SZ, bytes)?;
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+
+/// A DWORD from HKCU\Software\NgoSen, where the settings window saves.
+pub fn dword(name: PCWSTR) -> Option<u32> {
+    dword_at(HKEY_CURRENT_USER, OURS, name)
+}
+
+/// A string from HKCU\Software\NgoSen.
+pub fn string(name: PCWSTR) -> Option<String> {
+    string_at(HKEY_CURRENT_USER, OURS, name)
+}
+
+/// Whether the taskbar is light, so plain letters are drawn black. Unset on
+/// Windows 10 before 1903, whose taskbar is dark.
+pub fn light_taskbar() -> bool {
+    dword_at(
+        HKEY_CURRENT_USER,
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        w!("SystemUsesLightTheme"),
+    ) == Some(1)
+}
+
+/// Whether this is Windows 10 (build below 22000). Read from the registry:
+/// GetVersionEx answers for the version a manifest names.
+pub fn windows_10() -> bool {
+    string_at(HKEY_LOCAL_MACHINE, w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"), w!("CurrentBuildNumber"))
+        .and_then(|b| b.trim().parse::<u32>().ok())
+        .is_some_and(|b| b < 22000)
+}
+
+/// Writes to the debugger and, when HKCU\Software\NgoSen\Log >= 1, to
+/// %LOCALAPPDATA%\NgoSen\ime.log beside the DLL's lines. Never holds typed
+/// text: this program sees none.
+pub fn log(msg: &str) {
+    if !matches!(dword(w!("Log")), Some(1..=2)) {
+        return;
+    }
+    let line = format!("[ngosen-tray.exe:{}] {msg}\n", std::process::id());
+    unsafe { OutputDebugStringW(&HSTRING::from(line.as_str())) };
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+        let dir = std::path::Path::new(&dir).join("NgoSen");
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ime.log")) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+}
+
+/// Gives back the memory pages not in use; they come back from the page
+/// file when needed. Called after start-up and after a menu or a message,
+/// whose code and fonts are not needed again soon.
+pub fn trim_memory() {
+    let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+}
+
+/// Copies `s` into a fixed UTF-16 field, cut to fit, with its final zero.
+pub fn fill<const N: usize>(field: &mut [u16; N], s: &str) {
+    let mut i = 0;
+    for c in s.encode_utf16() {
+        if i + 1 >= N {
+            break;
+        }
+        field[i] = c;
+        i += 1;
+    }
+    field[i] = 0;
+}
+
+/// Per-monitor DPI awareness, looked up at run time: the call arrived in
+/// Windows 10 1703, and a direct import would stop the program from starting
+/// on 1607. Older systems keep the system DPI.
+pub fn dpi_aware() {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+    use windows_core::s;
+    type SetContext = unsafe extern "system" fn(DPI_AWARENESS_CONTEXT) -> windows_core::BOOL;
+    let Ok(user32) = (unsafe { GetModuleHandleW(w!("user32.dll")) }) else { return };
+    if let Some(f) = unsafe { GetProcAddress(user32, s!("SetProcessDpiAwarenessContext")) } {
+        let f: SetContext = unsafe { std::mem::transmute(f) };
+        let _ = unsafe { f(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    }
+}
