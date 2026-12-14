@@ -204,12 +204,18 @@ pub struct Word {
     guess_writes: bool,
     /// The host can rewrite the text before the word, see `set_moves`.
     moves: bool,
+    /// It can after any key too, not only at a word end.
+    moves_at_once: bool,
+    /// The last `end_word` moved a key back across the Space before the word.
+    end_reaches: bool,
     /// What the engine was last told of `moves`: telling it again would
     /// end the Backspace that puts a move back.
-    moves_given: Option<bool>,
+    moves_given: Option<(bool, bool)>,
     /// Characters before the replaced word the last `type_key` result also
     /// replaces, see `take_reach`.
     reach: usize,
+    /// The text before the caret it replaces then, see `take_replaced`.
+    replaced: String,
     /// The last key moved a key back across a Space: Backspace right after
     /// puts the words back as typed.
     slipped: bool,
@@ -302,8 +308,11 @@ impl Word {
             end_note: "",
             guess_writes: true,
             moves: false,
+            moves_at_once: false,
+            end_reaches: false,
             moves_given: None,
             reach: 0,
+            replaced: String::new(),
             slipped: false,
             unslipped: None,
             walled: 0,
@@ -352,10 +361,11 @@ impl Word {
         // Nor across a word end that may not be written over (Shift+Space):
         // a move the field drops stays open in the engine for the next end.
         let moves = self.moves && self.guess_writes && self.walled == 0;
-        if self.moves_given != Some(moves) {
-            typing.set_moving_slipped_keys(moves);
-            typing.set_moving_keys_at_once(moves);
-            self.moves_given = Some(moves);
+        let given = (moves, moves && self.moves_at_once);
+        if self.moves_given != Some(given) {
+            typing.set_moving_slipped_keys(given.0);
+            typing.set_moving_keys_at_once(given.1);
+            self.moves_given = Some(given);
         }
         if self.macros_given != Some(want) {
             let current = if want.1 { macros::current() } else { None };
@@ -411,9 +421,19 @@ impl Word {
     /// (`truowc s` gives `trước `, `nguoif wddi ` gives `người đi `). Only
     /// where the host writes `type_key`'s result over `take_reach` more
     /// characters before the word and calls `take_back` on the Backspace
-    /// right after. Set before each key; taken up at the next use.
-    pub fn set_moves(&mut self, on: bool) {
+    /// right after. `at_once` moves a key as it is typed (`truowc s`), for a
+    /// host that writes the result of any key; otherwise only a word end
+    /// moves one. Set before each key; taken up at the next use.
+    pub fn set_moves(&mut self, on: bool, at_once: bool) {
         self.moves = on;
+        self.moves_at_once = at_once;
+    }
+
+    /// Whether the word end last given to `end_word` moves a key back across
+    /// the Space before the word: what it returns then replaces text before
+    /// the word too, as `take_reach` tells once the key is typed.
+    pub fn end_moves_back(&self) -> bool {
+        self.end_reaches
     }
 
     /// How many characters before the word given to the last `type_key` its
@@ -421,6 +441,14 @@ impl Word {
     /// word before it too. 0 otherwise.
     pub fn take_reach(&mut self) -> usize {
         std::mem::take(&mut self.reach)
+    }
+
+    /// The text the last `type_key` result replaces when it reaches before
+    /// the word (`take_reach`): the field must still end with it, the key
+    /// included. A host that did not read that text checks it. Empty
+    /// otherwise.
+    pub fn take_replaced(&mut self) -> String {
+        std::mem::take(&mut self.replaced)
     }
 
     /// The host could not write the last `type_key` result that reached
@@ -449,7 +477,7 @@ impl Word {
     /// Whether typing `ch` with no word before the caret moves a key back
     /// across the Space before it: the host then types the key itself.
     pub fn moves_back(&mut self, ch: char) -> bool {
-        if !self.moves || self.literal || self.raw || !self.shown.is_empty() {
+        if !self.moves || !self.moves_at_once || self.literal || self.raw || !self.shown.is_empty() {
             return false;
         }
         let peek = self.typing().peek(Key::Char(ch));
@@ -973,6 +1001,13 @@ impl Word {
         self.back.is_some() || self.fixed || self.slipped
     }
 
+    /// Whether `take_back` would put back a key moved across a Space: its
+    /// edit then reaches before the word, and no word stays open after it
+    /// when a word end moved the key.
+    pub fn takes_back_move(&self) -> bool {
+        self.slipped
+    }
+
     /// Keeps the word as it is shown (the lock key, a tap of Ctrl): ending it
     /// changes nothing, and the next key starts a new engine word after it.
     pub fn lock(&mut self) {
@@ -1060,6 +1095,7 @@ impl Word {
     /// included: an English word the engine gave marks to comes back
     /// ("isue" -> "issue "). Leaves the engine as it was.
     pub fn end_word(&mut self, end: char) -> String {
+        self.end_reaches = false;
         self.back = None;
         self.fixed = false;
         self.slipped = false;
@@ -1096,6 +1132,7 @@ impl Word {
             && !out.ends_with(old.as_str())
             && let Some((_, whole)) = self.reach_edit(&out, old, new)
         {
+            self.end_reaches = true;
             return whole;
         }
         with_change(out, change)
@@ -1387,6 +1424,7 @@ impl Word {
         self.fixed = false;
         self.slipped = false;
         self.reach = 0;
+        self.replaced.clear();
         self.end_peeked = None;
         if self.raw {
             self.out = format!("{before}{ch}");
@@ -1431,6 +1469,7 @@ impl Word {
                     } else if let Some((reach, whole)) =
                         self.reach_edit(&self.out, old, new).filter(|_| self.guess_writes && preedit.is_empty())
                     {
+                        self.replaced.clone_from(old);
                         return self.moved_back(ch, reach, whole);
                     } else {
                         // The engine takes back what the change did, a key
