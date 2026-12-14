@@ -7,7 +7,12 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use wingosen_typing::{Fixing, GuessOptions, Store, Word, trailing_word};
+use std::sync::Mutex;
+
+use wingosen_typing::{Fixing, GuessOptions, Store, Word, set_chat_shorthand, trailing_word};
+
+/// Chat abbreviations are process-wide: the tests take turns.
+static TURN: Mutex<()> = Mutex::new(());
 
 /// The full diacritics table: the moves weigh words the tiny test table
 /// lacks. Read from the core's checkout in Cargo's git cache.
@@ -86,6 +91,12 @@ fn type_in_place(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
 }
 
 fn typed_with(options: GuessOptions, moves: bool, fails: bool, keys: &str) -> String {
+    typed_full(options, moves, fails, false, keys)
+}
+
+fn typed_full(options: GuessOptions, moves: bool, fails: bool, chat: bool, keys: &str) -> String {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_chat_shorthand(chat, None);
     let s = store(&format!("{}{moves}{fails}", keys.len()));
     let mut w = Word::new();
     w.set_guess(Some(&s));
@@ -154,3 +165,16 @@ fn a_move_the_field_did_not_take_waits_for_the_next_word() {
     assert_eq!(typed_with(GuessOptions::default(), true, true, "truowc sddi"), "truowc sddi");
 }
 
+
+#[test]
+fn with_chat_abbreviations_on_a_key_one_may_start_waits_for_the_word() {
+    // Chat abbreviations are on by default on Windows. The core moves no key
+    // at once that may start one (`sx` is `sản xuất`): `s` and `c` wait for
+    // the next word to end, while `w` starts none and goes back at once.
+    let chat = |keys| typed_full(GuessOptions::default(), true, false, true, keys);
+    assert_eq!(chat("truowc s"), "truowc s");
+    assert_eq!(chat("truowc sddi "), "trước đi ");
+    assert_eq!(chat("vieej c"), "vieej c");
+    assert_eq!(chat("nguoif w"), "người ");
+    assert_eq!(chat("nguoif w<"), "nguoif w");
+}
