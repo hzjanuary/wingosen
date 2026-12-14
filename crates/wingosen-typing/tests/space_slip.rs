@@ -130,7 +130,19 @@ fn typed_full(options: GuessOptions, moves: bool, fails: usize, chat: bool, keys
 /// `<` right after a word end is Backspace there, `|` a click. With `fails`, the field
 /// drops that second edit.
 fn type_composed(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
+    type_composed_reading(w, doc, keys, fails, false);
+}
+
+/// As `type_composed`; with `reads`, the field's text is read after each
+/// word end, as Word's full store reports it (`OnEndEdit`), and `!` is its
+/// AutoCorrect giving the first word a capital, unseen until then.
+fn type_composed_reading(w: &mut Word, doc: &mut String, keys: &str, fails: bool, reads: bool) {
     for ch in keys.chars() {
+        if ch == '!' {
+            let mut chars = doc.chars();
+            *doc = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+            continue;
+        }
         if ch == '|' {
             // A click while the composition is open: it keeps its word.
             w.forget_lead();
@@ -165,7 +177,13 @@ fn type_composed(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
         w.set_drop_tail(true);
         w.set_gives_back(true);
         w.set_guess_writes(true);
+        // Word: the service peeks before the edit, to keep the clipboard.
+        let predicted = reads && {
+            w.end_word(ch);
+            w.end_moves_back()
+        };
         let ended = w.end_word(ch);
+        assert!(!reads || predicted == w.end_moves_back(), "the peek before the edit says what it does");
         // The composition holds the word only: a move is written after it.
         let plain = if w.end_moves_back() { w.end_without_move().to_string() } else { format!("{shown}{ch}") };
         let text = if w.end_moves_back() { plain.clone() } else { ended };
@@ -174,6 +192,10 @@ fn type_composed(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
         let reach = w.take_reach();
         w.reset_word();
         if reach == 0 {
+            if reads {
+                w.set_caret_stayed(STAYED.with(std::cell::Cell::get));
+                w.sync_text(doc);
+            }
             continue;
         }
         assert_eq!(text, plain);
@@ -333,4 +355,46 @@ fn in_a_composition_a_click_keeps_the_word_but_stops_the_move() {
     assert_eq!(composed(true, false, "truowc s|ddi "), composed(false, false, "truowc sddi "));
     // The next word moves again.
     assert!(composed(true, false, "an|ddi truowc sddi ").ends_with(" trước đi "));
+}
+
+fn composed_in_word(keys: &str) -> String {
+    composed_reading(keys, true)
+}
+
+/// With `stayed`, the service tells each read that no click or caret key
+/// came since the last key.
+fn composed_reading(keys: &str, stayed: bool) -> String {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_chat_shorthand(true, None);
+    let s = store(&format!("w{}", keys.len()));
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::default());
+    w.set_moves(true, false);
+    let mut doc = String::new();
+    STAYED.with(|c| c.set(stayed));
+    type_composed_reading(&mut w, &mut doc, keys, false, true);
+    doc
+}
+
+thread_local! {
+    static STAYED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[test]
+fn in_word_a_capital_autocorrect_gives_further_back_does_not_stop_the_move() {
+    assert_eq!(composed_in_word("abc nguoif wddi "), "abc người đi ");
+    // Word capitalizes "abc" while the next word is composed: seen only
+    // once that word ends, it is text a move does not reach.
+    assert_eq!(composed_in_word("abc !nguoif wddi "), "Abc người đi ");
+    assert_eq!(composed_in_word("abc !truowc sddi "), "Abc trước đi ");
+}
+
+#[test]
+fn text_changed_further_back_resets_unless_the_caret_stayed() {
+    // The same words near the caret may be another place in the text
+    // ("First: Subject: issue" and "Second: Subject: isue"): only the host's
+    // watch can say the caret stayed.
+    assert_eq!(composed_reading("abc !nguoif wddi ", false), "Abc nguoif wddi ");
+    assert_eq!(composed_reading("abc nguoif wddi ", false), "abc người đi ");
 }

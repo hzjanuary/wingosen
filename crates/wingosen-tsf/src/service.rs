@@ -1275,7 +1275,12 @@ impl TextService_Impl {
                         // Here Backspace can take dropped keys back (`take_back_in_composition`).
                         // Not at Shift+Space, which may be an editor command.
                         let shifted_space = c == ' ' && key_down(VK_SHIFT.0);
-                        let gives_back = !shifted_space && self.composition_gives_back(ctx);
+                        // Word's take-back keeps the clipboard around its edit:
+                        // none where it was found too big to keep. Nothing is
+                        // read here, on every word end.
+                        let gives_back = !shifted_space
+                            && self.composition_gives_back(ctx)
+                            && (!self.rewrites_committed(ctx) || crate::convert_key::clipboard_keepable());
                         if c == ' ' && gives_back {
                             self.inner.borrow_mut().word.set_drop_tail(true);
                         }
@@ -2249,7 +2254,7 @@ impl TextService_Impl {
         let tid = self.inner.borrow().tid;
         match unsafe { ctx.RequestEditSession(tid, &EditSession::new(body), flags) } {
             Ok(hr) if hr == TF_E_SYNCHRONOUS => {
-                config::detail("edit session refused: app busy");
+                config::detail(&format!("edit session refused: app busy, clipboard {}", crate::convert_key::clip_state()));
                 Granted::Busy
             }
             Ok(hr) if hr.is_ok() => Granted::Ran,
@@ -3209,7 +3214,31 @@ impl TextService_Impl {
     fn commit_with(&self, ctx: &ITfContext, c: char) -> bool {
         let this = self.to_object();
         let ctx2 = ctx.clone();
-        self.edit(ctx, true, move |ec| {
+        // Word writes a move directly in this edit, after the commit: Word
+        // refuses an edit of its own right after it ("app busy"). Word copies
+        // text an input method edits to the clipboard, which is kept around
+        // the edit, before it: a peek says whether the word end moves a key.
+        let styled = self.rewrites_committed(ctx);
+        let kept = if styled && !crate::convert_key::running() && {
+            let mut inner = self.inner.borrow_mut();
+            inner.word.end_word(c);
+            inner.word.end_moves_back()
+        } {
+            crate::convert_key::settle_kept();
+            match crate::convert_key::keep_clipboard_typing() {
+                Ok(kept) => Some(kept),
+                Err(_) => {
+                    config::log("rewrite: clipboard cannot be kept, a move is not written");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let can_write = kept.is_some();
+        let wrote = Rc::new(Cell::new(false));
+        let wrote2 = wrote.clone();
+        let ran = self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
             let (text, chars, changed, shown, drops) = {
                 // A letter before the composition that the word does not hold
@@ -3294,6 +3323,26 @@ impl TextService_Impl {
             this.inner.borrow_mut().back_lock = locked;
             this.inner.borrow_mut().back_prefix = outside;
             let mut text = text;
+            if let Some((replaced, whole)) = moved.take_if(|_| styled) {
+                let written = if can_write {
+                    crate::in_place::rewrite_before(&ctx2, ec, &replaced, &whole)
+                } else {
+                    Ok(None)
+                };
+                wrote2.set(matches!(written, Ok(Some(_))));
+                match written {
+                    Ok(Some(true)) => {
+                        config::detail("rewrite: key moved back across a Space");
+                        text = whole;
+                    }
+                    written => {
+                        // The key stays as typed; the engine hears the move
+                        // was dropped.
+                        config::log(&format!("rewrite: move not written: {written:?}"));
+                        this.inner.borrow_mut().word.field_edit_failed();
+                    }
+                }
+            }
             if let Some((replaced, whole)) = moved {
                 let sink: ITfCompositionSink = this.to_interface();
                 match rewrite_before_caret(&ctx2, ec, &sink, &replaced, &whole) {
@@ -3309,30 +3358,50 @@ impl TextService_Impl {
                     }
                 }
             }
-            // Where the Space dropped keys, the Backspace right after brings
-            // them back while the caret and the text before it are as left.
-            let can_take_back = this.inner.borrow().word.can_take_back();
-            // Bookkeeping only: the Space is written whatever happens here.
-            if can_take_back
-                && let Ok(Some(sel)) = edit::selection(&ctx2, ec)
-                && let Ok(left) = edit::text_before(&sel, ec, LEAD_READ)
-                && wingosen_typing::ends_as_typed(&left, &text)
-                && let Ok(caret) = unsafe { sel.Clone() }
-                && unsafe { caret.Collapse(ec, TF_ANCHOR_START) }.is_ok()
-            {
-                let mut inner = this.inner.borrow_mut();
-                inner.back_at = Some((ctx_id(&ctx2), left, caret));
-                // Only clicks after this Space keep Backspace from bringing
-                // the keys back.
-                inner.word_watch = clickwatch::starts();
-                inner.word_presses = clickwatch::presses();
-                config::detail("composition: Space dropped keys, Backspace may bring them back");
-            } else {
-                this.inner.borrow_mut().word.forget_take_back();
-            }
+            this.arm_take_back(&ctx2, ec, &text);
             Ok(())
-        })
+        });
+        // Nothing written: no restore is due, which could take a copy the
+        // user makes meanwhile for Word's.
+        if let Some(kept) = kept {
+            if ran && wrote.get() { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
+        }
+        ran
     }
+
+    /// After a word end that left `text` before the caret: where it dropped
+    /// keys or changed the word, the Backspace right after brings them back
+    /// while the caret and the text before it are as left.
+    fn arm_take_back(&self, ctx: &ITfContext, ec: u32, text: &str) {
+        let can_take_back = self.inner.borrow().word.can_take_back();
+        // Bookkeeping only: the word end is written whatever happens here.
+        if can_take_back
+            && let Ok(Some(sel)) = edit::selection(ctx, ec)
+            && let Ok(left) = edit::text_before(&sel, ec, LEAD_READ)
+            && wingosen_typing::ends_as_typed(&left, text)
+            && let Ok(caret) = unsafe { sel.Clone() }
+            && unsafe { caret.Collapse(ec, TF_ANCHOR_START) }.is_ok()
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.back_at = Some((ctx_id(ctx), left, caret));
+            // Only clicks after this Space keep Backspace from bringing
+            // the keys back.
+            inner.word_watch = clickwatch::starts();
+            inner.word_presses = clickwatch::presses();
+            config::detail("composition: Space dropped keys, Backspace may bring them back");
+        } else {
+            self.inner.borrow_mut().word.forget_take_back();
+        }
+    }
+
+    /// Whether this app keeps an edit to committed text written through TSF
+    /// with each letter's style (`in_place::rewrite_before`): Word, as for
+    /// the conversion key (ConvertInPlaceProcs). A composition reopened over
+    /// the text would give it the style at the caret.
+    fn rewrites_committed(&self, ctx: &ITfContext) -> bool {
+        config::convert_in_place() && !is_transitory(ctx) && !is_imm_emulated(ctx) && !read_only(ctx)
+    }
+
 
     /// Whether Backspace right after a word end could take it back here,
     /// so Space may drop keys: Chromium fields (transitory, not IMM32),
@@ -3356,7 +3425,9 @@ impl TextService_Impl {
             // As-keys apps take nothing back (`plan_take_back`).
             && !self.inner.borrow().as_keys
             && !self.inner.borrow().hidden.contains(&ctx_id(ctx))
-            && is_transitory(ctx)
+            // Chromium composes over the text before the caret; Word keeps a
+            // direct edit there (`rewrites_committed`).
+            && (is_transitory(ctx) || self.rewrites_committed(ctx))
             && !is_imm_emulated(ctx)
             // Without the click watch Backspace cannot tell the caret stayed:
             // keys dropped could not come back.
@@ -3389,6 +3460,24 @@ impl TextService_Impl {
     /// composition stays open: the word goes on as before the Space. False
     /// leaves the Backspace to the app.
     fn take_back_in_composition(&self, ctx: &ITfContext) -> bool {
+        // Word gets a direct edit, the clipboard kept around it.
+        let styled = self.rewrites_committed(ctx);
+        let kept = if styled {
+            crate::convert_key::settle_kept();
+            // A conversion running would take Word's copy for the user's.
+            match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
+                Some(Ok(kept)) => Some(kept),
+                _ => {
+                    config::log("take back: clipboard cannot be kept, left to the app");
+                    let mut inner = self.inner.borrow_mut();
+                    inner.word.forget_take_back();
+                    inner.back_at = None;
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
         let this = self.to_object();
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
@@ -3412,15 +3501,33 @@ impl TextService_Impl {
                 return Ok(());
             };
             reopened2.set(true);
+            if styled {
+                let tail = last_chars(&text, del_chars);
+                match crate::in_place::rewrite_before(&ctx2, ec, &tail, &insert) {
+                    Ok(Some(shown)) => {
+                        // Written, the Backspace is spent.
+                        eaten2.set(true);
+                        config::detail("take back: written in place");
+                        let word = this.inner.borrow().word.shown().to_owned();
+                        let mut inner = this.inner.borrow_mut();
+                        if !shown || (moved && !word.is_empty()) {
+                            inner.word.moved();
+                        } else if !word.is_empty() {
+                            // No composition holds the word brought back: the
+                            // next letter goes on with it from the text.
+                            inner.seed_next = Some(word);
+                            inner.after_commit = false;
+                        }
+                    }
+                    written => config::log(&format!("take back: not written: {written:?}")),
+                }
+                return Ok(());
+            }
             if moved {
                 // The words a move changed come back as typed, composed over
                 // as the move wrote them. A word end moved it: no word is left
                 // open after them.
-                let tail: String = {
-                    let mut t: Vec<char> = text.chars().rev().take(del_chars).collect();
-                    t.reverse();
-                    t.into_iter().collect()
-                };
+                let tail = last_chars(&text, del_chars);
                 let sink: ITfCompositionSink = this.to_interface();
                 match rewrite_before_caret(&ctx2, ec, &sink, &tail, &insert) {
                     Ok(Some(shown)) => {
@@ -3524,6 +3631,11 @@ impl TextService_Impl {
             inner.after_commit = false;
             inner.set_lock_boundary(false);
             inner.seed_next = None;
+        }
+        drop(inner);
+        // The styled take-back eats the Backspace only once it wrote.
+        if let Some(kept) = kept {
+            if eaten { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
         }
         eaten
     }
@@ -3961,6 +4073,13 @@ fn word_range(sel: &ITfRange, ec: u32, word: &str) -> Result<Option<ITfRange>> {
     }
     config::detail(&format!("composition: composed over {units} units before the caret"));
     Ok(Some(r))
+}
+
+/// The last `n` characters of `text`.
+fn last_chars(text: &str, n: usize) -> String {
+    let mut tail: Vec<char> = text.chars().rev().take(n).collect();
+    tail.reverse();
+    tail.into_iter().collect()
 }
 
 /// Writes `new` over `replaced`, the text right before the caret, by
@@ -4657,6 +4776,10 @@ impl TextService_Impl {
     }
 
     fn tap_down(&self, vk: usize) {
+        // Any key after a move or take-back, Ctrl for Ctrl+C included, stops
+        // the clipboard checks it left: a copy now is the user's.
+        crate::convert_key::note_clipboard_change();
+        crate::convert_key::key_after_typing_edit();
         let key = tap_key(vk);
         let mut inner = self.inner.borrow_mut();
         // Any key but a modifier ends the lock's hold on the word, as on
@@ -5111,6 +5234,12 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             // Keys sent as keys report each step of the rewrite; the word
             // is kept from the keys instead (`own_word`), with their history.
             if !inner.as_keys {
+                // No click since the last key: text the app changed further
+                // back (AutoCorrect) does not mean the caret moved.
+                let stayed = clickwatch::start()
+                    && clickwatch::starts() == inner.word_watch
+                    && clickwatch::presses() == inner.word_presses;
+                inner.word.set_caret_stayed(stayed);
                 sync_word(&mut inner, &before);
             }
             Ok(())

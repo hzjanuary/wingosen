@@ -20,7 +20,7 @@ mod tap;
 mod terminal;
 pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
-    copied_without_selection, in_place_edits, not_in_source,
+    copied_without_selection, in_place_edits, letter_edits, not_in_source,
 };
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_strength, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
@@ -224,6 +224,9 @@ pub struct Word {
     /// What the field shows if the host cannot write that move and keeps
     /// the key as typed: the text before the word, reversed, and the word.
     unslipped: Option<(String, String)>,
+    /// The host saw no click or caret key since the last key, for the next
+    /// `sync_text` (`set_caret_stayed`).
+    caret_stayed: bool,
     /// Word ends left before keys move again: one ended without writes
     /// (Shift+Space) is a boundary, and so is the end of the word after it.
     walled: u8,
@@ -319,6 +322,7 @@ impl Word {
             slipped: false,
             unslipped: None,
             walled: 0,
+            caret_stayed: false,
             options: GuessOptions::default(),
             options_given: None,
         }
@@ -551,7 +555,14 @@ impl Word {
             self.lead_note = "word end typed by the app between compositions";
             self.lead = lead.clone();
         }
-        if lead != self.lead && !self.app_ended_word(&lead) {
+        let stayed = std::mem::take(&mut self.caret_stayed);
+        if lead != self.lead && !self.app_ended_word(&lead) && stayed && self.changed_further_back(&lead) {
+            // The app changed text further back itself (Word's AutoCorrect
+            // gave the sentence a capital): the words typed since stand.
+            self.lead_note = "text further back changed by the app, word kept";
+            self.lead = lead;
+        } else if lead != self.lead {
+            // A word end the app typed is in `lead` already.
             let same = lead.chars().zip(self.lead.chars()).take_while(|(a, b)| a == b).count();
             self.lead_counts = format!(
                 "read {} kept {} same {same}, word {}",
@@ -563,6 +574,29 @@ impl Word {
             self.lead = lead;
         }
         self.sync(word);
+    }
+
+    /// Tells the next `sync_text` that the caret stayed where the last key
+    /// left it, as the host's click and caret watch shows: text read further
+    /// back than the word a key could move back into may then differ (the app
+    /// changed it, as Word's AutoCorrect does) without the word being read
+    /// afresh. The same words near the caret elsewhere would read the same.
+    pub fn set_caret_stayed(&mut self, on: bool) {
+        self.caret_stayed = on;
+    }
+
+    /// Whether `lead`, read before the word, differs from the one kept only
+    /// before the word a key could move back into and the character before
+    /// that word.
+    fn changed_further_back(&self, lead: &str) -> bool {
+        let kept: Vec<char> = self.lead.chars().collect();
+        let gap = kept.iter().take_while(|c| !is_word_char(**c)).count();
+        let word = kept[gap..].iter().take_while(|c| is_word_char(**c)).count();
+        if word == 0 {
+            return false;
+        }
+        let near = (gap + word + 1).min(kept.len());
+        lead.chars().take(near).eq(kept[..near].iter().copied())
     }
 
     /// Lengths behind the last lead note: no text, for the log.
