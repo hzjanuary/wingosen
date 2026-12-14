@@ -202,6 +202,17 @@ pub struct Word {
     /// The next word end may be rewritten with Đoán dấu's marks, see
     /// `set_guess_writes`.
     guess_writes: bool,
+    /// The host can rewrite the text before the word, see `set_moves`.
+    moves: bool,
+    /// What the engine was last told of `moves`: telling it again would
+    /// end the Backspace that puts a move back.
+    moves_given: Option<bool>,
+    /// Characters before the replaced word the last `type_key` result also
+    /// replaces, see `take_reach`.
+    reach: usize,
+    /// The last key moved a key back across a Space: Backspace right after
+    /// puts the words back as typed.
+    slipped: bool,
 }
 
 /// A word kept by the lock key in both its forms, see `Word::tap_lock`.
@@ -284,6 +295,10 @@ impl Word {
             app_typed: None,
             end_note: "",
             guess_writes: true,
+            moves: false,
+            moves_given: None,
+            reach: 0,
+            slipped: false,
             options: GuessOptions::default(),
             options_given: None,
         }
@@ -296,6 +311,7 @@ impl Word {
             self.built_with = Some(settings);
             self.macros_given = None;
             self.options_given = None;
+            self.moves_given = None;
             self.held = false;
         }
         if std::mem::take(&mut self.held) {
@@ -323,6 +339,13 @@ impl Word {
         }
         // The same store again keeps the sentence being guessed.
         typing.set_store(self.guess.as_ref());
+        // The core moves nothing with fixing off or without a store. At once
+        // too: the in-place route writes the change after any key.
+        if self.moves_given != Some(self.moves) {
+            typing.set_moving_slipped_keys(self.moves);
+            typing.set_moving_keys_at_once(self.moves);
+            self.moves_given = Some(self.moves);
+        }
         if self.macros_given != Some(want) {
             let current = if want.1 { macros::current() } else { None };
             typing.set_macros(current.as_ref());
@@ -371,6 +394,59 @@ impl Word {
     /// sentence goes on either way. Set before each word end.
     pub fn set_guess_writes(&mut self, on: bool) {
         self.guess_writes = on;
+    }
+
+    /// Lets a key typed on the wrong side of a Space move back to its word
+    /// (`truowc s` gives `trước `, `nguoif wddi ` gives `người đi `). Only
+    /// where the host writes `type_key`'s result over `take_reach` more
+    /// characters before the word and calls `take_back` on the Backspace
+    /// right after. Set before each key; taken up at the next use.
+    pub fn set_moves(&mut self, on: bool) {
+        self.moves = on;
+    }
+
+    /// How many characters before the word given to the last `type_key` its
+    /// result also replaces: a key moved back across a Space changed the
+    /// word before it too. 0 otherwise.
+    pub fn take_reach(&mut self) -> usize {
+        std::mem::take(&mut self.reach)
+    }
+
+    /// The host could not write the last `type_key` result that reached
+    /// before the word: the engine hears the change was dropped, so it
+    /// neither keeps the move nor learns it, and the word is read afresh.
+    pub fn field_edit_failed(&mut self) {
+        if std::mem::take(&mut self.slipped) {
+            self.typing().edit_dropped();
+            self.moved();
+        }
+    }
+
+    /// Whether typing `ch` with no word before the caret moves a key back
+    /// across the Space before it: the host then types the key itself.
+    pub fn moves_back(&mut self, ch: char) -> bool {
+        if !self.moves || self.literal || self.raw || !self.shown.is_empty() {
+            return false;
+        }
+        let peek = self.typing().peek(Key::Char(ch));
+        let out = format!("{}{}{}", self.committed, peek.commit, peek.preedit);
+        peek.took && peek.change.is_some_and(|(old, new)| self.reach_edit(&out, &old, &new).is_some())
+    }
+
+    /// The edit a change that does not fit in `out` makes when the text
+    /// before the word (`lead`) ends with the rest of `old`: the characters
+    /// before the word it replaces, and what replaces them with `out`.
+    fn reach_edit(&self, out: &str, old: &str, new: &str) -> Option<(usize, String)> {
+        if !self.moves || !self.guessing() {
+            return None;
+        }
+        let lead: String = self.lead.chars().rev().collect();
+        let field = format!("{lead}{out}");
+        let start = field.len().checked_sub(old.len())?;
+        if !field.ends_with(old) || start >= lead.len() {
+            return None;
+        }
+        Some((lead[start..].chars().count(), new.to_owned()))
     }
 
     /// Takes up the settings last given to `set_settings`, forgetting the word.
@@ -476,6 +552,11 @@ impl Word {
     /// the field shows it: the next word goes on with the sentence.
     fn word_ended(&mut self, ended: &str) {
         self.typing().end_word();
+        self.between_words(ended);
+    }
+
+    /// The field shows `ended` before the caret and no word after it.
+    fn between_words(&mut self, ended: &str) {
         self.lead = ended.chars().rev().chain(self.lead.chars()).take(LEAD_CHARS).collect();
         self.shown.clear();
         self.committed.clear();
@@ -511,6 +592,7 @@ impl Word {
     pub fn moved(&mut self) {
         self.back = None;
         self.fixed = false;
+        self.slipped = false;
         self.announced = None;
         self.reset();
         self.lead.clear();
@@ -590,6 +672,7 @@ impl Word {
     pub fn would_change(&mut self, ch: char) -> bool {
         self.back = None;
         self.fixed = false;
+        self.slipped = false;
         self.locked = None;
         self.announced = Some(ch);
         if self.literal || self.raw {
@@ -666,6 +749,9 @@ impl Word {
     /// with what that Space left: the Backspace then goes on as usual.
     pub fn take_back(&mut self, before: &str) -> Option<(usize, String)> {
         self.locked = None;
+        if std::mem::take(&mut self.slipped) {
+            return self.undo_slip(before);
+        }
         if std::mem::take(&mut self.fixed) {
             return self.undo_fix(before);
         }
@@ -708,6 +794,42 @@ impl Word {
             self.keys = None;
         }
         Some((delete, insert))
+    }
+
+    /// Backspace right after a key that moved a key back across a Space: the
+    /// words come back as typed, with the keys after the Space the word
+    /// being typed. `before` must reach back over both words.
+    fn undo_slip(&mut self, before: &str) -> Option<(usize, String)> {
+        self.back = None;
+        self.fixed = false;
+        let t = self.typing();
+        let Some((shown, typed)) = t.undo_space_slip() else {
+            self.moved();
+            return None;
+        };
+        let (preedit, keys) = (t.preedit().to_owned(), t.raw_text());
+        if !before.ends_with(&shown) {
+            self.moved();
+            return None;
+        }
+        let insert = format!("{typed}{preedit}");
+        let (delete, tail) = suffix_edit(&shown, &insert);
+        let tail = tail.to_owned();
+        let rest = format!("{}{typed}", &before[..before.len() - shown.len()]);
+        self.lead = rest.chars().rev().take(LEAD_CHARS).collect();
+        self.shown = preedit.clone();
+        self.committed.clear();
+        self.fixed_start = false;
+        self.literal = false;
+        self.rebuilt = false;
+        self.found_start = false;
+        self.held = false;
+        self.locked = None;
+        self.end_peeked = None;
+        // Backspace replays the keys only when the word shows them as typed.
+        self.keys = (keys == preedit).then(|| preedit.chars().map(Key::Char).collect());
+        self.steps = preedit.chars().count().max(1);
+        Some((delete, tail))
     }
 
     /// Backspace right after a word end that gave the word Đoán dấu's marks:
@@ -758,6 +880,7 @@ impl Word {
             return self.forget_take_back();
         }
         self.fixed = false;
+        self.slipped = false;
         // A reset held for the take-back is still due at the next use.
         self.back = None;
     }
@@ -803,6 +926,7 @@ impl Word {
         // a focus change would never count it. Held by a sync or not (a
         // window route syncs only before the next key).
         self.fixed = false;
+        self.slipped = false;
         let pending = self.back.take().is_some();
         if (std::mem::take(&mut self.held) || pending)
             && let Some(t) = &mut self.typing
@@ -814,7 +938,7 @@ impl Word {
     /// Whether `take_back` may have something to bring back: the last key
     /// was a word end that dropped keys.
     pub fn can_take_back(&self) -> bool {
-        self.back.is_some() || self.fixed
+        self.back.is_some() || self.fixed || self.slipped
     }
 
     /// Keeps the word as it is shown (the lock key, a tap of Ctrl): ending it
@@ -906,6 +1030,7 @@ impl Word {
     pub fn end_word(&mut self, end: char) -> String {
         self.back = None;
         self.fixed = false;
+        self.slipped = false;
         self.locked = None;
         let plain = format!("{}{end}", self.shown);
         if self.raw {
@@ -932,7 +1057,16 @@ impl Word {
             (Some(_), Some(_)) => "word end: guessing changes the word",
         };
         let out = format!("{}{}{}", self.committed, peek.commit, peek.preedit);
-        with_change(out, peek.change.as_ref().filter(|_| self.guess_writes))
+        let change = peek.change.as_ref().filter(|_| self.guess_writes);
+        // A key moved back across the Space before the word: what replaces
+        // the word and the text the move reaches.
+        if let Some((old, new)) = change
+            && !out.ends_with(old.as_str())
+            && let Some((_, whole)) = self.reach_edit(&out, old, new)
+        {
+            return whole;
+        }
+        with_change(out, change)
     }
 
     /// Whether ending the word with `end` changes it beyond adding `end`.
@@ -996,7 +1130,9 @@ impl Word {
             // Typed, not only peeked: an abbreviation kept counts as kept.
             t.key(Key::Enter);
             t.take_commit();
-            if t.take_change().is_some() && !writes {
+            // A change Enter's word does not hold (a key moved back across a
+            // Space) is not written either.
+            if t.take_change().is_some_and(|(_, to)| !writes || !new.ends_with(to.as_str())) {
                 t.edit_dropped();
             }
             t.take_dropped_word();
@@ -1217,6 +1353,8 @@ impl Word {
         self.locked = None;
         self.out.clear();
         self.fixed = false;
+        self.slipped = false;
+        self.reach = 0;
         self.end_peeked = None;
         if self.raw {
             self.out = format!("{before}{ch}");
@@ -1258,6 +1396,10 @@ impl Word {
                         self.out.truncate(self.out.len() - old.len());
                         self.out.push_str(new);
                         self.fixed = true;
+                    } else if let Some((reach, whole)) =
+                        self.reach_edit(&self.out, old, new).filter(|_| self.guess_writes && preedit.is_empty())
+                    {
+                        return self.moved_back(ch, reach, whole);
                     } else {
                         self.typing().edit_dropped();
                     }
@@ -1280,6 +1422,23 @@ impl Word {
         self.out.push(ch);
         self.shown.clone_from(&self.out);
         self.end_literal_at(ch);
+        &self.out
+    }
+
+    /// `ch` moved a key back across the Space before the word: `whole`
+    /// replaces the word and `reach` characters before it, and no word is
+    /// open after it.
+    fn moved_back(&mut self, ch: char, reach: usize, whole: String) -> &str {
+        self.reach = reach;
+        self.slipped = true;
+        self.lead = self.lead.chars().skip(reach).collect();
+        if self.is_word_end(ch) {
+            self.word_ended(&whole);
+        } else {
+            // The key went to the word before: the engine holds no word.
+            self.between_words(&whole);
+        }
+        self.out = whole;
         &self.out
     }
 
