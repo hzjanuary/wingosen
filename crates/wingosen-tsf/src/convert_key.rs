@@ -25,7 +25,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::System::Threading::Sleep;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetWindowThreadProcessId, HWND_MESSAGE, KillTimer,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, HWND_MESSAGE,
+    KillTimer,
     RegisterClassW, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW,
 };
 use windows_core::w;
@@ -329,11 +330,18 @@ thread_local! {
 /// Keeps the clipboard before an edit in place; the miss when it cannot be.
 pub fn keep_clipboard() -> std::result::Result<Kept, ConvertMiss> {
     let seq = unsafe { GetClipboardSequenceNumber() };
+    let state = clip_state();
     let read = read_all();
     match &read {
-        Ok(_) => KEEPABLE.set(Some((seq, true))),
-        Err(Keep::TooBig) => KEEPABLE.set(Some((seq, false))),
-        Err(Keep::Busy) => {}
+        Ok(f) => {
+            KEEPABLE.set(Some((seq, true)));
+            config::log(&format!("clipboard kept: {} formats, {state}", f.len()));
+        }
+        Err(Keep::TooBig) => {
+            KEEPABLE.set(Some((seq, false)));
+            config::log(&format!("clipboard not kept: too big, {state}"));
+        }
+        Err(Keep::Busy) => config::log(&format!("clipboard not kept: busy, {state}")),
     }
     let kept = match read {
         Ok(saved) => Ok(Kept { saved, seq, timer: 0, tries: KEPT_TRIES }),
@@ -374,12 +382,14 @@ pub fn after_edit(mut kept: Kept) {
     TYPING_RESTORE.set(false);
     if let Some(old) = KEPT.take() {
         let _ = unsafe { KillTimer(None, old.timer) };
+        config::log(&format!("clipboard check replaced (kept at seq {})", old.seq));
     }
     if give_back_kept(&kept) == Settled::Yes {
         end_owner();
         return;
     }
     kept.timer = unsafe { SetTimer(None, 0, KEPT_MS, Some(kept_tick)) };
+    config::log(&format!("clipboard check due (kept at seq {}, timer {})", kept.seq, kept.timer != 0));
     if kept.timer != 0 {
         KEPT.set(Some(kept));
     }
@@ -407,6 +417,11 @@ pub fn key_after_typing_edit() {
     }
     if let Some(kept) = KEPT.take() {
         let _ = unsafe { KillTimer(None, kept.timer) };
+        config::log(&format!("clipboard check dropped by a key (kept at seq {}), {}", kept.seq, clip_state()));
+    }
+    // Its owner window too, as after every other end of a check.
+    if !running() {
+        end_owner();
     }
 }
 
@@ -435,6 +450,7 @@ unsafe extern "system" fn kept_tick(_hwnd: HWND, _msg: u32, _id: usize, _time: u
         if settled == Settled::Busy {
             config::log("convert in place: clipboard not given back");
         }
+        config::log(&format!("clipboard check over (kept at seq {}), {}", kept.seq, clip_state()));
     }
     end_owner();
 }
@@ -452,19 +468,28 @@ enum Settled {
 /// Puts `kept` back when this process wrote to the clipboard since.
 fn give_back_kept(kept: &Kept) -> Settled {
     if unsafe { GetClipboardSequenceNumber() } == kept.seq {
+        config::detail(&format!("clipboard unchanged since kept (seq {})", kept.seq));
         return Settled::No;
     }
     // A copy from another program is the user's: leave it.
     if !copied_here() {
+        config::log(&format!("clipboard left: written elsewhere since kept (seq {}), {}", kept.seq, clip_state()));
         return Settled::Yes;
     }
+    config::log(&format!("clipboard written here since kept (seq {}), {}", kept.seq, clip_state()));
     // Checked again under the lock: a copy may come in before it is taken.
     match write(&kept.saved, Only::FromHere) {
-        Write::Busy => return Settled::Busy,
-        Write::NotOurs => return Settled::Yes,
+        Write::Busy => {
+            config::log("clipboard busy, not given back yet");
+            return Settled::Busy;
+        }
+        Write::NotOurs => {
+            config::log("clipboard left: written elsewhere under the lock");
+            return Settled::Yes;
+        }
         _ => {}
     }
-    config::log("convert in place: clipboard given back");
+    config::log(&format!("convert in place: clipboard given back, {}", clip_state()));
     Settled::Yes
 }
 
@@ -480,6 +505,7 @@ pub fn drop_kept() {
 pub fn settle_kept() {
     let Some(kept) = KEPT.take() else { return };
     let _ = unsafe { KillTimer(None, kept.timer) };
+    config::log(&format!("clipboard check settled now (kept at seq {})", kept.seq));
     for _ in 0..10 {
         if give_back_kept(&kept) != Settled::Busy {
             break;
@@ -506,6 +532,40 @@ fn copied_here() -> bool {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(owner, Some(&mut pid)) };
     pid == std::process::id()
+}
+
+/// The clipboard's sequence number and owner for the log. Opens nothing, so
+/// its owner renders nothing; no content.
+pub fn clip_state() -> String {
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    let owner = match unsafe { GetClipboardOwner() } {
+        Ok(h) if !h.is_invalid() => {
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            let mut class = [0u16; 64];
+            let n = (unsafe { GetClassNameW(h, &mut class) }.max(0) as usize).min(class.len());
+            let whose = if pid == std::process::id() { "this app" } else { "another app" };
+            format!("{whose} ({})", String::from_utf16_lossy(&class[..n]))
+        }
+        _ => "none".into(),
+    };
+    format!("seq {seq}, owner {owner}")
+}
+
+thread_local! {
+    static SEEN_SEQ: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Logs a clipboard change since the last call, at Log >= 2: a timeline of
+/// who wrote it between keys. Opens nothing.
+pub fn note_clipboard_change() {
+    if !config::detail_on() {
+        return;
+    }
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    if SEEN_SEQ.replace(seq) != seq {
+        config::detail(&format!("clipboard changed: {}", clip_state()));
+    }
 }
 
 /// Whether a key of the hotkey is still down.
@@ -550,6 +610,7 @@ enum Keep {
 /// Every format on the clipboard as bytes. A format the clipboard cannot
 /// produce is left out: there is nothing of it to lose.
 fn read_all() -> Result<Formats, Keep> {
+    config::log("clipboard opened: read all formats");
     unsafe { OpenClipboard(owner()) }.map_err(|_| Keep::Busy)?;
     let mut all = Vec::new();
     let mut left = KEEP_BYTES;
@@ -583,6 +644,7 @@ fn read_all() -> Result<Formats, Keep> {
 
 /// Whether the copy was of a whole line for want of a selection (VS Code).
 fn line_copy() -> bool {
+    config::log("clipboard opened: line copy check");
     if unsafe { OpenClipboard(owner()) }.is_err() {
         return false;
     }
@@ -602,6 +664,7 @@ enum Copied {
 /// What our Ctrl+C put on the clipboard, checked and read while it is held
 /// open, so that no other write slips in between; Err while busy.
 fn read_text() -> Result<Copied, ()> {
+    config::log("clipboard opened: read text");
     unsafe { OpenClipboard(owner()) }.map_err(|_| ())?;
     if !copied_here() {
         let _ = unsafe { CloseClipboard() };
@@ -676,6 +739,7 @@ enum Write {
 /// number had moved by then in every app tested, with nothing else copied.
 fn write(formats: &[(u32, Vec<u8>)], only: Only) -> Write {
     let ours = owner();
+    config::log(&format!("clipboard opened: write {} formats, {}", formats.len(), clip_state()));
     if unsafe { OpenClipboard(ours) }.is_err() {
         return Write::Busy;
     }
@@ -686,6 +750,7 @@ fn write(formats: &[(u32, Vec<u8>)], only: Only) -> Write {
     };
     if !allowed {
         let _ = unsafe { CloseClipboard() };
+        config::log("clipboard write skipped: not ours");
         return Write::NotOurs;
     }
     let mut ok = unsafe { EmptyClipboard() }.is_ok();
@@ -699,6 +764,7 @@ fn write(formats: &[(u32, Vec<u8>)], only: Only) -> Write {
         ok &= if *format == CF_ENHMETAFILE { set_metafile(bytes) } else { set(*format, bytes) };
     }
     let _ = unsafe { CloseClipboard() };
+    config::log(&format!("clipboard written ({}), {}", if ok { "all" } else { "partly" }, clip_state()));
     if ok {
         Write::Done
     } else {

@@ -2254,7 +2254,7 @@ impl TextService_Impl {
         let tid = self.inner.borrow().tid;
         match unsafe { ctx.RequestEditSession(tid, &EditSession::new(body), flags) } {
             Ok(hr) if hr == TF_E_SYNCHRONOUS => {
-                config::detail("edit session refused: app busy");
+                config::detail(&format!("edit session refused: app busy, clipboard {}", crate::convert_key::clip_state()));
                 Granted::Busy
             }
             Ok(hr) if hr.is_ok() => Granted::Ran,
@@ -4778,6 +4778,7 @@ impl TextService_Impl {
     fn tap_down(&self, vk: usize) {
         // Any key after a move or take-back, Ctrl for Ctrl+C included, stops
         // the clipboard checks it left: a copy now is the user's.
+        crate::convert_key::note_clipboard_change();
         crate::convert_key::key_after_typing_edit();
         let key = tap_key(vk);
         let mut inner = self.inner.borrow_mut();
