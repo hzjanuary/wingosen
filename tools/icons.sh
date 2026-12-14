@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Renders the mode icons the DLL embeds, one PNG per taskbar size.
-# v.svg and e.svg are Ngo Sen's colour tray icons (ngosen/ngosen data/icons) without
-# the tray margin; v-/e-white and -black are thin V / E letters for the TrayIcon=letters
-# setting, drawn to match the Windows taskbar.
+# v.svg is Ngo Sen's colour tray icon (ngosen/ngosen data/icons) without the tray
+# margin; v-white and v-black are thin V letters for the TrayIcon=letters setting,
+# drawn to match the Windows taskbar. Windows switches to English, so there is no E.
 set -euo pipefail
 dir=$(cd "$(dirname "$0")/.." && pwd)/crates/wingosen-tsf/icons
 for svg in "$dir"/*.svg; do

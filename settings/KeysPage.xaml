@@ -30,17 +30,14 @@
       <ui:CardControl Focusable="False" Padding="16,12">
         <ui:CardControl.Header>
           <StackPanel>
-            <TextBlock x:Name="SwitchLabel" Text="Phím chuyển Anh/Việt" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock x:Name="SwitchHint" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Text="Chuyển tiếng Anh / tiếng Việt" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Bấm Ctrl+Shift (hoặc Win+Space) để đổi giữa bàn phím tiếng Anh (ENG) và Ngó Sen (VIE). Windows lo việc đổi này, nên phím dùng được trong mọi app."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Name="Win10Note" Visibility="Collapsed" Margin="0,4,0,0"
+                       Text="Trên Windows 10, Win+Space có thể dừng ở mục &#x201C;Vietnamese – US keyboard&#x201D;, không có Ngó Sen: bấm tiếp tới Ngó Sen, hoặc dùng Ctrl+Shift."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           </StackPanel>
         </ui:CardControl.Header>
-        <ComboBox x:Name="Switch" MinWidth="200" SelectionChanged="OnSwitch"
-                  AutomationProperties.LabeledBy="{Binding ElementName=SwitchLabel}">
-          <ComboBoxItem Content="Ctrl+Shift" Tag="ctrl+shift" />
-          <ComboBoxItem Content="Alt+Z" Tag="alt+z" />
-          <ComboBoxItem Content="Ctrl+Space" Tag="ctrl+space" />
-          <ComboBoxItem Content="Không dùng phím" Tag="off" />
-        </ComboBox>
       </ui:CardControl>
     </StackPanel>
   </ScrollViewer>

@@ -42,7 +42,7 @@ try {
     Move-OldData
     Set-TestSettings
     Grant-AppPackagesRead
-    New-ModeFile
+    Remove-DataFile $ModeFile
     New-ShorthandFile
     Remove-LegacyLogs
 
@@ -50,21 +50,21 @@ try {
     Add-TipToUser
     # Recorded at once: a later step that fails must not hide the sign-in.
     if (-not $hadVietnamese) { Set-SignInPending }
-    # Last, so a failed install never leaves Windows without its Ctrl+Shift.
+    # Last, so a failed install never leaves the toggle keys half changed.
     $hotkeys = Get-HotkeyValues
-    try { Disable-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
+    try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
 
     Remove-OldFiles
     [void](Remove-OldInstall)
     Write-Host "$AppName installed: $dll"
     if ($hadVietnamese -and -not (Test-SignInPending)) {
-        Write-Host 'Switch to it with Win+Space. Apps that were already open may need a restart.'
+        Write-Host 'Ctrl+Shift (or Win+Space) switches between English and Vietnamese. Apps that were already open may need a restart.'
         $code = $ExitDone
     } else {
         # Windows keeps the keyboard layout it loaded when Vietnamese was added
         # until the next sign-in; until then the number row types Vietnamese letters.
         Write-Host 'Vietnamese was added to your languages. Restart Windows (or sign out and in) once,' -ForegroundColor Yellow
-        Write-Host "then switch to $AppName with Win+Space." -ForegroundColor Yellow
+        Write-Host 'then Ctrl+Shift (or Win+Space) switches between English and Vietnamese.' -ForegroundColor Yellow
         $code = $ExitRestart
     }
 } catch {

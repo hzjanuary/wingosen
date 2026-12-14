@@ -13,7 +13,6 @@ namespace NgoSen.Settings
         public string Value { get; set; }
         public string Label { get; set; }
         public ImageSource V { get; set; }
-        public ImageSource E { get; set; }
         /// The letters are a shape drawn in the text colour, not a picture.
         public bool Tinted { get; set; }
         public Visibility Picture => Tinted ? Visibility.Collapsed : Visibility.Visible;
@@ -31,8 +30,8 @@ namespace NgoSen.Settings
             Pages.Attach(this);
             Tray.ItemsSource = new[]
             {
-                new TrayChoice { Value = "colour", Label = "Biểu tượng màu", V = Icon("v"), E = Icon("e") },
-                new TrayChoice { Value = "letters", Label = "Chữ một màu", V = Icon("v-black"), E = Icon("e-black"), Tinted = true },
+                new TrayChoice { Value = "colour", Label = "Biểu tượng màu", V = Icon("v") },
+                new TrayChoice { Value = "letters", Label = "Chữ một màu", V = Icon("v-black"), Tinted = true },
             };
             Reload();
         }

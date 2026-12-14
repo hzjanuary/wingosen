@@ -310,10 +310,12 @@ function Remove-OldFiles {
     }
 }
 
-# Windows switches keyboards on Ctrl+Shift by default ("Layout Hotkey", or
-# "Language Hotkey" when set to Ctrl+Shift), before the input method sees
-# Shift; the input method uses that tap to switch Vietnamese and English. Values:
-# 1 Left Alt+Shift, 2 Ctrl+Shift, 3 none. Win+Space still switches keyboards.
+# English and Vietnamese are switched by Windows, between its English
+# keyboard and Ngo Sen. Ctrl+Shift, the key Vietnamese typists know, becomes
+# Windows' switch between languages ("Language Hotkey"); the switch between
+# keyboards of one language ("Layout Hotkey", Ctrl+Shift by default) gives
+# it up. Values: 1 Left Alt+Shift, 2 Ctrl+Shift, 3 none. Win+Space still
+# switches too.
 $ToggleKey = 'HKCU:\Keyboard Layout\Toggle'
 $SavedHotkeysKey = 'HKCU:\Software\NgoSen\WindowsHotkeys'
 
@@ -355,19 +357,28 @@ function Update-WindowsHotkeys {
     [void][NgoSen.Native]::SystemParametersInfo(0x5B, 0, [IntPtr]::Zero, 0)
 }
 
-function Disable-WindowsCtrlShift {
+# The value install sets for each toggle; 'Hotkey' is the older name of
+# 'Language Hotkey', which some Windows versions still read.
+function Get-OurHotkey([string]$name) {
+    if ($name -eq 'Layout Hotkey') { '3' } else { '2' }
+}
+
+function Set-WindowsCtrlShift {
     if (-not (Test-Path $ToggleKey)) { New-Item $ToggleKey -Force | Out-Null }
     if (-not (Test-Path $SavedHotkeysKey)) { New-Item $SavedHotkeysKey -Force | Out-Null }
     $saved = Get-ItemProperty $SavedHotkeysKey
     foreach ($name in 'Language Hotkey', 'Hotkey', 'Layout Hotkey') {
-        if ((Get-EffectiveHotkey $name) -ne '2') { continue }
-        # A reinstall keeps the value saved by the first install, not our own 3.
+        $ours = Get-OurHotkey $name
+        # Only a layout switch on Ctrl+Shift is in the way; Alt+Shift stays.
+        if ($name -eq 'Layout Hotkey' -and (Get-EffectiveHotkey $name) -ne '2') { continue }
+        if ((Get-HotkeyValue $name) -eq $ours) { continue }
+        # A reinstall keeps the value saved by the first install, not ours.
         if (-not $saved.PSObject.Properties[$name]) {
             $old = Get-HotkeyValue $name
             $keep = if ($null -eq $old) { '' } else { $old }
             Set-ItemProperty $SavedHotkeysKey $name $keep -Type String
         }
-        Set-ItemProperty $ToggleKey $name '3' -Type String
+        Set-ItemProperty $ToggleKey $name $ours -Type String
     }
     Update-WindowsHotkeys
 }
@@ -378,7 +389,9 @@ function Restore-WindowsCtrlShift {
     foreach ($p in $saved.PSObject.Properties) {
         if ($p.Name -like 'PS*') { continue }
         # A value the user changed since the install stays as they set it.
-        if ((Get-HotkeyValue $p.Name) -ne '3') { continue }
+        # Installs before the switch moved to Windows set every toggle to 3.
+        $now = Get-HotkeyValue $p.Name
+        if ($now -ne (Get-OurHotkey $p.Name) -and $now -ne '3') { continue }
         if ($p.Value -eq '') { Remove-ItemProperty $ToggleKey $p.Name -ErrorAction SilentlyContinue }
         else { Set-ItemProperty $ToggleKey $p.Name $p.Value -Type String }
     }
@@ -386,9 +399,8 @@ function Restore-WindowsCtrlShift {
     Update-WindowsHotkeys
 }
 
-# The service remembers Vietnamese or English in this file. It must exist
-# before any app runs: Windows 11 Notepad and other packaged apps may change
-# an existing file in AppData, but a file they create is private to them.
+# Builds that switched English themselves kept the mode in this file; it
+# is removed now that Windows switches.
 $DataDir = Join-Path $env:LOCALAPPDATA 'NgoSen'
 $OldDataDir = Join-Path $env:LOCALAPPDATA 'wingosen'
 $ModeFile = Join-Path $DataDir 'mode'
@@ -671,15 +683,6 @@ function Remove-LearnedFiles {
             }
     }
     $problem
-}
-
-function New-ModeFile {
-    if (Test-Path $ModeFile) { return }
-    # An old mode file Move-OldData could not take yet: a default here would
-    # win over it at the next install.
-    if (Test-Path (Join-Path $OldDataDir 'mode')) { return }
-    New-Item -ItemType Directory -Force (Split-Path $ModeFile) | Out-Null
-    [IO.File]::WriteAllText($ModeFile, 'vietnamese')
 }
 
 # The settings window lives next to the 64-bit DLL; the tray menu starts it
