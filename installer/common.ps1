@@ -886,6 +886,8 @@ function Install-SettingsWindow([string]$from) {
 # Explorer, so it runs with the user's rights, not this script's elevated ones.
 function Start-Tray {
     $exe = Join-Path $Dest $TrayExe
+    # A new profile may not have the Run key yet.
+    if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
     Set-ItemProperty $RunKey $RunValue "`"$exe`"" -Type String
     if (Test-SignedInUser) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" }
 }

@@ -11,6 +11,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{
     CreateMutexW, GetExitCodeThread, GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
 };
@@ -51,6 +52,11 @@ const ICON_ID: u32 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 const TIMER_FIX: usize = 1;
+const TIMER_RECHECK: usize = 2;
+const TIMER_RIVALS: usize = 3;
+/// After an "off" report: a thread that ended by then was closing, not
+/// switching, and its report no longer counts for the app.
+const RECHECK_MS: u32 = 500;
 /// Lets a switch settle: Ngo Sen leaves a thread before Windows changes its
 /// keyboard, so a check right away would see Vietnamese without Ngo Sen.
 const FIX_DELAY_MS: u32 = 400;
@@ -241,6 +247,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     }
                     with(|app| app.fix_up());
                 }
+                TIMER_RECHECK => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_RECHECK);
+                    }
+                    with(|app| {
+                        app.threads.retain(thread_alive);
+                        app.show(false);
+                    });
+                }
+                TIMER_RIVALS => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_RIVALS);
+                    }
+                    with(|app| app.check_rivals());
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -309,7 +330,7 @@ impl App {
     /// The field typed in: the focused window's thread in the last app
     /// window (not the taskbar a click just brought forward), and its
     /// keyboard's language.
-    fn field(&self) -> (u32, u32, u16) {
+    fn field(&self) -> (u32, u32, u32) {
         let fg = if unsafe { IsWindow(Some(self.last_app)) }.as_bool() { self.last_app } else { unsafe { GetForegroundWindow() } };
         let mut pid = 0u32;
         let fg_tid = unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
@@ -318,25 +339,29 @@ impl App {
         if unsafe { GetGUIThreadInfo(fg_tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
             tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
         }
-        let lang = (unsafe { GetKeyboardLayout(tid) }.0 as usize & 0xFFFF) as u16;
-        (tid, pid, lang)
+        let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
+        (tid, pid, hkl)
     }
 
     /// Shows the field's state; `relook` redraws the icons first.
     fn show(&mut self, relook: bool) {
-        if self.icons.is_none() || relook {
+        // The look is reread every time: Settings changes TrayIcon without a
+        // message this window gets. Icons are only rebuilt when it changed.
+        let _ = relook;
+        {
             let look = Look::now();
             if self.icons.as_ref().map(|p| p.look) != Some(look) {
                 self.icons = Some(Pair::new(look));
                 self.shown = None;
             }
         }
-        let (tid, pid, lang) = self.field();
+        let (tid, pid, hkl) = self.field();
+        let lang = (hkl & 0xFFFF) as u16;
         let known = if pid == self.fg_pid { self.threads.lookup(tid, pid) } else { None };
         let on = state::shows_on(known, lang);
         sys::log(&format!("tray: show thread {tid} of {pid} lang {lang:04x} known {known:?} -> {}", if on { 'V' } else { 'E' }));
         self.set_icon(on);
-        if state::on_plain_vietnamese(self.win10, known, lang) && !self.tried {
+        if state::on_plain_vietnamese(self.win10, known, hkl) && !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
         }
     }
@@ -379,8 +404,14 @@ impl App {
             self.threads.retain(thread_alive);
         }
         self.show(false);
-        if self.last_scan.elapsed() >= RIVALS_EVERY {
+        let since = self.last_scan.elapsed();
+        if since >= RIVALS_EVERY {
             self.check_rivals();
+        } else {
+            // Too soon: once the gap is over, so a rival that just started
+            // is not missed while the user stays in one window.
+            let wait = (RIVALS_EVERY - since).as_millis() as u32 + 1;
+            unsafe { SetTimer(Some(self.hwnd), TIMER_RIVALS, wait, None) };
         }
     }
 
@@ -395,6 +426,9 @@ impl App {
             self.tried = false;
             self.show(false);
         }
+        if !on {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_RECHECK, RECHECK_MS, None) };
+        }
     }
 
     /// Windows 10's extra "Vietnamese - US keyboard" entry, still in use
@@ -403,9 +437,9 @@ impl App {
         if self.tried {
             return;
         }
-        let (tid, pid, lang) = self.field();
+        let (tid, pid, hkl) = self.field();
         let known = if pid == self.fg_pid { self.threads.lookup(tid, pid) } else { None };
-        if !state::on_plain_vietnamese(self.win10, known, lang) {
+        if !state::on_plain_vietnamese(self.win10, known, hkl) {
             return;
         }
         self.tried = true;
@@ -491,13 +525,21 @@ fn thread_alive(tid: u32) -> bool {
 
 fn running_rivals() -> Vec<&'static str> {
     let mut found = Vec::new();
+    let mut own_session = 0u32;
+    if unsafe { ProcessIdToSessionId(std::process::id(), &mut own_session) }.is_err() {
+        return found;
+    }
     let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return found };
     let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
     let mut more = unsafe { Process32FirstW(snap, &mut entry) }.is_ok();
     while more {
         let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
         if let Some(name) = rivals::rival(&String::from_utf16_lossy(&entry.szExeFile[..len])) {
-            found.push(name);
+            // Another signed-in user's copy does not type here.
+            let mut session = u32::MAX;
+            if unsafe { ProcessIdToSessionId(entry.th32ProcessID, &mut session) }.is_ok() && session == own_session {
+                found.push(name);
+            }
         }
         more = unsafe { Process32NextW(snap, &mut entry) }.is_ok();
     }

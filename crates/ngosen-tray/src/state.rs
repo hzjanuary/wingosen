@@ -5,6 +5,10 @@
 use std::collections::HashMap;
 
 pub const LANG_VI: u16 = 0x042A;
+/// The keyboard layout Ngo Sen runs over, and Windows 10's extra entry has:
+/// US keys (0409) under Vietnamese (042A). Another Vietnamese keyboard the
+/// user picked (042A042A) is left alone.
+pub const HKL_PLAIN: u32 = 0x0409_042A;
 
 /// Past this many threads, the ones that ended are let go.
 pub const PRUNE_AT: usize = 256;
@@ -59,8 +63,8 @@ pub fn shows_on(known: Option<bool>, lang: u16) -> bool {
 /// Whether Windows 10 typed with its extra "Vietnamese - US keyboard" entry:
 /// a Vietnamese keyboard without Ngo Sen on. That entry types plain English
 /// letters under a VIE label, so it is moved back to Ngo Sen.
-pub fn on_plain_vietnamese(win10: bool, known: Option<bool>, lang: u16) -> bool {
-    win10 && lang == LANG_VI && known != Some(true)
+pub fn on_plain_vietnamese(win10: bool, known: Option<bool>, hkl: u32) -> bool {
+    win10 && hkl == HKL_PLAIN && known != Some(true)
 }
 
 #[cfg(test)]
@@ -102,11 +106,13 @@ mod tests {
 
     #[test]
     fn fix_up_only_on_windows_10_vietnamese_without_ngo_sen() {
-        assert!(on_plain_vietnamese(true, Some(false), LANG_VI));
-        assert!(on_plain_vietnamese(true, None, LANG_VI));
-        assert!(!on_plain_vietnamese(true, Some(true), LANG_VI));
+        assert!(on_plain_vietnamese(true, Some(false), HKL_PLAIN));
+        assert!(on_plain_vietnamese(true, None, HKL_PLAIN));
+        assert!(!on_plain_vietnamese(true, Some(true), HKL_PLAIN));
         // English (Ctrl+Shift) is left alone.
-        assert!(!on_plain_vietnamese(true, Some(false), 0x0409));
-        assert!(!on_plain_vietnamese(false, Some(false), LANG_VI));
+        assert!(!on_plain_vietnamese(true, Some(false), 0x0409_0409));
+        // So is Windows' own Vietnamese keyboard, picked on purpose.
+        assert!(!on_plain_vietnamese(true, Some(false), 0x042A_042A));
+        assert!(!on_plain_vietnamese(false, Some(false), HKL_PLAIN));
     }
 }
