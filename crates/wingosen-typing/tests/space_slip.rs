@@ -177,7 +177,13 @@ fn type_composed_reading(w: &mut Word, doc: &mut String, keys: &str, fails: bool
         w.set_drop_tail(true);
         w.set_gives_back(true);
         w.set_guess_writes(true);
+        // Word: the service peeks before the edit, to keep the clipboard.
+        let predicted = reads && {
+            w.end_word(ch);
+            w.end_moves_back()
+        };
         let ended = w.end_word(ch);
+        assert!(!reads || predicted == w.end_moves_back(), "the peek before the edit says what it does");
         // The composition holds the word only: a move is written after it.
         let plain = if w.end_moves_back() { w.end_without_move().to_string() } else { format!("{shown}{ch}") };
         let text = if w.end_moves_back() { plain.clone() } else { ended };

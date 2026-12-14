@@ -3209,11 +3209,28 @@ impl TextService_Impl {
     fn commit_with(&self, ctx: &ITfContext, c: char) -> bool {
         let this = self.to_object();
         let ctx2 = ctx.clone();
-        // Word's move is written in an edit of its own, the clipboard kept
-        // around it (`rewrite_committed`).
+        // Word writes a move directly in this edit, after the commit: Word
+        // refuses an edit of its own right after it ("app busy"). Word copies
+        // text an input method edits to the clipboard, which is kept around
+        // the edit, before it: a peek says whether the word end moves a key.
         let styled = self.rewrites_committed(ctx);
-        let later: Rc<RefCell<Option<(String, String)>>> = Rc::default();
-        let later2 = later.clone();
+        let kept = if styled && !crate::convert_key::running() && {
+            let mut inner = self.inner.borrow_mut();
+            inner.word.end_word(c);
+            inner.word.end_moves_back()
+        } {
+            crate::convert_key::settle_kept();
+            match crate::convert_key::keep_clipboard() {
+                Ok(kept) => Some(kept),
+                Err(_) => {
+                    config::log("rewrite: clipboard cannot be kept, a move is not written");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let can_write = kept.is_some();
         let ran = self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
             let (text, chars, changed, shown, drops) = {
@@ -3299,9 +3316,24 @@ impl TextService_Impl {
             this.inner.borrow_mut().back_lock = locked;
             this.inner.borrow_mut().back_prefix = outside;
             let mut text = text;
-            if let Some(move_) = moved.take_if(|_| styled) {
-                *later2.borrow_mut() = Some(move_);
-                return Ok(());
+            if let Some((replaced, whole)) = moved.take_if(|_| styled) {
+                let written = if can_write {
+                    crate::in_place::rewrite_before(&ctx2, ec, &replaced, &whole)
+                } else {
+                    Ok(None)
+                };
+                match written {
+                    Ok(Some(true)) => {
+                        config::detail("rewrite: key moved back across a Space");
+                        text = whole;
+                    }
+                    written => {
+                        // The key stays as typed; the engine hears the move
+                        // was dropped.
+                        config::log(&format!("rewrite: move not written: {written:?}"));
+                        this.inner.borrow_mut().word.field_edit_failed();
+                    }
+                }
             }
             if let Some((replaced, whole)) = moved {
                 let sink: ITfCompositionSink = this.to_interface();
@@ -3321,11 +3353,8 @@ impl TextService_Impl {
             this.arm_take_back(&ctx2, ec, &text);
             Ok(())
         });
-        if let Some((replaced, whole)) = later.take()
-            && !self.rewrite_committed(ctx, &replaced, &whole)
-        {
-            // The key stays as typed; the engine hears the move was dropped.
-            self.inner.borrow_mut().word.field_edit_failed();
+        if let Some(kept) = kept {
+            if ran { crate::convert_key::after_edit(kept) } else { crate::convert_key::drop_kept() }
         }
         ran
     }
@@ -3363,45 +3392,6 @@ impl TextService_Impl {
         config::convert_in_place() && !is_transitory(ctx) && !is_imm_emulated(ctx) && !read_only(ctx)
     }
 
-    /// Writes `new` over `old`, the text right before the caret, letter by
-    /// letter in an edit of its own, keeping the user's clipboard: Word
-    /// copies text an input method edits to it. Arms the Backspace that puts
-    /// it back. False when not written as asked.
-    fn rewrite_committed(&self, ctx: &ITfContext, old: &str, new: &str) -> bool {
-        if crate::convert_key::running() {
-            return false;
-        }
-        crate::convert_key::settle_kept();
-        let kept = match crate::convert_key::keep_clipboard() {
-            Ok(kept) => kept,
-            Err(_) => {
-                config::log("rewrite: clipboard cannot be kept, not written");
-                return false;
-            }
-        };
-        let this = self.to_object();
-        let ctx2 = ctx.clone();
-        let (old, new) = (old.to_owned(), new.to_owned());
-        let done = Rc::new(Cell::new(false));
-        let done2 = done.clone();
-        let ran = self.edit(ctx, true, move |ec| {
-            match crate::in_place::rewrite_before(&ctx2, ec, &old, &new) {
-                Ok(Some(true)) => {
-                    config::detail("rewrite: key moved back across a Space");
-                    done2.set(true);
-                    this.arm_take_back(&ctx2, ec, &new);
-                }
-                written => config::log(&format!("rewrite: move not written: {written:?}")),
-            }
-            Ok(())
-        });
-        if ran {
-            crate::convert_key::after_edit(kept);
-        } else {
-            crate::convert_key::drop_kept();
-        }
-        done.get()
-    }
 
     /// Whether Backspace right after a word end could take it back here,
     /// so Space may drop keys: Chromium fields (transitory, not IMM32),
