@@ -1276,8 +1276,8 @@ impl TextService_Impl {
                         // Not at Shift+Space, which may be an editor command.
                         let shifted_space = c == ' ' && key_down(VK_SHIFT.0);
                         // Word's take-back keeps the clipboard around its edit:
-                        // none until it is known to fit. Nothing is read here,
-                        // on every word end (`clipboard_keepable`).
+                        // none where it was found too big to keep. Nothing is
+                        // read here, on every word end.
                         let gives_back = !shifted_space
                             && self.composition_gives_back(ctx)
                             && (!self.rewrites_committed(ctx) || crate::convert_key::clipboard_keepable());
