@@ -3853,6 +3853,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 
     fn Deactivate(&self) -> Result<()> {
         guard("Deactivate", || {
+            crate::tray::tell(false);
             // Needs the thread manager, which is let go further down.
             self.remove_button();
             self.attach_edit_sink(None);
@@ -3955,7 +3956,14 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
                 self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
-                self.add_button(&tm);
+                // The background program shows V/E in the notification
+                // area; a second V in the input indicator would repeat it.
+                if crate::tray::running() {
+                    config::detail("mode button left to the background program");
+                } else {
+                    self.add_button(&tm);
+                }
+                crate::tray::tell(true);
                 let focus = unsafe { tm.GetFocus() }.ok();
                 self.focus_changed(focus.as_ref());
                 let (mode, transitory) = {

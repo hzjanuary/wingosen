@@ -17,6 +17,7 @@ mod repost;
 mod service;
 mod sta;
 mod table;
+mod tray;
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};

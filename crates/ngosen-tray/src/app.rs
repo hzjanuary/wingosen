@@ -1,0 +1,597 @@
+//! The hidden window, the notification-area icon and what reaches them.
+
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
+};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetExitCodeThread, GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows::Win32::UI::Input::Ime::ImmDisableIME;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
+    GetGUIThreadInfo, GetMessageW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
+    MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
+    MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+    TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+    WM_DESTROY, WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_POPUP,
+    ChangeWindowMessageFilterEx,
+};
+use windows_core::{HSTRING, PCWSTR, w};
+
+use crate::icons::{Look, Pair};
+use crate::state::{self, Threads};
+use crate::{methods, profiles, rivals, sys};
+
+/// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
+const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
+/// From the DLL: wParam the thread id, lParam 1 on, 0 off. Must match
+/// wingosen-tsf's tray.rs.
+const MSG_STATE: u32 = WM_APP + 0x100;
+/// From the notification-area icon.
+const MSG_ICON: u32 = WM_APP + 1;
+const ICON_ID: u32 = 1;
+/// NIN_SELECT with NINF_KEY: Space or Enter on the focused icon.
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
+
+const TIMER_FIX: usize = 1;
+const TIMER_RIVALS: usize = 2;
+/// Lets a switch settle: Ngo Sen leaves a thread before Windows changes its
+/// keyboard, so a check right away would see Vietnamese without Ngo Sen.
+const FIX_DELAY_MS: u32 = 400;
+const RIVALS_EVERY_MS: u32 = 10_000;
+/// At most one warning in this time, should several start one by one.
+const WARN_GAP: Duration = Duration::from_secs(30);
+
+const MENU_ABOUT: usize = 2;
+const MENU_SETTINGS: usize = 3;
+const MENU_MACROS: usize = 4;
+const MENU_CAP_SENTENCE: usize = 5;
+const MENU_CAP_LINE: usize = 6;
+const MENU_METHOD: usize = 100;
+
+struct App {
+    hwnd: HWND,
+    win10: bool,
+    threads: Threads,
+    icons: Option<Pair>,
+    /// What the icon shows: V when true. None until it is added.
+    shown: Option<bool>,
+    /// The last window typed in, outside the taskbar and this program: a
+    /// click on the icon makes the taskbar the foreground window.
+    last_app: HWND,
+    fg_pid: u32,
+    /// Whether the Windows 10 fix-up was tried since the field last changed,
+    /// so a window Ngo Sen cannot reach is not asked again and again.
+    tried: bool,
+    warned: Vec<&'static str>,
+    last_warn: Option<Instant>,
+    taskbar_created: u32,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` on the program's state unless it is in use further up the
+/// stack (a menu or a message box runs its own message loop).
+fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
+}
+
+pub fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--quit") {
+        // For the installer: the running copy closes its icon and exits.
+        if let Ok(hwnd) = unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) } {
+            let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+        return;
+    }
+    // One copy per sign-in; the handle is kept until the program exits.
+    let mutex = unsafe { CreateMutexW(None, false, w!("Local\\NgoSenTray")) };
+    if mutex.is_err() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        return;
+    }
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // The input method would otherwise load into this program when its
+        // menu takes the focus, and keep its word lists in memory.
+        let _ = ImmDisableIME(u32::MAX);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let Some(hwnd) = create_window() else {
+        sys::log("tray: no window");
+        return;
+    };
+    let win10 = sys::windows_10();
+    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    unsafe {
+        // Apps run with lower rights (app containers, low integrity) may
+        // post the DLL's message only when this window allows it.
+        let _ = ChangeWindowMessageFilterEx(hwnd, MSG_STATE, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
+    }
+    APP.with(|a| {
+        *a.borrow_mut() = Some(App {
+            hwnd,
+            win10,
+            threads: Threads::default(),
+            icons: None,
+            shown: None,
+            last_app: HWND::default(),
+            fg_pid: 0,
+            tried: false,
+            warned: Vec::new(),
+            last_warn: None,
+            taskbar_created,
+        })
+    });
+    let hook: HWINEVENTHOOK = unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(on_foreground_event),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+    sys::log(&format!("tray: started, windows 10 {win10}, hook {}", !hook.is_invalid()));
+    with(|app| {
+        app.add_icon();
+        app.foreground(unsafe { GetForegroundWindow() });
+        app.check_rivals();
+    });
+    unsafe { SetTimer(Some(hwnd), TIMER_RIVALS, RIVALS_EVERY_MS, None) };
+    sys::trim_memory();
+
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if let Ok(m) = mutex {
+        let _ = unsafe { CloseHandle(m) };
+    }
+}
+
+fn create_window() -> Option<HWND> {
+    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    let class = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: instance.into(), lpszClassName: WINDOW_CLASS, ..Default::default() };
+    if unsafe { RegisterClassW(&class) } == 0 {
+        return None;
+    }
+    // Top-level, not message-only: FindWindow and the taskbar's
+    // TaskbarCreated broadcast reach only top-level windows. Never shown.
+    unsafe {
+        CreateWindowExW(
+            Default::default(),
+            WINDOW_CLASS,
+            w!("Ngó Sen"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+    }
+    .ok()
+}
+
+unsafe extern "system" fn on_foreground_event(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    hwnd: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    with(|app| app.foreground(hwnd));
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        MSG_STATE => {
+            with(|app| app.reported(wparam.0 as u32, lparam.0 != 0));
+            LRESULT(0)
+        }
+        MSG_ICON => {
+            // NOTIFYICON_VERSION_4: the event in the low word, the anchor
+            // point in wParam.
+            let event = (lparam.0 as u32) & 0xFFFF;
+            let pt = POINT { x: (wparam.0 & 0xFFFF) as i16 as i32, y: ((wparam.0 >> 16) & 0xFFFF) as i16 as i32 };
+            match event {
+                NIN_SELECT | NIN_KEYSELECT => toggle(),
+                WM_CONTEXTMENU => show_menu(hwnd, pt),
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            match wparam.0 {
+                TIMER_FIX => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_FIX);
+                    }
+                    with(|app| app.fix_up());
+                }
+                TIMER_RIVALS => {
+                    with(|app| app.check_rivals());
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DPICHANGED => {
+            // A lighter taskbar, another scale, or TrayIcon changed.
+            with(|app| app.show(true));
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_CLOSE => {
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            with(|app| app.remove_icon());
+            unsafe { PostQuitMessage(0) };
+            LRESULT(0)
+        }
+        _ => {
+            let created = with(|app| app.taskbar_created).unwrap_or(0);
+            if created != 0 && msg == created {
+                // Explorer restarted and forgot the icon.
+                with(|app| {
+                    app.shown = None;
+                    app.add_icon();
+                });
+                return LRESULT(0);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+    }
+}
+
+impl App {
+    fn data(&self) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: ICON_ID,
+            ..Default::default()
+        }
+    }
+
+    fn add_icon(&mut self) {
+        let mut data = self.data();
+        data.uFlags = NIF_MESSAGE;
+        data.uCallbackMessage = MSG_ICON;
+        let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool();
+        data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
+        }
+        sys::log(&format!("tray: icon added {added}"));
+        self.show(true);
+    }
+
+    fn remove_icon(&mut self) {
+        let data = self.data();
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+        }
+    }
+
+    /// The field typed in: the focused window's thread in the last app
+    /// window (not the taskbar a click just brought forward), and its
+    /// keyboard's language.
+    fn field(&self) -> (u32, u32, u16) {
+        let fg = if unsafe { IsWindow(Some(self.last_app)) }.as_bool() { self.last_app } else { unsafe { GetForegroundWindow() } };
+        let mut pid = 0u32;
+        let fg_tid = unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
+        let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let mut tid = fg_tid;
+        if unsafe { GetGUIThreadInfo(fg_tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
+            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
+        }
+        let lang = (unsafe { GetKeyboardLayout(tid) }.0 as usize & 0xFFFF) as u16;
+        (tid, pid, lang)
+    }
+
+    /// Shows the field's state; `relook` redraws the icons first.
+    fn show(&mut self, relook: bool) {
+        if self.icons.is_none() || relook {
+            let look = Look::now();
+            if self.icons.as_ref().map(|p| p.look) != Some(look) {
+                self.icons = Some(Pair::new(look));
+                self.shown = None;
+            }
+        }
+        let (tid, pid, lang) = self.field();
+        let known = if pid == self.fg_pid { self.threads.lookup(tid, pid) } else { None };
+        let on = state::shows_on(known, lang);
+        self.set_icon(on);
+        if state::on_plain_vietnamese(self.win10, known, lang) && !self.tried {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
+        }
+    }
+
+    fn set_icon(&mut self, on: bool) {
+        if self.shown == Some(on) {
+            return;
+        }
+        let Some(pair) = &self.icons else { return };
+        let mut data = self.data();
+        data.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        data.hIcon = if on { pair.v } else { pair.e };
+        sys::fill(
+            &mut data.szTip,
+            if on {
+                "Ngó Sen: gõ tiếng Việt\nBấm để chuyển sang tiếng Anh"
+            } else {
+                "Ngó Sen: đang gõ tiếng Anh\nBấm để chuyển sang tiếng Việt"
+            },
+        );
+        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
+            self.shown = Some(on);
+        }
+    }
+
+    fn foreground(&mut self, hwnd: HWND) {
+        if hwnd.0.is_null() || shell_window(hwnd) {
+            // The taskbar keeps showing the app it came from.
+            return;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid == std::process::id() {
+            return;
+        }
+        self.last_app = hwnd;
+        self.fg_pid = pid;
+        self.tried = false;
+        if self.threads.len() > state::PRUNE_AT {
+            self.threads.retain(thread_alive);
+        }
+        self.show(false);
+    }
+
+    fn reported(&mut self, tid: u32, on: bool) {
+        let pid = process_of_thread(tid);
+        if pid == std::process::id() {
+            return;
+        }
+        self.threads.set(tid, pid, on);
+        if pid == self.fg_pid {
+            self.tried = false;
+            self.show(false);
+        }
+    }
+
+    /// Windows 10's extra "Vietnamese - US keyboard" entry, still in use
+    /// once the switch settled: back to Ngo Sen.
+    fn fix_up(&mut self) {
+        if self.tried {
+            return;
+        }
+        let (tid, pid, lang) = self.field();
+        let known = if pid == self.fg_pid { self.threads.lookup(tid, pid) } else { None };
+        if !state::on_plain_vietnamese(self.win10, known, lang) {
+            return;
+        }
+        self.tried = true;
+        let done = profiles::activate_ngosen();
+        sys::log(&format!("tray: plain Vietnamese keyboard, back to Ngo Sen: {done:?}"));
+    }
+
+    fn check_rivals(&mut self) {
+        let running = running_rivals();
+        let new = rivals::to_warn(&running, &mut self.warned);
+        if new.is_empty() || self.last_warn.is_some_and(|t| t.elapsed() < WARN_GAP) {
+            return;
+        }
+        let names = new.join(", ");
+        sys::log(&format!("tray: warned about {names}"));
+        let mut data = self.data();
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_WARNING;
+        sys::fill(&mut data.szInfoTitle, &format!("{names} đang chạy cùng Ngó Sen"));
+        sys::fill(
+            &mut data.szInfo,
+            &format!(
+                "Hai bộ gõ cùng bật sẽ thêm dấu hai lần. Hãy thoát {names}, hoặc chuyển {names} sang gõ tiếng Anh (E)."
+            ),
+        );
+        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
+            self.warned.extend(new);
+            self.last_warn = Some(Instant::now());
+        }
+    }
+}
+
+/// The taskbar and its overflow area: a click on the icon brings them to
+/// the front, and they are no field to type in.
+fn shell_window(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    let class = String::from_utf16_lossy(&buf[..n]);
+    matches!(
+        class.as_str(),
+        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland"
+    )
+}
+
+fn process_of_thread(tid: u32) -> u32 {
+    let Ok(thread) = (unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, tid) }) else { return 0 };
+    let pid = unsafe { GetProcessIdOfThread(thread) };
+    unsafe {
+        let _ = CloseHandle(thread);
+    }
+    pid
+}
+
+fn thread_alive(tid: u32) -> bool {
+    const STILL_ACTIVE: u32 = 259;
+    let Ok(thread) = (unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, tid) }) else { return false };
+    let mut code = 0u32;
+    let alive = unsafe { GetExitCodeThread(thread, &mut code) }.is_ok() && code == STILL_ACTIVE;
+    unsafe {
+        let _ = CloseHandle(thread);
+    }
+    alive
+}
+
+fn running_rivals() -> Vec<&'static str> {
+    let mut found = Vec::new();
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return found };
+    let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut more = unsafe { Process32FirstW(snap, &mut entry) }.is_ok();
+    while more {
+        let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+        if let Some(name) = rivals::rival(&String::from_utf16_lossy(&entry.szExeFile[..len])) {
+            found.push(name);
+        }
+        more = unsafe { Process32NextW(snap, &mut entry) }.is_ok();
+    }
+    unsafe {
+        let _ = CloseHandle(snap);
+    }
+    found
+}
+
+/// A click on the icon: Ngo Sen off when on, on when off, for the app
+/// typed in last, which then gets the focus back.
+fn toggle() {
+    let Some((on, last)) = with(|app| (app.shown.unwrap_or(false), app.last_app)) else { return };
+    let switched = if on { profiles::activate_other() } else { profiles::activate_ngosen().map(|_| true) };
+    sys::log(&format!("tray: click, Ngo Sen was on {on}, switched {switched:?}"));
+    if !last.0.is_null() {
+        unsafe {
+            let _ = SetForegroundWindow(last);
+        }
+    }
+    if matches!(switched, Ok(true)) {
+        with(|app| {
+            // The app confirms once it has the focus again.
+            app.tried = true;
+            app.set_icon(!on);
+        });
+    }
+    sys::trim_memory();
+}
+
+fn show_menu(hwnd: HWND, pt: POINT) {
+    let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+    unsafe {
+        if let Ok(methods) = CreatePopupMenu() {
+            let current = methods::current(sys::string(w!("InputMethod")).as_deref());
+            let mut checked = None;
+            for (i, name) in methods::OFFERED.iter().enumerate() {
+                let id = MENU_METHOD + i;
+                let _ = AppendMenuW(methods, MF_STRING, id, &HSTRING::from(*name));
+                if *name == current {
+                    checked = Some(id as u32);
+                }
+            }
+            if let Some(id) = checked {
+                let _ = CheckMenuRadioItem(methods, MENU_METHOD as u32, id, id, MF_BYCOMMAND.0);
+            }
+            // Once attached, DestroyMenu below takes the submenu with it.
+            if AppendMenuW(menu, MF_POPUP, methods.0 as usize, w!("Kiểu gõ")).is_err() {
+                let _ = DestroyMenu(methods);
+            }
+        }
+        // Unset means on, as the DLL reads it.
+        let macros = if sys::dword(w!("Macros")) != Some(0) { MF_STRING | MF_CHECKED } else { MF_STRING };
+        let _ = AppendMenuW(menu, macros, MENU_MACROS, w!("Gõ tắt"));
+        if let Ok(caps) = CreatePopupMenu() {
+            for (id, text, name) in [
+                (MENU_CAP_SENTENCE, w!("Sau . ! ? và Enter"), w!("AutoCapitalizeAfterPunctuation")),
+                (MENU_CAP_LINE, w!("Đầu dòng"), w!("CapitalizeStartOfText")),
+            ] {
+                let flags = if sys::dword(name) == Some(1) { MF_STRING | MF_CHECKED } else { MF_STRING };
+                let _ = AppendMenuW(caps, flags, id, text);
+            }
+            if AppendMenuW(menu, MF_POPUP, caps.0 as usize, w!("Viết hoa tự động")).is_err() {
+                let _ = DestroyMenu(caps);
+            }
+        }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt…"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT, w!("Giới thiệu Ngó Sen"));
+        // Without it the menu stays open after a click elsewhere.
+        let _ = SetForegroundWindow(hwnd);
+        let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0, pt.x, pt.y, hwnd, None);
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(menu);
+        select(id.0 as usize);
+    }
+    sys::trim_memory();
+}
+
+fn select(id: usize) {
+    match id {
+        MENU_ABOUT => message(
+            &format!(
+                "Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.\nBấm biểu tượng V/E hoặc Ctrl+Shift để đổi Việt/Anh.",
+                env!("CARGO_PKG_VERSION")
+            ),
+            MB_ICONINFORMATION,
+        ),
+        MENU_SETTINGS => run_settings(&[]),
+        // The settings app flips it: two quick clicks give two flips.
+        MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
+        MENU_CAP_SENTENCE => run_settings(&["--menu-toggle", "AutoCapitalizeAfterPunctuation"]),
+        MENU_CAP_LINE => run_settings(&["--menu-toggle", "CapitalizeStartOfText"]),
+        id if id >= MENU_METHOD => {
+            if let Some(name) = methods::OFFERED.get(id - MENU_METHOD) {
+                run_settings(&["--menu-set", "InputMethod", name]);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn message(text: &str, icon: MESSAGEBOX_STYLE) {
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Ngó Sen"), MB_OK | MB_SETFOREGROUND | icon) };
+}
+
+/// Starts the settings window installed beside this program, with the
+/// same arguments the DLL's menu passes: it saves the setting and tells
+/// every app to read it again.
+fn run_settings(args: &[&str]) {
+    let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("NgoSen.Settings.exe")));
+    let Some(exe) = exe.filter(|e| e.exists()) else {
+        message("Không tìm thấy chương trình Cài đặt của Ngó Sen. Hãy cài lại Ngó Sen.", MB_ICONWARNING);
+        return;
+    };
+    if let Err(e) = std::process::Command::new(&exe).args(args).spawn() {
+        sys::log(&format!("tray: settings window did not start: {e}"));
+        message("Không mở được cửa sổ Cài đặt của Ngó Sen.", MB_ICONWARNING);
+    }
+}

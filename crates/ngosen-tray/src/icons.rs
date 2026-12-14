@@ -1,0 +1,89 @@
+//! The V and E icons, drawn by the same files as the DLL's button.
+
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconFromResourceEx, DestroyIcon, GetSystemMetrics, HICON, LR_DEFAULTCOLOR, SM_CXSMICON,
+};
+
+const SIZES: [i32; 6] = [16, 20, 24, 32, 40, 48];
+
+/// CreateIconFromResourceEx wants its buffer DWORD-aligned; include_bytes!
+/// promises no alignment.
+#[repr(C, align(4))]
+struct Aligned<B: ?Sized>(B);
+
+macro_rules! aligned {
+    ($path:expr) => {{
+        static A: &Aligned<[u8]> = &Aligned(*include_bytes!($path));
+        &A.0
+    }};
+}
+
+macro_rules! icon_set {
+    ($name:literal) => {
+        [
+            aligned!(concat!("../../wingosen-tsf/icons/", $name, "-16.png")),
+            aligned!(concat!("../../wingosen-tsf/icons/", $name, "-20.png")),
+            aligned!(concat!("../../wingosen-tsf/icons/", $name, "-24.png")),
+            aligned!(concat!("../../wingosen-tsf/icons/", $name, "-32.png")),
+            aligned!(concat!("../../wingosen-tsf/icons/", $name, "-40.png")),
+            aligned!(concat!("../../wingosen-tsf/icons/", $name, "-48.png")),
+        ]
+    };
+}
+
+static V_COLOUR: [&[u8]; 6] = icon_set!("v");
+static V_WHITE: [&[u8]; 6] = icon_set!("v-white");
+static V_BLACK: [&[u8]; 6] = icon_set!("v-black");
+static E_COLOUR: [&[u8]; 6] = icon_set!("e");
+static E_WHITE: [&[u8]; 6] = icon_set!("e-white");
+static E_BLACK: [&[u8]; 6] = icon_set!("e-black");
+
+/// What the icons are drawn for: TrayIcon=letters, a light taskbar and the
+/// small icon size, which follows the screen's scale.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Look {
+    pub letters: bool,
+    pub light: bool,
+    pub size: i32,
+}
+
+impl Look {
+    pub fn now() -> Self {
+        let letters = crate::sys::string(windows_core::w!("TrayIcon")).is_some_and(|v| v.eq_ignore_ascii_case("letters"));
+        let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
+        Look { letters, light: letters && crate::sys::light_taskbar(), size }
+    }
+}
+
+/// The pair of icons for one look; destroyed when dropped.
+pub struct Pair {
+    pub look: Look,
+    pub v: HICON,
+    pub e: HICON,
+}
+
+impl Pair {
+    pub fn new(look: Look) -> Self {
+        let (v, e) = match (look.letters, look.light) {
+            (false, _) => (&V_COLOUR, &E_COLOUR),
+            (true, false) => (&V_WHITE, &E_WHITE),
+            (true, true) => (&V_BLACK, &E_BLACK),
+        };
+        let i = SIZES.iter().position(|&s| s >= look.size).unwrap_or(SIZES.len() - 1);
+        let make = |set: &[&[u8]; 6]| unsafe {
+            CreateIconFromResourceEx(set[i], true, 0x0003_0000, look.size, look.size, LR_DEFAULTCOLOR)
+                .unwrap_or_default()
+        };
+        Pair { look, v: make(v), e: make(e) }
+    }
+}
+
+impl Drop for Pair {
+    fn drop(&mut self) {
+        for icon in [self.v, self.e] {
+            if !icon.is_invalid() {
+                let _ = unsafe { DestroyIcon(icon) };
+            }
+        }
+    }
+}
