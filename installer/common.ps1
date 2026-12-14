@@ -219,6 +219,16 @@ function Add-TipToUser {
         foreach ($o in $others) { [void]$vi.InputMethodTips.Remove($o) }
     }
     if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $Tip })) { $vi.InputMethodTips.Add($Tip) }
+    # English is typed with another language's keyboard, chosen by Ctrl+Shift
+    # or Win+Space. A list of Vietnamese alone gets US English, last so the
+    # display language and the languages apps are told stay first.
+    $plain = @($list | Where-Object { $_.LanguageTag -ne 'vi' -and $_.InputMethodTips.Count -gt 0 })
+    if ($plain.Count -eq 0) {
+        $list.Add('en-US')
+        if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
+        Set-ItemProperty $SettingsKey 'AddedEnglish' 1 -Type DWord
+        Write-Host 'English (US keyboard) was added to your languages, to type English with Ctrl+Shift.'
+    }
     Set-WinUserLanguageList $list -Force
     # A default that is one of the removed keyboards becomes Ngo Sen, also
     # when an earlier install removed it but failed before this step.
@@ -245,6 +255,15 @@ function Remove-TipFromUser {
             -not ($restore.Count -gt 0 -and $lang -eq $vi)) { $emptied += $lang }
     }
     foreach ($e in $emptied) { [void]$list.Remove($e) }
+    # English that install added, while it still has only the US keyboard.
+    $added = Get-ItemProperty $SettingsKey -Name 'AddedEnglish' -ErrorAction SilentlyContinue
+    if ($added) {
+        $en = $list | Where-Object { $_.LanguageTag -eq 'en-US' } | Select-Object -First 1
+        if ($en -and @($en.InputMethodTips).Count -eq 1 -and $en.InputMethodTips[0] -ieq '0409:00000409') {
+            [void]$list.Remove($en); $changed = $true
+        }
+        Remove-ItemProperty $SettingsKey 'AddedEnglish' -ErrorAction SilentlyContinue
+    }
     foreach ($r in $restore) {
         if (-not ($vi.InputMethodTips | Where-Object { $_ -ieq $r })) { $vi.InputMethodTips.Add($r); $changed = $true }
     }
@@ -380,18 +399,22 @@ function Set-WindowsCtrlShift {
         }
         Set-ItemProperty $ToggleKey $name $ours -Type String
     }
+    # Uninstall compares with what this install wrote, not the 3 that
+    # installs before the switch moved to Windows wrote.
+    Set-ItemProperty $SavedHotkeysKey 'Written' 'ctrl+shift' -Type String
     Update-WindowsHotkeys
 }
 
 function Restore-WindowsCtrlShift {
     if (-not (Test-Path $SavedHotkeysKey)) { return }
     $saved = Get-ItemProperty $SavedHotkeysKey
+    $current = [bool]$saved.PSObject.Properties['Written']
     foreach ($p in $saved.PSObject.Properties) {
-        if ($p.Name -like 'PS*') { continue }
+        if ($p.Name -like 'PS*' -or $p.Name -eq 'Written') { continue }
         # A value the user changed since the install stays as they set it.
         # Installs before the switch moved to Windows set every toggle to 3.
-        $now = Get-HotkeyValue $p.Name
-        if ($now -ne (Get-OurHotkey $p.Name) -and $now -ne '3') { continue }
+        $ours = if ($current) { Get-OurHotkey $p.Name } else { '3' }
+        if ((Get-HotkeyValue $p.Name) -ne $ours) { continue }
         if ($p.Value -eq '') { Remove-ItemProperty $ToggleKey $p.Name -ErrorAction SilentlyContinue }
         else { Set-ItemProperty $ToggleKey $p.Name $p.Value -Type String }
     }
