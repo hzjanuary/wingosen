@@ -259,7 +259,9 @@ function Remove-TipFromUser {
     $added = Get-ItemProperty $SettingsKey -Name 'AddedEnglish' -ErrorAction SilentlyContinue
     if ($added) {
         $en = $list | Where-Object { $_.LanguageTag -eq 'en-US' } | Select-Object -First 1
-        if ($en -and @($en.InputMethodTips).Count -eq 1 -and $en.InputMethodTips[0] -ieq '0409:00000409') {
+        # Kept when it is the last language with a keyboard: Windows needs one.
+        $rest = @($list | Where-Object { $_ -ne $en -and $_.InputMethodTips.Count -gt 0 })
+        if ($en -and $rest.Count -gt 0 -and @($en.InputMethodTips).Count -eq 1 -and $en.InputMethodTips[0] -ieq '0409:00000409') {
             [void]$list.Remove($en); $changed = $true
         }
         Remove-ItemProperty $SettingsKey 'AddedEnglish' -ErrorAction SilentlyContinue
@@ -390,10 +392,12 @@ function Set-WindowsCtrlShift {
         $ours = Get-OurHotkey $name
         # Only a layout switch on Ctrl+Shift is in the way; Alt+Shift stays.
         if ($name -eq 'Layout Hotkey' -and (Get-EffectiveHotkey $name) -ne '2') { continue }
-        if ((Get-HotkeyValue $name) -eq $ours) { continue }
-        # A reinstall keeps the value saved by the first install, not ours.
-        if (-not $saved.PSObject.Properties[$name]) {
-            $old = Get-HotkeyValue $name
+        $old = Get-HotkeyValue $name
+        if ($old -eq $ours) { continue }
+        # A reinstall keeps the value saved by the first install, unless the
+        # user changed the toggle since: that choice is what uninstall puts back.
+        $changed = if ($saved.PSObject.Properties['Written']) { $true } else { $old -ne '3' }
+        if (-not $saved.PSObject.Properties[$name] -or $changed) {
             $keep = if ($null -eq $old) { '' } else { $old }
             Set-ItemProperty $SavedHotkeysKey $name $keep -Type String
         }
