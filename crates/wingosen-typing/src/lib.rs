@@ -213,6 +213,9 @@ pub struct Word {
     /// The last key moved a key back across a Space: Backspace right after
     /// puts the words back as typed.
     slipped: bool,
+    /// What the field shows if the host cannot write that move and keeps
+    /// the key as typed: the text before the word, reversed, and the word.
+    unslipped: Option<(String, String)>,
 }
 
 /// A word kept by the lock key in both its forms, see `Word::tap_lock`.
@@ -299,6 +302,7 @@ impl Word {
             moves_given: None,
             reach: 0,
             slipped: false,
+            unslipped: None,
             options: GuessOptions::default(),
             options_given: None,
         }
@@ -413,12 +417,25 @@ impl Word {
     }
 
     /// The host could not write the last `type_key` result that reached
-    /// before the word: the engine hears the change was dropped, so it
-    /// neither keeps the move nor learns it, and the word is read afresh.
+    /// before the word and typed the key as it is: the engine hears the
+    /// change was dropped, so it neither keeps the move nor learns it, and
+    /// types on with the key, which can still move once its word ends.
     pub fn field_edit_failed(&mut self) {
-        if std::mem::take(&mut self.slipped) {
-            self.typing().edit_dropped();
-            self.moved();
+        if !std::mem::take(&mut self.slipped) {
+            return;
+        }
+        let t = self.typing();
+        t.edit_dropped();
+        let (preedit, keys) = (t.preedit().to_owned(), t.raw_text());
+        match self.unslipped.take() {
+            Some((lead, plain)) if plain == preedit => {
+                self.lead = lead;
+                self.back = None;
+                self.fixed = false;
+                self.resume(preedit, &keys);
+            }
+            // The engine's word is not what the field shows.
+            _ => self.moved(),
         }
     }
 
@@ -437,7 +454,7 @@ impl Word {
     /// before the word (`lead`) ends with the rest of `old`: the characters
     /// before the word it replaces, and what replaces them with `out`.
     fn reach_edit(&self, out: &str, old: &str, new: &str) -> Option<(usize, String)> {
-        if !self.moves || !self.guessing() {
+        if !self.moves || !self.guessing() || !self.guess_writes {
             return None;
         }
         let lead: String = self.lead.chars().rev().collect();
@@ -817,7 +834,12 @@ impl Word {
         let tail = tail.to_owned();
         let rest = format!("{}{typed}", &before[..before.len() - shown.len()]);
         self.lead = rest.chars().rev().take(LEAD_CHARS).collect();
-        self.shown = preedit.clone();
+        self.resume(preedit, &keys);
+        Some((delete, tail))
+    }
+
+    /// The field shows `preedit`, the engine's word, after `lead`.
+    fn resume(&mut self, preedit: String, keys: &str) {
         self.committed.clear();
         self.fixed_start = false;
         self.literal = false;
@@ -829,7 +851,7 @@ impl Word {
         // Backspace replays the keys only when the word shows them as typed.
         self.keys = (keys == preedit).then(|| preedit.chars().map(Key::Char).collect());
         self.steps = preedit.chars().count().max(1);
-        Some((delete, tail))
+        self.shown = preedit;
     }
 
     /// Backspace right after a word end that gave the word Đoán dấu's marks:
@@ -1401,7 +1423,12 @@ impl Word {
                     {
                         return self.moved_back(ch, reach, whole);
                     } else {
-                        self.typing().edit_dropped();
+                        // The engine takes back what the change did, a key
+                        // it moved too: the word shows the key as typed.
+                        let t = self.typing();
+                        t.edit_dropped();
+                        let preedit = t.preedit().to_owned();
+                        self.out = format!("{}{preedit}", self.committed);
                     }
                 }
                 if self.guessing() && self.is_word_end(ch) && self.typing().preedit().is_empty() {
@@ -1431,6 +1458,7 @@ impl Word {
     fn moved_back(&mut self, ch: char, reach: usize, whole: String) -> &str {
         self.reach = reach;
         self.slipped = true;
+        self.unslipped = (!self.is_word_end(ch)).then(|| (self.lead.clone(), format!("{}{ch}", self.shown)));
         self.lead = self.lead.chars().skip(reach).collect();
         if self.is_word_end(ch) {
             self.word_ended(&whole);

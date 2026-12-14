@@ -50,12 +50,12 @@ fn store(name: &str) -> Store {
     Store::open_shared(table(), &[], dir.join("learned")).unwrap()
 }
 
-/// Types `keys` after `doc`; `<` is Backspace. With `fails`, the host
-/// cannot write an edit that reaches before the word.
-fn type_in_place(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
-    for ch in keys.chars() {
+/// Types `keys` after `doc`; `<` is Backspace, `^` Shift+Space. The first
+/// `fails` edits that reach before the word the host cannot write.
+fn type_in_place(w: &mut Word, doc: &mut String, keys: &str, mut fails: usize) {
+    for key in keys.chars() {
         w.sync_text(doc);
-        if ch == '<' {
+        if key == '<' {
             match w.can_take_back().then(|| w.take_back(doc)).flatten() {
                 Some((del, insert)) => {
                     let keep: String = doc.chars().take(doc.chars().count() - del).collect();
@@ -67,20 +67,30 @@ fn type_in_place(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
             }
             continue;
         }
+        let shifted = key == '^';
+        let ch = if shifted { ' ' } else { key };
         w.expire_take_back();
         let before = trailing_word(doc).unwrap_or("").to_string();
         let end = ch == ' ' || ch.is_ascii_punctuation();
-        w.set_drop_tail(end);
-        w.set_gives_back(end);
-        let rewrite = if end { w.end_changes(ch) && !before.is_empty() } else { w.would_change(ch) };
+        // As the service: a letter is claimed when it changes the word, and
+        // with no word before it only when it moves a key back.
+        let rewrite = if end {
+            w.set_drop_tail(!shifted);
+            w.set_gives_back(!shifted);
+            w.set_guess_writes(!shifted);
+            w.end_changes(ch) && !before.is_empty()
+        } else {
+            w.would_change(ch) && (!before.is_empty() || w.moves_back(ch))
+        };
         if !rewrite {
             doc.push(ch);
             continue;
         }
         let new = w.type_key(ch, &before).to_string();
         let reach = w.take_reach();
-        if reach > 0 && fails {
+        if reach > 0 && fails > 0 {
             // The host keeps the key's own result: the word as typed.
+            fails -= 1;
             w.field_edit_failed();
             doc.push(ch);
             continue;
@@ -90,11 +100,11 @@ fn type_in_place(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
     }
 }
 
-fn typed_with(options: GuessOptions, moves: bool, fails: bool, keys: &str) -> String {
+fn typed_with(options: GuessOptions, moves: bool, fails: usize, keys: &str) -> String {
     typed_full(options, moves, fails, false, keys)
 }
 
-fn typed_full(options: GuessOptions, moves: bool, fails: bool, chat: bool, keys: &str) -> String {
+fn typed_full(options: GuessOptions, moves: bool, fails: usize, chat: bool, keys: &str) -> String {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_chat_shorthand(chat, None);
     let s = store(&format!("{}{moves}{fails}", keys.len()));
@@ -108,7 +118,7 @@ fn typed_full(options: GuessOptions, moves: bool, fails: bool, chat: bool, keys:
 }
 
 fn typed(keys: &str) -> String {
-    typed_with(GuessOptions::default(), true, false, keys)
+    typed_with(GuessOptions::default(), true, 0, keys)
 }
 
 #[test]
@@ -148,30 +158,39 @@ fn words_typed_without_marks_stay() {
 #[test]
 fn nothing_moves_with_fixing_off() {
     let off = GuessOptions { fixing: Fixing::Off, ..GuessOptions::default() };
-    assert_eq!(typed_with(off, true, false, "truowc sddi "), "truowc sddi ");
+    assert_eq!(typed_with(off, true, 0, "truowc sddi "), "truowc sddi ");
 }
 
 #[test]
 fn nothing_moves_where_the_host_cannot_write_before_the_word() {
-    assert_eq!(typed_with(GuessOptions::default(), false, false, "truowc sddi "), "truowc sddi ");
-    assert_eq!(typed_with(GuessOptions::default(), false, false, "nguoif wddi "), "nguoif wddi ");
+    assert_eq!(typed_with(GuessOptions::default(), false, 0, "truowc sddi "), "truowc sddi ");
+    assert_eq!(typed_with(GuessOptions::default(), false, 0, "nguoif wddi "), "nguoif wddi ");
 }
 
 #[test]
 fn a_move_the_field_did_not_take_waits_for_the_next_word() {
-    // The core hears the edit was dropped: the key stays with the next word
-    // until it ends, then the wait mode moves it.
-    assert_eq!(typed_with(GuessOptions::default(), true, true, "truowc s"), "truowc s");
-    assert_eq!(typed_with(GuessOptions::default(), true, true, "truowc sddi"), "truowc sddi");
+    // The core hears the edit was dropped and keeps the key with the next
+    // word: once that word ends, the wait mode moves it.
+    let fails = |n, keys| typed_with(GuessOptions::default(), true, n, keys);
+    assert_eq!(fails(1, "truowc s"), "truowc s");
+    assert_eq!(fails(usize::MAX, "truowc sddi"), "truowc sddi");
+    assert_eq!(fails(1, "truowc sddi "), "trước đi ");
 }
 
+#[test]
+fn a_key_after_shift_space_is_kept() {
+    // Shift+Space may be a command: nothing writes over the word before it,
+    // and the key after it is typed as it is.
+    assert_eq!(typed("nguoif^w"), "nguoif w");
+    assert_eq!(typed("truowc^s"), "truowc s");
+}
 
 #[test]
 fn with_chat_abbreviations_on_a_key_one_may_start_waits_for_the_word() {
     // Chat abbreviations are on by default on Windows. The core moves no key
     // at once that may start one (`sx` is `sản xuất`): `s` and `c` wait for
     // the next word to end, while `w` starts none and goes back at once.
-    let chat = |keys| typed_full(GuessOptions::default(), true, false, true, keys);
+    let chat = |keys| typed_full(GuessOptions::default(), true, 0, true, keys);
     assert_eq!(chat("truowc s"), "truowc s");
     assert_eq!(chat("truowc sddi "), "trước đi ");
     assert_eq!(chat("vieej c"), "vieej c");

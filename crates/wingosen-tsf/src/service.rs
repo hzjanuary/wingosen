@@ -747,10 +747,11 @@ impl TextService_Impl {
         // A key typed on the wrong side of a Space moves back only in place:
         // that route rewrites the text before the word with the key and takes
         // the move back on Backspace. A composition, an app's window, a
-        // console or keys sent as keys cannot reach before the word.
+        // console or keys sent as keys cannot reach before the word. Nor
+        // where clicks go unseen: the text before the caret may be another.
         let moves = here && !self.uses_composition(ctx) && !self.wants_window(ctx) && {
-            let inner = self.inner.borrow();
-            !inner.as_keys && !inner.console
+            let mut inner = self.inner.borrow_mut();
+            !inner.as_keys && !inner.console && check_clicks(&mut inner)
         };
         self.inner.borrow_mut().word.set_moves(moves);
     }
@@ -2473,8 +2474,9 @@ impl TextService_Impl {
                 // the word before is rewritten with it.
                 None if {
                     let mut inner = this.inner.borrow_mut();
+                    let watched = check_clicks(&mut inner);
                     sync_word(&mut inner, &text);
-                    inner.word.moves_back(ch)
+                    watched && inner.word.moves_back(ch)
                 } => "",
                 None => {
                     config::detail("in-place: no word before the caret");
