@@ -233,19 +233,19 @@ namespace NgoSen.Settings
             catch (InvalidCastException) { return null; }
         }
 
-        /// The background program the installer starts at sign-in: the icon
-        /// by the clock, and on Windows 10 the move back to Ngo Sen.
+        /// The background program the installer starts at sign-in: the warning
+        /// about other input methods, and on Windows 10 the move back to Ngo Sen.
         static Check TrayRunning()
         {
             var session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
             var running = System.Diagnostics.Process.GetProcessesByName("ngosen-tray").Any(p => p.SessionId == session);
             return new Check
             {
-                Title = "Biểu tượng Ngó Sen cạnh đồng hồ đang chạy",
+                Title = "Chương trình nền của Ngó Sen đang chạy",
                 Ok = running,
                 Detail = running
-                    ? "Biểu tượng cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E); bấm vào để đổi."
-                    : "Chương trình nhỏ hiện biểu tượng chưa chạy. Đăng xuất rồi đăng nhập lại, hoặc cài lại Ngó Sen.",
+                    ? "Nó báo khi một bộ gõ khác (UniKey, EVKey…) cùng chạy, và trên Windows 10 đưa Win+Space về Ngó Sen."
+                    : "Chương trình nền chưa chạy. Đăng xuất rồi đăng nhập lại, hoặc cài lại Ngó Sen.",
                 Report = running ? "tray running" : "tray not running",
             };
         }

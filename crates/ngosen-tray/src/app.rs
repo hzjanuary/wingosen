@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetGUIThreadInfo, GetMessageW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+    SetForegroundWindow, SetTimer, GetShellWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
     TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
     WM_DESTROY, WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_POPUP,
     ChangeWindowMessageFilterEx,
@@ -334,6 +334,7 @@ impl App {
         let (tid, pid, lang) = self.field();
         let known = if pid == self.fg_pid { self.threads.lookup(tid, pid) } else { None };
         let on = state::shows_on(known, lang);
+        sys::log(&format!("tray: show thread {tid} of {pid} lang {lang:04x} known {known:?} -> {}", if on { 'V' } else { 'E' }));
         self.set_icon(on);
         if state::on_plain_vietnamese(self.win10, known, lang) && !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
@@ -389,6 +390,7 @@ impl App {
             return;
         }
         self.threads.set(tid, pid, on);
+        sys::log(&format!("tray: thread {tid} of {pid} {}, front {}", if on { "on" } else { "off" }, self.fg_pid));
         if pid == self.fg_pid {
             self.tried = false;
             self.show(false);
@@ -439,14 +441,32 @@ impl App {
 
 /// The taskbar and its overflow area: a click on the icon brings them to
 /// the front, and they are no field to type in.
+/// Windows of the taskbar's own process other than folder windows: the
+/// taskbar, the desktop, and the keyboard list Win+Space and Ctrl+Shift pop
+/// up on Windows 10. They take the front for a moment; the icon keeps showing
+/// the app the keys go back to.
 fn shell_window(hwnd: HWND) -> bool {
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
     let class = String::from_utf16_lossy(&buf[..n]);
-    matches!(
+    if matches!(
         class.as_str(),
         "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland"
-    )
+    ) {
+        return true;
+    }
+    let shell = unsafe { GetShellWindow() };
+    if shell.0.is_null() || class == "CabinetWClass" {
+        return false;
+    }
+    let (mut ours, mut theirs) = (0u32, 0u32);
+    unsafe {
+        GetWindowThreadProcessId(shell, Some(&mut theirs));
+        GetWindowThreadProcessId(hwnd, Some(&mut ours));
+    }
+    let skip = ours == theirs;
+    sys::log(&format!("tray: front window class {class}, shell {skip}"));
+    skip
 }
 
 fn process_of_thread(tid: u32) -> u32 {

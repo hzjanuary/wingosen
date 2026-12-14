@@ -3956,13 +3956,10 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
                 self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
-                // The background program shows V/E in the notification
-                // area; a second V in the input indicator would repeat it.
-                if crate::tray::running() {
-                    config::detail("mode button left to the background program");
-                } else {
-                    self.add_button(&tm);
-                }
+                // Kept with the background program running too: Windows hides
+                // its notification-area icon behind the overflow arrow, so this
+                // V beside VIE is what people see.
+                self.add_button(&tm);
                 crate::tray::tell(true);
                 let focus = unsafe { tm.GetFocus() }.ok();
                 self.focus_changed(focus.as_ref());

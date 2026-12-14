@@ -18,11 +18,6 @@ fn window() -> Option<HWND> {
     unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())
 }
 
-/// Whether the program runs: it then shows V/E in the notification area.
-pub fn running() -> bool {
-    window().is_some()
-}
-
 /// Posts this thread's state; nothing happens when the program is not
 /// running or the message is refused (an app container may not find it).
 pub fn tell(on: bool) {

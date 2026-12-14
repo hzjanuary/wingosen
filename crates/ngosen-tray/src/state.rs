@@ -27,15 +27,14 @@ impl Threads {
         self.map.insert(tid, Entry { pid, on, seq: self.seq });
     }
 
-    /// Ngo Sen's state in the field typed in: its thread's, else the latest
-    /// reported in its process (Windows 11 Notepad types on another thread
-    /// than its frame's). None when nothing was reported.
+    /// Ngo Sen's state in the app typed in: the latest report from any of its
+    /// threads. Windows switches the keyboard for the whole app, but Windows 11
+    /// Notepad runs Ngo Sen on several threads and the one that reports a
+    /// switch is not the focused one, whose own last report is stale (seen on
+    /// the VM). The thread's own report only when the process is unknown.
     pub fn lookup(&self, tid: u32, pid: u32) -> Option<bool> {
-        if let Some(e) = self.map.get(&tid) {
-            return Some(e.on);
-        }
         if pid == 0 {
-            return None;
+            return self.map.get(&tid).map(|e| e.on);
         }
         self.map.values().filter(|e| e.pid == pid).max_by_key(|e| e.seq).map(|e| e.on)
     }
@@ -69,17 +68,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn thread_then_process_then_none() {
+    fn latest_in_process_then_thread_then_none() {
         let mut t = Threads::default();
         t.set(10, 1, true);
         t.set(11, 1, false);
-        assert_eq!(t.lookup(10, 1), Some(true));
-        // Another thread of process 1: the latest report there.
+        // Thread 10's own report is older than thread 11's switch.
+        assert_eq!(t.lookup(10, 1), Some(false));
         assert_eq!(t.lookup(12, 1), Some(false));
         assert_eq!(t.lookup(12, 2), None);
+        assert_eq!(t.lookup(10, 0), Some(true));
         assert_eq!(t.lookup(12, 0), None);
         t.set(10, 1, true);
-        assert_eq!(t.lookup(12, 1), Some(true));
+        assert_eq!(t.lookup(11, 1), Some(true));
     }
 
     #[test]
