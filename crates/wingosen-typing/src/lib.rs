@@ -1652,6 +1652,20 @@ pub fn joins_word(c: char) -> bool {
 /// The trailing word of `text` (letters only, at most [`MAX_WORD_CHARS`]).
 /// Returns `None` when the run of letters is longer than that, since the
 /// engine could not hold it.
+/// Whether `field`, text read from a field, ends with `ours`, text we typed
+/// there: Chromium's contenteditable reports a trailing space as U+00A0, so
+/// one there matches a Space typed.
+pub fn ends_as_typed(field: &str, ours: &str) -> bool {
+    let mut read = field.chars().rev();
+    ours.chars().rev().all(|c| read.next().is_some_and(|r| r == c || (c == ' ' && r == '\u{a0}')))
+}
+
+/// `field`, text read from a field, with the U+00A0 Chromium reports for a
+/// space as the Space typed (`ends_as_typed`). Same length in characters.
+pub fn as_typed(field: &str) -> String {
+    field.replace('\u{a0}', " ")
+}
+
 pub fn trailing_word(text: &str) -> Option<&str> {
     let mut start = text.len();
     let mut count = 0;

@@ -320,12 +320,11 @@ fn in_a_composition_a_move_the_field_drops_leaves_the_keys() {
 #[test]
 fn in_a_composition_a_move_replaces_what_the_word_end_commits() {
     // The word end commits the word as it would without the move ("rooi"
-    // comes back from "rôi"), not as the composition showed it.
-    let moved = composed(true, false, "hieeu rooi ");
-    let kept = composed(false, false, "hieeu rooi ");
-    let in_place = typed("hieeu rooi ");
-    println!("moved {moved:?} kept {kept:?} in place {in_place:?}");
-    assert!(moved == kept || moved == in_place, "{moved:?}");
+    // comes back from "rôi"), not as the composition showed it, and the
+    // move is written over that. "hiểu ôi" pins the core's choice today,
+    // the same in place.
+    assert_eq!(composed(true, false, "hieeu rooi "), "hiểu ôi ");
+    assert_eq!(typed("hieeu rooi "), "hiểu ôi ");
 }
 
 #[test]

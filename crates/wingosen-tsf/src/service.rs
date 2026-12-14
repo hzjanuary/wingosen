@@ -3316,7 +3316,7 @@ impl TextService_Impl {
             if can_take_back
                 && let Ok(Some(sel)) = edit::selection(&ctx2, ec)
                 && let Ok(left) = edit::text_before(&sel, ec, LEAD_READ)
-                && left.ends_with(&text)
+                && wingosen_typing::ends_as_typed(&left, &text)
                 && let Ok(caret) = unsafe { sel.Clone() }
                 && unsafe { caret.Collapse(ec, TF_ANCHOR_START) }.is_ok()
             {
@@ -3405,6 +3405,8 @@ impl TextService_Impl {
                 return Ok(());
             };
             let moved = this.inner.borrow().word.takes_back_move();
+            // A Space Chromium reports as U+00A0 is the one typed.
+            let text = wingosen_typing::as_typed(&text);
             let Some((del_chars, insert)) = this.inner.borrow_mut().word.take_back(&text) else {
                 config::detail("take back: field changed, left to the app");
                 return Ok(());
@@ -3978,7 +3980,7 @@ fn rewrite_before_caret(
     }
     // The words before the composition are the engine's, not read: the app
     // may have changed them (Word capitalizes a sentence's first word).
-    if !edit::text_before(&sel, ec, LEAD_READ)?.ends_with(replaced) {
+    if !wingosen_typing::ends_as_typed(&edit::text_before(&sel, ec, LEAD_READ)?, replaced) {
         config::detail("composition: text before the caret is not what the move replaces");
         return Ok(None);
     }
@@ -4003,7 +4005,7 @@ fn rewrite_before_caret(
         Ok(Some(sel)) => edit::text_before(&sel, ec, LEAD_READ).unwrap_or_default(),
         _ => String::new(),
     };
-    Ok(Some(back.ends_with(new)))
+    Ok(Some(wingosen_typing::ends_as_typed(&back, new)))
 }
 
 fn set_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<()> {
