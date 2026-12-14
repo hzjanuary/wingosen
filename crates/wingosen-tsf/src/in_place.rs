@@ -104,9 +104,16 @@ pub fn rewrite_before(ctx: &ITfContext, ec: u32, old: &str, new: &str) -> Result
     let Some(ranges) = ranges_of(&whole, ec, &edits, &units)? else { return Ok(None) };
     // `whole` grows over what is written at its end, to end at the caret.
     unsafe { whole.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };
-    // From the end, so the ranges still to write do not move.
+    // From the start: each new letter is then written before an old one,
+    // as the conversion key does. From the end, a replaced letter next to
+    // one just written took the new one's style in Word ("uo" gave "ườ"
+    // both in o's colour). A range still to write keeps text written at its
+    // start out of it.
+    for r in &ranges {
+        unsafe { r.SetGravity(ec, TF_GRAVITY_FORWARD, TF_GRAVITY_BACKWARD)? };
+    }
     let mut written = Vec::with_capacity(edits.len());
-    for (r, e) in ranges.iter().zip(&edits).rev() {
+    for (r, e) in ranges.iter().zip(&edits) {
         match replace(ctx, r, ec, &e.insert) {
             Ok(new) => written.push((new, &units[e.start..e.start + e.len])),
             Err(err) => {
