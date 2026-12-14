@@ -130,7 +130,19 @@ fn typed_full(options: GuessOptions, moves: bool, fails: usize, chat: bool, keys
 /// `<` right after a word end is Backspace there, `|` a click. With `fails`, the field
 /// drops that second edit.
 fn type_composed(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
+    type_composed_reading(w, doc, keys, fails, false);
+}
+
+/// As `type_composed`; with `reads`, the field's text is read after each
+/// word end, as Word's full store reports it (`OnEndEdit`), and `!` is its
+/// AutoCorrect giving the first word a capital, unseen until then.
+fn type_composed_reading(w: &mut Word, doc: &mut String, keys: &str, fails: bool, reads: bool) {
     for ch in keys.chars() {
+        if ch == '!' {
+            let mut chars = doc.chars();
+            *doc = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+            continue;
+        }
         if ch == '|' {
             // A click while the composition is open: it keeps its word.
             w.forget_lead();
@@ -174,6 +186,9 @@ fn type_composed(w: &mut Word, doc: &mut String, keys: &str, fails: bool) {
         let reach = w.take_reach();
         w.reset_word();
         if reach == 0 {
+            if reads {
+                w.sync_text(doc);
+            }
             continue;
         }
         assert_eq!(text, plain);
@@ -333,4 +348,26 @@ fn in_a_composition_a_click_keeps_the_word_but_stops_the_move() {
     assert_eq!(composed(true, false, "truowc s|ddi "), composed(false, false, "truowc sddi "));
     // The next word moves again.
     assert!(composed(true, false, "an|ddi truowc sddi ").ends_with(" trước đi "));
+}
+
+fn composed_in_word(keys: &str) -> String {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_chat_shorthand(true, None);
+    let s = store(&format!("w{}", keys.len()));
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    w.set_guess_options(GuessOptions::default());
+    w.set_moves(true, false);
+    let mut doc = String::new();
+    type_composed_reading(&mut w, &mut doc, keys, false, true);
+    doc
+}
+
+#[test]
+fn in_word_a_capital_autocorrect_gives_further_back_does_not_stop_the_move() {
+    assert_eq!(composed_in_word("abc nguoif wddi "), "abc người đi ");
+    // Word capitalizes "abc" while the next word is composed: seen only
+    // once that word ends, it is text a move does not reach.
+    assert_eq!(composed_in_word("abc !nguoif wddi "), "Abc người đi ");
+    assert_eq!(composed_in_word("abc !truowc sddi "), "Abc trước đi ");
 }

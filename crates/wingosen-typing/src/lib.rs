@@ -551,7 +551,13 @@ impl Word {
             self.lead_note = "word end typed by the app between compositions";
             self.lead = lead.clone();
         }
-        if lead != self.lead && !self.app_ended_word(&lead) {
+        if lead != self.lead && !self.app_ended_word(&lead) && self.changed_further_back(&lead) {
+            // The app changed text further back itself (Word's AutoCorrect
+            // gave the sentence a capital): the words typed since stand.
+            self.lead_note = "text further back changed by the app, word kept";
+            self.lead = lead;
+        } else if lead != self.lead {
+            // A word end the app typed is in `lead` already.
             let same = lead.chars().zip(self.lead.chars()).take_while(|(a, b)| a == b).count();
             self.lead_counts = format!(
                 "read {} kept {} same {same}, word {}",
@@ -563,6 +569,20 @@ impl Word {
             self.lead = lead;
         }
         self.sync(word);
+    }
+
+    /// Whether `lead`, read before the word, differs from the one kept only
+    /// before the word a key could move back into and the character before
+    /// that word.
+    fn changed_further_back(&self, lead: &str) -> bool {
+        let kept: Vec<char> = self.lead.chars().collect();
+        let gap = kept.iter().take_while(|c| !is_word_char(**c)).count();
+        let word = kept[gap..].iter().take_while(|c| is_word_char(**c)).count();
+        if word == 0 {
+            return false;
+        }
+        let near = (gap + word + 1).min(kept.len());
+        lead.chars().take(near).eq(kept[..near].iter().copied())
     }
 
     /// Lengths behind the last lead note: no text, for the log.
