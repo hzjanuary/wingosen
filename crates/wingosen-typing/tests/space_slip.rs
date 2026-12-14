@@ -193,6 +193,7 @@ fn type_composed_reading(w: &mut Word, doc: &mut String, keys: &str, fails: bool
         w.reset_word();
         if reach == 0 {
             if reads {
+                w.set_caret_stayed(STAYED.with(std::cell::Cell::get));
                 w.sync_text(doc);
             }
             continue;
@@ -357,6 +358,12 @@ fn in_a_composition_a_click_keeps_the_word_but_stops_the_move() {
 }
 
 fn composed_in_word(keys: &str) -> String {
+    composed_reading(keys, true)
+}
+
+/// With `stayed`, the service tells each read that no click or caret key
+/// came since the last key.
+fn composed_reading(keys: &str, stayed: bool) -> String {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_chat_shorthand(true, None);
     let s = store(&format!("w{}", keys.len()));
@@ -365,8 +372,13 @@ fn composed_in_word(keys: &str) -> String {
     w.set_guess_options(GuessOptions::default());
     w.set_moves(true, false);
     let mut doc = String::new();
+    STAYED.with(|c| c.set(stayed));
     type_composed_reading(&mut w, &mut doc, keys, false, true);
     doc
+}
+
+thread_local! {
+    static STAYED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[test]
@@ -376,4 +388,13 @@ fn in_word_a_capital_autocorrect_gives_further_back_does_not_stop_the_move() {
     // once that word ends, it is text a move does not reach.
     assert_eq!(composed_in_word("abc !nguoif wddi "), "Abc người đi ");
     assert_eq!(composed_in_word("abc !truowc sddi "), "Abc trước đi ");
+}
+
+#[test]
+fn text_changed_further_back_resets_unless_the_caret_stayed() {
+    // The same words near the caret may be another place in the text
+    // ("First: Subject: issue" and "Second: Subject: isue"): only the host's
+    // watch can say the caret stayed.
+    assert_eq!(composed_reading("abc !nguoif wddi ", false), "Abc nguoif wddi ");
+    assert_eq!(composed_reading("abc nguoif wddi ", false), "abc người đi ");
 }

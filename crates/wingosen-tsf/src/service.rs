@@ -1275,7 +1275,11 @@ impl TextService_Impl {
                         // Here Backspace can take dropped keys back (`take_back_in_composition`).
                         // Not at Shift+Space, which may be an editor command.
                         let shifted_space = c == ' ' && key_down(VK_SHIFT.0);
-                        let gives_back = !shifted_space && self.composition_gives_back(ctx);
+                        // Word's take-back keeps the clipboard around its edit:
+                        // none where it cannot be kept.
+                        let gives_back = !shifted_space
+                            && self.composition_gives_back(ctx)
+                            && (!self.rewrites_committed(ctx) || crate::convert_key::clipboard_keepable());
                         if c == ' ' && gives_back {
                             self.inner.borrow_mut().word.set_drop_tail(true);
                         }
@@ -5219,6 +5223,12 @@ impl ITfTextEditSink_Impl for TextService_Impl {
             // Keys sent as keys report each step of the rewrite; the word
             // is kept from the keys instead (`own_word`), with their history.
             if !inner.as_keys {
+                // No click since the last key: text the app changed further
+                // back (AutoCorrect) does not mean the caret moved.
+                let stayed = clickwatch::start()
+                    && clickwatch::starts() == inner.word_watch
+                    && clickwatch::presses() == inner.word_presses;
+                inner.word.set_caret_stayed(stayed);
                 sync_word(&mut inner, &before);
             }
             Ok(())

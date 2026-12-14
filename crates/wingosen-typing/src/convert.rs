@@ -145,26 +145,51 @@ pub fn letter_edits(old: &str, new: &str) -> Vec<Edit> {
                 if a[i] == b[j] { common[i + 1][j + 1] + 1 } else { common[i + 1][j].max(common[i][j + 1]) };
         }
     }
+    // Walk the common run, gathering what lies between kept letters.
     let mut edits = Vec::new();
-    let mut open: Option<Edit> = None;
+    let (mut gone, mut came): (Vec<(usize, char)>, String) = (Vec::new(), String::new());
     let (mut i, mut j, mut unit) = (0, 0, 0);
     while i < n || j < m {
         if i < n && j < m && a[i] == b[j] && common[i][j] == common[i + 1][j + 1] + 1 {
-            edits.extend(open.take());
+            between(&mut edits, &mut gone, &mut came, unit);
             unit += a[i].len_utf16();
             i += 1;
             j += 1;
         } else if j < m && (i == n || common[i][j + 1] >= common[i + 1][j]) {
-            open.get_or_insert_with(|| Edit { start: unit, len: 0, insert: String::new() }).insert.push(b[j]);
+            came.push(b[j]);
             j += 1;
         } else {
-            open.get_or_insert_with(|| Edit { start: unit, len: 0, insert: String::new() }).len += a[i].len_utf16();
+            gone.push((unit, a[i]));
             unit += a[i].len_utf16();
             i += 1;
         }
     }
-    edits.extend(open);
+    between(&mut edits, &mut gone, &mut came, unit);
     edits
+}
+
+/// The edits for the letters `gone` from between two kept ones and those
+/// that `came` in their place, ending at `unit`: each letter replaced on its
+/// own, so the new one takes its style; letters left over are deleted
+/// together, or written with the last one replaced.
+fn between(edits: &mut Vec<Edit>, gone: &mut Vec<(usize, char)>, came: &mut String, unit: usize) {
+    let mut new = came.chars();
+    let paired = gone.len().min(came.chars().count());
+    for &(at, c) in &gone[..paired] {
+        edits.push(Edit { start: at, len: c.len_utf16(), insert: new.next().map(String::from).unwrap_or_default() });
+    }
+    let rest: String = new.collect();
+    if let Some(&(at, _)) = gone.get(paired) {
+        let len = gone[paired..].iter().map(|(_, c)| c.len_utf16()).sum();
+        edits.push(Edit { start: at, len, insert: String::new() });
+    } else if !rest.is_empty() {
+        match edits.last_mut().filter(|_| paired > 0) {
+            Some(last) => last.insert.push_str(&rest),
+            None => edits.push(Edit { start: unit, len: 0, insert: rest }),
+        }
+    }
+    gone.clear();
+    came.clear();
 }
 
 /// The mark an app gives in its text for an embedded object (a picture).

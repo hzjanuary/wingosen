@@ -340,6 +340,50 @@ pub fn keep_clipboard() -> std::result::Result<Kept, ConvertMiss> {
     kept
 }
 
+thread_local! {
+    /// The clipboard sequence number last checked, and whether it could be kept.
+    static KEEPABLE: Cell<Option<(u32, bool)>> = const { Cell::new(None) };
+}
+
+/// Whether `keep_clipboard` could keep the clipboard as it is now: not over
+/// the size kept. Sizes only, checked again only once it changes. A busy
+/// clipboard says no, unremembered.
+pub fn clipboard_keepable() -> bool {
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    if let Some((checked, keepable)) = KEEPABLE.get()
+        && checked == seq
+    {
+        return keepable;
+    }
+    let Some(keepable) = fits() else { return false };
+    KEEPABLE.set(Some((seq, keepable)));
+    keepable
+}
+
+/// Whether every format kept fits in what is kept; None when busy.
+fn fits() -> Option<bool> {
+    // Reading needs no owner: a run's window stays as it is.
+    unsafe { OpenClipboard(None) }.ok()?;
+    let (mut total, mut format) = (0usize, 0);
+    loop {
+        format = unsafe { EnumClipboardFormats(format) };
+        if format == 0 || total > KEEP_BYTES {
+            break;
+        }
+        if !keepable(format) {
+            continue;
+        }
+        let Ok(handle) = (unsafe { GetClipboardData(format) }) else { continue };
+        total += if format == CF_ENHMETAFILE {
+            unsafe { GetEnhMetaFileBits(HENHMETAFILE(handle.0), None) as usize }
+        } else {
+            unsafe { GlobalSize(HGLOBAL(handle.0)) }
+        };
+    }
+    let _ = unsafe { CloseClipboard() };
+    Some(total <= KEEP_BYTES)
+}
+
 /// Whether a clipboard-route run is going on in this process: an edit in
 /// place now could take its result for the user's clipboard.
 pub fn running() -> bool {

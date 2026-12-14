@@ -224,6 +224,9 @@ pub struct Word {
     /// What the field shows if the host cannot write that move and keeps
     /// the key as typed: the text before the word, reversed, and the word.
     unslipped: Option<(String, String)>,
+    /// The host saw no click or caret key since the last key, for the next
+    /// `sync_text` (`set_caret_stayed`).
+    caret_stayed: bool,
     /// Word ends left before keys move again: one ended without writes
     /// (Shift+Space) is a boundary, and so is the end of the word after it.
     walled: u8,
@@ -319,6 +322,7 @@ impl Word {
             slipped: false,
             unslipped: None,
             walled: 0,
+            caret_stayed: false,
             options: GuessOptions::default(),
             options_given: None,
         }
@@ -551,7 +555,8 @@ impl Word {
             self.lead_note = "word end typed by the app between compositions";
             self.lead = lead.clone();
         }
-        if lead != self.lead && !self.app_ended_word(&lead) && self.changed_further_back(&lead) {
+        let stayed = std::mem::take(&mut self.caret_stayed);
+        if lead != self.lead && !self.app_ended_word(&lead) && stayed && self.changed_further_back(&lead) {
             // The app changed text further back itself (Word's AutoCorrect
             // gave the sentence a capital): the words typed since stand.
             self.lead_note = "text further back changed by the app, word kept";
@@ -569,6 +574,15 @@ impl Word {
             self.lead = lead;
         }
         self.sync(word);
+    }
+
+    /// Tells the next `sync_text` that the caret stayed where the last key
+    /// left it, as the host's click and caret watch shows: text read further
+    /// back than the word a key could move back into may then differ (the app
+    /// changed it, as Word's AutoCorrect does) without the word being read
+    /// afresh. The same words near the caret elsewhere would read the same.
+    pub fn set_caret_stayed(&mut self, on: bool) {
+        self.caret_stayed = on;
     }
 
     /// Whether `lead`, read before the word, differs from the one kept only

@@ -62,7 +62,7 @@ pub fn convert(ctx: &ITfContext, ec: u32, settings: &ConvertSettings) -> Result<
     unsafe { sel.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };
     // From the end, so the ranges still to write do not move.
     for (i, (r, e)) in ranges.iter().zip(&edits).enumerate().rev() {
-        if let Err(err) = replace(ctx, r, ec, &e.insert) {
+        if let Err(err) = replace(ctx, r, ec, &e.insert).map(drop) {
             // The selection back as it was, for the clipboard route or the user.
             let _ = select(ctx, ec, &sel);
             // Not the clipboard route: Word may have copied the selection
@@ -105,14 +105,25 @@ pub fn rewrite_before(ctx: &ITfContext, ec: u32, old: &str, new: &str) -> Result
     // `whole` grows over what is written at its end, to end at the caret.
     unsafe { whole.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };
     // From the end, so the ranges still to write do not move.
-    for (i, (r, e)) in ranges.iter().zip(&edits).enumerate().rev() {
-        if let Err(err) = replace(ctx, r, ec, &e.insert) {
-            config::log(&format!("rewrite in place: stopped after {} of {} edits: {err:?}", edits.len() - 1 - i, edits.len()));
-            let _ = caret_after(ctx, ec, &whole);
-            return Ok((i + 1 < edits.len()).then_some(false));
+    let mut written = Vec::with_capacity(edits.len());
+    for (r, e) in ranges.iter().zip(&edits).rev() {
+        match replace(ctx, r, ec, &e.insert) {
+            Ok(new) => written.push((new, &units[e.start..e.start + e.len])),
+            Err(err) => {
+                config::log(&format!("rewrite in place: refused after {} of {} edits: {err:?}", written.len(), edits.len()));
+                // The edits made are taken back: nothing changed, or the
+                // caller hears the text is not what it asked for.
+                let back = written.iter().all(|(new, old)| replace(ctx, new, ec, &String::from_utf16_lossy(old)).is_ok());
+                let _ = caret_after(ctx, ec, &whole);
+                return Ok((!back).then_some(false));
+            }
         }
     }
-    caret_after(ctx, ec, &whole)?;
+    // Written: a caret not placed only fails the check.
+    if let Err(e) = caret_after(ctx, ec, &whole) {
+        config::log(&format!("rewrite in place: caret not moved: {e:?}"));
+        return Ok(Some(false));
+    }
     let back = match edit::selection(ctx, ec) {
         Ok(Some(sel)) => edit::text_before(&sel, ec, units.len().max(new.encode_utf16().count()) + 1).unwrap_or_default(),
         _ => String::new(),
@@ -130,7 +141,8 @@ fn caret_after(ctx: &ITfContext, ec: u32, range: &ITfRange) -> Result<()> {
 /// first, then deletes them: Word gives text written by an input method the
 /// style at the caret, as when typing, and the default style when the caret
 /// is elsewhere.
-fn replace(ctx: &ITfContext, r: &ITfRange, ec: u32, insert: &str) -> Result<()> {
+/// The range of what was written is returned, to take it back.
+fn replace(ctx: &ITfContext, r: &ITfRange, ec: u32, insert: &str) -> Result<ITfRange> {
     let insert: Vec<u16> = insert.encode_utf16().collect();
     let after = unsafe { r.Clone()? };
     unsafe {
@@ -144,7 +156,7 @@ fn replace(ctx: &ITfContext, r: &ITfRange, ec: u32, insert: &str) -> Result<()> 
             let _ = after.SetText(ec, 0, &[]);
             return Err(err);
         }
-        Ok(())
+        Ok(after)
     }
 }
 
