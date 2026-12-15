@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
+using static NgoSen.Settings.MacroRules;
 
 namespace NgoSen.Settings
 {
@@ -21,13 +22,6 @@ namespace NgoSen.Settings
 
     public partial class MacrosPage : Page, ISettingsPage
     {
-        // The input method's limits (crates/wingosen-typing/src/macros.rs);
-        // a Linux test checks these match it.
-        const int MaxKey = 32;
-        const int MaxText = 500;
-        const int MaxEntries = 2000;
-        // Letters other than a to z that Vietnamese typing makes.
-        const string VietnameseLetters = "àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ";
         // A full table at its longest lines, with room: a larger file is
         // not a macro table.
         const int MaxImportBytes = 4 * 1024 * 1024;
@@ -35,6 +29,9 @@ namespace NgoSen.Settings
         const int MaxShown = 200;
 
         List<MacroEntry> entries = new List<MacroEntry>();
+        // A file's macros for keys the user has with another text, offered
+        // until the table changes.
+        List<MacroPair> fileDiffers;
         // The key of the line being edited; null when adding.
         string editing;
         bool loading;
@@ -66,7 +63,12 @@ namespace NgoSen.Settings
             On.IsChecked = Store.Get("Macros") == "1";
             Capitalize.IsChecked = Store.Get("CapitalizeMacros") == "1";
             ChatOn.IsChecked = Store.Get("ChatShorthand") == "1";
-            entries = Parse(Store.GetMacroLines());
+            var stored = Parse(Store.GetMacroLines());
+            // Coming back to the window reloads: an offer stays while the
+            // table it was made for does.
+            if (!stored.Select(x => x.Key + "\t" + x.Text).SequenceEqual(entries.Select(x => x.Key + "\t" + x.Text)))
+                ShowFileDiffers(null);
+            entries = stored;
             if (editing != null && Find(editing) < 0) StopEditing();
             ShowExample();
             ShowList();
@@ -126,22 +128,6 @@ namespace NgoSen.Settings
 
         public void SetNarrow(bool narrow) => Pages.Fit(Body, narrow);
 
-        // An abbreviation the input method expands: letters the keyboard
-        // types, since a digit or a symbol ends the word before it.
-        static bool ValidKey(string key) => key.Length >= 1 && key.Length <= MaxKey && key.All(TypableLetter);
-
-        static bool TypableLetter(char c) =>
-            c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || VietnameseLetters.IndexOf(char.ToLowerInvariant(c)) >= 0;
-
-        // One line: a line break would run a half-typed command in a terminal.
-        static bool ValidText(string text) => text.Length >= 1 && CodePoints(text) <= MaxText && !text.Any(BreaksLine);
-
-        static bool BreaksLine(char c) => char.IsControl(c) || c == '\u2028' || c == '\u2029';
-
-        // Characters as the input method counts them: a pair of UTF-16 units
-        // (an emoji) is one.
-        static int CodePoints(string text) => text.Count(c => !char.IsLowSurrogate(c));
-
         /// The usable lines, as the input method reads them: keys match
         /// without case and the later line wins, in the earlier one's place.
         static List<MacroEntry> Parse(IEnumerable<string> lines)
@@ -166,8 +152,6 @@ namespace NgoSen.Settings
             return true;
         }
 
-        static bool SameKey(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-
         int Find(string key) => entries.FindIndex(e => SameKey(e.Key, key));
 
         void ShowExample()
@@ -186,7 +170,7 @@ namespace NgoSen.Settings
                 e.Text.IndexOf(find, StringComparison.CurrentCultureIgnoreCase) >= 0)
                 .OrderBy(e => SameKey(e.Key, find) ? 0 : 1).ToList();
             List.ItemsSource = shown.Take(MaxShown).ToList();
-            Empty.Text = entries.Count == 0 ? "Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp."
+            Empty.Text = entries.Count == 0 ? "Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp. Đang dùng UniKey? Nhập tệp gõ tắt của nó (ukmacro.txt)."
                 : shown.Count == 0 ? $"Không có gõ tắt nào khớp “{find}”."
                 : shown.Count > MaxShown ? $"Đang hiện {MaxShown} trong {shown.Count} gõ tắt. Gõ vào ô tìm để thấy các dòng khác."
                 : "";
@@ -208,13 +192,16 @@ namespace NgoSen.Settings
             EditTitle.Text = editing != null ? $"Sửa gõ tắt “{editing}”" : "Thêm gõ tắt";
             CancelButton.Visibility = editing != null ? Visibility.Visible : Visibility.Collapsed;
             EditHint.Text =
-                key.Length > 0 && !key.All(TypableLetter) ? "Chữ tắt chỉ gồm chữ cái tiếng Việt hoặc tiếng Anh: số, dấu cách hay dấu câu sẽ kết thúc chữ trước khi gõ xong."
+                key.Length > 0 && !ValidKey(key) ? KeyRule
                 : text.Any(BreaksLine) ? "Chữ thay chỉ được một dòng."
                 : CodePoints(text) > MaxText ? $"Chữ thay dài {CodePoints(text)} ký tự, tối đa {MaxText}."
                 : replaces ? $"“{entries[other].Key}” đã có, thay bằng “{entries[other].Text}”. Bấm {AddButton.Content} để đổi."
                 : !room ? $"Bảng đã đủ {MaxEntries} gõ tắt."
-                : "Chữ tắt chỉ gồm chữ cái, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.";
+                : SymbolKey(key) ? "Chữ tắt có ký hiệu được lưu, nhưng bản này chưa đổi khi gõ."
+                : "Chữ tắt là chữ cái, hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.";
         }
+
+        const string KeyRule = "Chữ tắt chỉ gồm chữ cái, hoặc gồm ký hiệu trên bàn phím như >=, có thể trộn chữ không dấu và số như g.h. Không dùng dấu cách hay dấu hai chấm, không bắt đầu bằng # hoặc ;.";
 
         void OnSwitch(object sender, RoutedEventArgs e)
         {
@@ -322,6 +309,7 @@ namespace NgoSen.Settings
                 return false;
             }
             entries = next;
+            ShowFileDiffers(null);
             ShowList();
             ShowEditState();
             MainWindow.ShowDone(done, saved);
@@ -333,74 +321,134 @@ namespace NgoSen.Settings
             var dialog = new OpenFileDialog
             {
                 Title = "Nhập gõ tắt từ tệp",
-                Filter = "Bảng gõ tắt (*.tsv;*.txt)|*.tsv;*.txt|Mọi tệp (*.*)|*.*",
+                Filter = "Bảng gõ tắt (*.txt;*.tsv)|*.txt;*.tsv|Mọi tệp (*.*)|*.*",
             };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
-            string[] lines;
-            // Strict: a file in an older Vietnamese encoding would otherwise
-            // come in with its letters replaced by question marks. Decoded by
-            // hand: reading with an encoding swaps it for a lax one at a BOM.
+            // An offer from an earlier file must not outlive picking another.
+            ShowFileDiffers(null);
+            var name = Path.GetFileName(dialog.FileName);
+            string text;
             try
             {
                 if (new FileInfo(dialog.FileName).Length > MaxImportBytes)
                 {
-                    MainWindow.ShowError($"Tệp này quá lớn cho một bảng gõ tắt (tối đa {MaxEntries} dòng).");
+                    MainWindow.ShowError($"Tệp “{name}” quá lớn cho một bảng gõ tắt (tối đa {MaxEntries} dòng).");
                     return;
                 }
-                var bytes = File.ReadAllBytes(dialog.FileName);
-                var bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
-                var text = new UTF8Encoding(false, true).GetString(bytes, bom, bytes.Length - bom);
-                lines = text.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
-            }
-            catch (DecoderFallbackException)
-            {
-                MainWindow.ShowError("Tệp này không phải UTF-8. Lưu lại tệp dạng UTF-8 rồi nhập lại.");
-                return;
+                text = MacroFile.Decode(File.ReadAllBytes(dialog.FileName));
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                MainWindow.ShowError("Không đọc được tệp này.");
+                MainWindow.ShowError($"Không đọc được tệp “{name}”.");
                 return;
             }
-            var next = entries.ToList();
-            int added = 0, skipped = 0;
-            foreach (var raw in lines)
+            if (text == null)
             {
-                var line = raw.Trim('﻿');
-                if (line.Trim().Length == 0 || line.StartsWith("#")) continue;
-                // A tab between the two; failing that a colon, as other
-                // Vietnamese input methods write their tables.
-                var cut = line.IndexOf('\t');
-                if (cut < 0) cut = line.IndexOf(':');
-                var key = cut > 0 ? line.Substring(0, cut).Trim() : "";
-                var fits = next.Count < MaxEntries || next.Any(x => SameKey(x.Key, key));
-                if (cut > 0 && fits && Merge(next, key, line.Substring(cut + 1))) added++;
-                else skipped++;
-            }
-            if (added == 0)
-            {
-                MainWindow.ShowError("Tệp không có dòng gõ tắt nào dùng được: mỗi dòng cần chữ tắt, dấu Tab rồi chữ thay.");
+                MainWindow.ShowError($"Tệp “{name}” không phải chữ Unicode. Nếu tệp từ UniKey, mở bảng gõ tắt trong UniKey, lưu lại rồi nhập tệp đó.");
                 return;
             }
-            Save(next, $"Đã nhập {added} gõ tắt." + (skipped > 0 ? $" Bỏ qua {skipped} dòng không dùng được." : ""));
+            var skipped = new List<int>();
+            var found = MacroFile.Parse(text, skipped);
+            if (found.Count == 0)
+            {
+                MainWindow.ShowError($"Không thấy gõ tắt nào trong “{name}”. Mỗi dòng cần chữ tắt, dấu hai chấm rồi chữ thay, ví dụ hn:Hà Nội.");
+                return;
+            }
+            var merged = MacroFile.Merge(entries.Select(x => new MacroPair(x.Key, x.Text)), found);
+            var details = new List<string>();
+            if (merged.Differing.Count > 0)
+                details.Add($"Giữ chữ của bạn ở chỗ tệp ghi khác: {MacroFile.Some(merged.Differing.Select(p => p.Key).ToList())}.");
+            if (merged.NoRoom > 0)
+                details.Add($"Bảng đã đủ {MaxEntries} gõ tắt: {merged.NoRoom} gõ tắt trong tệp chưa thêm được.");
+            if (skipped.Count > 0)
+                details.Add($"Bỏ qua dòng không phải gõ tắt: {MacroFile.Some(skipped)}.");
+            if (merged.AddedSymbols > 0)
+                details.Add($"{merged.AddedSymbols} gõ tắt có ký hiệu được lưu, nhưng bản này chưa đổi khi gõ.");
+            var said = string.Join(" ", details);
+            if (merged.Added > 0)
+            {
+                if (!Save(ToEntries(merged.Entries), $"Đã thêm {merged.Added} gõ tắt từ “{name}”." + (said.Length > 0 ? " " + said : ""))) return;
+            }
+            else
+            {
+                var note = merged.Differing.Count == 0 && merged.NoRoom == 0
+                    ? $"Không có gì để thêm từ “{name}”: bạn đã có mọi gõ tắt trong tệp."
+                    : $"Không thêm gõ tắt nào từ “{name}”.";
+                MainWindow.ShowNote(note + (said.Length > 0 ? " " + said : ""));
+            }
+            // Offered after Save, which forgets an older offer.
+            ShowFileDiffers(merged.Differing);
         }
 
-        void OnExport(object sender, RoutedEventArgs e)
+        static List<MacroEntry> ToEntries(IEnumerable<MacroPair> pairs) =>
+            pairs.Select(p => new MacroEntry { Key = p.Key, Text = p.Text }).ToList();
+
+        void ShowFileDiffers(List<MacroPair> differing)
         {
+            fileDiffers = differing != null && differing.Count > 0 ? differing : null;
+            FileDiffers.Visibility = fileDiffers == null ? Visibility.Collapsed : Visibility.Visible;
+            if (fileDiffers != null)
+                FileDiffersText.Text = $"Tệp ghi khác ở: {MacroFile.Some(fileDiffers.Select(p => p.Key).ToList())}.";
+        }
+
+        void OnTakeFromFile(object sender, RoutedEventArgs e)
+        {
+            if (fileDiffers == null) return;
+            var keys = fileDiffers.Select(p => p.Key).ToList();
+            var next = MacroFile.TakeFromFile(entries.Select(x => new MacroPair(x.Key, x.Text)), fileDiffers);
+            Save(ToEntries(next), $"Đã dùng chữ của tệp cho: {MacroFile.Some(keys)}.");
+        }
+
+        async void OnExport(object sender, RoutedEventArgs e)
+        {
+            var pairs = entries.Select(x => new MacroPair(x.Key, x.Text)).ToList();
+            var left = pairs.Count - MacroFile.UnikeyRows(pairs).Count;
+            // Which formats the picker offers: when rows would be left out,
+            // only the one the user confirmed.
+            const string txt = "Bảng gõ tắt UniKey (*.txt)|*.txt";
+            const string tsv = "Bảng gõ tắt đầy đủ, chia bằng Tab (*.tsv)|*.tsv";
+            var filter = txt + "|" + tsv;
+            var tabsFirst = false;
+            if (left > 0)
+            {
+                // Asked before the file is picked, whose dialog then confirms
+                // replacing one.
+                var ask = new Wpf.Ui.Controls.MessageBox
+                {
+                    Owner = Window.GetWindow(this),
+                    Title = "UniKey không đọc đủ bảng này",
+                    Content = new TextBlock
+                    {
+                        Text = $"{left} gõ tắt không vào được tệp UniKey: chữ tắt quá {MacroFile.UnikeyMaxKey} ký tự, dòng quá dài, có biểu tượng cảm xúc, hoặc bảng quá lớn. Lưu dạng Tab (*.tsv) thì giữ đủ.",
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    PrimaryButtonText = "Lưu dạng Tab",
+                    SecondaryButtonText = "Vẫn lưu cho UniKey",
+                    CloseButtonText = "Huỷ",
+                };
+                var answer = await ask.ShowDialogAsync();
+                if (answer == Wpf.Ui.Controls.MessageBoxResult.None) return;
+                tabsFirst = answer == Wpf.Ui.Controls.MessageBoxResult.Primary;
+                filter = tabsFirst ? tsv : txt;
+            }
             var dialog = new SaveFileDialog
             {
                 Title = "Lưu gõ tắt ra tệp",
-                FileName = "go-tat.tsv",
-                Filter = "Bảng gõ tắt (*.tsv)|*.tsv",
+                FileName = tabsFirst ? Path.ChangeExtension(MacroFile.FileName, ".tsv") : MacroFile.FileName,
+                Filter = filter,
             };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
-            try { File.WriteAllLines(dialog.FileName, entries.Select(x => x.Key + "\t" + x.Text), new UTF8Encoding(false)); }
+            var tabs = left > 0 ? tabsFirst : dialog.FilterIndex == 2;
+            try { File.WriteAllBytes(dialog.FileName, tabs ? MacroFile.WriteTabs(pairs) : MacroFile.Write(pairs)); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 MainWindow.ShowError("Không ghi được tệp này.");
                 return;
             }
-            MainWindow.ShowNote($"Đã lưu {entries.Count} gõ tắt ra {Path.GetFileName(dialog.FileName)}.");
+            var missing = tabs ? 0 : left;
+            var note = $"Đã lưu {pairs.Count - missing} gõ tắt ra {Path.GetFileName(dialog.FileName)}.";
+            if (missing > 0) note += $" {missing} gõ tắt không có trong tệp.";
+            MainWindow.ShowNote(note);
         }
     }
 }
