@@ -4512,10 +4512,13 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::CommitWith(c) => self.commit_with(ctx, c),
                 Plan::Imm(ch) => self.type_imm(ctx, ch),
                 Plan::ImmLine => {
+                    // The window Enter was typed in: the edit may make the
+                    // app move focus (EN_CHANGE), and Enter belongs here.
+                    let target = imm::focus();
                     self.end_line_in_window();
                     // Enter goes on to the app, behind the word: sent again,
                     // as an IMM32 app drops a key claimed and handed back.
-                    is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
+                    is_imm_emulated(ctx) && target.is_some_and(|h| repost::key(h, wparam, lparam))
                 }
                 Plan::Queue(key) => self.queue_key(ctx, key),
                 Plan::Recall => {
