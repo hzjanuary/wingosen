@@ -172,6 +172,11 @@ namespace NgoSen.Settings
         // with its line break, the rest as a row of its own.
         public const int UnikeyMaxKey = 15;
         const int UnikeyMaxLine = 1024 + 16 - 1;
+        // Unikey for Windows holds 8192 rows and 512 KB of keys and texts as
+        // 4-byte characters, each ended by a zero (said of 4.6 RC2, not
+        // checked here); past them it drops rows.
+        const int UnikeyMaxRows = 8192;
+        const int UnikeyMemory = 512 * 1024;
 
         /// The table as this window stored it: one `key<TAB>text` per line,
         /// for a copy that keeps every row.
@@ -180,16 +185,34 @@ namespace NgoSen.Settings
 
         // Unikey reads the rest of a longer line as a row of its own, and cuts
         // a longer key to one that may be another key: either could make a
-        // macro the user never had.
-        public static bool FitsUnikey(MacroPair p) =>
+        // macro the user never had. Its decoder drops characters beyond the
+        // Basic Multilingual Plane (emoji).
+        static bool FitsUnikey(MacroPair p) =>
             Encoding.UTF8.GetByteCount(p.Key) <= UnikeyMaxKey
-            && Encoding.UTF8.GetByteCount(p.Key) + 1 + Encoding.UTF8.GetByteCount(p.Text) + 2 <= UnikeyMaxLine;
+            && Encoding.UTF8.GetByteCount(p.Key) + 1 + Encoding.UTF8.GetByteCount(p.Text) + 2 <= UnikeyMaxLine
+            && !(p.Key + p.Text).Any(char.IsSurrogate);
 
-        /// The file Unikey reads, in UTF-8 as the header says. Rows Unikey
-        /// would misread are left out (`FitsUnikey`).
+        /// The rows Unikey reads as they are, in order: the Unikey file holds
+        /// these only.
+        public static List<MacroPair> UnikeyRows(IEnumerable<MacroPair> entries)
+        {
+            var kept = new List<MacroPair>();
+            long memory = 0;
+            foreach (var p in entries.Where(FitsUnikey))
+            {
+                var size = 4L * (p.Key.Length + 1 + p.Text.Length + 1);
+                if (kept.Count >= UnikeyMaxRows || memory + size > UnikeyMemory) continue;
+                memory += size;
+                kept.Add(p);
+            }
+            return kept;
+        }
+
+        /// The file Unikey reads, in UTF-8 as the header says, with the rows
+        /// it reads as they are (`UnikeyRows`).
         public static byte[] Write(IEnumerable<MacroPair> entries)
         {
-            var lines = new[] { Header }.Concat(entries.Where(FitsUnikey).Select(p => p.Key + ":" + p.Text));
+            var lines = new[] { Header }.Concat(UnikeyRows(entries).Select(p => p.Key + ":" + p.Text));
             return new UTF8Encoding(false).GetBytes(string.Join("\r\n", lines) + "\r\n");
         }
 

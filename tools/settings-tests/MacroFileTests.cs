@@ -83,11 +83,14 @@ static class MacroFileTests
         // Saved and read again, a table comes back the same.
         var table = new List<MacroPair> { new MacroPair("vn", "Việt Nam"), new MacroPair("g.h", "GitHub"), new MacroPair("url", "https://a.vn"),
             new MacroPair(">=", "≥"), new MacroPair("sp", " hai  khoảng "), new MacroPair("emo", "😀") };
-        var again = Parse(MacroFile.Decode(MacroFile.Write(table)));
+        var again = Parse(MacroFile.Decode(MacroFile.WriteTabs(table)));
         Check(Pairs(again) == Pairs(table), "round trip: " + Pairs(again));
         Check(Encoding.UTF8.GetString(MacroFile.Write(table)).StartsWith(MacroFile.Header + "\r\nvn:Việt Nam\r\n"), "Unikey layout");
 
         // A copy in tabs reads back whole; the Unikey file leaves out what Unikey would misread.
+        Check(Pairs(Parse(MacroFile.Decode(MacroFile.Write(table)))) == Pairs(table.Where(p => p.Key != "emo")), "emoji row left out");
+        var heavy = Enumerate(300, i => new MacroPair("k" + Letters(i), new string('a', 500)));
+        Check(MacroFile.UnikeyRows(heavy).Count == 259, "512 KB: " + MacroFile.UnikeyRows(heavy).Count);
         Check(Pairs(Parse(MacroFile.Decode(MacroFile.WriteTabs(table)))) == Pairs(table), "tab copy round trip");
         // fcitx5-unikey writes its header without a semicolon.
         Check(Pairs(Parse("DO NOT DELETE THIS LINE*** version=1 ***\nhn:Hà Nội\n")) == "hn=Hà Nội", "header without ;");
@@ -102,6 +105,8 @@ static class MacroFileTests
         Console.WriteLine(failed == 0 ? "all passed" : $"{failed} failed");
         return failed == 0 ? 0 : 1;
     }
+
+    static List<MacroPair> Enumerate(int n, Func<int, MacroPair> make) => Enumerable.Range(0, n).Select(make).ToList();
 
     static string Letters(int n)
     {

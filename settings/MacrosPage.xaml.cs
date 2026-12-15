@@ -401,27 +401,20 @@ namespace NgoSen.Settings
 
         async void OnExport(object sender, RoutedEventArgs e)
         {
-            var dialog = new SaveFileDialog
-            {
-                Title = "Lưu gõ tắt ra tệp",
-                FileName = MacroFile.FileName,
-                Filter = "Bảng gõ tắt UniKey (*.txt)|*.txt|Bảng gõ tắt đầy đủ, chia bằng Tab (*.tsv)|*.tsv",
-            };
-            if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
             var pairs = entries.Select(x => new MacroPair(x.Key, x.Text)).ToList();
-            var path = dialog.FileName;
-            var tabs = dialog.FilterIndex == 2;
-            var left = tabs ? 0 : pairs.Count(p => !MacroFile.FitsUnikey(p));
+            var left = pairs.Count - MacroFile.UnikeyRows(pairs).Count;
+            var tabsFirst = false;
             if (left > 0)
             {
-                // Asked before writing: the file may be a backup it replaces.
+                // Asked before the file is picked, whose dialog then confirms
+                // replacing one.
                 var ask = new Wpf.Ui.Controls.MessageBox
                 {
                     Owner = Window.GetWindow(this),
-                    Title = "Tệp UniKey sẽ thiếu gõ tắt",
+                    Title = "UniKey không đọc đủ bảng này",
                     Content = new TextBlock
                     {
-                        Text = $"{left} gõ tắt có chữ tắt quá {MacroFile.UnikeyMaxKey} ký tự hoặc dòng quá dài: UniKey đọc sai nên chúng không có trong tệp. Lưu dạng Tab (*.tsv) thì giữ đủ.",
+                        Text = $"{left} gõ tắt không vào được tệp UniKey: chữ tắt quá {MacroFile.UnikeyMaxKey} ký tự, dòng quá dài, có biểu tượng cảm xúc, hoặc bảng quá lớn. Lưu dạng Tab (*.tsv) thì giữ đủ.",
                         TextWrapping = TextWrapping.Wrap,
                     },
                     PrimaryButtonText = "Lưu dạng Tab",
@@ -430,21 +423,26 @@ namespace NgoSen.Settings
                 };
                 var answer = await ask.ShowDialogAsync();
                 if (answer == Wpf.Ui.Controls.MessageBoxResult.None) return;
-                if (answer == Wpf.Ui.Controls.MessageBoxResult.Primary)
-                {
-                    tabs = true;
-                    path = Path.ChangeExtension(path, ".tsv");
-                    left = 0;
-                }
+                tabsFirst = answer == Wpf.Ui.Controls.MessageBoxResult.Primary;
             }
-            try { File.WriteAllBytes(path, tabs ? MacroFile.WriteTabs(pairs) : MacroFile.Write(pairs)); }
+            var dialog = new SaveFileDialog
+            {
+                Title = "Lưu gõ tắt ra tệp",
+                FileName = tabsFirst ? Path.ChangeExtension(MacroFile.FileName, ".tsv") : MacroFile.FileName,
+                Filter = "Bảng gõ tắt UniKey (*.txt)|*.txt|Bảng gõ tắt đầy đủ, chia bằng Tab (*.tsv)|*.tsv",
+                FilterIndex = tabsFirst ? 2 : 1,
+            };
+            if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+            var tabs = dialog.FilterIndex == 2;
+            try { File.WriteAllBytes(dialog.FileName, tabs ? MacroFile.WriteTabs(pairs) : MacroFile.Write(pairs)); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 MainWindow.ShowError("Không ghi được tệp này.");
                 return;
             }
-            var note = $"Đã lưu {pairs.Count - left} gõ tắt ra {Path.GetFileName(path)}.";
-            if (left > 0) note += $" {left} gõ tắt không có trong tệp.";
+            var missing = tabs ? 0 : left;
+            var note = $"Đã lưu {pairs.Count - missing} gõ tắt ra {Path.GetFileName(dialog.FileName)}.";
+            if (missing > 0) note += $" {missing} gõ tắt không có trong tệp.";
             MainWindow.ShowNote(note);
         }
     }
