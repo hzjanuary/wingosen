@@ -63,6 +63,11 @@ impl Feed {
         self.edit_control
     }
 
+    /// The caret, in UTF-16 units into `text`.
+    pub fn caret(&self) -> usize {
+        self.caret
+    }
+
     /// The character after the caret. Some feeds keep stale text there
     /// (VS Code), so it is only good for leaving a word alone.
     pub fn char_after(&self) -> Option<char> {
@@ -166,6 +171,28 @@ pub fn scintilla_caret(hwnd: HWND) -> Option<(isize, isize)> {
         let pos = SendMessageW(hwnd, SCI_GETCURRENTPOS, None, None).0;
         Some((document, pos))
     }
+}
+
+/// Where the caret is, exactly: a Scintilla editor's document and position,
+/// or an Edit control's UTF-16 offset (document 0). None with a selection in
+/// an Edit control, and in other windows.
+pub fn window_caret(hwnd: HWND) -> Option<(isize, isize)> {
+    if let Some(caret) = scintilla_caret(hwnd) {
+        return Some(caret);
+    }
+    if !is_edit_class(hwnd) {
+        return None;
+    }
+    let (mut start, mut end) = (0u32, 0u32);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            EM_GETSEL,
+            Some(WPARAM(&mut start as *mut u32 as usize)),
+            Some(LPARAM(&mut end as *mut u32 as isize)),
+        )
+    };
+    (start == end).then_some((0, end as isize))
 }
 
 /// Deletes `chars` characters before a Scintilla editor's caret and inserts
