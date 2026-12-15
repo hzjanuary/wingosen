@@ -165,6 +165,14 @@ def main():
     if a.cases == 'symbols' and any(v.split('=')[0].lower() in ('doublehyphentoemdash', 'macros') for v in a.set or []):
         # The suite sets the first itself and puts it back; the second must be on.
         ap.error('--cases symbols sets DoubleHyphenToEmDash and needs Macros on: neither takes --set')
+    if a.cases == 'symbols' and any(v.split('=')[0].lower() == 'capitalizestartoftext' for v in a.set or []):
+        ap.error('--cases symbols needs CapitalizeStartOfText off: it takes no --set for it')
+    if a.cases == 'symbols' and not set(a.apps.split(',')) <= SYMBOL_APPS:
+        # Only routes that replace them; others type the keys as they are.
+        ap.error(f'--cases symbols takes these apps only: {",".join(sorted(SYMBOL_APPS))}')
+    if a.cases == 'symbols' and ime.setting('CapitalizeStartOfText') not in ('', '0'):
+        # Its cases start lowercase at the start of the field.
+        ap.error('--cases symbols needs CapitalizeStartOfText unset or 0 on the VM')
     settings = ime.parse_settings(a.set)
     # The guess suites are the same keys with Đoán dấu's switches on and off:
     # guess-off is the control of guess. GATED suites rely on words shown as
@@ -238,9 +246,6 @@ def main():
         raise RuntimeError('shorthand counts not saved')
     # The suite writes its own macro table: as found afterwards.
     saved_dash = None
-    if a.cases == 'symbols' and not set(a.apps.split(',')) <= SYMBOL_APPS:
-        # Only routes that replace them; others type the keys as they are.
-        ap.error(f'--cases symbols takes these apps only: {",".join(sorted(SYMBOL_APPS))}')
     if a.cases == 'symbols':
         if ime.setting('Macros') not in ('', '1'):
             # Its cases expand macros: switched off, a working build fails them.
