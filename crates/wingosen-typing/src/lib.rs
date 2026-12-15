@@ -1659,9 +1659,11 @@ fn passes_to_linux(exe: &str) -> bool {
 ///
 /// Each console has a conhost.exe. Usually the program that made the
 /// console is its parent; started as `conhost.exe cmd.exe`, the conhost is
-/// cmd's parent instead. A program runs in the console of its nearest
-/// ancestor (itself included) that is a conhost or made one: ssh started
-/// with `start` from cmd makes its own window and is not cmd's.
+/// cmd's parent instead. Walking up from a program (itself included), the
+/// first process that is a conhost, is a conhost's child or made exactly
+/// one conhost names its console: ssh started with `start` from cmd makes
+/// its own window and is not cmd's. A process that made several conhosts
+/// cannot tell which one is its own: 0x08 then, as before.
 pub fn classic_console_erase<'a>(procs: impl IntoIterator<Item = (u32, u32, &'a str)>, own: u32) -> ConsoleErase {
     let procs: Vec<_> = procs.into_iter().collect();
     let parent = |pid: u32| procs.iter().find(|p| p.0 == pid).map(|p| p.1);
@@ -1672,10 +1674,20 @@ pub fn classic_console_erase<'a>(procs: impl IntoIterator<Item = (u32, u32, &'a 
         // A parent id may be reused after its process ends: the walk is
         // bounded, so a loop cannot hang it.
         for _ in 0..32 {
-            if let Some(&(host, _)) = hosts.iter().find(|h| h.0 == pid || h.1 == pid) {
-                return host == own;
+            if hosts.iter().any(|h| h.0 == pid) {
+                return pid == own;
             }
-            match parent(pid) {
+            let up = parent(pid);
+            if let Some(p) = up
+                && hosts.iter().any(|h| h.0 == p)
+            {
+                return p == own;
+            }
+            let mut made = hosts.iter().filter(|h| h.1 == pid);
+            if let Some(&(host, _)) = made.next() {
+                return made.next().is_none() && host == own;
+            }
+            match up {
                 Some(p) if p != 0 && p != pid => pid = p,
                 _ => return false,
             }
@@ -2718,6 +2730,23 @@ mod tests {
         ];
         assert_eq!(classic_console_erase(explicit, 51), del);
         assert_eq!(classic_console_erase(explicit, 61), bs);
+        // Nested: PowerShell 72 runs in conhost 71 (`conhost.exe
+        // powershell.exe`) and starts `conhost.exe cmd.exe` (81, 82). ssh run
+        // in PowerShell's window is in 71's console, not 81's.
+        let nested = [
+            (70, 1, "explorer.exe"),
+            (71, 70, "conhost.exe"),
+            (72, 71, "powershell.exe"),
+            (81, 72, "conhost.exe"),
+            (82, 81, "cmd.exe"),
+            (73, 72, "ssh.exe"),
+        ];
+        assert_eq!(classic_console_erase(nested, 71), del);
+        assert_eq!(classic_console_erase(nested, 81), bs);
+        // cmd 90 made its console (91) and started `conhost.exe x` (92):
+        // which conhost is cmd's own cannot be told, so ssh changes nothing.
+        let two = [(90, 1, "cmd.exe"), (91, 90, "conhost.exe"), (92, 90, "conhost.exe"), (93, 90, "ssh.exe")];
+        assert_eq!(classic_console_erase(two, 91), bs);
         // Git Bash's bash.exe reads the console itself.
         assert_eq!(classic_console_erase(with(&[(20, 10, "bash.exe")]), 11), bs);
         // Parent ids that loop (reused ids) end the walk.

@@ -202,15 +202,31 @@ pub fn console_erase() -> wingosen_typing::ConsoleErase {
     if classic { wingosen_typing::ConsoleErase::Backspace } else { wingosen_typing::ConsoleErase::Del }
 }
 
+thread_local! {
+    static CLASSIC_ERASE: std::cell::Cell<Option<wingosen_typing::ConsoleErase>> = const { std::cell::Cell::new(None) };
+}
+
 /// The classic console's erase character now: DEL while ssh or WSL runs in
-/// it (`classic_console_erase`). Read from a process snapshot at each
-/// rewrite: ssh may have ended a moment ago. 0x08 when it cannot be read.
+/// it (`classic_console_erase`). A process snapshot takes ~8 ms (measured,
+/// Windows 10 VM), so it is read once after `console_may_change`, not at
+/// every rewrite. 0x08 when it cannot be read.
 pub fn classic_console_erase_now() -> wingosen_typing::ConsoleErase {
+    if let Some(erase) = CLASSIC_ERASE.get() {
+        return erase;
+    }
     let start = std::time::Instant::now();
-    let erase = read_classic_console_erase();
+    let read = read_classic_console_erase();
     // Time only: the process list is not logged.
-    detail(&format!("console: erase {erase:?} read in {} us", start.elapsed().as_micros()));
-    erase.unwrap_or(wingosen_typing::ConsoleErase::Backspace)
+    detail(&format!("console: erase {read:?} read in {} us", start.elapsed().as_micros()));
+    let erase = read.unwrap_or(wingosen_typing::ConsoleErase::Backspace);
+    CLASSIC_ERASE.set(Some(erase));
+    erase
+}
+
+/// A program may have started or ended in the console: at Enter, at a
+/// shortcut (Ctrl+C, Ctrl+D) and when the console gets the focus.
+pub fn console_may_change() {
+    CLASSIC_ERASE.set(None);
 }
 
 fn read_classic_console_erase() -> Option<wingosen_typing::ConsoleErase> {

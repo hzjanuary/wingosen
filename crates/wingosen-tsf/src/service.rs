@@ -1175,6 +1175,9 @@ impl TextService_Impl {
             self.inner.borrow_mut().window_back = true;
         }
         if self.console_on() {
+            if vk == VK_RETURN.0 as usize || modifier_down() {
+                config::console_may_change();
+            }
             // Only keys that consult the engine sync it: syncing on Backspace
             // after a Space would drop the keys of the word it brings back.
             // Enter ends the word too, with no macro: the console runs the
@@ -1778,7 +1781,7 @@ impl TextService_Impl {
             inner.word.set_line_macros(true);
             new
         };
-        let text = console_rewrite(&old, &new, self.console_erase_now());
+        let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
         let done = self.commit_text(ctx, &text);
         // A new line starts, rewritten or not.
         self.inner.borrow_mut().tail.reset();
@@ -1786,11 +1789,12 @@ impl TextService_Impl {
         config::detail(&format!("console: line end, send {} units, {}", text.encode_utf16().count(), yes_no(done)));
     }
 
-    /// The erase character for this console now: the classic console's
-    /// depends on what runs in it.
-    fn console_erase_now(&self) -> ConsoleErase {
+    /// The erase character for turning `old` into `new` in this console:
+    /// the classic console's depends on what runs in it, looked up only when
+    /// something is erased.
+    fn console_erase_for(&self, old: &str, new: &str) -> ConsoleErase {
         match self.inner.borrow().console_erase {
-            ConsoleErase::Backspace => config::classic_console_erase_now(),
+            ConsoleErase::Backspace if suffix_edit(old, new).0 > 0 => config::classic_console_erase_now(),
             erase => erase,
         }
     }
@@ -1799,7 +1803,7 @@ impl TextService_Impl {
         let start = std::time::Instant::now();
         let old = self.inner.borrow().tail.word().to_owned();
         let new = self.inner.borrow_mut().word.type_key(ch, &old).to_owned();
-        let text = console_rewrite(&old, &new, self.console_erase_now());
+        let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
         let done = self.commit_text(ctx, &text);
         {
             let mut inner = self.inner.borrow_mut();
@@ -4345,6 +4349,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.console_del = config::console_del();
                     inner.force_console = config::listed_console();
                     inner.console_erase = config::console_erase();
+                    config::console_may_change();
                     inner.lock_key = config::lock_word_key();
                     inner.convert_key = config::convert_key();
                     inner.quick_options = config::quick_options();
@@ -5247,6 +5252,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 
     fn OnSetFocus(&self, focus: Ref<ITfDocumentMgr>, _prev: Ref<ITfDocumentMgr>) -> Result<()> {
         guard("ThreadMgr OnSetFocus", || {
+            config::console_may_change();
             self.focus_changed(focus.as_ref());
             Ok(())
         })
