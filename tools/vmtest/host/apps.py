@@ -410,7 +410,9 @@ APPS = {a.name: a for a in [
     App('conhost11', 'psconsole', r"Copy-Item $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe C:\t\psconsole.exe -Force; "
         r"Start-Process conhost.exe 'C:\t\psconsole.exe -NoLogo -NoProfile'", 4),
     App('cmdcon', 'cmdconsole', r"Copy-Item $env:SystemRoot\System32\cmd.exe C:\t\cmdconsole.exe -Force; "
-        r"Start-Process C:\t\cmdconsole.exe", 4),
+        r"Start-Process C:\t\cmdconsole.exe", 4,
+        # Ctrl+A selects screen text in cmd, not the line: Escape clears it.
+        clear=lambda: (key('ESC'), time.sleep(0.3))),
     # Windows 10's Start search box sits at the bottom left.
     App('start10', 'SearchApp', '$null', 0, prep=_start_prep, field=(0.12, 0.96), read=_start_read,
         maximize=False, close=lambda: key('ESC')),
