@@ -1188,11 +1188,15 @@ impl TextService_Impl {
         // keys: both keep the keys as typed.
         if (!composed && self.inner.borrow().composition.is_some())
             || (composed && (self.rewrites_committed(ctx) || self.web_terminal_here()))
+            // Office's fields (Excel's cell editor among them) take rewrites
+            // only through the paths made for them.
+            || config::office_app()
         {
             return None;
         }
-        // An address stays as typed, as on Linux.
-        if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) {
+        // An address stays as typed, as on Linux, and so does a number: the
+        // field may drop the text after the key is gone.
+        if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) || self.field_has_scope(ctx, &NO_RETYPE_SCOPES) == Some(true) {
             return None;
         }
         let (key, text) = wingosen_typing::symbol_candidates(&run)
@@ -1318,11 +1322,16 @@ impl TextService_Impl {
             }
             let sink: ITfCompositionSink = this.to_interface();
             match rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to) {
-                Ok(Some(shown)) => {
-                    // Written: the Space is in the text.
-                    done2.set(true);
-                    if !shown {
+                Ok(Some(true)) => done2.set(true),
+                Ok(Some(false)) => {
+                    // The key still there: the app took nothing, and the
+                    // Space goes on to it. Unread, it is taken as written.
+                    let kept = symbol_at_caret(&ctx2, ec, &edit.run).ok().flatten().is_some();
+                    if kept {
+                        config::log("symbol macro: composition left the text as it was");
+                    } else {
                         config::log("symbol macro: composed, not read back");
+                        done2.set(true);
                     }
                 }
                 written => config::log(&format!("symbol macro: not composed: {written:?}")),
