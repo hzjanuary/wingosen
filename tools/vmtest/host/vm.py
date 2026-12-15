@@ -222,10 +222,18 @@ def start_agent():
     b = base64.b64encode(_AGENT.encode()).decode()
     return sysps(r'''mkdir C:\t -Force|Out-Null; icacls C:\t /grant "Users:(OI)(CI)F"|Out-Null
 [IO.File]::WriteAllBytes('C:\t\agent.ps1',[Convert]::FromBase64String("''' + b + r'''"))
-$a=New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless powershell.exe -Sta -NoProfile -ExecutionPolicy Bypass -File C:\t\agent.ps1'
+$args='-Sta -NoProfile -ExecutionPolicy Bypass -File C:\t\agent.ps1'
+# Windows 10's headless conhost cannot start console children (they fail
+# with STATUS_DLL_INIT_FAILED, so Add-Type's csc.exe never runs): there the
+# agent gets a hidden window of its own instead.
+if([Environment]::OSVersion.Version.Build -lt 22000){ $a=New-ScheduledTaskAction -Execute powershell.exe -Argument "-WindowStyle Hidden $args" }
+else{ $a=New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless powershell.exe $args" }
 $p=New-ScheduledTaskPrincipal -UserId ''' + VM_USER + r''' -LogonType Interactive
 $s=New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0
 Stop-ScheduledTask probe -ea 0
+# Stopping the task ends its conhost, not always the agent under it; an old
+# agent left running would answer calls meant for the new one.
+Get-CimInstance Win32_Process | ? { $_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*agent.ps1*' } | % { Stop-Process -Id $_.ProcessId -Force -ea 0 }
 Register-ScheduledTask -Force -TaskName probe -Action $a -Principal $p -Settings $s|Out-Null; Start-ScheduledTask probe; (Get-ScheduledTask probe).State''')
 
 

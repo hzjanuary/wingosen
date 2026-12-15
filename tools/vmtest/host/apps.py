@@ -399,6 +399,21 @@ APPS = {a.name: a for a in [
     App('discord', 'Discord', r"Start-Process $env:LOCALAPPDATA\Discord\Update.exe '--processStart Discord.exe'", 10,
         prep=_discord_prep, field=(0.519, 0.278), signed_in=True,
         verify=lambda: _check_header('discord-add-friend', (448, 98, 640, 124))),
+    # Windows 10: WordPad's RichEdit, and a console window of its own. The
+    # console runs a copy of powershell.exe under another name, so closing
+    # it cannot stop the kit's agent.
+    # The click lands right of the first line, at its end.
+    App('wordpad', 'wordpad', 'Start-Process write.exe', 4, field=(0.9, 0.25)),
+    App('conhost', 'psconsole', r"Copy-Item $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe C:\t\psconsole.exe -Force; "
+        r"Start-Process C:\t\psconsole.exe '-NoLogo -NoProfile'", 4),
+    # Windows 11 opens consoles in Windows Terminal; conhost.exe forces the classic window.
+    App('conhost11', 'psconsole', r"Copy-Item $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe C:\t\psconsole.exe -Force; "
+        r"Start-Process conhost.exe 'C:\t\psconsole.exe -NoLogo -NoProfile'", 4),
+    App('cmdcon', 'cmdconsole', r"Copy-Item $env:SystemRoot\System32\cmd.exe C:\t\cmdconsole.exe -Force; "
+        r"Start-Process C:\t\cmdconsole.exe", 4),
+    # Windows 10's Start search box sits at the bottom left.
+    App('start10', 'SearchApp', '$null', 0, prep=_start_prep, field=(0.12, 0.96), read=_start_read,
+        maximize=False, close=lambda: key('ESC')),
     App('start', 'SearchHost', '$null', 0, prep=_start_prep, field=(0.25, 0.133), read=_start_read,
         maximize=False, close=lambda: key('ESC')),
     _swing('area'),
@@ -409,7 +424,7 @@ APPS = {a.name: a for a in [
 vm.CHAT_PROCS.update(a.proc for a in APPS.values() if a.signed_in)
 
 # Zalo starts with Windows and raises its window over the app under test.
-ALL_PROCS = ('Notepad,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,'
+ALL_PROCS = ('Notepad,wordpad,psconsole,cmdconsole,notepad++,Code,msedge,chrome,wpfprobe,electron,Obsidian,marktext,Zalo,WindowsTerminal,alacritty,warp,'
              'javaw,idea64,WINWORD,EXCEL,POWERPNT,firefox,wps,soffice,soffice.bin,Telegram,slack,ms-teams,Discord')
 
 
@@ -490,7 +505,8 @@ def ready(name):
     click(*app.field)
     time.sleep(0.3)
     fg = foreground()
-    if fg != app.proc:
+    # Windows 10 names its Notepad process in lowercase.
+    if fg.lower() != app.proc.lower():
         raise RuntimeError(f'{name}: keys go to {fg!r}, not {app.proc!r}')
     clear(app)
     return app
