@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_LEFT, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsWindowUnicode,
+    GW_OWNER, GetWindow, IsWindowUnicode,
     GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
 };
@@ -98,6 +98,16 @@ pub fn is_chromium(hwnd: HWND) -> bool {
     let mut class = [0u16; 32];
     let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
     String::from_utf16_lossy(&class[..n]).starts_with("Chrome_")
+}
+
+/// Whether the window is a popup owned by another: in a browser, a bar of
+/// its own such as Edge's find bar (style 0x96000000, owned by the browser
+/// window; measured on Windows 11), not the window pages and the address
+/// bar are in.
+pub fn is_owned_popup(hwnd: HWND) -> bool {
+    const WS_POPUP: u32 = 0x8000_0000;
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+    style & WS_POPUP != 0 && unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok_and(|o| !o.is_invalid())
 }
 
 const SCI_BEGINUNDOACTION: u32 = 2078;
