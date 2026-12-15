@@ -124,6 +124,8 @@ SYMBOL_SENTENCES = [
     (['>=', 'LEFT', 'RIGHT', ' '], '>= '),
     # No such key: as typed.
     ('>=x ', '>=x '),
+    # A key mistyped and taken off with Backspace, as on Linux.
+    (['>x', 'BS', '= '], '\u2265 '),
     # Typed over a selection: the editor types `>` in its place.
     (['x', 'CTRL+a', '>= '], '\u2265 '),
     # Double hyphens still give a dash, and Space after them is a Space.
