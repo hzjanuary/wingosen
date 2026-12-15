@@ -203,22 +203,14 @@ pub fn console_erase() -> wingosen_typing::ConsoleErase {
 }
 
 /// The classic console's erase character now: DEL while ssh or WSL runs in
-/// it (`classic_console_erase`). Read from a process snapshot at most once a
-/// second, as each tone key rewrites the word. 0x08 when it cannot be read.
+/// it (`classic_console_erase`). Read from a process snapshot at each
+/// rewrite: ssh may have ended a moment ago. 0x08 when it cannot be read.
 pub fn classic_console_erase_now() -> wingosen_typing::ConsoleErase {
-    use std::cell::Cell;
-    use std::time::{Duration, Instant};
-    thread_local! {
-        static LAST: Cell<Option<(Instant, wingosen_typing::ConsoleErase)>> = const { Cell::new(None) };
-    }
-    if let Some((at, erase)) = LAST.get()
-        && at.elapsed() < Duration::from_secs(1)
-    {
-        return erase;
-    }
-    let erase = read_classic_console_erase().unwrap_or(wingosen_typing::ConsoleErase::Backspace);
-    LAST.set(Some((Instant::now(), erase)));
-    erase
+    let start = std::time::Instant::now();
+    let erase = read_classic_console_erase();
+    // Time only: the process list is not logged.
+    detail(&format!("console: erase {erase:?} read in {} us", start.elapsed().as_micros()));
+    erase.unwrap_or(wingosen_typing::ConsoleErase::Backspace)
 }
 
 fn read_classic_console_erase() -> Option<wingosen_typing::ConsoleErase> {

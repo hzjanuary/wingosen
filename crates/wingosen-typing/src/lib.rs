@@ -1648,31 +1648,38 @@ pub enum ConsoleErase {
 fn passes_to_linux(exe: &str) -> bool {
     let exe = exe.to_ascii_lowercase();
     let Some(stem) = exe.strip_suffix(".exe") else { return false };
-    matches!(stem, "ssh" | "wsl" | "debian" | "kali" | "opensuse-leap" | "opensuse-tumbleweed")
+    matches!(stem, "ssh" | "wsl" | "debian" | "kali" | "alpine" | "opensuse-leap" | "opensuse-tumbleweed")
         || stem.strip_prefix("ubuntu").is_some_and(|v| v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
 }
 
 /// The erase character for the classic console, given the running
 /// processes as (pid, parent pid, executable name) and `root`, the process
-/// that made the console (conhost's parent): the programs run in the console
-/// descend from it. 0x08 for cmd and PowerShell, DEL while ssh or WSL runs
-/// there.
+/// that made this console (this conhost's parent). 0x08 for cmd and
+/// PowerShell, DEL while ssh or WSL runs in this console.
+///
+/// Each console has a conhost.exe, whose parent made it. A program runs in
+/// the console of its nearest ancestor (itself included) that made one: ssh
+/// started with `start` from cmd makes its own window and is not cmd's.
 pub fn classic_console_erase<'a>(procs: impl IntoIterator<Item = (u32, u32, &'a str)>, root: u32) -> ConsoleErase {
     let procs: Vec<_> = procs.into_iter().collect();
     let parent = |pid: u32| procs.iter().find(|p| p.0 == pid).map(|p| p.1);
-    let under_root = |mut pid: u32| {
+    let makers: Vec<u32> =
+        procs.iter().filter(|p| p.2.eq_ignore_ascii_case("conhost.exe")).map(|p| p.1).collect();
+    let in_this_console = |mut pid: u32| {
         // A parent id may be reused after its process ends: the walk is
         // bounded, so a loop cannot hang it.
         for _ in 0..32 {
+            if makers.contains(&pid) {
+                return pid == root;
+            }
             match parent(pid) {
-                Some(p) if p == root => return true,
                 Some(p) if p != 0 && p != pid => pid = p,
                 _ => return false,
             }
         }
         false
     };
-    let remote = procs.iter().any(|&(pid, _, exe)| passes_to_linux(exe) && under_root(pid));
+    let remote = procs.iter().any(|&(pid, _, exe)| passes_to_linux(exe) && in_this_console(pid));
     if remote { ConsoleErase::Del } else { ConsoleErase::Backspace }
 }
 
@@ -2671,7 +2678,8 @@ mod tests {
     fn classic_console_erases_with_del_under_ssh_or_wsl() {
         let bs = ConsoleErase::Backspace;
         let del = ConsoleErase::Del;
-        // cmd (10) made the console; explorer (1) started it.
+        // cmd (10) made the console (its conhost is 11); explorer (1)
+        // started it.
         let base = [(1, 0, "explorer.exe"), (10, 1, "cmd.exe"), (11, 10, "conhost.exe")];
         let with = |extra: &[(u32, u32, &'static str)]| base.iter().chain(extra).copied().collect::<Vec<_>>();
         assert_eq!(classic_console_erase(with(&[]), 10), bs);
@@ -2681,6 +2689,15 @@ mod tests {
         assert_eq!(classic_console_erase(with(&[(20, 10, "wsl.exe")]), 10), del);
         assert_eq!(classic_console_erase(with(&[(20, 10, "ubuntu2204.exe")]), 10), del);
         assert_eq!(classic_console_erase(with(&[(20, 10, "ubuntu.exe")]), 10), del);
+        assert_eq!(classic_console_erase(with(&[(20, 10, "Alpine.exe")]), 10), del);
+        // `start ssh` from cmd: ssh makes its own console (conhost 21) and
+        // is not in cmd's.
+        let started = [(20, 10, "ssh.exe"), (21, 20, "conhost.exe")];
+        assert_eq!(classic_console_erase(with(&started), 10), bs);
+        // ...and in ssh's own window it is.
+        assert_eq!(classic_console_erase(with(&started), 20), del);
+        // A shortcut that starts ssh straight into a new console.
+        assert_eq!(classic_console_erase([(1, 0, "explorer.exe"), (5, 1, "ssh.exe"), (6, 5, "conhost.exe")], 5), del);
         assert_eq!(classic_console_erase(with(&[(20, 10, "ubuntutools.exe")]), 10), bs);
         // ssh in another console window (made by 30) does not count here.
         assert_eq!(classic_console_erase(with(&[(30, 1, "powershell.exe"), (31, 30, "ssh.exe")]), 10), bs);
@@ -2688,6 +2705,8 @@ mod tests {
         assert_eq!(classic_console_erase(with(&[(20, 10, "bash.exe")]), 10), bs);
         // Parent ids that loop (reused ids) end the walk.
         assert_eq!(classic_console_erase([(40, 41, "ssh.exe"), (41, 40, "x.exe")], 10), bs);
+        // No conhost in the list: nothing counts as this console.
+        assert_eq!(classic_console_erase([(10, 1, "cmd.exe"), (20, 10, "ssh.exe")], 10), bs);
     }
 
     #[test]
