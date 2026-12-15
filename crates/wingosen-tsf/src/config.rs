@@ -150,6 +150,18 @@ pub fn console_del() -> bool {
 /// Discord does better with a composition: it redraws on every deletion.
 const AS_KEYS_PROCS: &str = "zalo.exe";
 
+/// Chromium browsers, whose address bar is a URL field of the browser's
+/// own (`TextService::compose_in_chromium`); Cốc Cốc's is browser.exe.
+/// Electron and WebView2 apps have none.
+const BROWSER_PROCS: &str = "msedge.exe chrome.exe brave.exe vivaldi.exe opera.exe browser.exe";
+
+/// Whether this process is a Chromium browser (BrowserProcs overrides the
+/// list). Read once: the process does not change.
+pub fn browser_process() -> bool {
+    static BROWSER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *BROWSER.get_or_init(|| listed(&w!("BrowserProcs"), BROWSER_PROCS))
+}
+
 pub fn listed_as_keys() -> bool {
     listed(&w!("AsKeysProcs"), AS_KEYS_PROCS)
 }
