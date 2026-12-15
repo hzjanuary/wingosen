@@ -29,6 +29,7 @@ const ES_UPPERCASE: i32 = 0x0008;
 const ES_LOWERCASE: i32 = 0x0010;
 const ES_NUMBER: i32 = 0x2000;
 const ES_AUTOVSCROLL: i32 = 0x0040;
+const WS_VSCROLL_BIT: i32 = 0x0020_0000;
 const ES_MULTILINE: i32 = 0x0004;
 
 /// RECONVERTSTRING from imm.h. Offsets of the composition and target are in
@@ -333,12 +334,14 @@ fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
 /// gets past. Single-line fields are left out: dialogs filter their keys in
 /// code (file names refuse `/`) and may cut text at their width. So are
 /// ANSI controls: a code page may not hold the rewrite, and what is stored
-/// then could not be taken back. And boxes that do not scroll down: one
-/// may take the word and refuse the separator past its last line.
+/// then could not be taken back. And boxes that do not scroll down (neither
+/// ES_AUTOVSCROLL nor a vertical scroll bar; Windows 10's Notepad has only
+/// the bar): one may take the word and refuse the separator past its last
+/// line.
 pub fn edit_takes_rewrites(hwnd: HWND) -> bool {
     let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
     style & ES_MULTILINE != 0
-        && style & ES_AUTOVSCROLL != 0
+        && style & (ES_AUTOVSCROLL | WS_VSCROLL_BIT) != 0
         && style & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE) == 0
         && unsafe { IsWindowUnicode(hwnd) }.as_bool()
 }
