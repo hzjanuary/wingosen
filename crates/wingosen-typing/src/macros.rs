@@ -133,10 +133,17 @@ pub fn set_macros(on: bool, capitalize: bool, lines: Vec<String>) {
     if shared.source.as_ref() == Some(&source) {
         return;
     }
-    let entries = parse_table(&source.lines);
+    let entries = live_entries(parse_table(&source.lines));
     shared.macros = (source.on && !entries.is_empty()).then(|| Macros::new(entries, source.capitalize));
     shared.source = Some(source);
     GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The entries the engine gets. Keys with symbols are stored but not
+/// replaced while typing yet; given to the engine they would only hold back
+/// its fixes (a key `w.x` keeps `nguoif w` as typed).
+fn live_entries(entries: Vec<(String, String)>) -> Vec<(String, String)> {
+    entries.into_iter().filter(|(key, _)| !symbol_key(key)).collect()
 }
 
 /// Tells every word to give its engine the expansions again.
@@ -236,6 +243,12 @@ mod tests {
         assert!(!valid_abbreviation(&">".repeat(MAX_WORD_CHARS + 1)));
         let table = parse_table(&lines(&[">=\t≥", "g.h\tGitHub"]));
         assert_eq!(table.len(), 2);
+    }
+
+    #[test]
+    fn keys_with_symbols_stay_out_of_the_engine_for_now() {
+        let table = parse_table(&lines(&["vn\tViệt Nam", "w.x\tX", ">=\t≥"]));
+        assert_eq!(live_entries(table), [("vn".to_string(), "Việt Nam".to_string())]);
     }
 
     #[test]

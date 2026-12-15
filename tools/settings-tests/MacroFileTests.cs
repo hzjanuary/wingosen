@@ -87,6 +87,13 @@ static class MacroFileTests
         Check(Pairs(again) == Pairs(table), "round trip: " + Pairs(again));
         Check(Encoding.UTF8.GetString(MacroFile.Write(table)).StartsWith(MacroFile.Header + "\r\nvn:Việt Nam\r\n"), "Unikey layout");
 
+        // A copy in tabs reads back whole; Unikey's limits are counted.
+        Check(Pairs(Parse(MacroFile.Decode(MacroFile.WriteTabs(table)))) == Pairs(table), "tab copy round trip");
+        Check(MacroFile.UnikeyLoses(table) == 0, "short table fits Unikey");
+        var longKey = new List<MacroPair> { new MacroPair(new string('a', 16), "x"), new MacroPair("đđđđđđđđ", "y") };
+        Check(MacroFile.UnikeyLoses(longKey) == 2, "long keys: " + MacroFile.UnikeyLoses(longKey));
+        Check(MacroFile.UnikeyLoses(full) == MacroRules.MaxEntries - MacroFile.UnikeyMaxEntries, "rows past 1024");
+
         Console.WriteLine(failed == 0 ? "all passed" : $"{failed} failed");
         return failed == 0 ? 0 : 1;
     }

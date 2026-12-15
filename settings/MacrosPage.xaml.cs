@@ -403,16 +403,22 @@ namespace NgoSen.Settings
             {
                 Title = "Lưu gõ tắt ra tệp",
                 FileName = MacroFile.FileName,
-                Filter = "Bảng gõ tắt UniKey, EVKey (*.txt)|*.txt|Mọi tệp (*.*)|*.*",
+                Filter = "Bảng gõ tắt UniKey, EVKey (*.txt)|*.txt|Bảng gõ tắt đầy đủ, chia bằng Tab (*.tsv)|*.tsv",
             };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
-            try { File.WriteAllBytes(dialog.FileName, MacroFile.Write(entries.Select(x => new MacroPair(x.Key, x.Text)))); }
+            var pairs = entries.Select(x => new MacroPair(x.Key, x.Text)).ToList();
+            var tabs = dialog.FilterIndex == 2;
+            try { File.WriteAllBytes(dialog.FileName, tabs ? MacroFile.WriteTabs(pairs) : MacroFile.Write(pairs)); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 MainWindow.ShowError("Không ghi được tệp này.");
                 return;
             }
-            MainWindow.ShowNote($"Đã lưu {entries.Count} gõ tắt ra {Path.GetFileName(dialog.FileName)}.");
+            var note = $"Đã lưu {entries.Count} gõ tắt ra {Path.GetFileName(dialog.FileName)}.";
+            var loses = tabs ? 0 : MacroFile.UnikeyLoses(pairs);
+            if (loses > 0)
+                note += $" UniKey chỉ đọc chữ tắt tối đa {MacroFile.UnikeyMaxKey} ký tự và {MacroFile.UnikeyMaxEntries} dòng: {loses} gõ tắt sẽ thiếu hoặc bị cắt khi mở bằng UniKey. Lưu dạng Tab (*.tsv) để giữ đủ.";
+            MainWindow.ShowNote(note);
         }
     }
 }

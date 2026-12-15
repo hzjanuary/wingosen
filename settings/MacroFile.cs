@@ -163,6 +163,21 @@ namespace NgoSen.Settings
             own.Select(p => new MacroPair(p.Key,
                 differing.FirstOrDefault(d => MacroRules.SameKey(d.Key, p.Key))?.Text ?? p.Text)).ToList();
 
+        // What Unikey's reader keeps (unikey/mactab.cpp in fcitx5-unikey):
+        // longer keys are cut, later lines dropped.
+        public const int UnikeyMaxKey = 15;
+        public const int UnikeyMaxEntries = 1024;
+
+        /// How many rows Unikey would cut or drop.
+        public static int UnikeyLoses(IReadOnlyCollection<MacroPair> entries) =>
+            entries.Take(UnikeyMaxEntries).Count(p => Encoding.UTF8.GetByteCount(p.Key) > UnikeyMaxKey)
+            + Math.Max(0, entries.Count - UnikeyMaxEntries);
+
+        /// The table as this window stored it: one `key<TAB>text` per line,
+        /// for a copy that keeps every row.
+        public static byte[] WriteTabs(IEnumerable<MacroPair> entries) =>
+            new UTF8Encoding(false).GetBytes(string.Concat(entries.Select(p => p.Key + "\t" + p.Text + "\r\n")));
+
         /// The file Unikey and EVKey read, in UTF-8 as the header says.
         public static byte[] Write(IEnumerable<MacroPair> entries)
         {
