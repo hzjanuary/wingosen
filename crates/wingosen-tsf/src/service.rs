@@ -178,7 +178,8 @@ struct Inner {
     /// `mode` was switched to Composition for Chromium web content
     /// (`compose_in_chromium`), not set by the user.
     chromium_composes: bool,
-    /// Whether each Chromium context seen is a URL field (`compose_in_chromium`).
+    /// Whether each Chromium context was a URL field at its last word start
+    /// (`compose_in_chromium`).
     url_fields: HashMap<usize, bool>,
     transitory: Transitory,
     route: Route,
@@ -709,14 +710,16 @@ impl TextService_Impl {
         if !imm::focus().is_some_and(imm::is_chromium) {
             return;
         }
-        // Chromium keeps one context per kind of field, so a context's scope
-        // is read once.
+        // Read again at each word's first key: Chromium shares a context
+        // between fields of one kind and gives the scope of the focused one.
         let id = ctx_id(ctx);
+        let word_start = self.inner.borrow().word.shown().is_empty();
         let known = self.inner.borrow().url_fields.get(&id).copied();
         let url = match known {
-            Some(url) => url,
-            None => {
-                let Some(url) = self.field_has_scope(ctx, &URL_SCOPE) else { return };
+            Some(url) if !word_start => url,
+            _ => {
+                // An app too busy to answer keeps what it said last.
+                let Some(url) = self.field_has_scope(ctx, &URL_SCOPE).or(known) else { return };
                 self.inner.borrow_mut().url_fields.insert(id, url);
                 url
             }
