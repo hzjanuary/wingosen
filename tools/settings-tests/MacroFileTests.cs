@@ -51,8 +51,8 @@ static class MacroFileTests
         var many = string.Join("\n", Enumerable.Range(0, 40000).Select(i => "k" + Letters(i) + ":x"));
         Check(Parse(many).Count == 40000, "40000 keys");
 
-        // EVKey's `key||text`, a URL in its text.
-        Check(Pairs(Parse("site||https://a.vn\nhn:Hà Nội\n")) == "site=https://a.vn|hn=Hà Nội", "EVKey bars");
+        // A key may hold ||.
+        Check(Pairs(Parse("a||b:Example\n")) == "a||b=Example", "key with ||");
 
         // The first tab or colon ends the key: a key holds neither.
         Check(Pairs(Parse("url\thttps://a.vn\n")) == "url=https://a.vn", "tab file with a colon in the text");
@@ -99,8 +99,10 @@ static class MacroFileTests
         tight.Add(new MacroPair("big", new string('a', 1000)));
         tight.Add(new MacroPair("s", "x"));
         Check(MacroFile.UnikeyLoses(tight) == 1, "budget after a dropped row: " + MacroFile.UnikeyLoses(tight));
-        var longKey = new List<MacroPair> { new MacroPair(new string('a', 16), "x"), new MacroPair("đđđđđđđđ", "y") };
+        var longKey = new List<MacroPair> { new MacroPair(new string('a', 15), "short"), new MacroPair(new string('a', 16), "x"), new MacroPair("đđđđđđđđ", "y") };
         Check(MacroFile.UnikeyLoses(longKey) == 2, "long keys: " + MacroFile.UnikeyLoses(longKey));
+        // Left out, a long key cannot shadow the short one it starts with.
+        Check(Pairs(Parse(MacroFile.Decode(MacroFile.Write(longKey)))) == "aaaaaaaaaaaaaaa=short", "long keys left out");
         Check(MacroFile.UnikeyLoses(full) == MacroRules.MaxEntries - MacroFile.UnikeyMaxEntries, "rows past 1024");
         // 500 ệ take 1500 bytes in a line; 300 such texts outgrow Unikey's 128 KB.
         var longText = new List<MacroPair> { new MacroPair("vn", new string('ệ', 500)) };

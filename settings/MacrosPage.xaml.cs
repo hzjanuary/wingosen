@@ -170,7 +170,7 @@ namespace NgoSen.Settings
                 e.Text.IndexOf(find, StringComparison.CurrentCultureIgnoreCase) >= 0)
                 .OrderBy(e => SameKey(e.Key, find) ? 0 : 1).ToList();
             List.ItemsSource = shown.Take(MaxShown).ToList();
-            Empty.Text = entries.Count == 0 ? "Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp. Đang dùng UniKey hay EVKey? Nhập tệp gõ tắt của nó (ukmacro.txt, evkmacro.txt)."
+            Empty.Text = entries.Count == 0 ? "Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp. Đang dùng UniKey? Nhập tệp gõ tắt của nó (ukmacro.txt)."
                 : shown.Count == 0 ? $"Không có gõ tắt nào khớp “{find}”."
                 : shown.Count > MaxShown ? $"Đang hiện {MaxShown} trong {shown.Count} gõ tắt. Gõ vào ô tìm để thấy các dòng khác."
                 : "";
@@ -405,7 +405,7 @@ namespace NgoSen.Settings
             {
                 Title = "Lưu gõ tắt ra tệp",
                 FileName = MacroFile.FileName,
-                Filter = "Bảng gõ tắt UniKey, EVKey (*.txt)|*.txt|Bảng gõ tắt đầy đủ, chia bằng Tab (*.tsv)|*.tsv",
+                Filter = "Bảng gõ tắt UniKey (*.txt)|*.txt|Bảng gõ tắt đầy đủ, chia bằng Tab (*.tsv)|*.tsv",
             };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
             var pairs = entries.Select(x => new MacroPair(x.Key, x.Text)).ToList();
@@ -416,10 +416,13 @@ namespace NgoSen.Settings
                 MainWindow.ShowError("Không ghi được tệp này.");
                 return;
             }
-            var note = $"Đã lưu {entries.Count} gõ tắt ra {Path.GetFileName(dialog.FileName)}.";
-            var loses = tabs ? 0 : MacroFile.UnikeyLoses(pairs);
+            var left = tabs ? 0 : pairs.Count(p => !MacroFile.FitsUnikey(p));
+            var note = $"Đã lưu {pairs.Count - left} gõ tắt ra {Path.GetFileName(dialog.FileName)}.";
+            if (left > 0)
+                note += $" {left} gõ tắt không có trong tệp: chữ tắt quá {MacroFile.UnikeyMaxKey} ký tự hoặc dòng quá dài cho UniKey. Lưu dạng Tab (*.tsv) để giữ đủ.";
+            var loses = tabs ? 0 : MacroFile.UnikeyLoses(pairs) - left;
             if (loses > 0)
-                note += $" UniKey không đọc hết tệp này: {loses} gõ tắt sẽ thiếu hoặc bị cắt (chữ tắt quá {MacroFile.UnikeyMaxKey} ký tự, chữ thay quá dài, hoặc quá {MacroFile.UnikeyMaxEntries} dòng). Lưu dạng Tab (*.tsv) để giữ đủ.";
+                note += $" UniKey sẽ không đọc đủ {loses} gõ tắt khác (quá {MacroFile.UnikeyMaxEntries} dòng, bảng quá lớn, hoặc có biểu tượng cảm xúc).";
             MainWindow.ShowNote(note);
         }
     }
