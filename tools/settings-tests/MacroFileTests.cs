@@ -75,6 +75,11 @@ static class MacroFileTests
         var over = MacroFile.Merge(full, Parse("vn:a\nhn:b\nk" + Letters(0) + ":y\n"));
         Check(over.Added == 0 && over.NoRoom == 2 && over.Differing.Count == 1, $"full table: {over.Added} {over.NoRoom} {over.Differing.Count}");
 
+        // Merging a long file into a full table stays quick.
+        watch.Restart();
+        var crowd = MacroFile.Merge(full, Parse(many));
+        Check(crowd.NoRoom == 40000 - MacroRules.MaxEntries && watch.ElapsedMilliseconds < 1000, $"merge into a full table in {watch.ElapsedMilliseconds} ms");
+
         // Saved and read again, a table comes back the same.
         var table = new List<MacroPair> { new MacroPair("vn", "Việt Nam"), new MacroPair("g.h", "GitHub"), new MacroPair("url", "https://a.vn"),
             new MacroPair(">=", "≥"), new MacroPair("sp", " hai  khoảng "), new MacroPair("emo", "😀") };

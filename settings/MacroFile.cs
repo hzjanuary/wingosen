@@ -52,9 +52,10 @@ namespace NgoSen.Settings
         public MacroPair(string key, string text) { Key = key; Text = text; }
     }
 
-    /// Macro lists in the text file Unikey, EVKey and ibus-bamboo share: one
-    /// `key:text` per line under a header Unikey reads. Files this window
-    /// saved before, one `key<TAB>text` per line, read too.
+    /// Macro lists in Unikey's text file, which EVKey and Ngó Sen on Linux
+    /// read too: one `key:text` per line under a header Unikey reads.
+    /// ibus-bamboo splits at every colon, so it drops a text holding one.
+    /// Files this window saved before, one `key<TAB>text` per line, read too.
     static class MacroFile
     {
         // Unikey reads the version from this line; 1 means UTF-8 text.
@@ -137,17 +138,20 @@ namespace NgoSen.Settings
         public static Merged Merge(IEnumerable<MacroPair> own, IEnumerable<MacroPair> found)
         {
             var merged = new Merged { Entries = own.Select(p => new MacroPair(p.Key, p.Text)).ToList() };
+            var have = new Dictionary<string, MacroPair>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in merged.Entries) have[p.Key] = p;
             foreach (var pair in found)
             {
-                var mine = merged.Entries.Find(p => MacroRules.SameKey(p.Key, pair.Key));
-                if (mine != null)
+                if (have.TryGetValue(pair.Key, out var mine))
                 {
                     if (mine.Text != pair.Text) merged.Differing.Add(pair);
                 }
                 else if (merged.Entries.Count >= MacroRules.MaxEntries) merged.NoRoom++;
                 else
                 {
-                    merged.Entries.Add(new MacroPair(pair.Key, pair.Text));
+                    var added = new MacroPair(pair.Key, pair.Text);
+                    merged.Entries.Add(added);
+                    have[added.Key] = added;
                     merged.Added++;
                 }
             }

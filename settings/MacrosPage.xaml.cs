@@ -324,6 +324,8 @@ namespace NgoSen.Settings
                 Filter = "Bảng gõ tắt (*.txt;*.tsv)|*.txt;*.tsv|Mọi tệp (*.*)|*.*",
             };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+            // An offer from an earlier file must not outlive picking another.
+            ShowFileDiffers(null);
             var name = Path.GetFileName(dialog.FileName);
             string text;
             try
