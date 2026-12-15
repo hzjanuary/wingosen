@@ -729,9 +729,11 @@ impl TextService_Impl {
         } && !keyboard_disabled(ctx)
             && !private
             && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
-            // Only Scintilla on messagechars writes and takes back a guess
-            // (`imm_end_safe`).
-            self.inner.borrow().transitory == Transitory::MessageChars && imm::focus().is_some_and(imm::is_scintilla)
+            // Only Scintilla and multiline Edit controls on messagechars
+            // write and take back a guess (`imm_end_safe`): elsewhere words
+            // do not end through the window.
+            self.inner.borrow().transitory == Transitory::MessageChars
+                && imm::focus().is_some_and(|h| imm::is_scintilla(h) || (imm::is_edit_class(h) && imm::edit_takes_back(h)))
         } else {
             !self.uses_composition(ctx) || self.composition_route_gives_back(ctx)
         };
@@ -897,7 +899,8 @@ impl TextService_Impl {
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
         // Only routes that can take a word end back turn these on (in place,
-        // Scintilla, Chromium compositions): elsewhere Space drops no keys
+        // Scintilla, multiline Edit controls, Chromium compositions):
+        // elsewhere Space drops no keys
         // and chat abbreviations stay as typed.
         {
             let word = &mut self.inner.borrow_mut().word;
@@ -2002,11 +2005,11 @@ impl TextService_Impl {
             return Some(Plan::Pass);
         }
         sync_word(&mut inner, &before);
-        // Backspace right after can take back dropped keys or a guess
-        // (`plan_window_take_back`), in Scintilla only: an Edit control gets
-        // the rewrites that need no take-back (English words, macros), and
-        // keeps chat abbreviations as typed, as a terminal does.
-        let takes_back = !feed.is_edit_control();
+        // Backspace right after can take back dropped keys, an abbreviation
+        // or a guess (`plan_window_take_back`) in Scintilla and in most
+        // multiline Edit controls; the others get only the rewrites that
+        // need no take-back (English words, macros).
+        let takes_back = !feed.is_edit_control() || imm::edit_takes_back(hwnd);
         inner.word.set_drop_tail(takes_back);
         inner.word.set_gives_back(takes_back);
         inner.word.set_guess_writes(takes_back);
@@ -2026,16 +2029,15 @@ impl TextService_Impl {
             return Some(Plan::Pass);
         }
         sync_word(&mut inner, &before);
-        Self::set_line_end_flags(&mut inner, &feed);
+        Self::set_line_end_flags(&mut inner, &feed, hwnd);
         Some(if inner.word.line_end_changes() { Plan::ImmLine } else { Plan::Pass })
     }
 
-    /// What Enter may write through the window. Enter drops no keys and
-    /// cannot be taken back. Scintilla gets chat abbreviations and guesses
-    /// as at Space; an Edit control, which keeps them as typed at Space,
-    /// keeps them at Enter too.
-    fn set_line_end_flags(inner: &mut Inner, feed: &imm::Feed) {
-        let writes = !feed.is_edit_control();
+    /// What Enter may write through the window: chat abbreviations and
+    /// guesses where Space writes them. Enter drops no keys and cannot be
+    /// taken back.
+    fn set_line_end_flags(inner: &mut Inner, feed: &imm::Feed, hwnd: HWND) {
+        let writes = !feed.is_edit_control() || imm::edit_takes_back(hwnd);
         inner.word.set_drop_tail(false);
         inner.word.set_gives_back(writes);
         inner.word.set_guess_writes(writes);
@@ -2057,7 +2059,7 @@ impl TextService_Impl {
                 check_document(&mut inner, hwnd);
                 let safe = check_clicks(&mut inner) && imm_end_safe(&inner, &feed, hwnd);
                 sync_word(&mut inner, &text);
-                Self::set_line_end_flags(&mut inner, &feed);
+                Self::set_line_end_flags(&mut inner, &feed, hwnd);
                 if !safe || !inner.word.line_end_changes() {
                     return None;
                 }
@@ -2097,15 +2099,15 @@ impl TextService_Impl {
         inner.expect = None;
     }
 
-    /// Backspace in Scintilla right after a Space that dropped keys, with
-    /// the text before the caret still as that Space left it. None leaves
-    /// the key to the other routes.
+    /// Backspace in Scintilla or a multiline Edit control right after a
+    /// Space that dropped keys, with the text before the caret still as that
+    /// Space left it. None leaves the key to the other routes.
     fn plan_window_take_back(&self, ctx: &ITfContext) -> Option<Plan> {
         let hwnd = imm::focus()?;
-        let scintilla = self.wants_window(ctx)
+        let routed = self.wants_window(ctx)
             && self.inner.borrow().transitory == Transitory::MessageChars
-            && imm::is_scintilla(hwnd);
-        let feed = if scintilla { imm::document_feed(hwnd) } else { None };
+            && (imm::is_scintilla(hwnd) || (imm::is_edit_class(hwnd) && imm::edit_takes_back(hwnd)));
+        let feed = if routed { imm::document_feed(hwnd) } else { None };
         let mut inner = self.inner.borrow_mut();
         let here = feed.as_ref().is_some_and(|feed| {
             window_back_here(&inner, hwnd, feed) && imm_end_safe(&inner, feed, hwnd)
@@ -2114,7 +2116,7 @@ impl TextService_Impl {
             config::detail("take back: window text not as the Space left it");
             return None;
         }
-        let (document, _) = imm::scintilla_caret(hwnd)?;
+        let (document, _) = imm::window_caret(hwnd)?;
         Some(Plan::WindowTakeBack(hwnd.0 as usize, document))
     }
 
@@ -2134,19 +2136,26 @@ impl TextService_Impl {
             let before = feed.before();
             let (del_chars, insert) = self.inner.borrow_mut().word.take_back(&before)?;
             // A protected character would stop the deletion part way, and the
-            // keys would land after what is left.
-            if !imm::scintilla_changeable(hwnd, del_chars) {
+            // keys would land after what is left; an Edit control at its
+            // length limit would insert only part.
+            let units = utf16_len_of_last_chars(&before, del_chars);
+            let fits = if feed.is_edit_control() {
+                imm::edit_fits(hwnd, &feed, units, &insert)
+            } else {
+                imm::scintilla_changeable(hwnd, del_chars)
+            };
+            if !fits {
                 // The word was reopened for an edit that is not made.
                 self.inner.borrow_mut().word.take_back_failed();
                 return None;
             }
-            Some((hwnd, del_chars, insert))
+            Some((hwnd, feed, del_chars, units, insert))
         });
         let mut inner = self.inner.borrow_mut();
         // One Backspace only, taken back or not: a later one deletes.
         inner.word.forget_take_back();
         inner.window_back_at = None;
-        let Some((hwnd, del_chars, insert)) = edit else {
+        let Some((hwnd, feed, del_chars, units, insert)) = edit else {
             config::detail("take back: field changed, left to the app");
             return false;
         };
@@ -2154,9 +2163,15 @@ impl TextService_Impl {
         // nothing to follow at the next key.
         inner.window_back = false;
         drop(inner);
-        imm::scintilla_undo_group(hwnd, true);
-        imm::scintilla_replace_before(hwnd, del_chars, &insert);
-        imm::scintilla_undo_group(hwnd, false);
+        if feed.is_edit_control() {
+            // One undo step, the Edit control's only one: Ctrl+Z right after
+            // undoes the take-back.
+            imm::replace_in_edit(hwnd, &feed, units, &insert);
+        } else {
+            imm::scintilla_undo_group(hwnd, true);
+            imm::scintilla_replace_before(hwnd, del_chars, &insert);
+            imm::scintilla_undo_group(hwnd, false);
+        }
         config::detail("take back: keys brought back through the window");
         true
     }
@@ -2202,7 +2217,16 @@ impl TextService_Impl {
                 sync_word(&mut inner, &before);
                 // Text styled as protected refuses deletion: previewed first,
                 // so a word left alone keeps its keys.
-                let fits = |new: &str| feed.is_edit_control() || imm::scintilla_changeable(hwnd, suffix_edit(word, new).0);
+                // An Edit control at its length limit refuses the edit: the
+                // engine must not count a fix or guess nobody saw.
+                let fits = |new: &str| {
+                    let (del_chars, insert) = suffix_edit(word, new);
+                    if feed.is_edit_control() {
+                        imm::edit_fits(hwnd, feed, utf16_len_of_last_chars(word, del_chars), insert)
+                    } else {
+                        imm::scintilla_changeable(hwnd, del_chars)
+                    }
+                };
                 if safe && inner.word.end_changes(ch) && fits(&inner.word.end_word(ch)) {
                     rewrite = true;
                     inner.word.type_key(ch, word).to_owned()
@@ -2216,9 +2240,14 @@ impl TextService_Impl {
         let (del_chars, insert) = suffix_edit(word, &new);
         let delete = utf16_len_of_last_chars(word, del_chars);
         // Where the caret must be once the edit is made (Scintilla counts
-        // UTF-8 bytes), so a caret moved during it does not arm a take-back.
-        let deleted_bytes: usize = word.chars().rev().take(del_chars).map(char::len_utf8).sum();
-        let caret_after = imm::scintilla_caret(hwnd).map(|(doc, pos)| (doc, pos - deleted_bytes as isize + insert.len() as isize));
+        // UTF-8 bytes, an Edit control UTF-16 units), so a caret moved
+        // during it does not arm a take-back.
+        let caret_after = if feed.is_edit_control() {
+            Some((0, (feed.caret() - delete + insert.encode_utf16().count()) as isize))
+        } else {
+            let deleted_bytes: usize = word.chars().rev().take(del_chars).map(char::len_utf8).sum();
+            imm::scintilla_caret(hwnd).map(|(doc, pos)| (doc, pos - deleted_bytes as isize + insert.len() as isize))
+        };
         let read_us = start.elapsed().as_micros();
         let variant = self.inner.borrow().transitory;
         let done = match variant {
@@ -2272,7 +2301,7 @@ impl TextService_Impl {
             && rewrite
             && self.inner.borrow().word.can_take_back()
             && caret_after.is_some()
-            && imm::scintilla_caret(hwnd) == caret_after)
+            && imm::window_caret(hwnd) == caret_after)
             .then(|| imm::document_feed(hwnd))
             .flatten()
             .map(|feed| {
@@ -4110,7 +4139,7 @@ fn window_back_here(inner: &Inner, hwnd: HWND, feed: &imm::Feed) -> bool {
     inner.window_back_at.as_ref().is_some_and(|(h, caret, tail)| {
         *h == hwnd.0 as usize
             && caret.is_some()
-            && imm::scintilla_caret(hwnd) == *caret
+            && imm::window_caret(hwnd) == *caret
             && feed.before().ends_with(tail.as_str())
     })
 }
@@ -4570,9 +4599,13 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 Plan::WindowTakeBack(planned, document) => {
                     // Only to the window and document the plan was made for:
-                    // focus or the tab may have changed since.
+                    // focus or the tab may have changed since. An Edit
+                    // control has one document: a selection made since is
+                    // refused by `take_back_in_window`, which hands the key
+                    // back.
                     let same = |h: &HWND| {
-                        h.0 as usize == planned && imm::scintilla_caret(*h).is_some_and(|(d, _)| d == document)
+                        h.0 as usize == planned
+                            && (imm::is_edit_class(*h) || imm::scintilla_caret(*h).is_some_and(|(d, _)| d == document))
                     };
                     match imm::focus().filter(same) {
                         Some(h) => self.take_back_in_window(h) || repost::key(h, wparam, lparam),

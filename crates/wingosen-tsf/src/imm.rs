@@ -11,6 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_LEFT, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindowUnicode,
     GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
 };
@@ -27,6 +28,8 @@ const ES_READONLY: i32 = 0x0800;
 const ES_UPPERCASE: i32 = 0x0008;
 const ES_LOWERCASE: i32 = 0x0010;
 const ES_NUMBER: i32 = 0x2000;
+const ES_AUTOVSCROLL: i32 = 0x0040;
+const WS_VSCROLL_BIT: i32 = 0x0020_0000;
 const ES_MULTILINE: i32 = 0x0004;
 
 /// RECONVERTSTRING from imm.h. Offsets of the composition and target are in
@@ -61,6 +64,11 @@ impl Feed {
 
     pub fn is_edit_control(&self) -> bool {
         self.edit_control
+    }
+
+    /// The caret, in UTF-16 units into `text`.
+    pub fn caret(&self) -> usize {
+        self.caret
     }
 
     /// The character after the caret. Some feeds keep stale text there
@@ -168,6 +176,28 @@ pub fn scintilla_caret(hwnd: HWND) -> Option<(isize, isize)> {
     }
 }
 
+/// Where the caret is, exactly: a Scintilla editor's document and position,
+/// or an Edit control's UTF-16 offset (document 0). None with a selection in
+/// an Edit control, and in other windows.
+pub fn window_caret(hwnd: HWND) -> Option<(isize, isize)> {
+    if let Some(caret) = scintilla_caret(hwnd) {
+        return Some(caret);
+    }
+    if !is_edit_class(hwnd) {
+        return None;
+    }
+    let (mut start, mut end) = (0u32, 0u32);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            EM_GETSEL,
+            Some(WPARAM(&mut start as *mut u32 as usize)),
+            Some(LPARAM(&mut end as *mut u32 as isize)),
+        )
+    };
+    (start == end).then_some((0, end as isize))
+}
+
 /// Deletes `chars` characters before a Scintilla editor's caret and inserts
 /// `text` there, as editor commands rather than keys: Backspace runs
 /// whatever the editor binds to it (Shift+Backspace), and both commands are
@@ -219,6 +249,11 @@ pub fn answers_feed(hwnd: HWND) -> bool {
 /// Asks the app for the text around its caret (IMR_DOCUMENTFEED). None when
 /// the app does not answer or the answer does not add up.
 pub fn document_feed(hwnd: HWND) -> Option<Feed> {
+    // An Edit control is read and edited as one, even one that answers the
+    // feed: its rewrites go through EM_REPLACESEL.
+    if is_edit_class(hwnd) {
+        return edit_control_feed(hwnd);
+    }
     let size = unsafe { SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), None) }.0;
     if size < HEADER as isize || size > 1 << 20 {
         return edit_control_feed(hwnd);
@@ -301,6 +336,21 @@ fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
 pub fn edit_takes_rewrites(hwnd: HWND) -> bool {
     let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
     style & ES_MULTILINE != 0 && style & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE) == 0
+}
+
+/// Whether a word end in an Edit control that takes rewrites can also be
+/// taken back, so it may drop keys, expand abbreviations and write
+/// guesses. Not in ANSI controls: a code page may not hold the rewrite,
+/// and what is stored then would not match the take-back. Not in boxes
+/// that do not scroll down (neither ES_AUTOVSCROLL nor a vertical scroll
+/// bar; Windows 10's Notepad has only the bar): one may take the word and
+/// refuse the separator past its last line, leaving the caret short of
+/// where the take-back expects it.
+pub fn edit_takes_back(hwnd: HWND) -> bool {
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+    edit_takes_rewrites(hwnd)
+        && style & (ES_AUTOVSCROLL | WS_VSCROLL_BIT) != 0
+        && unsafe { IsWindowUnicode(hwnd) }.as_bool()
 }
 
 /// Whether replacing `units` before the caret with `text` stays within the
