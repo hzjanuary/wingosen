@@ -691,11 +691,13 @@ impl TextService_Impl {
     /// edit back only after the page processes it. Keys that arrive closer
     /// than about 20 ms apart then read a stale word, so the tone lands on
     /// the last letter ("laaus" gives "laaá"). A composition keeps the word
-    /// itself, so the thread composes in them. Except in a URL field: the
-    /// address bar draws any composition underlined, ignoring the plain
-    /// display attribute, and reads back its edits at once (24/24 words with
-    /// overlapping keys, Edge on Windows 11). Pages and the address bar share
-    /// one window class, so the field's input scope tells them apart.
+    /// itself, so the thread composes in them. Except in a browser's URL
+    /// field: the address bar draws any composition underlined, ignoring the
+    /// plain display attribute, and reads back its edits at once (24/24
+    /// words with overlapping keys, Edge on Windows 11). Pages and the
+    /// address bar share one window class, so the field's input scope tells
+    /// them apart; a page's `<input type=url>` edits in place too. Electron
+    /// and WebView2 apps, which have no address bar, always compose.
     /// Checked per key: the focus window may not exist yet when the service
     /// activates, and one browser thread holds both.
     fn compose_in_chromium(&self, ctx: &ITfContext) {
@@ -710,20 +712,23 @@ impl TextService_Impl {
         if !imm::focus().is_some_and(imm::is_chromium) {
             return;
         }
+        let browser = config::browser_process();
         // Read again at each word's first key: Chromium shares a context
         // between fields of one kind and gives the scope of the focused one.
         let id = ctx_id(ctx);
         let word_start = self.inner.borrow().word.shown().is_empty();
         let known = self.inner.borrow().url_fields.get(&id).copied();
-        let url = match known {
-            Some(url) if !word_start => url,
-            _ => {
-                // An app too busy to answer keeps what it said last.
-                let Some(url) = self.field_has_scope(ctx, &URL_SCOPE).or(known) else { return };
-                self.inner.borrow_mut().url_fields.insert(id, url);
-                url
-            }
-        };
+        let url = browser
+            && match known {
+                Some(url) if !word_start => url,
+                _ => {
+                    // Unread, the field composes: in place only once a URL
+                    // field is confirmed.
+                    let url = self.field_has_scope(ctx, &URL_SCOPE) == Some(true);
+                    self.inner.borrow_mut().url_fields.insert(id, url);
+                    url
+                }
+            };
         let mut inner = self.inner.borrow_mut();
         if !url && !inner.chromium_composes {
             inner.mode = EditMode::Composition;
@@ -3938,6 +3943,8 @@ impl TextService_Impl {
     }
 
     fn focus_changed(&self, doc: Option<&ITfDocumentMgr>) {
+        // Chromium may hand a shared context to another field.
+        self.inner.borrow_mut().url_fields.clear();
         {
             let mut inner = self.inner.borrow_mut();
             // Excel moves a cell's first letter into an editor it opens
