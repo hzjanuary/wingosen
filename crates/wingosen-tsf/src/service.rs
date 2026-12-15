@@ -5,7 +5,7 @@
 //! the engine is brought in step with it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -178,6 +178,8 @@ struct Inner {
     /// `mode` was switched to Composition for Chromium web content
     /// (`compose_in_chromium`), not set by the user.
     chromium_composes: bool,
+    /// Whether each Chromium context seen is a URL field (`compose_in_chromium`).
+    url_fields: HashMap<usize, bool>,
     transitory: Transitory,
     route: Route,
     /// Whether this service last saw logging on: each apartment notes its
@@ -390,6 +392,7 @@ impl TextService {
                 guess_here: false,
                 mode: EditMode::Auto,
                 chromium_composes: false,
+                url_fields: HashMap::new(),
                 transitory: Transitory::Off,
                 route: Route::Transitory,
                 logging: false,
@@ -683,16 +686,18 @@ fn start_composition_mode() {
 }
 
 impl TextService_Impl {
-    /// Chromium's web content (browsers, Electron, WebView2) reports an
-    /// in-place edit back only after the page processes it. Keys that arrive
-    /// closer than about 20 ms apart then read a stale word, so the tone
-    /// lands on the last letter ("laaus" gives "laaá"). A composition keeps
-    /// the word itself, so the thread composes while web content has the
-    /// focus. The browser's own controls (address bar, find bar) edit in
-    /// place: they draw any composition underlined, ignoring the plain
-    /// display attribute. Checked per key: the focus window may not exist
-    /// yet when the service activates, and one browser thread holds both.
-    fn compose_in_chromium(&self) {
+    /// Chromium windows (browsers, Electron, WebView2) report an in-place
+    /// edit back only after the page processes it. Keys that arrive closer
+    /// than about 20 ms apart then read a stale word, so the tone lands on
+    /// the last letter ("laaus" gives "laaá"). A composition keeps the word
+    /// itself, so the thread composes in them. Except in a URL field: the
+    /// address bar draws any composition underlined, ignoring the plain
+    /// display attribute, and reads back its edits at once (24/24 words with
+    /// overlapping keys, Edge on Windows 11). Pages and the address bar share
+    /// one window class, so the field's input scope tells them apart.
+    /// Checked per key: the focus window may not exist yet when the service
+    /// activates, and one browser thread holds both.
+    fn compose_in_chromium(&self, ctx: &ITfContext) {
         {
             let inner = self.inner.borrow();
             // Zalo (Electron) cuts a composition mid-word: it keeps its keys path.
@@ -701,19 +706,32 @@ impl TextService_Impl {
                 return;
             }
         }
-        let Some(focus) = imm::focus().filter(|h| imm::is_chromium(*h)) else { return };
-        let web = imm::is_chromium_web(focus);
+        if !imm::focus().is_some_and(imm::is_chromium) {
+            return;
+        }
+        // Chromium keeps one context per kind of field, so a context's scope
+        // is read once.
+        let id = ctx_id(ctx);
+        let known = self.inner.borrow().url_fields.get(&id).copied();
+        let url = match known {
+            Some(url) => url,
+            None => {
+                let Some(url) = self.field_has_scope(ctx, &URL_SCOPE) else { return };
+                self.inner.borrow_mut().url_fields.insert(id, url);
+                url
+            }
+        };
         let mut inner = self.inner.borrow_mut();
-        if web && !inner.chromium_composes {
+        if !url && !inner.chromium_composes {
             inner.mode = EditMode::Composition;
             inner.chromium_composes = true;
             drop(inner);
             start_composition_mode();
-            config::log("chromium web content: composition mode");
-        } else if !web && inner.chromium_composes {
+            config::log("chromium window: composition mode");
+        } else if url && inner.chromium_composes {
             inner.mode = EditMode::Auto;
             inner.chromium_composes = false;
-            config::log("chromium browser control: in place");
+            config::log("chromium url field: in place");
         }
     }
 
@@ -1161,7 +1179,7 @@ impl TextService_Impl {
     }
 
     fn plan_key(&self, ctx: &ITfContext, vk: usize) -> Plan {
-        self.compose_in_chromium();
+        self.compose_in_chromium(ctx);
         self.set_guess_here(ctx);
         let composing = self.inner.borrow().composition.is_some();
         if modifier_down() {
@@ -4396,6 +4414,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.tid = tid;
                     inner.mode = config::edit_mode();
                     inner.chromium_composes = false;
+                    inner.url_fields.clear();
                     inner.transitory = config::transitory();
                     inner.route = config::route();
                     inner.ignore_after_caret = config::ignore_after_caret();

@@ -100,15 +100,6 @@ pub fn is_chromium(hwnd: HWND) -> bool {
     String::from_utf16_lossy(&class[..n]).starts_with("Chrome_")
 }
 
-/// Whether a Chromium window shows web content (pages, Electron and WebView2
-/// apps) rather than the browser's own controls: the address bar and the
-/// find bar take the focus in a `Chrome_WidgetWin_*` window.
-pub fn is_chromium_web(hwnd: HWND) -> bool {
-    let mut class = [0u16; 32];
-    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
-    String::from_utf16_lossy(&class[..n]) == "Chrome_RenderWidgetHostHWND"
-}
-
 const SCI_BEGINUNDOACTION: u32 = 2078;
 const SCI_ENDUNDOACTION: u32 = 2079;
 const SCI_GETOVERTYPE: u32 = 2187;
