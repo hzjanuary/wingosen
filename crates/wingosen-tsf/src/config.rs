@@ -202,6 +202,74 @@ pub fn console_erase() -> wingosen_typing::ConsoleErase {
     if classic { wingosen_typing::ConsoleErase::Backspace } else { wingosen_typing::ConsoleErase::Del }
 }
 
+thread_local! {
+    /// The last read: the ssh or WSL program found, or none.
+    static CLASSIC_REMOTE: std::cell::Cell<Option<Option<u32>>> = const { std::cell::Cell::new(None) };
+}
+
+/// The classic console's erase character now: DEL while ssh or WSL runs in
+/// it (`classic_console_erase`). A process snapshot takes ~8 ms (measured,
+/// Windows 10 VM), so it is read once after `console_may_change`, not at
+/// every rewrite; while ssh runs, only that it still runs is checked, as a
+/// dropped connection gives cmd back without a key. 0x08 when it cannot be
+/// read.
+pub fn classic_console_erase_now() -> wingosen_typing::ConsoleErase {
+    use wingosen_typing::ConsoleErase;
+    let remote = match CLASSIC_REMOTE.get() {
+        Some(Some(pid)) if still_running(pid) => Some(pid),
+        Some(None) => None,
+        _ => {
+            let start = std::time::Instant::now();
+            let read = read_classic_console_remote();
+            // Time only: the process list is not logged.
+            detail(&format!("console: remote {} read in {} us", read.is_some_and(|r| r.is_some()), start.elapsed().as_micros()));
+            let remote = read.flatten();
+            CLASSIC_REMOTE.set(read);
+            remote
+        }
+    };
+    if remote.is_some() { ConsoleErase::Del } else { ConsoleErase::Backspace }
+}
+
+fn still_running(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    let Ok(h) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else { return false };
+    let running = unsafe { WaitForSingleObject(h, 0) } == WAIT_TIMEOUT;
+    unsafe {
+        let _ = CloseHandle(h);
+    }
+    running
+}
+
+/// A program may have started or ended in the console: at Enter, at a
+/// shortcut (Ctrl+C, Ctrl+D) and when the console gets the focus.
+pub fn console_may_change() {
+    CLASSIC_REMOTE.set(None);
+}
+
+fn read_classic_console_remote() -> Option<Option<u32>> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
+    let mut procs = Vec::new();
+    let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut more = unsafe { Process32FirstW(snap, &mut entry) }.is_ok();
+    while more {
+        let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+        procs.push((entry.th32ProcessID, entry.th32ParentProcessID, String::from_utf16_lossy(&entry.szExeFile[..len])));
+        more = unsafe { Process32NextW(snap, &mut entry) }.is_ok();
+    }
+    unsafe {
+        let _ = CloseHandle(snap);
+    }
+    // This process is the console's conhost.exe.
+    let own = std::process::id();
+    Some(wingosen_typing::classic_console_remote(procs.iter().map(|(pid, ppid, exe)| (*pid, *ppid, exe.as_str())), own))
+}
+
 /// InputMethod is one of the names Ngo Sen lists on Linux ("Telex", "VNI",
 /// "VIQR"...), Telex when unset. ModernStyle keeps the Linux option's name and
 /// default: 1 types "hoà", "thuý"; 0 types "hòa", "thúy". W2U and
