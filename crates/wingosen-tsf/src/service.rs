@@ -1202,6 +1202,8 @@ impl TextService_Impl {
                 inner.console_clicks = clicks;
                 inner.tail.reset();
                 inner.word.moved();
+                // A right-click paste may run a line.
+                config::console_may_change();
             }
             if letter.is_none() && inner.tail.word().is_empty() {
                 return Plan::Pass;
