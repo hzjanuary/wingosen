@@ -128,6 +128,8 @@ enum Plan {
 /// A planned replacement of a macro key with symbols: the keys typed since
 /// the word start, the part of them that is the key, and its text.
 struct SymbolEdit {
+    /// The context it was planned in (0 through a window).
+    ctx: usize,
     run: String,
     key: String,
     text: String,
@@ -1141,8 +1143,8 @@ impl TextService_Impl {
         // An editor that paired a bracket or quote steps over its closing
         // one: the key types nothing, and the run must not count it, or Space
         // would delete the editor's character.
-        if let RunKey::Typed(c @ (')' | ']' | '}' | '"' | '\'')) = key
-            && !self.inner.borrow().symbols.is_empty()
+        if let RunKey::Typed(c) = key
+            && wingosen_typing::may_step_over(c)
             && wingosen_typing::symbol_keys_on()
             && self.closer_after_caret(ctx, c) != Some(false)
         {
@@ -1178,7 +1180,7 @@ impl TextService_Impl {
         }
         let (key, text) = wingosen_typing::symbol_candidates(&run)
             .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (k.to_string(), t)))?;
-        let edit = SymbolEdit { run, key, text };
+        let edit = SymbolEdit { ctx: ctx_id(ctx), run, key, text };
         let plan = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
                 return None;
@@ -1244,6 +1246,10 @@ impl TextService_Impl {
     /// Writes a planned symbol macro; false leaves the Space to the app.
     fn symbol_write(&self, ctx: &ITfContext) -> bool {
         let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
+        // Planned for another field, before a focus change.
+        if edit.ctx != ctx_id(ctx) {
+            return false;
+        }
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
         let ctx2 = ctx.clone();
@@ -1253,16 +1259,13 @@ impl TextService_Impl {
         self.edit(ctx, true, move |ec| {
             let Some(sel) = symbol_at_caret(&ctx2, ec, &run)? else { return Ok(()) };
             let r = edit::write_before(ec, &sel, units, &to, 0)?;
+            // Written: the Space is in the text, and the key must not reach
+            // the app as well, unless the app left the text as it was.
             if let Some(r) = r {
-                edit::set_caret(&ctx2, ec, &r)?;
+                let _ = edit::set_caret(&ctx2, ec, &r);
             }
-            // Read back: an app may report the edit and leave the text, and
-            // the Space must then reach it.
             let read = to.encode_utf16().count().max(run.encode_utf16().count());
-            let back = match edit::selection(&ctx2, ec)? {
-                Some(sel) => edit::text_before(&sel, ec, read).ok(),
-                None => None,
-            };
+            let back = edit::selection(&ctx2, ec).ok().flatten().and_then(|sel| edit::text_before(&sel, ec, read).ok());
             if back.as_ref().is_some_and(|b| !b.ends_with(to.as_str()) && b.ends_with(run.as_str())) {
                 config::log("symbol macro: edit left the text as it was");
                 return Ok(());
@@ -4218,6 +4221,7 @@ impl TextService_Impl {
             inner.private = None;
             inner.quick.forget();
             inner.symbols.forget();
+            inner.symbol_edit = None;
             inner.capital.forget();
             inner.word.reset();
             // A lock in the document left behind does not join words here.

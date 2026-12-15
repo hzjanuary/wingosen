@@ -89,6 +89,13 @@ impl SymbolRun {
     }
 }
 
+/// Characters an editor that pairs them may step over rather than type
+/// (a closing bracket or quote, `>` after `<`): typed there, they add nothing
+/// to the field.
+pub fn may_step_over(c: char) -> bool {
+    matches!(c, ')' | ']' | '}' | '>' | '"' | '\'' | '`')
+}
+
 /// The keys to look up for a run, longest first: symbols before its first
 /// letter may stay as typed, as `(` before `>=`; letters belong to the key.
 pub fn candidates(run: &str) -> impl Iterator<Item = &str> {
@@ -164,6 +171,12 @@ mod tests {
         assert_eq!(typed(&mut run, &format!("{long} ")), None);
         let most = ">".repeat(MAX_WORD_CHARS);
         assert_eq!(typed(&mut run, &format!("{most} ")), Some(most));
+    }
+
+    #[test]
+    fn closing_marks_may_be_stepped_over() {
+        assert!(")]}>\"'`".chars().all(may_step_over));
+        assert!(!"(<=.g".chars().any(may_step_over));
     }
 
     #[test]

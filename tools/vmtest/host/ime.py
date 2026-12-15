@@ -74,27 +74,36 @@ def shorthand_counts():
 MACROS_KEY = r'HKCU:\Software\NgoSen\Macros'
 
 
-MACROS_BACKUP = r'HKCU:\Software\NgoSen\VmtestMacroBackup'
+BACKUP_VALUE = 'TableVmtestBackup'
 
 
 def save_macro_table():
-    """Copies the VM user's macro table to a key of their own, inside the
-    guest: it may hold addresses or account numbers, so it never passes
-    through the agent's shared files. 'saved', 'none' (no table) or
-    'exists' (a backup an earlier run left, kept for `restore_macro_table`)."""
-    return u(f"if (Test-Path '{MACROS_BACKUP}') {{ 'exists' }} else {{ New-Item '{MACROS_BACKUP}' | Out-Null; "
-             f"$t = (Get-ItemProperty '{MACROS_KEY}' -ea 0).Table; "
-             f"if ($t -eq $null) {{ 'none' }} else {{ Set-ItemProperty '{MACROS_BACKUP}' Table ([string[]]$t) -Type MultiString; 'saved' }} }}").strip()
+    """Copies the VM user's macro table to another value of the same key,
+    inside the guest: the key keeps the private access the installer gives
+    it (the table may hold addresses or account numbers), and the table never
+    passes through the agent's shared files. 'saved', 'none' (no table:
+    an empty marker is kept) or 'exists' (a backup an earlier run left, kept
+    for `restore_macro_table`)."""
+    return u(f"$ErrorActionPreference = 'Stop'; try {{ "
+             f"if (-not (Test-Path '{MACROS_KEY}')) {{ New-Item '{MACROS_KEY}' | Out-Null }}; "
+             f"$k = Get-ItemProperty '{MACROS_KEY}'; "
+             f"if ($k.PSObject.Properties.Name -contains '{BACKUP_VALUE}') {{ 'exists' }} "
+             f"elseif ($k.Table -eq $null) {{ Set-ItemProperty '{MACROS_KEY}' {BACKUP_VALUE} ([string[]]@()) -Type MultiString; 'none' }} "
+             f"else {{ Set-ItemProperty '{MACROS_KEY}' {BACKUP_VALUE} ([string[]]$k.Table) -Type MultiString; 'saved' }} "
+             f"}} catch {{ 'failed' }}").strip()
 
 
 def restore_macro_table():
-    """Puts back the table `save_macro_table` copied, absent or not, and
-    removes the copy. True once done."""
-    return u(f"if (-not (Test-Path '{MACROS_BACKUP}')) {{ 'nothing' }} else {{ "
-             f"$t = (Get-ItemProperty '{MACROS_BACKUP}' -ea 0).Table; "
-             f"if ($t -eq $null) {{ Remove-ItemProperty '{MACROS_KEY}' Table -ea 0 }} "
-             f"else {{ Set-ItemProperty '{MACROS_KEY}' Table ([string[]]$t) -Type MultiString }}; "
-             f"Remove-Item '{MACROS_BACKUP}'; 'restored' }}").strip() == 'restored'
+    """Puts back the table `save_macro_table` copied (none when it was
+    empty), reads it back, and only then removes the copy. True once done."""
+    return u(f"$ErrorActionPreference = 'Stop'; try {{ "
+             f"$b = [string[]](Get-ItemProperty '{MACROS_KEY}').{BACKUP_VALUE}; "
+             f"if ($b.Count -eq 0) {{ Remove-ItemProperty '{MACROS_KEY}' Table -ea 0 }} "
+             f"else {{ Set-ItemProperty '{MACROS_KEY}' Table $b -Type MultiString }}; "
+             f"$t = [string[]](Get-ItemProperty '{MACROS_KEY}').Table; "
+             f"if (($t -join \"`0\") -ne ($b -join \"`0\")) {{ 'mismatch' }} "
+             f"else {{ Remove-ItemProperty '{MACROS_KEY}' {BACKUP_VALUE}; 'restored' }} "
+             f"}} catch {{ 'failed' }}").strip() == 'restored'
 
 
 def set_macro_table(lines):
