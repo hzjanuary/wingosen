@@ -233,7 +233,7 @@ $s=New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0
 Stop-ScheduledTask probe -ea 0
 # Stopping the task ends its conhost, not always the agent under it; an old
 # agent left running would answer calls meant for the new one.
-Get-CimInstance Win32_Process | ? { $_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*agent.ps1*' } | % { Stop-Process -Id $_.ProcessId -Force -ea 0 }
+Get-CimInstance Win32_Process | ? { $_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*-File C:\t\agent.ps1*' } | % { Stop-Process -Id $_.ProcessId -Force -ea 0 }
 Register-ScheduledTask -Force -TaskName probe -Action $a -Principal $p -Settings $s|Out-Null; Start-ScheduledTask probe; (Get-ScheduledTask probe).State''')
 
 
