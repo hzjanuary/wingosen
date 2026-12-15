@@ -332,17 +332,24 @@ fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
 /// take typing: a multiline editor (Notepad), not read-only, and without a
 /// filter on what is typed (digits only, one case), which EM_REPLACESEL
 /// gets past. Single-line fields are left out: dialogs filter their keys in
-/// code (file names refuse `/`) and may cut text at their width. So are
-/// ANSI controls: a code page may not hold the rewrite, and what is stored
-/// then could not be taken back. And boxes that do not scroll down (neither
-/// ES_AUTOVSCROLL nor a vertical scroll bar; Windows 10's Notepad has only
-/// the bar): one may take the word and refuse the separator past its last
-/// line.
+/// code (file names refuse `/`) and may cut text at their width.
 pub fn edit_takes_rewrites(hwnd: HWND) -> bool {
     let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
-    style & ES_MULTILINE != 0
+    style & ES_MULTILINE != 0 && style & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE) == 0
+}
+
+/// Whether a word end in an Edit control that takes rewrites can also be
+/// taken back, so it may drop keys, expand abbreviations and write
+/// guesses. Not in ANSI controls: a code page may not hold the rewrite,
+/// and what is stored then would not match the take-back. Not in boxes
+/// that do not scroll down (neither ES_AUTOVSCROLL nor a vertical scroll
+/// bar; Windows 10's Notepad has only the bar): one may take the word and
+/// refuse the separator past its last line, leaving the caret short of
+/// where the take-back expects it.
+pub fn edit_takes_back(hwnd: HWND) -> bool {
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+    edit_takes_rewrites(hwnd)
         && style & (ES_AUTOVSCROLL | WS_VSCROLL_BIT) != 0
-        && style & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE) == 0
         && unsafe { IsWindowUnicode(hwnd) }.as_bool()
 }
 

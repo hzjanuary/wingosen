@@ -733,7 +733,7 @@ impl TextService_Impl {
             // write and take back a guess (`imm_end_safe`): elsewhere words
             // do not end through the window.
             self.inner.borrow().transitory == Transitory::MessageChars
-                && imm::focus().is_some_and(|h| imm::is_scintilla(h) || (imm::is_edit_class(h) && imm::edit_takes_rewrites(h)))
+                && imm::focus().is_some_and(|h| imm::is_scintilla(h) || (imm::is_edit_class(h) && imm::edit_takes_back(h)))
         } else {
             !self.uses_composition(ctx) || self.composition_route_gives_back(ctx)
         };
@@ -2006,11 +2006,13 @@ impl TextService_Impl {
         }
         sync_word(&mut inner, &before);
         // Backspace right after can take back dropped keys, an abbreviation
-        // or a guess (`plan_window_take_back`): Scintilla and multiline Edit
-        // controls, the only windows `imm_end_safe` lets through.
-        inner.word.set_drop_tail(true);
-        inner.word.set_gives_back(true);
-        inner.word.set_guess_writes(true);
+        // or a guess (`plan_window_take_back`) in Scintilla and in most
+        // multiline Edit controls; the others get only the rewrites that
+        // need no take-back (English words, macros).
+        let takes_back = !feed.is_edit_control() || imm::edit_takes_back(hwnd);
+        inner.word.set_drop_tail(takes_back);
+        inner.word.set_gives_back(takes_back);
+        inner.word.set_guess_writes(takes_back);
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
     }
 
@@ -2027,16 +2029,18 @@ impl TextService_Impl {
             return Some(Plan::Pass);
         }
         sync_word(&mut inner, &before);
-        Self::set_line_end_flags(&mut inner);
+        Self::set_line_end_flags(&mut inner, &feed, hwnd);
         Some(if inner.word.line_end_changes() { Plan::ImmLine } else { Plan::Pass })
     }
 
     /// What Enter may write through the window: chat abbreviations and
-    /// guesses as at Space. Enter drops no keys and cannot be taken back.
-    fn set_line_end_flags(inner: &mut Inner) {
+    /// guesses where Space writes them. Enter drops no keys and cannot be
+    /// taken back.
+    fn set_line_end_flags(inner: &mut Inner, feed: &imm::Feed, hwnd: HWND) {
+        let writes = !feed.is_edit_control() || imm::edit_takes_back(hwnd);
         inner.word.set_drop_tail(false);
-        inner.word.set_gives_back(true);
-        inner.word.set_guess_writes(true);
+        inner.word.set_gives_back(writes);
+        inner.word.set_guess_writes(writes);
     }
 
     /// Enter through the app's window: the word is rewritten as Enter ends
@@ -2055,7 +2059,7 @@ impl TextService_Impl {
                 check_document(&mut inner, hwnd);
                 let safe = check_clicks(&mut inner) && imm_end_safe(&inner, &feed, hwnd);
                 sync_word(&mut inner, &text);
-                Self::set_line_end_flags(&mut inner);
+                Self::set_line_end_flags(&mut inner, &feed, hwnd);
                 if !safe || !inner.word.line_end_changes() {
                     return None;
                 }
@@ -2102,7 +2106,7 @@ impl TextService_Impl {
         let hwnd = imm::focus()?;
         let routed = self.wants_window(ctx)
             && self.inner.borrow().transitory == Transitory::MessageChars
-            && (imm::is_scintilla(hwnd) || imm::is_edit_class(hwnd));
+            && (imm::is_scintilla(hwnd) || (imm::is_edit_class(hwnd) && imm::edit_takes_back(hwnd)));
         let feed = if routed { imm::document_feed(hwnd) } else { None };
         let mut inner = self.inner.borrow_mut();
         let here = feed.as_ref().is_some_and(|feed| {
