@@ -1137,7 +1137,17 @@ impl TextService_Impl {
         if is_toggle_or_shift(vk) {
             return None;
         }
-        let key = self.run_key(vk);
+        let mut key = self.run_key(vk);
+        // An editor that paired a bracket or quote steps over its closing
+        // one: the key types nothing, and the run must not count it, or Space
+        // would delete the editor's character.
+        if let RunKey::Typed(c @ (')' | ']' | '}' | '"' | '\'')) = key
+            && !self.inner.borrow().symbols.is_empty()
+            && wingosen_typing::symbol_keys_on()
+            && self.closer_after_caret(ctx, c) != Some(false)
+        {
+            key = RunKey::Other;
+        }
         let presses = clickwatch::start().then(clickwatch::presses);
         let run = {
             let mut inner = self.inner.borrow_mut();
@@ -1207,6 +1217,30 @@ impl TextService_Impl {
         Some(plan)
     }
 
+    /// Whether `c` is just after the caret, which an editor may step over;
+    /// None when the field cannot be read now.
+    fn closer_after_caret(&self, ctx: &ITfContext, c: char) -> Option<bool> {
+        if is_imm_emulated(ctx) {
+            let feed = imm::document_feed(imm::focus()?)?;
+            return Some(feed.char_after() == Some(c));
+        }
+        if self.has_queue(ctx) {
+            return None;
+        }
+        let after = Rc::new(Cell::new(None));
+        let after2 = after.clone();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            if let Some(sel) = edit::selection(&ctx2, ec)?
+                && edit::is_empty(&sel, ec)?
+            {
+                after2.set(Some(edit::char_after(&sel, ec)? == Some(c)));
+            }
+            Ok(())
+        });
+        after.get()
+    }
+
     /// Writes a planned symbol macro; false leaves the Space to the app.
     fn symbol_write(&self, ctx: &ITfContext) -> bool {
         let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
@@ -1219,10 +1253,21 @@ impl TextService_Impl {
         self.edit(ctx, true, move |ec| {
             let Some(sel) = symbol_at_caret(&ctx2, ec, &run)? else { return Ok(()) };
             let r = edit::write_before(ec, &sel, units, &to, 0)?;
-            done2.set(true);
             if let Some(r) = r {
                 edit::set_caret(&ctx2, ec, &r)?;
             }
+            // Read back: an app may report the edit and leave the text, and
+            // the Space must then reach it.
+            let read = to.encode_utf16().count().max(run.encode_utf16().count());
+            let back = match edit::selection(&ctx2, ec)? {
+                Some(sel) => edit::text_before(&sel, ec, read).ok(),
+                None => None,
+            };
+            if back.as_ref().is_some_and(|b| !b.ends_with(to.as_str()) && b.ends_with(run.as_str())) {
+                config::log("symbol macro: edit left the text as it was");
+                return Ok(());
+            }
+            done2.set(true);
             Ok(())
         });
         if done.get() {

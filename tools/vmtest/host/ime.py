@@ -74,25 +74,32 @@ def shorthand_counts():
 MACROS_KEY = r'HKCU:\Software\NgoSen\Macros'
 
 
-def macro_table():
-    """The macro table on the VM, for `set_macro_table`: None when unset,
-    TIMEOUT if the agent did not answer. Sent as base64: the agent's text
-    may not carry its characters."""
-    got = u(f"$t = (Get-ItemProperty '{MACROS_KEY}' -ea 0).Table; "
-            "if ($t -eq $null) { 'none' } else { 'b64:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($t -join \"`0\"))) }").strip()
-    if got == 'none':
-        return None
-    if not got.startswith('b64:'):
-        return 'TIMEOUT'
-    return base64.b64decode(got[4:]).decode('utf-8').split('\0')
+MACROS_BACKUP = r'HKCU:\Software\NgoSen\VmtestMacroBackup'
+
+
+def save_macro_table():
+    """Copies the VM user's macro table to a key of their own, inside the
+    guest: it may hold addresses or account numbers, so it never passes
+    through the agent's shared files. 'saved', 'none' (no table) or
+    'exists' (a backup an earlier run left, kept for `restore_macro_table`)."""
+    return u(f"if (Test-Path '{MACROS_BACKUP}') {{ 'exists' }} else {{ New-Item '{MACROS_BACKUP}' | Out-Null; "
+             f"$t = (Get-ItemProperty '{MACROS_KEY}' -ea 0).Table; "
+             f"if ($t -eq $null) {{ 'none' }} else {{ Set-ItemProperty '{MACROS_BACKUP}' Table ([string[]]$t) -Type MultiString; 'saved' }} }}").strip()
+
+
+def restore_macro_table():
+    """Puts back the table `save_macro_table` copied, absent or not, and
+    removes the copy. True once done."""
+    return u(f"if (-not (Test-Path '{MACROS_BACKUP}')) {{ 'nothing' }} else {{ "
+             f"$t = (Get-ItemProperty '{MACROS_BACKUP}' -ea 0).Table; "
+             f"if ($t -eq $null) {{ Remove-ItemProperty '{MACROS_KEY}' Table -ea 0 }} "
+             f"else {{ Set-ItemProperty '{MACROS_KEY}' Table ([string[]]$t) -Type MultiString }}; "
+             f"Remove-Item '{MACROS_BACKUP}'; 'restored' }}").strip() == 'restored'
 
 
 def set_macro_table(lines):
-    """Writes the table ('key\\ttext' lines; None removes it) and reads it
+    """Writes a table of the suite's own ('key\\ttext' lines) and reads it
     back in the same request. Returns True once it reads as written."""
-    if lines is None:
-        return u(f"Remove-ItemProperty '{MACROS_KEY}' Table -ea 0; "
-                 f"if ((Get-ItemProperty '{MACROS_KEY}' -ea 0).Table -eq $null) {{ 'gone' }}").strip() == 'gone'
     data = base64.b64encode('\0'.join(lines).encode('utf-8')).decode()
     back = u(f"if (-not (Test-Path '{MACROS_KEY}')) {{ New-Item '{MACROS_KEY}' | Out-Null }}; "
              f"$t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data}')) -split \"`0\"; "

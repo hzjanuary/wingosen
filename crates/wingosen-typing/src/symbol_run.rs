@@ -75,6 +75,11 @@ impl SymbolRun {
         }
     }
 
+    /// Whether no key is followed: one typed now would start a run.
+    pub fn is_empty(&self) -> bool {
+        self.run.is_empty()
+    }
+
     /// The caret may be anywhere (a click, an arrow, another field): the
     /// keys before are dropped, and the next ones start a run.
     pub fn forget(&mut self) -> Option<String> {

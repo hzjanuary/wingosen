@@ -231,13 +231,19 @@ def main():
     if learns and not saved_counts:
         raise RuntimeError('shorthand counts not saved')
     # The suite writes its own macro table: as found afterwards.
-    saved_table = ime.macro_table() if a.cases == 'symbols' else None
-    if saved_table == 'TIMEOUT':
-        raise RuntimeError('macro table not read')
-    # Its last case needs double hyphens on; put back as found.
-    saved_dash = ime.setting('DoubleHyphenToEmDash') if a.cases == 'symbols' else None
-    if saved_dash not in (None, '', '0', '1'):
-        raise RuntimeError(f'DoubleHyphenToEmDash reads {saved_dash!r}: cannot put it back')
+    saved_dash = None
+    if a.cases == 'symbols':
+        if ime.setting('Macros') not in ('', '1'):
+            # Its cases expand macros: switched off, a working build fails them.
+            ap.error('--cases symbols needs Macros unset or 1 on the VM')
+        # Its last case needs double hyphens on; put back as found, as a DWORD.
+        saved_dash = ime.setting('DoubleHyphenToEmDash')
+        kind = ime.setting_kind('DoubleHyphenToEmDash')
+        if saved_dash not in ('', '0', '1') or kind not in ('', 'DWord') or (saved_dash == '') != (kind == ''):
+            ap.error(f'DoubleHyphenToEmDash reads {saved_dash!r} ({kind or "unset"}): cannot put it back')
+        # The VM user's table, kept inside the guest.
+        if ime.save_macro_table() not in ('saved', 'none'):
+            raise RuntimeError('macro table not saved (a backup from an earlier run is left: restore it first)')
     # The app under test, closed in `finally` if a case fails midway.
     current = None
     try:
@@ -368,7 +374,7 @@ def main():
                 lines.append(f'{current.name} not closed: {e}')
                 status = status or 2
         if a.cases == 'symbols':
-            for what, put_back in (('macro table', lambda: ime.set_macro_table(saved_table)),
+            for what, put_back in (('macro table', ime.restore_macro_table),
                                    ('DoubleHyphenToEmDash', lambda: ime.restore_setting('DoubleHyphenToEmDash', saved_dash))):
                 try:
                     restored = put_back()
