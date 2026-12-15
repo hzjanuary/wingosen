@@ -124,6 +124,8 @@ SYMBOL_SENTENCES = [
     (['>=', 'LEFT', 'RIGHT', ' '], '>= '),
     # No such key: as typed.
     ('>=x ', '>=x '),
+    # Typed over a selection: the editor types `>` in its place.
+    (['x', 'CTRL+a', '>= '], '\u2265 '),
     # Double hyphens still give a dash, and Space after them is a Space.
     ('a -- b ', 'a \u2014 b '),
 ]

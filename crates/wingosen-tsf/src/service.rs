@@ -1220,7 +1220,8 @@ impl TextService_Impl {
     }
 
     /// Whether `c` is just after the caret, which an editor may step over;
-    /// None when the field cannot be read now.
+    /// false over a selection, which the key replaces; None when the field
+    /// cannot be read now.
     fn closer_after_caret(&self, ctx: &ITfContext, c: char) -> Option<bool> {
         if is_imm_emulated(ctx) {
             let feed = imm::document_feed(imm::focus()?)?;
@@ -1233,10 +1234,8 @@ impl TextService_Impl {
         let after2 = after.clone();
         let ctx2 = ctx.clone();
         self.edit(ctx, false, move |ec| {
-            if let Some(sel) = edit::selection(&ctx2, ec)?
-                && edit::is_empty(&sel, ec)?
-            {
-                after2.set(Some(edit::char_after(&sel, ec)? == Some(c)));
+            if let Some(sel) = edit::selection(&ctx2, ec)? {
+                after2.set(Some(edit::is_empty(&sel, ec)? && edit::char_after(&sel, ec)? == Some(c)));
             }
             Ok(())
         });
@@ -4887,8 +4886,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::WindowSymbol(hwnd) => {
                     // Not written: Space goes on, sent again, as an IMM32
                     // app drops a key claimed and handed back.
+                    // Only to the window that claimed it.
                     self.window_symbol(hwnd)
-                        || (is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)))
+                        || (is_imm_emulated(ctx)
+                            && imm::focus().filter(|h| h.0 as usize == hwnd).is_some_and(|h| repost::key(h, wparam, lparam)))
                 }
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);

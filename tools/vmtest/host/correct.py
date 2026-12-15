@@ -32,6 +32,9 @@ GATED = ('caret', 'lines', 'lock', 'dropkeys', 'enter')
 LINE_APPS = {'notepad', 'npp', 'vscode'}
 # Multiline fields on the routes where Enter ends the word: in place (Notepad,
 # WPF) and Chromium compositions (textareas).
+# Routes that replace macro keys with symbols: in place and plain Edit
+# controls.
+SYMBOL_APPS = {'notepad'}
 ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta', 'npp'}
 # Multiline editors on the routes Đoán dấu writes on.
 GUESS_APPS = ENTER_APPS | {'vscode', 'npp'}
@@ -232,6 +235,9 @@ def main():
         raise RuntimeError('shorthand counts not saved')
     # The suite writes its own macro table: as found afterwards.
     saved_dash = None
+    if a.cases == 'symbols' and not set(a.apps.split(',')) <= SYMBOL_APPS:
+        # Only routes that replace them; others type the keys as they are.
+        ap.error(f'--cases symbols takes these apps only: {",".join(sorted(SYMBOL_APPS))}')
     if a.cases == 'symbols':
         if ime.setting('Macros') not in ('', '1'):
             # Its cases expand macros: switched off, a working build fails them.
@@ -242,8 +248,9 @@ def main():
         if saved_dash not in ('', '0', '1') or kind not in ('', 'DWord') or (saved_dash == '') != (kind == ''):
             ap.error(f'DoubleHyphenToEmDash reads {saved_dash!r} ({kind or "unset"}): cannot put it back')
         # The VM user's table, kept inside the guest.
-        if ime.save_macro_table() not in ('saved', 'none'):
-            raise RuntimeError('macro table not saved (a backup from an earlier run is left: restore it first)')
+        saved = ime.save_macro_table()
+        if saved not in ('saved', 'absent'):
+            raise RuntimeError(f'macro table not saved: {saved} (exists: a backup an earlier run left, restore it first)')
     # The app under test, closed in `finally` if a case fails midway.
     current = None
     try:

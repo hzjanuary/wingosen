@@ -75,34 +75,43 @@ MACROS_KEY = r'HKCU:\Software\NgoSen\Macros'
 
 
 BACKUP_VALUE = 'TableVmtestBackup'
+ABSENT_VALUE = 'TableVmtestAbsent'
 
 
 def save_macro_table():
     """Copies the VM user's macro table to another value of the same key,
     inside the guest: the key keeps the private access the installer gives
     it (the table may hold addresses or account numbers), and the table never
-    passes through the agent's shared files. 'saved', 'none' (no table:
-    an empty marker is kept) or 'exists' (a backup an earlier run left, kept
-    for `restore_macro_table`)."""
+    passes through the agent's shared files. An absent table is marked as
+    such. 'saved', 'absent', 'exists' (a backup an earlier run left, kept for
+    `restore_macro_table`), 'type' (not a multi-string) or 'failed'."""
     return u(f"$ErrorActionPreference = 'Stop'; try {{ "
              f"if (-not (Test-Path '{MACROS_KEY}')) {{ New-Item '{MACROS_KEY}' | Out-Null }}; "
-             f"$k = Get-ItemProperty '{MACROS_KEY}'; "
-             f"if ($k.PSObject.Properties.Name -contains '{BACKUP_VALUE}') {{ 'exists' }} "
-             f"elseif ($k.Table -eq $null) {{ Set-ItemProperty '{MACROS_KEY}' {BACKUP_VALUE} ([string[]]@()) -Type MultiString; 'none' }} "
-             f"else {{ Set-ItemProperty '{MACROS_KEY}' {BACKUP_VALUE} ([string[]]$k.Table) -Type MultiString; 'saved' }} "
+             f"$key = Get-Item '{MACROS_KEY}'; $names = $key.GetValueNames(); "
+             f"if ($names -contains '{BACKUP_VALUE}' -or $names -contains '{ABSENT_VALUE}') {{ 'exists' }} "
+             f"elseif ($names -notcontains 'Table') {{ Set-ItemProperty '{MACROS_KEY}' {ABSENT_VALUE} 1 -Type DWord; 'absent' }} "
+             f"elseif ($key.GetValueKind('Table') -ne 'MultiString') {{ 'type' }} "
+             f"else {{ Set-ItemProperty '{MACROS_KEY}' {BACKUP_VALUE} ([string[]]$key.GetValue('Table')) -Type MultiString; 'saved' }} "
              f"}} catch {{ 'failed' }}").strip()
 
 
 def restore_macro_table():
-    """Puts back the table `save_macro_table` copied (none when it was
-    empty), reads it back, and only then removes the copy. True once done."""
+    """Puts back what `save_macro_table` kept (an absent table removed, an
+    empty one kept empty), reads it back, and only then removes the copy.
+    True once done."""
     return u(f"$ErrorActionPreference = 'Stop'; try {{ "
-             f"$b = [string[]](Get-ItemProperty '{MACROS_KEY}').{BACKUP_VALUE}; "
-             f"if ($b.Count -eq 0) {{ Remove-ItemProperty '{MACROS_KEY}' Table -ea 0 }} "
-             f"else {{ Set-ItemProperty '{MACROS_KEY}' Table $b -Type MultiString }}; "
-             f"$t = [string[]](Get-ItemProperty '{MACROS_KEY}').Table; "
+             f"$key = Get-Item '{MACROS_KEY}'; $names = $key.GetValueNames(); "
+             f"if ($names -contains '{ABSENT_VALUE}') {{ "
+             f"Remove-ItemProperty '{MACROS_KEY}' Table -ea 0; "
+             f"if ((Get-Item '{MACROS_KEY}').GetValueNames() -contains 'Table') {{ 'mismatch' }} "
+             f"else {{ Remove-ItemProperty '{MACROS_KEY}' {ABSENT_VALUE}; 'restored' }} }} "
+             f"elseif ($names -contains '{BACKUP_VALUE}') {{ "
+             f"$b = [string[]]$key.GetValue('{BACKUP_VALUE}'); "
+             f"Set-ItemProperty '{MACROS_KEY}' Table $b -Type MultiString; "
+             f"$t = [string[]](Get-Item '{MACROS_KEY}').GetValue('Table'); "
              f"if (($t -join \"`0\") -ne ($b -join \"`0\")) {{ 'mismatch' }} "
-             f"else {{ Remove-ItemProperty '{MACROS_KEY}' {BACKUP_VALUE}; 'restored' }} "
+             f"else {{ Remove-ItemProperty '{MACROS_KEY}' {BACKUP_VALUE}; 'restored' }} }} "
+             f"else {{ 'nothing' }} "
              f"}} catch {{ 'failed' }}").strip() == 'restored'
 
 
