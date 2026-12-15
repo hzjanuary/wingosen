@@ -685,6 +685,11 @@ static NO_RETYPE_SCOPES: [InputScope; 12] = [
     IS_EMAIL_USERNAME,
 ];
 
+/// Fields that hold numbers: they may drop a macro's text once its key is
+/// deleted. Email fields take any text and keep symbol macros (`@gm`).
+static NUMBER_SCOPES: [InputScope; 5] =
+    [IS_NUMBER, IS_NUMBER_FULLWIDTH, IS_DIGITS, IS_TELEPHONE_FULLTELEPHONENUMBER, IS_NUMERIC_PIN];
+
 /// Whether the field set the keyboard-disabled compartment, as browsers do
 /// for password fields.
 fn keyboard_disabled(ctx: &ITfContext) -> bool {
@@ -1196,7 +1201,7 @@ impl TextService_Impl {
         }
         // An address stays as typed, as on Linux, and so does a number: the
         // field may drop the text after the key is gone.
-        if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) || self.field_has_scope(ctx, &NO_RETYPE_SCOPES) == Some(true) {
+        if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
             return None;
         }
         let (key, text) = wingosen_typing::symbol_candidates(&run)
