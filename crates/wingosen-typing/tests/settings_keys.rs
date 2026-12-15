@@ -121,20 +121,25 @@ fn tray_icon_values_mean_what_the_window_says() {
 
 #[test]
 fn the_macro_page_checks_the_input_methods_limits() {
-    let code = include_str!("../../../settings/MacrosPage.xaml.cs");
+    let code = include_str!("../../../settings/MacroFile.cs");
     let xaml = include_str!("../../../settings/MacrosPage.xaml");
     let constant = |name: &str| -> usize {
-        let at = code.find(&format!("const int {name} = ")).unwrap_or_else(|| panic!("{name} missing"));
+        let at = code.find(&format!("public const int {name} = ")).unwrap_or_else(|| panic!("{name} missing"));
         let rest = &code[at..];
         rest[rest.find('=').unwrap() + 1..rest.find(';').unwrap()].trim().parse().unwrap()
     };
     assert_eq!(constant("MaxKey"), wingosen_typing::MAX_WORD_CHARS);
     assert_eq!(constant("MaxText"), wingosen_typing::MAX_TEXT_CHARS);
     assert_eq!(constant("MaxEntries"), wingosen_typing::MAX_ENTRIES);
-    let mark = "const string VietnameseLetters = \"";
+    let mark = "public const string VietnameseLetters = \"";
     let letters = code.find(mark).expect("VietnameseLetters missing") + mark.len();
     let letters = &code[letters..];
     assert_eq!(&letters[..letters.find('"').unwrap()], wingosen_typing::VIETNAMESE_LETTERS);
+    // C# and Rust escape the same way: the literals match as written.
+    let mark = "public const string KeySymbols = \"";
+    let symbols = &code[code.find(mark).expect("KeySymbols missing") + mark.len()..];
+    let written = &symbols[..symbols.find("\";").unwrap()];
+    assert_eq!(written.replace("\\\\", "\\").replace("\\\"", "\""), wingosen_typing::KEY_SYMBOLS);
     // The key field stops at the same length; the text field is checked
     // in characters by the page, as the input method counts them.
     assert!(xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_WORD_CHARS)));

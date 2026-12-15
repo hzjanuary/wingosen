@@ -26,7 +26,7 @@ pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fi
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
 pub use lists::{lists, preload_lists};
 pub use macros::{
-    MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz,
+    KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz, symbol_key,
     valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};

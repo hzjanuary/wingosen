@@ -136,6 +136,16 @@
               <ui:Button x:Name="ExportButton" Content="Lưu ra tệp…" Icon="{ui:SymbolIcon ArrowExport24}" Margin="8,0,0,0" Click="OnExport" />
             </StackPanel>
           </Grid>
+          <!-- After adding a file whose text differs for keys the user has. -->
+          <Grid x:Name="FileDiffers" Margin="0,0,0,8" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="FileDiffersText" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <ui:Button Grid.Column="1" Content="Dùng chữ của tệp" Click="OnTakeFromFile" />
+          </Grid>
           <TextBlock x:Name="Empty" Margin="0,8" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           <ItemsControl x:Name="List" Focusable="False" KeyboardNavigation.TabNavigation="Continue">
             <ItemsControl.ItemTemplate>

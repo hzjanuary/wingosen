@@ -38,12 +38,27 @@ fn typable_letter(c: char) -> bool {
     c.is_ascii_alphabetic() || c.to_lowercase().all(|l| VIETNAMESE_LETTERS.contains(l))
 }
 
+/// Keyboard symbols a macro key may hold, as on Linux: not a space, which
+/// ends the key, nor a colon, which parts key from text in macro files.
+pub const KEY_SYMBOLS: &str = ",;.\"'!?<>=+-*/\\_~`@#$%^&(){}[]|";
+
+/// A key with symbols, as `>=` for ≥ or `g.h` for GitHub: symbols, maybe
+/// mixed with plain letters and digits, the keys as typed. The engine ends a
+/// word at each symbol, so such a key is replaced once Space ends it. A line
+/// starting with # or ; is a comment in macro files.
+pub fn symbol_key(key: &str) -> bool {
+    !key.starts_with(['#', ';'])
+        && key.chars().any(|c| KEY_SYMBOLS.contains(c))
+        && key.chars().all(|c| KEY_SYMBOLS.contains(c) || c.is_ascii_alphanumeric())
+}
+
 /// An abbreviation the input method can expand: letters that can be typed,
 /// since a digit or a symbol is not part of a word here and the word would
-/// end before it.
+/// end before it, or a key with symbols (`symbol_key`).
 pub fn valid_abbreviation(key: &str) -> bool {
     let n = key.chars().count();
-    (1..=MAX_WORD_CHARS).contains(&n) && key.chars().all(|c| is_word_char(c) && typable_letter(c))
+    (1..=MAX_WORD_CHARS).contains(&n)
+        && (key.chars().all(|c| is_word_char(c) && typable_letter(c)) || symbol_key(key))
 }
 
 /// A control character, or the Unicode line and paragraph separators.
@@ -186,6 +201,12 @@ mod tests {
             "vn\tViệt Nam",
             // A digit or a space ends the word before the key is whole.
             "h2o\tnước",
+            // A colon parts key from text in macro files; # and ; start comments.
+            "a:b\tx",
+            "#todo\tx",
+            ";;\tx",
+            // Letters in a key with symbols are the plain keys typed.
+            "đ.t\tđiện thoại",
             "ko dau\tkhông dấu",
             "dc\t",
             // A line break would run a half-typed command in a terminal.
@@ -201,6 +222,20 @@ mod tests {
         ]));
         let keys: Vec<&str> = table.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["vn", "đc"]);
+    }
+
+    #[test]
+    fn a_key_may_be_symbols_mixed_with_plain_letters() {
+        for key in [">=", "+-", "g.h", "c/o", "(c)", "a>b", "vn.com", "@gm", "G.H", "1/2", "->"] {
+            assert!(valid_abbreviation(key), "{key}");
+        }
+        for key in ["v n", "a:b", "≥", "a\tb", "#todo", ";;", "đ.t", "g.h ", "h2o", ""] {
+            assert!(!valid_abbreviation(key), "{key}");
+        }
+        assert!(valid_abbreviation(&">".repeat(MAX_WORD_CHARS)));
+        assert!(!valid_abbreviation(&">".repeat(MAX_WORD_CHARS + 1)));
+        let table = parse_table(&lines(&[">=\t≥", "g.h\tGitHub"]));
+        assert_eq!(table.len(), 2);
     }
 
     #[test]

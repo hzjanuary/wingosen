@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using NgoSen.Settings;
+
+static class MacroFileTests
+{
+    static int failed;
+
+    static void Check(bool ok, string what)
+    {
+        if (ok) return;
+        failed++;
+        Console.WriteLine("FAIL: " + what);
+    }
+
+    static List<MacroPair> Parse(string text, List<int> skipped = null) => MacroFile.Parse(text, skipped ?? new List<int>());
+
+    static string Pairs(IEnumerable<MacroPair> pairs) => string.Join("|", pairs.Select(p => p.Key + "=" + p.Text));
+
+    static byte[] Bytes(byte[] bom, Encoding encoding, string text) => bom.Concat(encoding.GetBytes(text)).ToArray();
+
+    static int Main()
+    {
+        // Keys.
+        foreach (var key in new[] { "vn", "đc", ">=", "+-", "g.h", "c/o", "(c)", "a>b", "@gm", "G.H", "1/2" })
+            Check(MacroRules.ValidKey(key), "valid key " + key);
+        foreach (var key in new[] { "", "v n", "a:b", "≥", "a\tb", "#todo", ";;", "đ.t", "h2o", "g.h " })
+            Check(!MacroRules.ValidKey(key), "invalid key " + key);
+
+        // Encodings: UTF-16 by its byte order mark, UTF-8 with or without one.
+        var unikey = MacroFile.Header + "\r\nhn:Hà Nội\r\n";
+        Check(MacroFile.Decode(Bytes(new byte[] { 0xFF, 0xFE }, new UnicodeEncoding(false, false), unikey)) == unikey, "UTF-16 LE");
+        Check(MacroFile.Decode(Bytes(new byte[] { 0xFE, 0xFF }, new UnicodeEncoding(true, false), unikey)) == unikey, "UTF-16 BE");
+        Check(MacroFile.Decode(Bytes(new byte[] { 0xEF, 0xBB, 0xBF }, new UTF8Encoding(false), unikey)) == unikey, "UTF-8 with BOM");
+        Check(MacroFile.Decode(new UTF8Encoding(false).GetBytes(unikey)) == unikey, "UTF-8");
+        // TCVN3 "Hµ Néi" bytes are not UTF-8.
+        Check(MacroFile.Decode(new byte[] { 0x68, 0x6E, 0x3A, 0x48, 0xB5, 0x20, 0x4E, 0xE9, 0x69 }) == null, "old encoding refused");
+        Check(MacroFile.Decode(Bytes(new byte[0], new UnicodeEncoding(false, false), "hn:Hà Nội")) == null, "UTF-16 without BOM refused");
+
+        // Lines: Unikey's header and comments are neither macros nor skipped.
+        var skipped = new List<int>();
+        var found = Parse(unikey + "; note\n# note\n\nbad line\nkg:\nđ.t:điện thoại\n>=:≥\ng.h:GitHub\n", skipped);
+        Check(Pairs(found) == "hn=Hà Nội|>==≥|g.h=GitHub", "unikey lines: " + Pairs(found));
+        Check(string.Join(",", skipped) == "6,7,8", "skipped lines: " + string.Join(",", skipped));
+
+        // The first tab or colon ends the key: a key holds neither.
+        Check(Pairs(Parse("url\thttps://a.vn\n")) == "url=https://a.vn", "tab file with a colon in the text");
+        Check(Pairs(Parse("k:a b:c\n")) == "k=a b:c", "colon file with a colon in the text");
+        // A tab in the text is a control character the input method refuses.
+        skipped.Clear();
+        Check(Parse("k:a\tb\n", skipped).Count == 0 && skipped.SequenceEqual(new[] { 1 }), "tab in the text");
+        // Text stays as written; the key is trimmed.
+        Check(Pairs(Parse(" vn :  Việt Nam \n")) == "vn=  Việt Nam ", "spaces: " + Pairs(Parse(" vn :  Việt Nam \n")));
+        // Of two lines with one key, the later wins in the earlier's place.
+        Check(Pairs(Parse("vn:a\nhn:b\nVN:c\n")) == "VN=c|hn=b", "same key twice");
+
+        // Merging keeps the user's text and offers the file's.
+        var own = new List<MacroPair> { new MacroPair("vn", "Việt Nam"), new MacroPair("hn", "Hà Nội") };
+        var merged = MacroFile.Merge(own, Parse("VN:Viet Nam\nhn:Hà Nội\nsg:Sài Gòn\n"));
+        Check(merged.Added == 1 && Pairs(merged.Entries) == "vn=Việt Nam|hn=Hà Nội|sg=Sài Gòn", "merge: " + Pairs(merged.Entries));
+        Check(Pairs(merged.Differing) == "VN=Viet Nam", "differing: " + Pairs(merged.Differing));
+        Check(Pairs(MacroFile.TakeFromFile(merged.Entries, merged.Differing)) == "vn=Viet Nam|hn=Hà Nội|sg=Sài Gòn", "take from file");
+
+        // A full table adds nothing more and says how many were left.
+        var full = Enumerable.Range(0, MacroRules.MaxEntries).Select(i => new MacroPair("k" + Letters(i), "x")).ToList();
+        var over = MacroFile.Merge(full, Parse("vn:a\nhn:b\nk" + Letters(0) + ":y\n"));
+        Check(over.Added == 0 && over.NoRoom == 2 && over.Differing.Count == 1, $"full table: {over.Added} {over.NoRoom} {over.Differing.Count}");
+
+        // Saved and read again, a table comes back the same.
+        var table = new List<MacroPair> { new MacroPair("vn", "Việt Nam"), new MacroPair("g.h", "GitHub"), new MacroPair("url", "https://a.vn"),
+            new MacroPair(">=", "≥"), new MacroPair("sp", " hai  khoảng "), new MacroPair("emo", "😀") };
+        var again = Parse(MacroFile.Decode(MacroFile.Write(table)));
+        Check(Pairs(again) == Pairs(table), "round trip: " + Pairs(again));
+        Check(Encoding.UTF8.GetString(MacroFile.Write(table)).StartsWith(MacroFile.Header + "\r\nvn:Việt Nam\r\n"), "Unikey layout");
+
+        Console.WriteLine(failed == 0 ? "all passed" : $"{failed} failed");
+        return failed == 0 ? 0 : 1;
+    }
+
+    static string Letters(int n)
+    {
+        var s = "";
+        do { s += (char)('a' + n % 26); n /= 26; } while (n > 0);
+        return s;
+    }
+}
