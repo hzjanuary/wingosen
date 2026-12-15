@@ -110,7 +110,8 @@ SHORTHAND_SENTENCES = [
 ENTER_SENTENCES = [
     ('Vn ', 'Việt Nam '),
     (['Vn', '\n', 'a'], 'Việt Nam\na'),
-    (['ko', '\n', 'a'], 'không\na'),
+    # A plain Edit control keeps chat abbreviations as typed, at Space too.
+    (['ko', '\n', 'a'], {'edit': 'ko\na', 'else': 'không\na'}),
     # An English word comes back as at Space; a word Enter does not change
     # is left to the app.
     (['issue', '\n', 'a'], 'issue\na'),
@@ -210,8 +211,7 @@ _GUESS = [
     ('is chaf ', 'is chà ', 'í chà '),
     # Backspace inside a word keeps the sentence.
     (['toi di hock', 'BS', ' '], 'toi đi học ', 'toi di hoc '),
-    # Notepad++ ends no word at Enter (the window route).
-    (['toi di hoc', '\n', 'a'], {'npp': 'toi đi hoc\na', 'else': 'toi đi học\na'}, 'toi di hoc\na'),
+    (['toi di hoc', '\n', 'a'], 'toi đi học\na', 'toi di hoc\na'),
     # Words typed with their marks and English words stay.
     ('tooi ddi hocj ', 'tôi đi học ', 'tôi đi học '),
     ('issue office ', 'issue office ', 'issue office '),

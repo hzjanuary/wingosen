@@ -32,7 +32,7 @@ GATED = ('caret', 'lines', 'lock', 'dropkeys', 'enter')
 LINE_APPS = {'notepad', 'npp', 'vscode'}
 # Multiline fields on the routes where Enter ends the word: in place (Notepad,
 # WPF) and Chromium compositions (textareas).
-ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta'}
+ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta', 'npp'}
 # Multiline editors on the routes Đoán dấu writes on.
 GUESS_APPS = ENTER_APPS | {'vscode', 'npp'}
 # Multiline fields on a route Đoán dấu stays off on (IMM32 compositions): the
@@ -45,8 +45,22 @@ GUESS_SUITES = {'guess': (1, 1), 'fixtypos': (0, 1), 'guess-off': (0, 0)}
 
 # Apps whose words are rewritten in place: a case may expect other text there
 # ({'in_place': ..., 'else': ...}), or in one app ({'npp': ..., 'else': ...}).
-# Windows 10's Notepad is a plain Edit control: its words end like any other app's.
-IN_PLACE_APPS = {'wpf', 'wordpad'} | (set() if vm.DOMAIN.startswith('win10') else {'notepad'})
+# Windows 10's Notepad is a plain Edit control: its words end like any other
+# app's, and a case may expect other text there ({'edit': ..., 'else': ...}).
+# Set for Windows 10 by `read_guest`.
+IN_PLACE_APPS = {'wpf', 'wordpad', 'notepad'}
+EDIT_APPS = set()
+
+
+def read_guest():
+    """Asks the guest its Windows build: VM names need not say it."""
+    if vm.windows_build() < 22000:
+        IN_PLACE_APPS.discard('notepad')
+        EDIT_APPS.add('notepad')
+        # A plain Edit control has no take-back, so Đoán dấu and Sửa chữ gõ
+        # sai stay off there: the guess suite expects the text as typed,
+        # fixtypos skips it.
+        NO_GUESS_APPS.add('notepad')
 
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
@@ -121,13 +135,14 @@ def main():
         # Its cases cross lines with Enter: a shell would run the line, a
         # single-line field (swingfield, an address bar) would drop it.
         ap.error(f'--cases lines takes multiline editors only: {",".join(sorted(LINE_APPS))}')
+    read_guest()
     if a.cases == 'enter' and not set(a.apps.split(',')) <= ENTER_APPS:
         # As for lines; and only the routes Enter ends the word on.
         ap.error(f'--cases enter takes these apps only: {",".join(sorted(ENTER_APPS))}')
     if a.cases in GUESS_SUITES:
         # A case presses Enter: multiline editors only. NO_GUESS_APPS show
         # the text as typed, which only guess and guess-off expect.
-        allowed = GUESS_APPS if a.cases == 'fixtypos' else GUESS_APPS | NO_GUESS_APPS
+        allowed = GUESS_APPS - NO_GUESS_APPS if a.cases == 'fixtypos' else GUESS_APPS | NO_GUESS_APPS
         if not set(a.apps.split(',')) <= allowed:
             ap.error(f'--cases {a.cases} takes these apps only: {",".join(sorted(allowed))}')
     if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
@@ -250,8 +265,9 @@ def main():
                 if a.cases == 'guess' and name in NO_GUESS_APPS:
                     want = GUESS_OFF_SENTENCES[i][1]
                 if isinstance(want, dict):
-                    want = want[name] if name in want else want[
-                        'in_place' if name in IN_PLACE_APPS and 'in_place' in want else 'else']
+                    kind = ('edit' if name in EDIT_APPS and 'edit' in want else
+                            'in_place' if name in IN_PLACE_APPS and 'in_place' in want else 'else')
+                    want = want[name] if name in want else want[kind]
                 if app.caps_first:
                     want = want[:1].upper() + want[1:]
                 apps.clear(app)
@@ -299,7 +315,7 @@ def main():
                 caret_failed |= a.cases in GATED and not ok and not unproven and not is_control
                 # A signed-in app's screen shows other people's chats, and
                 # so would one that came in front of the app under test.
-                if not ok and not app.signed_in and foreground() == app.proc:
+                if not ok and not app.signed_in and foreground().lower() == app.proc.lower():
                     shot(str(run / f'{name}-s{i}.png'))
                 row = {'app': name, 'sentence': i, 'want': want, 'got': got, 'ok': ok, 'injected': injected,
                        'probe_text': probe_text, 'inconclusive': unproven, 'control': control,

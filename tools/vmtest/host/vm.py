@@ -240,6 +240,16 @@ Register-ScheduledTask -Force -TaskName probe -Action $a -Principal $p -Settings
 _seq = [0]
 
 
+def windows_build():
+    """The guest's Windows build number (Windows 11 from 22000)."""
+    if not _build:
+        _build.append(int(u('[Environment]::OSVersion.Version.Build')))
+    return _build[0]
+
+
+_build = []
+
+
 def u(script, timeout=60):
     """Run PowerShell in the user's session. Each call has its own output
     file, so a late answer cannot be read by the next call."""
