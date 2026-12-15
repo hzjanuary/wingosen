@@ -729,12 +729,11 @@ impl TextService_Impl {
         } && !keyboard_disabled(ctx)
             && !private
             && if self.wants_window(ctx) && self.inner.borrow().via_window.contains(&ctx_id(ctx)) {
-            // Only Scintilla on messagechars and multiline Edit controls
-            // write and take back a guess (`imm_end_safe`).
-            imm::focus().is_some_and(|h| {
-                (imm::is_edit_class(h) && imm::edit_takes_rewrites(h))
-                    || (self.inner.borrow().transitory == Transitory::MessageChars && imm::is_scintilla(h))
-            })
+            // Only Scintilla and multiline Edit controls on messagechars
+            // write and take back a guess (`imm_end_safe`): elsewhere words
+            // do not end through the window.
+            self.inner.borrow().transitory == Transitory::MessageChars
+                && imm::focus().is_some_and(|h| imm::is_scintilla(h) || (imm::is_edit_class(h) && imm::edit_takes_rewrites(h)))
         } else {
             !self.uses_composition(ctx) || self.composition_route_gives_back(ctx)
         };
@@ -2102,8 +2101,8 @@ impl TextService_Impl {
     fn plan_window_take_back(&self, ctx: &ITfContext) -> Option<Plan> {
         let hwnd = imm::focus()?;
         let routed = self.wants_window(ctx)
-            && (imm::is_edit_class(hwnd)
-                || (self.inner.borrow().transitory == Transitory::MessageChars && imm::is_scintilla(hwnd)));
+            && self.inner.borrow().transitory == Transitory::MessageChars
+            && (imm::is_scintilla(hwnd) || imm::is_edit_class(hwnd));
         let feed = if routed { imm::document_feed(hwnd) } else { None };
         let mut inner = self.inner.borrow_mut();
         let here = feed.as_ref().is_some_and(|feed| {
@@ -4587,9 +4586,13 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 Plan::WindowTakeBack(planned, document) => {
                     // Only to the window and document the plan was made for:
-                    // focus or the tab may have changed since.
+                    // focus or the tab may have changed since. An Edit
+                    // control has one document: a selection made since is
+                    // refused by `take_back_in_window`, which hands the key
+                    // back.
                     let same = |h: &HWND| {
-                        h.0 as usize == planned && imm::window_caret(*h).is_some_and(|(d, _)| d == document)
+                        h.0 as usize == planned
+                            && (imm::is_edit_class(*h) || imm::scintilla_caret(*h).is_some_and(|(d, _)| d == document))
                     };
                     match imm::focus().filter(same) {
                         Some(h) => self.take_back_in_window(h) || repost::key(h, wparam, lparam),
