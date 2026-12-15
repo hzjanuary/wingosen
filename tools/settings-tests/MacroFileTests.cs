@@ -45,6 +45,13 @@ static class MacroFileTests
         Check(Pairs(found) == "hn=Hà Nội|>==≥|g.h=GitHub", "unikey lines: " + Pairs(found));
         Check(string.Join(",", skipped) == "6,7,8", "skipped lines: " + string.Join(",", skipped));
 
+        // Only a line starting with ; is Unikey's header.
+        Check(Pairs(Parse("warn\tDO NOT DELETE THIS LINE\n")) == "warn=DO NOT DELETE THIS LINE", "header text in a first row");
+        // Many keys parse at once: the cap is the table's, not the file's.
+        var many = string.Join("\n", Enumerable.Range(0, 40000).Select(i => "k" + Letters(i) + ":x"));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Check(Parse(many).Count == 40000 && watch.ElapsedMilliseconds < 1000, $"40000 keys in {watch.ElapsedMilliseconds} ms");
+
         // The first tab or colon ends the key: a key holds neither.
         Check(Pairs(Parse("url\thttps://a.vn\n")) == "url=https://a.vn", "tab file with a colon in the text");
         Check(Pairs(Parse("k:a b:c\n")) == "k=a b:c", "colon file with a colon in the text");

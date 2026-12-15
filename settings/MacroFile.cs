@@ -89,6 +89,8 @@ namespace NgoSen.Settings
         public static List<MacroPair> Parse(string text, List<int> skipped)
         {
             var found = new List<MacroPair>();
+            // Where each key, without case, sits in `found`.
+            var at = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             // Lines break at CR and LF only: a text may hold U+2028, which
             // the rules then refuse.
             var lines = text.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
@@ -96,8 +98,8 @@ namespace NgoSen.Settings
             {
                 var line = lines[i];
                 var trimmed = line.Trim();
+                // Unikey's header line starts with ; as comments do.
                 if (trimmed.Length == 0 || trimmed.StartsWith(";") || trimmed.StartsWith("#")) continue;
-                if (i == 0 && trimmed.Contains("DO NOT DELETE THIS LINE")) continue;
                 // No key holds a tab or a colon, so the first of them ends
                 // the key: `url<TAB>https://…` and `k:a<TAB>b` both cut right.
                 var cut = line.IndexOfAny(new[] { '\t', ':' });
@@ -109,9 +111,12 @@ namespace NgoSen.Settings
                     skipped.Add(i + 1);
                     continue;
                 }
-                var at = found.FindIndex(p => MacroRules.SameKey(p.Key, key));
-                if (at >= 0) found[at] = new MacroPair(key, value);
-                else found.Add(new MacroPair(key, value));
+                if (at.TryGetValue(key, out var i0)) found[i0] = new MacroPair(key, value);
+                else
+                {
+                    at[key] = found.Count;
+                    found.Add(new MacroPair(key, value));
+                }
             }
             return found;
         }

@@ -63,8 +63,12 @@ namespace NgoSen.Settings
             On.IsChecked = Store.Get("Macros") == "1";
             Capitalize.IsChecked = Store.Get("CapitalizeMacros") == "1";
             ChatOn.IsChecked = Store.Get("ChatShorthand") == "1";
-            entries = Parse(Store.GetMacroLines());
-            ShowFileDiffers(null);
+            var stored = Parse(Store.GetMacroLines());
+            // Coming back to the window reloads: an offer stays while the
+            // table it was made for does.
+            if (!stored.Select(x => x.Key + "\t" + x.Text).SequenceEqual(entries.Select(x => x.Key + "\t" + x.Text)))
+                ShowFileDiffers(null);
+            entries = stored;
             if (editing != null && Find(editing) < 0) StopEditing();
             ShowExample();
             ShowList();
@@ -193,7 +197,7 @@ namespace NgoSen.Settings
                 : CodePoints(text) > MaxText ? $"Chữ thay dài {CodePoints(text)} ký tự, tối đa {MaxText}."
                 : replaces ? $"“{entries[other].Key}” đã có, thay bằng “{entries[other].Text}”. Bấm {AddButton.Content} để đổi."
                 : !room ? $"Bảng đã đủ {MaxEntries} gõ tắt."
-                : SymbolKey(key) ? "Gõ chữ tắt có ký hiệu ở đầu chữ rồi bấm dấu cách. Chữ trong đó là phím gõ, không thành chữ có dấu. Chỉ đổi ở ô Ngó Sen đọc được chữ; cửa sổ dòng lệnh và ô mật khẩu giữ nguyên."
+                : SymbolKey(key) ? "Chữ tắt có ký hiệu được lưu, nhưng bản này chưa đổi khi gõ."
                 : "Chữ tắt là chữ cái, hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.";
         }
 
