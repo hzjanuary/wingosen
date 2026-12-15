@@ -106,9 +106,19 @@ namespace NgoSen.Settings
                 // No key holds a tab or a colon, so the first of them ends
                 // the key: `url<TAB>https://…` and `k:a<TAB>b` both cut right.
                 var cut = line.IndexOfAny(new[] { '\t', ':' });
+                var width = 1;
+                // EVKey writes `key||text`, said to be its newer layout (not
+                // checked against EVKey): `site||https://a.vn` would else
+                // cut at the colon.
+                var bars = line.IndexOf("||", StringComparison.Ordinal);
+                if (bars > 0 && (cut < 0 || bars < cut))
+                {
+                    cut = bars;
+                    width = 2;
+                }
                 var key = cut > 0 ? line.Substring(0, cut).Trim() : "";
                 // The text stays as written: spaces in it are the user's.
-                var value = cut > 0 ? line.Substring(cut + 1) : "";
+                var value = cut > 0 ? line.Substring(cut + width) : "";
                 if (!MacroRules.ValidKey(key) || !MacroRules.ValidText(value))
                 {
                     skipped.Add(i + 1);
@@ -185,18 +195,18 @@ namespace NgoSen.Settings
             foreach (var p in entries)
             {
                 var size = 4L * (MacroRules.CodePoints(p.Key) + 1 + MacroRules.CodePoints(p.Text) + 1);
-                var line = Encoding.UTF8.GetByteCount(p.Key) + 1 + Encoding.UTF8.GetByteCount(p.Text) + 2;
-                // A row that does not fit is left out; the rows after it may.
-                if (rows >= UnikeyMaxEntries || memory + size > UnikeyMemory)
+                // A row too long for its line buffer is not written (see Write).
+                // One that does not fit is left out; the rows after it may.
+                if (!FitsUnikeyLine(p) || rows >= UnikeyMaxEntries || memory + size > UnikeyMemory)
                 {
                     loses++;
                     continue;
                 }
                 rows++;
                 memory += size;
-                // Cut where kept: a long key or line, or characters beyond
-                // the Basic Multilingual Plane (emoji), which its decoder drops.
-                if (line > UnikeyMaxLine || Encoding.UTF8.GetByteCount(p.Key) > UnikeyMaxKey
+                // Cut where kept: a long key, or characters beyond the Basic
+                // Multilingual Plane (emoji), which its decoder drops.
+                if (Encoding.UTF8.GetByteCount(p.Key) > UnikeyMaxKey
                     || (p.Key + p.Text).Any(char.IsSurrogate))
                     loses++;
             }
@@ -208,10 +218,16 @@ namespace NgoSen.Settings
         public static byte[] WriteTabs(IEnumerable<MacroPair> entries) =>
             new UTF8Encoding(false).GetBytes(string.Concat(entries.Select(p => p.Key + "\t" + p.Text + "\r\n")));
 
-        /// The file Unikey and EVKey read, in UTF-8 as the header says.
+        // Unikey reads the rest of a longer line as a row of its own, which
+        // could make a macro the user never had.
+        static bool FitsUnikeyLine(MacroPair p) =>
+            Encoding.UTF8.GetByteCount(p.Key) + 1 + Encoding.UTF8.GetByteCount(p.Text) + 2 <= UnikeyMaxLine;
+
+        /// The file Unikey and EVKey read, in UTF-8 as the header says. Rows
+        /// too long for Unikey's lines are left out; `UnikeyLoses` counts them.
         public static byte[] Write(IEnumerable<MacroPair> entries)
         {
-            var lines = new[] { Header }.Concat(entries.Select(p => p.Key + ":" + p.Text));
+            var lines = new[] { Header }.Concat(entries.Where(FitsUnikeyLine).Select(p => p.Key + ":" + p.Text));
             return new UTF8Encoding(false).GetBytes(string.Join("\r\n", lines) + "\r\n");
         }
 

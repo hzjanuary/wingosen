@@ -51,6 +51,9 @@ static class MacroFileTests
         var many = string.Join("\n", Enumerable.Range(0, 40000).Select(i => "k" + Letters(i) + ":x"));
         Check(Parse(many).Count == 40000, "40000 keys");
 
+        // EVKey's `key||text`, a URL in its text.
+        Check(Pairs(Parse("site||https://a.vn\nhn:Hà Nội\n")) == "site=https://a.vn|hn=Hà Nội", "EVKey bars");
+
         // The first tab or colon ends the key: a key holds neither.
         Check(Pairs(Parse("url\thttps://a.vn\n")) == "url=https://a.vn", "tab file with a colon in the text");
         Check(Pairs(Parse("k:a b:c\n")) == "k=a b:c", "colon file with a colon in the text");
@@ -102,6 +105,9 @@ static class MacroFileTests
         // 500 ệ take 1500 bytes in a line; 300 such texts outgrow Unikey's 128 KB.
         var longText = new List<MacroPair> { new MacroPair("vn", new string('ệ', 500)) };
         Check(MacroFile.UnikeyLoses(longText) == 1, "long line");
+        // Not written for Unikey: its overflow could read as another row.
+        var overflow = new List<MacroPair> { new MacroPair("x", new string('ệ', 345) + "vn:oops"), new MacroPair("hn", "Hà Nội") };
+        Check(Pairs(Parse(MacroFile.Decode(MacroFile.Write(overflow)))) == "hn=Hà Nội", "long row left out of the Unikey file");
         var heavy = Enumerable.Range(0, 300).Select(i => new MacroPair("k" + Letters(i), new string('a', 500))).ToList();
         var heavyLoses = MacroFile.UnikeyLoses(heavy);
         Check(heavyLoses > 200 && heavyLoses < 250, "memory: " + heavyLoses);
