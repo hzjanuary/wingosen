@@ -19,6 +19,7 @@ import apps
 import ime
 import probe
 import runlog
+import vm
 from cases import (CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, FIX_SENTENCES, GUESS_OFF_SENTENCES, GUESS_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES,
                    LINE_SENTENCES, LOCK_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS)
 from vm import caret_blink, click, foreground, press, roll, shot
@@ -44,7 +45,8 @@ GUESS_SUITES = {'guess': (1, 1), 'fixtypos': (0, 1), 'guess-off': (0, 0)}
 
 # Apps whose words are rewritten in place: a case may expect other text there
 # ({'in_place': ..., 'else': ...}), or in one app ({'npp': ..., 'else': ...}).
-IN_PLACE_APPS = {'notepad', 'wpf'}
+# Windows 10's Notepad is a plain Edit control: its words end like any other app's.
+IN_PLACE_APPS = {'wpf', 'wordpad'} | (set() if vm.DOMAIN.startswith('win10') else {'notepad'})
 
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3

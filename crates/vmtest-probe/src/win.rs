@@ -420,6 +420,12 @@ pub fn main() {
     let mut last_ack: Option<PathBuf> = None;
     loop {
         if let Ok(text) = fs::read_to_string(&cmd_path) {
+            // The guest agent creates the file before it writes to it: a
+            // read in between finds it empty. Wait for "<seq> <command>".
+            if !text.trim().contains(' ') {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
             let _ = fs::remove_file(&cmd_path);
             // The host has read the previous answer before sending this command.
             if let Some(old) = last_ack.take() {
