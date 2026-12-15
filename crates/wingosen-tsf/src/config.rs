@@ -202,6 +202,48 @@ pub fn console_erase() -> wingosen_typing::ConsoleErase {
     if classic { wingosen_typing::ConsoleErase::Backspace } else { wingosen_typing::ConsoleErase::Del }
 }
 
+/// The classic console's erase character now: DEL while ssh or WSL runs in
+/// it (`classic_console_erase`). Read from a process snapshot at most once a
+/// second, as each tone key rewrites the word. 0x08 when it cannot be read.
+pub fn classic_console_erase_now() -> wingosen_typing::ConsoleErase {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+    thread_local! {
+        static LAST: Cell<Option<(Instant, wingosen_typing::ConsoleErase)>> = const { Cell::new(None) };
+    }
+    if let Some((at, erase)) = LAST.get()
+        && at.elapsed() < Duration::from_secs(1)
+    {
+        return erase;
+    }
+    let erase = read_classic_console_erase().unwrap_or(wingosen_typing::ConsoleErase::Backspace);
+    LAST.set(Some((Instant::now(), erase)));
+    erase
+}
+
+fn read_classic_console_erase() -> Option<wingosen_typing::ConsoleErase> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
+    let mut procs = Vec::new();
+    let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut more = unsafe { Process32FirstW(snap, &mut entry) }.is_ok();
+    while more {
+        let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+        procs.push((entry.th32ProcessID, entry.th32ParentProcessID, String::from_utf16_lossy(&entry.szExeFile[..len])));
+        more = unsafe { Process32NextW(snap, &mut entry) }.is_ok();
+    }
+    unsafe {
+        let _ = CloseHandle(snap);
+    }
+    // conhost's parent made the console; what runs in it descends from it.
+    let own = std::process::id();
+    let root = procs.iter().find(|p| p.0 == own)?.1;
+    Some(wingosen_typing::classic_console_erase(procs.iter().map(|(pid, ppid, exe)| (*pid, *ppid, exe.as_str())), root))
+}
+
 /// InputMethod is one of the names Ngo Sen lists on Linux ("Telex", "VNI",
 /// "VIQR"...), Telex when unset. ModernStyle keeps the Linux option's name and
 /// default: 1 types "hoà", "thuý"; 0 types "hòa", "thúy". W2U and

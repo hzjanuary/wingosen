@@ -1642,6 +1642,40 @@ pub enum ConsoleErase {
     Backspace,
 }
 
+/// Whether a program carries what is typed to a Linux terminal: ssh, and
+/// WSL through `wsl.exe` or a distribution's own launcher. A Linux terminal
+/// erases with DEL and keeps 0x08 as text in programs that read whole lines.
+fn passes_to_linux(exe: &str) -> bool {
+    let exe = exe.to_ascii_lowercase();
+    let Some(stem) = exe.strip_suffix(".exe") else { return false };
+    matches!(stem, "ssh" | "wsl" | "debian" | "kali" | "opensuse-leap" | "opensuse-tumbleweed")
+        || stem.strip_prefix("ubuntu").is_some_and(|v| v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+}
+
+/// The erase character for the classic console, given the running
+/// processes as (pid, parent pid, executable name) and `root`, the process
+/// that made the console (conhost's parent): the programs run in the console
+/// descend from it. 0x08 for cmd and PowerShell, DEL while ssh or WSL runs
+/// there.
+pub fn classic_console_erase<'a>(procs: impl IntoIterator<Item = (u32, u32, &'a str)>, root: u32) -> ConsoleErase {
+    let procs: Vec<_> = procs.into_iter().collect();
+    let parent = |pid: u32| procs.iter().find(|p| p.0 == pid).map(|p| p.1);
+    let under_root = |mut pid: u32| {
+        // A parent id may be reused after its process ends: the walk is
+        // bounded, so a loop cannot hang it.
+        for _ in 0..32 {
+            match parent(pid) {
+                Some(p) if p == root => return true,
+                Some(p) if p != 0 && p != pid => pid = p,
+                _ => return false,
+            }
+        }
+        false
+    };
+    let remote = procs.iter().any(|&(pid, _, exe)| passes_to_linux(exe) && under_root(pid));
+    if remote { ConsoleErase::Del } else { ConsoleErase::Backspace }
+}
+
 /// What to send a console to turn `old` into `new`: one erase character
 /// per character to remove, then the new tail.
 pub fn console_rewrite(old: &str, new: &str, erase: ConsoleErase) -> String {
@@ -2631,6 +2665,29 @@ mod tests {
         assert_eq!(console_rewrite("", "a", del), "a");
         // 0x08 would reach the shell as Ctrl+Backspace (delete word).
         assert!(!console_rewrite("ab", "ác", del).contains('\u{8}'));
+    }
+
+    #[test]
+    fn classic_console_erases_with_del_under_ssh_or_wsl() {
+        let bs = ConsoleErase::Backspace;
+        let del = ConsoleErase::Del;
+        // cmd (10) made the console; explorer (1) started it.
+        let base = [(1, 0, "explorer.exe"), (10, 1, "cmd.exe"), (11, 10, "conhost.exe")];
+        let with = |extra: &[(u32, u32, &'static str)]| base.iter().chain(extra).copied().collect::<Vec<_>>();
+        assert_eq!(classic_console_erase(with(&[]), 10), bs);
+        assert_eq!(classic_console_erase(with(&[(20, 10, "ssh.exe")]), 10), del);
+        // Deeper down: cmd -> PowerShell -> ssh.
+        assert_eq!(classic_console_erase(with(&[(20, 10, "powershell.exe"), (21, 20, "SSH.EXE")]), 10), del);
+        assert_eq!(classic_console_erase(with(&[(20, 10, "wsl.exe")]), 10), del);
+        assert_eq!(classic_console_erase(with(&[(20, 10, "ubuntu2204.exe")]), 10), del);
+        assert_eq!(classic_console_erase(with(&[(20, 10, "ubuntu.exe")]), 10), del);
+        assert_eq!(classic_console_erase(with(&[(20, 10, "ubuntutools.exe")]), 10), bs);
+        // ssh in another console window (made by 30) does not count here.
+        assert_eq!(classic_console_erase(with(&[(30, 1, "powershell.exe"), (31, 30, "ssh.exe")]), 10), bs);
+        // Git Bash's bash.exe reads the console itself.
+        assert_eq!(classic_console_erase(with(&[(20, 10, "bash.exe")]), 10), bs);
+        // Parent ids that loop (reused ids) end the walk.
+        assert_eq!(classic_console_erase([(40, 41, "ssh.exe"), (41, 40, "x.exe")], 10), bs);
     }
 
     #[test]

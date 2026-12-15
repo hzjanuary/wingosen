@@ -1778,7 +1778,7 @@ impl TextService_Impl {
             inner.word.set_line_macros(true);
             new
         };
-        let text = console_rewrite(&old, &new, self.inner.borrow().console_erase);
+        let text = console_rewrite(&old, &new, self.console_erase_now());
         let done = self.commit_text(ctx, &text);
         // A new line starts, rewritten or not.
         self.inner.borrow_mut().tail.reset();
@@ -1786,11 +1786,20 @@ impl TextService_Impl {
         config::detail(&format!("console: line end, send {} units, {}", text.encode_utf16().count(), yes_no(done)));
     }
 
+    /// The erase character for this console now: the classic console's
+    /// depends on what runs in it.
+    fn console_erase_now(&self) -> ConsoleErase {
+        match self.inner.borrow().console_erase {
+            ConsoleErase::Backspace => config::classic_console_erase_now(),
+            erase => erase,
+        }
+    }
+
     fn type_console(&self, ctx: &ITfContext, ch: char) -> bool {
         let start = std::time::Instant::now();
         let old = self.inner.borrow().tail.word().to_owned();
         let new = self.inner.borrow_mut().word.type_key(ch, &old).to_owned();
-        let text = console_rewrite(&old, &new, self.inner.borrow().console_erase);
+        let text = console_rewrite(&old, &new, self.console_erase_now());
         let done = self.commit_text(ctx, &text);
         {
             let mut inner = self.inner.borrow_mut();
