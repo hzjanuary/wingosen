@@ -176,9 +176,13 @@ thread_local! {
 /// case the key was typed in when the table says so, `$DATE` and `$TIME`
 /// filled in. None when no such key is on.
 pub fn symbol_text(key: &str) -> Option<String> {
-    let symbols = SHARED.lock().unwrap_or_else(PoisonError::into_inner).symbols.clone()?;
+    // One snapshot: `set_macros` changes the table and its generation under
+    // this lock.
+    let (symbols, generation) = {
+        let shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+        (shared.symbols.clone()?, generation())
+    };
     let settings = crate::settings();
-    let generation = generation();
     LOOKUP.with(|cell| {
         let mut cell = cell.borrow_mut();
         let fresh = cell.as_ref().is_some_and(|(g, s, _)| *g == generation && *s == settings);

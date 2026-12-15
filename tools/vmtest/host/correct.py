@@ -234,17 +234,18 @@ def main():
     saved_table = ime.macro_table() if a.cases == 'symbols' else None
     if saved_table == 'TIMEOUT':
         raise RuntimeError('macro table not read')
-    if a.cases == 'symbols' and not ime.set_macro_table(SYMBOL_TABLE):
-        raise RuntimeError('macro table not written')
     # Its last case needs double hyphens on; put back as found.
     saved_dash = ime.setting('DoubleHyphenToEmDash') if a.cases == 'symbols' else None
     if saved_dash not in (None, '', '0', '1'):
         raise RuntimeError(f'DoubleHyphenToEmDash reads {saved_dash!r}: cannot put it back')
-    if a.cases == 'symbols' and not ime.restore_setting('DoubleHyphenToEmDash', '1'):
-        raise RuntimeError('DoubleHyphenToEmDash not set')
     # The app under test, closed in `finally` if a case fails midway.
     current = None
     try:
+        # Written inside: the cleanup below puts both back whatever fails.
+        if a.cases == 'symbols' and not ime.set_macro_table(SYMBOL_TABLE):
+            raise RuntimeError('macro table not written')
+        if a.cases == 'symbols' and not ime.restore_setting('DoubleHyphenToEmDash', '1'):
+            raise RuntimeError('DoubleHyphenToEmDash not set')
         for name, want in guess_set.items():
             # Read back before any case runs: a run with the wrong value
             # would score another suite.
@@ -366,12 +367,17 @@ def main():
             except Exception as e:  # noqa: BLE001
                 lines.append(f'{current.name} not closed: {e}')
                 status = status or 2
-        if saved_dash is not None and not ime.restore_setting('DoubleHyphenToEmDash', saved_dash):
-            lines.append('DoubleHyphenToEmDash not restored')
-            status = status or 2
-        if a.cases == 'symbols' and not ime.set_macro_table(saved_table):
-            lines.append('macro table not restored')
-            status = status or 2
+        if a.cases == 'symbols':
+            for what, put_back in (('macro table', lambda: ime.set_macro_table(saved_table)),
+                                   ('DoubleHyphenToEmDash', lambda: ime.restore_setting('DoubleHyphenToEmDash', saved_dash))):
+                try:
+                    restored = put_back()
+                except Exception as e:  # noqa: BLE001
+                    restored = False
+                    lines.append(f'{what}: {e}')
+                if not restored:
+                    lines.append(f'{what} not restored')
+                    status = status or 2
         if saved_counts and ime.restore_shorthand_counts() != 'restored':
             lines.append('shorthand counts not restored')
             status = status or 2

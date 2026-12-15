@@ -1175,8 +1175,10 @@ impl TextService_Impl {
             }
             let hwnd = imm::focus()?;
             let feed = imm::document_feed(hwnd)?;
+            // A Unicode control that scrolls: a code page may not hold the
+            // text, and one that cannot grow may refuse it.
             if !feed.is_edit_control()
-                || !imm::edit_takes_rewrites(hwnd)
+                || !imm::edit_takes_back(hwnd)
                 || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
             {
                 return None;
@@ -1236,7 +1238,7 @@ impl TextService_Impl {
         let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
         let Some(feed) = imm::document_feed(hwnd) else { return false };
         if !feed.is_edit_control()
-            || !imm::edit_takes_rewrites(hwnd)
+            || !imm::edit_takes_back(hwnd)
             || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
         {
             return false;
@@ -1255,8 +1257,13 @@ impl TextService_Impl {
         inner.word.forget_take_back();
         inner.word.moved();
         inner.recall = None;
-        // The Space was not followed as typed after the key.
+        // The text ends with the Space: a second one is the pair's second.
+        let options = inner.quick_options;
         inner.quick.forget();
+        let _ = inner.quick.key(Some(' '), options, false);
+        // Punctuation in the key (`x!`) is gone from the field: it does not
+        // start a sentence.
+        inner.capital.forget();
         drop(inner);
         config::detail("symbol macro: replaced");
     }
@@ -4828,7 +4835,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Quick(edit) => self.quick_write(ctx, edit),
                 Plan::WindowQuick(edit, hwnd) => self.window_quick(edit, hwnd),
                 Plan::Symbol => self.symbol_write(ctx),
-                Plan::WindowSymbol(hwnd) => self.window_symbol(hwnd),
+                Plan::WindowSymbol(hwnd) => {
+                    // Not written: Space goes on, sent again, as an IMM32
+                    // app drops a key claimed and handed back.
+                    self.window_symbol(hwnd)
+                        || (is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam)))
+                }
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
                     if !done {
