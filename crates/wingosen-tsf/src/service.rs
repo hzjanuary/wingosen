@@ -86,6 +86,10 @@ enum Plan {
     CommitWith(char),
     /// Rewrite the word through the app's window (IMM32 apps).
     Imm(char),
+    /// Enter where words end through the app's window (Scintilla, a plain
+    /// Edit control): rewrite the word as Enter ends it, then let the app
+    /// handle the key.
+    ImmLine,
     /// Rewrite the word in a console by sending DEL characters.
     Console(char),
     /// Enter in a console that brings an English word back: rewritten as
@@ -1248,6 +1252,18 @@ impl TextService_Impl {
         {
             return plan;
         }
+        if vk == VK_RETURN.0 as usize
+            && !composing
+            && !pending
+            && !self.has_queue(ctx)
+            && !modifier_down()
+            && self.inner.borrow().transitory == Transitory::MessageChars
+            && imm::focus().is_some_and(|hwnd| imm::is_scintilla(hwnd) || imm::is_edit_class(hwnd))
+            && self.wants_window(ctx)
+            && let Some(plan) = self.plan_imm_line(ctx)
+        {
+            return plan;
+        }
         if vk == VK_BACK.0 as usize
             && !composing
             && self.inner.borrow().window_back_at.is_some()
@@ -1976,6 +1992,88 @@ impl TextService_Impl {
         inner.word.set_gives_back(takes_back);
         inner.word.set_guess_writes(takes_back);
         Some(if inner.word.end_changes(c) { Plan::Imm(c) } else { Plan::Pass })
+    }
+
+    /// Plans Enter through the app's window: the word is rewritten first
+    /// when Enter changes it. None as in `plan_imm`.
+    fn plan_imm_line(&self, ctx: &ITfContext) -> Option<Plan> {
+        let hwnd = imm::focus()?;
+        let feed = imm::document_feed(hwnd)?;
+        let before = feed.before();
+        let mut inner = self.inner.borrow_mut();
+        inner.via_window.insert(ctx_id(ctx));
+        check_document(&mut inner, hwnd);
+        if trailing_word(&before).is_none() || !check_clicks(&mut inner) || !imm_end_safe(&inner, &feed, hwnd) {
+            return Some(Plan::Pass);
+        }
+        sync_word(&mut inner, &before);
+        Self::set_line_end_flags(&mut inner, &feed);
+        Some(if inner.word.line_end_changes() { Plan::ImmLine } else { Plan::Pass })
+    }
+
+    /// What Enter may write through the window. Enter drops no keys and
+    /// cannot be taken back. Scintilla gets chat abbreviations and guesses
+    /// as at Space; an Edit control, which keeps them as typed at Space,
+    /// keeps them at Enter too.
+    fn set_line_end_flags(inner: &mut Inner, feed: &imm::Feed) {
+        let writes = !feed.is_edit_control();
+        inner.word.set_drop_tail(false);
+        inner.word.set_gives_back(writes);
+        inner.word.set_guess_writes(writes);
+    }
+
+    /// Enter through the app's window: the word is rewritten as Enter ends
+    /// it, if it still is one that changes. The key itself is left to the
+    /// app either way.
+    fn end_line_in_window(&self) {
+        let done = (|| {
+            let hwnd = imm::focus()?;
+            let feed = imm::document_feed(hwnd)?;
+            let text = feed.before();
+            let before = trailing_word(&text)?;
+            let new = {
+                // Planned on an earlier feed: the word here must still be one
+                // Enter changes.
+                let mut inner = self.inner.borrow_mut();
+                check_document(&mut inner, hwnd);
+                let safe = check_clicks(&mut inner) && imm_end_safe(&inner, &feed, hwnd);
+                sync_word(&mut inner, &text);
+                Self::set_line_end_flags(&mut inner, &feed);
+                if !safe || !inner.word.line_end_changes() {
+                    return None;
+                }
+                // Previewed: typed into the engine only once the edit is
+                // made, or a skipped edit would count an abbreviation as used.
+                inner.word.end_line()
+            };
+            let (del_chars, insert) = suffix_edit(before, &new);
+            let delete = utf16_len_of_last_chars(before, del_chars);
+            let written = if feed.is_edit_control() {
+                imm::edit_fits(hwnd, &feed, delete, insert) && imm::replace_in_edit(hwnd, &feed, delete, insert)
+            } else if imm::scintilla_changeable(hwnd, del_chars) {
+                imm::scintilla_undo_group(hwnd, true);
+                imm::scintilla_replace_before(hwnd, del_chars, insert);
+                imm::scintilla_undo_group(hwnd, false);
+                true
+            } else {
+                false
+            };
+            if written {
+                self.inner.borrow_mut().word.type_line_end(before);
+            }
+            Some(written)
+        })();
+        config::detail(match done {
+            Some(true) => "line end: word rewritten through the window",
+            Some(false) => "line end: rewrite does not fit, left to the app",
+            None => "line end: no change here, left to the app",
+        });
+        // The line break moves the caret to a new line.
+        let mut inner = self.inner.borrow_mut();
+        inner.word.moved();
+        inner.set_lock_boundary(false);
+        inner.window_back_at = None;
+        inner.expect = None;
     }
 
     /// Backspace in Scintilla right after a Space that dropped keys, with
@@ -2729,7 +2827,7 @@ impl TextService_Impl {
         let still = matches!(vk, 0x90 | 0x91 | 0xAD..=0xB3);
         // Enter that ends the word first needs it, and its lock boundary, as
         // they are: `OnKeyDown` forgets them once the word is written.
-        if matches!(plan, Plan::EndLine | Plan::EndCompositionLine | Plan::ConsoleLine | Plan::TerminalLine) {
+        if matches!(plan, Plan::EndLine | Plan::EndCompositionLine | Plan::ConsoleLine | Plan::TerminalLine | Plan::ImmLine) {
             return;
         }
         if !types_text && !still && !is_toggle_or_shift(vk) {
@@ -4411,6 +4509,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Back => self.composition_backspace(ctx),
                 Plan::CommitWith(c) => self.commit_with(ctx, c),
                 Plan::Imm(ch) => self.type_imm(ctx, ch),
+                Plan::ImmLine => {
+                    self.end_line_in_window();
+                    // Enter goes on to the app, behind the word: sent again,
+                    // as an IMM32 app drops a key claimed and handed back.
+                    is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam))
+                }
                 Plan::Queue(key) => self.queue_key(ctx, key),
                 Plan::Recall => {
                     let replay = self.inner.borrow_mut().replay.take();

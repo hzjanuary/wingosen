@@ -110,7 +110,8 @@ SHORTHAND_SENTENCES = [
 ENTER_SENTENCES = [
     ('Vn ', 'Việt Nam '),
     (['Vn', '\n', 'a'], 'Việt Nam\na'),
-    (['ko', '\n', 'a'], 'không\na'),
+    # A plain Edit control keeps chat abbreviations as typed, at Space too.
+    (['ko', '\n', 'a'], {'edit': 'ko\na', 'else': 'không\na'}),
     # An English word comes back as at Space; a word Enter does not change
     # is left to the app.
     (['issue', '\n', 'a'], 'issue\na'),

@@ -32,7 +32,7 @@ GATED = ('caret', 'lines', 'lock', 'dropkeys', 'enter')
 LINE_APPS = {'notepad', 'npp', 'vscode'}
 # Multiline fields on the routes where Enter ends the word: in place (Notepad,
 # WPF) and Chromium compositions (textareas).
-ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta'}
+ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta', 'npp'}
 # Multiline editors on the routes Đoán dấu writes on.
 GUESS_APPS = ENTER_APPS | {'vscode', 'npp'}
 # Multiline fields on a route Đoán dấu stays off on (IMM32 compositions): the
@@ -45,8 +45,11 @@ GUESS_SUITES = {'guess': (1, 1), 'fixtypos': (0, 1), 'guess-off': (0, 0)}
 
 # Apps whose words are rewritten in place: a case may expect other text there
 # ({'in_place': ..., 'else': ...}), or in one app ({'npp': ..., 'else': ...}).
-# Windows 10's Notepad is a plain Edit control: its words end like any other app's.
-IN_PLACE_APPS = {'wpf', 'wordpad'} | (set() if vm.DOMAIN.startswith('win10') else {'notepad'})
+# Windows 10's Notepad is a plain Edit control: its words end like any other
+# app's, and a case may expect other text there ({'edit': ..., 'else': ...}).
+WIN10 = vm.DOMAIN.startswith('win10')
+IN_PLACE_APPS = {'wpf', 'wordpad'} | (set() if WIN10 else {'notepad'})
+EDIT_APPS = {'notepad'} if WIN10 else set()
 
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
@@ -250,8 +253,9 @@ def main():
                 if a.cases == 'guess' and name in NO_GUESS_APPS:
                     want = GUESS_OFF_SENTENCES[i][1]
                 if isinstance(want, dict):
-                    want = want[name] if name in want else want[
-                        'in_place' if name in IN_PLACE_APPS and 'in_place' in want else 'else']
+                    kind = ('edit' if name in EDIT_APPS and 'edit' in want else
+                            'in_place' if name in IN_PLACE_APPS and 'in_place' in want else 'else')
+                    want = want[name] if name in want else want[kind]
                 if app.caps_first:
                     want = want[:1].upper() + want[1:]
                 apps.clear(app)
