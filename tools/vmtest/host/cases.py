@@ -211,8 +211,7 @@ _GUESS = [
     ('is chaf ', 'is chà ', 'í chà '),
     # Backspace inside a word keeps the sentence.
     (['toi di hock', 'BS', ' '], 'toi đi học ', 'toi di hoc '),
-    # Notepad++ ends no word at Enter (the window route).
-    (['toi di hoc', '\n', 'a'], {'npp': 'toi đi hoc\na', 'else': 'toi đi học\na'}, 'toi di hoc\na'),
+    (['toi di hoc', '\n', 'a'], 'toi đi học\na', 'toi di hoc\na'),
     # Words typed with their marks and English words stay.
     ('tooi ddi hocj ', 'tôi đi học ', 'tôi đi học '),
     ('issue office ', 'issue office ', 'issue office '),

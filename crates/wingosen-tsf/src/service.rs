@@ -2049,7 +2049,9 @@ impl TextService_Impl {
             let (del_chars, insert) = suffix_edit(before, &new);
             let delete = utf16_len_of_last_chars(before, del_chars);
             let written = if feed.is_edit_control() {
-                imm::edit_fits(hwnd, &feed, delete, insert) && imm::replace_in_edit(hwnd, &feed, delete, insert)
+                // Room for the line break too: Enter must still type it.
+                imm::edit_fits(hwnd, &feed, delete, &format!("{insert}\r\n"))
+                    && imm::replace_in_edit(hwnd, &feed, delete, insert)
             } else if imm::scintilla_changeable(hwnd, del_chars) {
                 imm::scintilla_undo_group(hwnd, true);
                 imm::scintilla_replace_before(hwnd, del_chars, insert);

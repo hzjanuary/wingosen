@@ -50,6 +50,9 @@ GUESS_SUITES = {'guess': (1, 1), 'fixtypos': (0, 1), 'guess-off': (0, 0)}
 WIN10 = vm.DOMAIN.startswith('win10')
 IN_PLACE_APPS = {'wpf', 'wordpad'} | (set() if WIN10 else {'notepad'})
 EDIT_APPS = {'notepad'} if WIN10 else set()
+# A plain Edit control has no take-back, so Đoán dấu and Sửa chữ gõ sai stay
+# off there: the guess suite expects the text as typed, fixtypos skips it.
+NO_GUESS_APPS |= EDIT_APPS
 
 # How long `vm.click` takes: a caret control pauses as long.
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
@@ -130,7 +133,7 @@ def main():
     if a.cases in GUESS_SUITES:
         # A case presses Enter: multiline editors only. NO_GUESS_APPS show
         # the text as typed, which only guess and guess-off expect.
-        allowed = GUESS_APPS if a.cases == 'fixtypos' else GUESS_APPS | NO_GUESS_APPS
+        allowed = GUESS_APPS - NO_GUESS_APPS if a.cases == 'fixtypos' else GUESS_APPS | NO_GUESS_APPS
         if not set(a.apps.split(',')) <= allowed:
             ap.error(f'--cases {a.cases} takes these apps only: {",".join(sorted(allowed))}')
     if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
