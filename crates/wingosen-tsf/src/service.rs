@@ -1227,12 +1227,10 @@ impl TextService_Impl {
     /// false over a selection, which the key replaces; None when the field
     /// cannot be read now.
     fn closer_after_caret(&self, ctx: &ITfContext, c: char) -> Option<bool> {
+        // Plain Edit controls, the only windows replaced through, pair
+        // nothing: the key is typed.
         if is_imm_emulated(ctx) {
-            let hwnd = imm::focus()?;
-            if imm::edit_has_selection(hwnd) {
-                return Some(false);
-            }
-            return Some(imm::document_feed(hwnd)?.char_after() == Some(c));
+            return Some(false);
         }
         if self.has_queue(ctx) {
             return None;
@@ -5316,6 +5314,8 @@ impl TextService_Impl {
         let (had_comp, seeded, watched) = {
             let mut inner = self.inner.borrow_mut();
             let had_comp = std::mem::take(&mut inner.lock_had_comp);
+            // A symbol key typed before the tap stays as typed too.
+            inner.symbols.forget();
             // A click before the tap moved the caret then, not after the lock.
             let watched = check_clicks(&mut inner);
             clickwatch::take();

@@ -208,23 +208,6 @@ pub fn window_caret(hwnd: HWND) -> Option<(isize, isize)> {
     (start == end).then_some((0, end as isize))
 }
 
-/// Whether an Edit control has text selected, which a key typed replaces.
-pub fn edit_has_selection(hwnd: HWND) -> bool {
-    if !is_edit_class(hwnd) {
-        return false;
-    }
-    let (mut start, mut end) = (0u32, 0u32);
-    unsafe {
-        SendMessageW(
-            hwnd,
-            EM_GETSEL,
-            Some(WPARAM(&mut start as *mut u32 as usize)),
-            Some(LPARAM(&mut end as *mut u32 as isize)),
-        )
-    };
-    start != end
-}
-
 /// Deletes `chars` characters before a Scintilla editor's caret and inserts
 /// `text` there, as editor commands rather than keys: Backspace runs
 /// whatever the editor binds to it (Shift+Backspace), and both commands are
