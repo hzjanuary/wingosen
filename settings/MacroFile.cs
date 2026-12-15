@@ -99,8 +99,10 @@ namespace NgoSen.Settings
             {
                 var line = lines[i];
                 var trimmed = line.Trim();
-                // Unikey's header line starts with ; as comments do.
+                // Unikey's header line starts with ; as comments do; fcitx5-unikey
+                // writes it without one.
                 if (trimmed.Length == 0 || trimmed.StartsWith(";") || trimmed.StartsWith("#")) continue;
+                if (i == 0 && trimmed.TrimStart('\uFEFF').StartsWith("DO NOT DELETE THIS LINE***")) continue;
                 // No key holds a tab or a colon, so the first of them ends
                 // the key: `url<TAB>https://…` and `k:a<TAB>b` both cut right.
                 var cut = line.IndexOfAny(new[] { '\t', ':' });
@@ -131,6 +133,8 @@ namespace NgoSen.Settings
             public List<MacroPair> Differing = new List<MacroPair>();
             // Keys left out because the table is full.
             public int NoRoom;
+            // Added keys with symbols.
+            public int AddedSymbols;
         }
 
         /// Adds the file's macros to the user's. A key the user already has
@@ -153,6 +157,7 @@ namespace NgoSen.Settings
                     merged.Entries.Add(added);
                     have[added.Key] = added;
                     merged.Added++;
+                    if (MacroRules.SymbolKey(added.Key)) merged.AddedSymbols++;
                 }
             }
             return merged;
@@ -179,11 +184,20 @@ namespace NgoSen.Settings
             long memory = 0;
             foreach (var p in entries)
             {
-                rows++;
-                memory += 4L * (MacroRules.CodePoints(p.Key) + 1 + MacroRules.CodePoints(p.Text) + 1);
+                var size = 4L * (MacroRules.CodePoints(p.Key) + 1 + MacroRules.CodePoints(p.Text) + 1);
                 var line = Encoding.UTF8.GetByteCount(p.Key) + 1 + Encoding.UTF8.GetByteCount(p.Text) + 2;
-                if (rows > UnikeyMaxEntries || memory > UnikeyMemory || line > UnikeyMaxLine
-                    || Encoding.UTF8.GetByteCount(p.Key) > UnikeyMaxKey)
+                // A row that does not fit is left out; the rows after it may.
+                if (rows >= UnikeyMaxEntries || memory + size > UnikeyMemory)
+                {
+                    loses++;
+                    continue;
+                }
+                rows++;
+                memory += size;
+                // Cut where kept: a long key or line, or characters beyond
+                // the Basic Multilingual Plane (emoji), which its decoder drops.
+                if (line > UnikeyMaxLine || Encoding.UTF8.GetByteCount(p.Key) > UnikeyMaxKey
+                    || (p.Key + p.Text).Any(char.IsSurrogate))
                     loses++;
             }
             return loses;

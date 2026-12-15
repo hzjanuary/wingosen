@@ -86,7 +86,16 @@ static class MacroFileTests
 
         // A copy in tabs reads back whole; Unikey's limits are counted.
         Check(Pairs(Parse(MacroFile.Decode(MacroFile.WriteTabs(table)))) == Pairs(table), "tab copy round trip");
-        Check(MacroFile.UnikeyLoses(table) == 0, "short table fits Unikey");
+        Check(MacroFile.UnikeyLoses(table.Where(p => p.Key != "emo").ToList()) == 0, "short table fits Unikey");
+        Check(MacroFile.UnikeyLoses(table) == 1, "emoji lost in Unikey");
+        // fcitx5-unikey writes its header without a semicolon.
+        Check(Pairs(Parse("DO NOT DELETE THIS LINE*** version=1 ***\nhn:Hà Nội\n")) == "hn=Hà Nội", "header without ;");
+        Check(MacroFile.Merge(own, Parse("g.h:GitHub\nvn:x\n")).AddedSymbols == 1, "added symbol keys");
+        // A row too big for what is left is dropped; smaller rows after it still load.
+        var tight = Enumerable.Range(0, 64).Select(i => new MacroPair("k" + Letters(i), new string('a', 500))).ToList();
+        tight.Add(new MacroPair("big", new string('a', 1000)));
+        tight.Add(new MacroPair("s", "x"));
+        Check(MacroFile.UnikeyLoses(tight) == 1, "budget after a dropped row: " + MacroFile.UnikeyLoses(tight));
         var longKey = new List<MacroPair> { new MacroPair(new string('a', 16), "x"), new MacroPair("đđđđđđđđ", "y") };
         Check(MacroFile.UnikeyLoses(longKey) == 2, "long keys: " + MacroFile.UnikeyLoses(longKey));
         Check(MacroFile.UnikeyLoses(full) == MacroRules.MaxEntries - MacroFile.UnikeyMaxEntries, "rows past 1024");

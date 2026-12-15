@@ -362,9 +362,8 @@ namespace NgoSen.Settings
                 details.Add($"Bảng đã đủ {MaxEntries} gõ tắt: {merged.NoRoom} gõ tắt trong tệp chưa thêm được.");
             if (skipped.Count > 0)
                 details.Add($"Bỏ qua dòng không phải gõ tắt: {MacroFile.Some(skipped)}.");
-            var stored = found.Count(p => SymbolKey(p.Key));
-            if (stored > 0)
-                details.Add($"{stored} gõ tắt có ký hiệu được lưu, nhưng bản này chưa đổi khi gõ.");
+            if (merged.AddedSymbols > 0)
+                details.Add($"{merged.AddedSymbols} gõ tắt có ký hiệu được lưu, nhưng bản này chưa đổi khi gõ.");
             var said = string.Join(" ", details);
             if (merged.Added > 0)
             {
