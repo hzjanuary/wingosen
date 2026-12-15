@@ -175,6 +175,9 @@ struct Inner {
     /// The last key's context guesses, see `set_guess_here`.
     guess_here: bool,
     mode: EditMode,
+    /// `mode` was switched to Composition for Chromium web content
+    /// (`compose_in_chromium`), not set by the user.
+    chromium_composes: bool,
     transitory: Transitory,
     route: Route,
     /// Whether this service last saw logging on: each apartment notes its
@@ -386,6 +389,7 @@ impl TextService {
                 guess: wingosen_typing::GuessOptions { marks: false, fixing: wingosen_typing::Fixing::Off },
                 guess_here: false,
                 mode: EditMode::Auto,
+                chromium_composes: false,
                 transitory: Transitory::Off,
                 route: Route::Transitory,
                 logging: false,
@@ -679,24 +683,37 @@ fn start_composition_mode() {
 }
 
 impl TextService_Impl {
-    /// Chromium windows (browsers, Electron, WebView2) report an in-place
-    /// edit back only after they process it. Keys that arrive closer than
-    /// about 20 ms apart then read a stale word, so the tone lands on the
-    /// last letter ("laaus" gives "laaá"). A composition keeps the word
-    /// itself, so these threads switch to it. Checked per key: the focus
-    /// window may not exist yet when the service activates.
+    /// Chromium's web content (browsers, Electron, WebView2) reports an
+    /// in-place edit back only after the page processes it. Keys that arrive
+    /// closer than about 20 ms apart then read a stale word, so the tone
+    /// lands on the last letter ("laaus" gives "laaá"). A composition keeps
+    /// the word itself, so the thread composes while web content has the
+    /// focus. The browser's own controls (address bar, find bar) edit in
+    /// place: they draw any composition underlined, ignoring the plain
+    /// display attribute. Checked per key: the focus window may not exist
+    /// yet when the service activates, and one browser thread holds both.
     fn compose_in_chromium(&self) {
         {
             let inner = self.inner.borrow();
             // Zalo (Electron) cuts a composition mid-word: it keeps its keys path.
-            if inner.mode != EditMode::Auto || inner.as_keys || inner.types_all || inner.console {
+            let mode_ours = inner.mode == EditMode::Auto || inner.chromium_composes;
+            if !mode_ours || inner.as_keys || inner.types_all || inner.console || inner.composition.is_some() {
                 return;
             }
         }
-        if imm::focus().is_some_and(imm::is_chromium) {
-            self.inner.borrow_mut().mode = EditMode::Composition;
+        let Some(focus) = imm::focus().filter(|h| imm::is_chromium(*h)) else { return };
+        let web = imm::is_chromium_web(focus);
+        let mut inner = self.inner.borrow_mut();
+        if web && !inner.chromium_composes {
+            inner.mode = EditMode::Composition;
+            inner.chromium_composes = true;
+            drop(inner);
             start_composition_mode();
-            config::log("chromium window: composition mode");
+            config::log("chromium web content: composition mode");
+        } else if !web && inner.chromium_composes {
+            inner.mode = EditMode::Auto;
+            inner.chromium_composes = false;
+            config::log("chromium browser control: in place");
         }
     }
 
@@ -4378,6 +4395,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.thread_mgr = Some(tm.clone());
                     inner.tid = tid;
                     inner.mode = config::edit_mode();
+                    inner.chromium_composes = false;
                     inner.transitory = config::transitory();
                     inner.route = config::route();
                     inner.ignore_after_caret = config::ignore_after_caret();
