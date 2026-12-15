@@ -362,6 +362,9 @@ namespace NgoSen.Settings
                 details.Add($"Bảng đã đủ {MaxEntries} gõ tắt: {merged.NoRoom} gõ tắt trong tệp chưa thêm được.");
             if (skipped.Count > 0)
                 details.Add($"Bỏ qua dòng không phải gõ tắt: {MacroFile.Some(skipped)}.");
+            var stored = found.Count(p => SymbolKey(p.Key));
+            if (stored > 0)
+                details.Add($"{stored} gõ tắt có ký hiệu được lưu, nhưng bản này chưa đổi khi gõ.");
             var said = string.Join(" ", details);
             if (merged.Added > 0)
             {
@@ -417,7 +420,7 @@ namespace NgoSen.Settings
             var note = $"Đã lưu {entries.Count} gõ tắt ra {Path.GetFileName(dialog.FileName)}.";
             var loses = tabs ? 0 : MacroFile.UnikeyLoses(pairs);
             if (loses > 0)
-                note += $" UniKey chỉ đọc chữ tắt tối đa {MacroFile.UnikeyMaxKey} ký tự và {MacroFile.UnikeyMaxEntries} dòng: {loses} gõ tắt sẽ thiếu hoặc bị cắt khi mở bằng UniKey. Lưu dạng Tab (*.tsv) để giữ đủ.";
+                note += $" UniKey không đọc hết tệp này: {loses} gõ tắt sẽ thiếu hoặc bị cắt (chữ tắt quá {MacroFile.UnikeyMaxKey} ký tự, chữ thay quá dài, hoặc quá {MacroFile.UnikeyMaxEntries} dòng). Lưu dạng Tab (*.tsv) để giữ đủ.";
             MainWindow.ShowNote(note);
         }
     }

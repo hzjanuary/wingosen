@@ -163,15 +163,31 @@ namespace NgoSen.Settings
             own.Select(p => new MacroPair(p.Key,
                 differing.FirstOrDefault(d => MacroRules.SameKey(d.Key, p.Key))?.Text ?? p.Text)).ToList();
 
-        // What Unikey's reader keeps (unikey/mactab.cpp in fcitx5-unikey):
-        // longer keys are cut, later lines dropped.
+        // What Unikey's reader keeps (unikey/keycons.h and mactab.cpp in
+        // fcitx5-unikey): a key of 15 bytes, a line of 1039 bytes with its
+        // line break, 1024 rows, and 128 KB for keys and texts held as
+        // 4-byte characters, each ended by a zero.
         public const int UnikeyMaxKey = 15;
         public const int UnikeyMaxEntries = 1024;
+        const int UnikeyMaxLine = 1024 + 16 - 1;
+        const int UnikeyMemory = 128 * 1024;
 
-        /// How many rows Unikey would cut or drop.
-        public static int UnikeyLoses(IReadOnlyCollection<MacroPair> entries) =>
-            entries.Take(UnikeyMaxEntries).Count(p => Encoding.UTF8.GetByteCount(p.Key) > UnikeyMaxKey)
-            + Math.Max(0, entries.Count - UnikeyMaxEntries);
+        /// How many rows Unikey would cut or drop reading the saved file.
+        public static int UnikeyLoses(IEnumerable<MacroPair> entries)
+        {
+            int rows = 0, loses = 0;
+            long memory = 0;
+            foreach (var p in entries)
+            {
+                rows++;
+                memory += 4L * (MacroRules.CodePoints(p.Key) + 1 + MacroRules.CodePoints(p.Text) + 1);
+                var line = Encoding.UTF8.GetByteCount(p.Key) + 1 + Encoding.UTF8.GetByteCount(p.Text) + 2;
+                if (rows > UnikeyMaxEntries || memory > UnikeyMemory || line > UnikeyMaxLine
+                    || Encoding.UTF8.GetByteCount(p.Key) > UnikeyMaxKey)
+                    loses++;
+            }
+            return loses;
+        }
 
         /// The table as this window stored it: one `key<TAB>text` per line,
         /// for a copy that keeps every row.
