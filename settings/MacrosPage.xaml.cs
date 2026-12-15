@@ -403,6 +403,11 @@ namespace NgoSen.Settings
         {
             var pairs = entries.Select(x => new MacroPair(x.Key, x.Text)).ToList();
             var left = pairs.Count - MacroFile.UnikeyRows(pairs).Count;
+            // Which formats the picker offers: when rows would be left out,
+            // only the one the user confirmed.
+            const string txt = "Bảng gõ tắt UniKey (*.txt)|*.txt";
+            const string tsv = "Bảng gõ tắt đầy đủ, chia bằng Tab (*.tsv)|*.tsv";
+            var filter = txt + "|" + tsv;
             var tabsFirst = false;
             if (left > 0)
             {
@@ -424,16 +429,16 @@ namespace NgoSen.Settings
                 var answer = await ask.ShowDialogAsync();
                 if (answer == Wpf.Ui.Controls.MessageBoxResult.None) return;
                 tabsFirst = answer == Wpf.Ui.Controls.MessageBoxResult.Primary;
+                filter = tabsFirst ? tsv : txt;
             }
             var dialog = new SaveFileDialog
             {
                 Title = "Lưu gõ tắt ra tệp",
                 FileName = tabsFirst ? Path.ChangeExtension(MacroFile.FileName, ".tsv") : MacroFile.FileName,
-                Filter = "Bảng gõ tắt UniKey (*.txt)|*.txt|Bảng gõ tắt đầy đủ, chia bằng Tab (*.tsv)|*.tsv",
-                FilterIndex = tabsFirst ? 2 : 1,
+                Filter = filter,
             };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
-            var tabs = dialog.FilterIndex == 2;
+            var tabs = left > 0 ? tabsFirst : dialog.FilterIndex == 2;
             try { File.WriteAllBytes(dialog.FileName, tabs ? MacroFile.WriteTabs(pairs) : MacroFile.Write(pairs)); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {

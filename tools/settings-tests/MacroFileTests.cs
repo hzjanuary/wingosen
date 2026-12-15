@@ -51,6 +51,8 @@ static class MacroFileTests
         var many = string.Join("\n", Enumerable.Range(0, 40000).Select(i => "k" + Letters(i) + ":x"));
         Check(Parse(many).Count == 40000, "40000 keys");
 
+        // A byte order mark inside, from files joined together.
+        Check(Pairs(Parse("vn\tViệt Nam\n\uFEFFhn\tHà Nội\n")) == "vn=Việt Nam|hn=Hà Nội", "BOM mid file");
         // A key may hold ||.
         Check(Pairs(Parse("a||b:Example\n")) == "a||b=Example", "key with ||");
 

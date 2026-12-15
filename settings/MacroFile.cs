@@ -96,7 +96,8 @@ namespace NgoSen.Settings
             var lines = text.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
             for (int i = 0; i < lines.Length; i++)
             {
-                var line = lines[i];
+                // Files joined together keep each one's byte order mark.
+                var line = lines[i].TrimStart('\uFEFF');
                 var trimmed = line.Trim();
                 // Unikey's header line starts with ; as comments do; fcitx5-unikey
                 // writes it without one.
