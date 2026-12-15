@@ -37,17 +37,24 @@ fn table() -> Arc<Vec<u8>> {
                 .flatten()
                 .filter(|d| d.file_name().to_string_lossy().starts_with("ngosen-"))
                 .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-                .filter(|d| d.file_name().to_string_lossy().starts_with(&CORE_REV[..7]))
+                .filter(|d| d.file_name().to_string_lossy().starts_with(&core_rev()[..7]))
                 .map(|d| d.path().join("data").join("diacritics.timsen"))
                 .find(|p| p.exists())
-                .unwrap_or_else(|| panic!("diacritics.timsen of core {CORE_REV} not under {}", checkouts.display()));
+                .unwrap_or_else(|| panic!("diacritics.timsen of core {} not under {}", core_rev(), checkouts.display()));
             Arc::new(std::fs::read(found).unwrap())
         })
         .clone()
 }
 
-/// The core commit Cargo.toml pins.
-const CORE_REV: &str = "3c3cd8ab3a8e";
+/// The core commit Cargo.toml pins, read from it so a bump cannot leave
+/// the tests on an older checkout.
+fn core_rev() -> &'static str {
+    let manifest = include_str!("../Cargo.toml");
+    let line = manifest.lines().find(|l| l.starts_with("ngosen-bamboo")).expect("ngosen-bamboo in Cargo.toml");
+    let rev = line.split("rev = \"").nth(1).and_then(|r| r.split('"').next()).expect("a rev for ngosen-bamboo");
+    assert!(rev.len() >= 7, "rev too short: {rev}");
+    rev
+}
 
 fn store(name: &str) -> Store {
     let dir = std::env::temp_dir().join(format!("wingosen-slip-{name}-{}", std::process::id()));
