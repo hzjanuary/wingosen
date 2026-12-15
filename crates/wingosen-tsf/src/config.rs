@@ -230,10 +230,9 @@ fn read_classic_console_erase() -> Option<wingosen_typing::ConsoleErase> {
     unsafe {
         let _ = CloseHandle(snap);
     }
-    // conhost's parent made the console; what runs in it descends from it.
+    // This process is the console's conhost.exe.
     let own = std::process::id();
-    let root = procs.iter().find(|p| p.0 == own)?.1;
-    Some(wingosen_typing::classic_console_erase(procs.iter().map(|(pid, ppid, exe)| (*pid, *ppid, exe.as_str())), root))
+    Some(wingosen_typing::classic_console_erase(procs.iter().map(|(pid, ppid, exe)| (*pid, *ppid, exe.as_str())), own))
 }
 
 /// InputMethod is one of the names Ngo Sen lists on Linux ("Telex", "VNI",
