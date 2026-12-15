@@ -33,7 +33,8 @@ LINE_APPS = {'notepad', 'npp', 'vscode'}
 # Multiline fields on the routes where Enter ends the word: in place (Notepad,
 # WPF) and Chromium compositions (textareas).
 # Routes that replace macro keys with symbols: in place, plain Edit controls
-# and Chromium's compositions.
+# and Chromium's compositions. Not editors that pair brackets (VS Code): the
+# cases expect brackets typed once.
 SYMBOL_APPS = {'notepad', 'edgeweb', 'chrome', 'electronta'}
 ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta', 'npp'}
 # Multiline editors on the routes Đoán dấu writes on.
