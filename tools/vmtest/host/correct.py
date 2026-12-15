@@ -145,13 +145,13 @@ def main():
     if a.cases in GATED and len(set(a.apps.split(','))) != len(a.apps.split(',')):
         # Rows are paired with their control by app and case.
         ap.error('--cases caret runs each app once')
-    if a.cases in GATED:
+    if a.cases in GATED or a.cases in GUESS_SUITES:
         # Values left by an earlier run would change the route as well.
         # The installer writes these ($TestSettings in installer/common.ps1);
         # anything else, per-app lists included, is a different route.
         left = sorted(ime.route_settings().split())
         if left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
-            ap.error(f'--cases caret runs on the installed routes only; the VM has {left}')
+            ap.error(f'--cases {a.cases} runs on the installed routes only; the VM has {left}')
     if a.cases in ('shorthand', 'enter') and ime.chat_shorthand() not in ('', '1'):
         # Their cases expand chat abbreviations: switched off, a working
         # build would fail them.
