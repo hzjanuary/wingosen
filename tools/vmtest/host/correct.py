@@ -162,6 +162,9 @@ def main():
     if a.cases in ('lock', 'dropkeys', 'lines') and ime.lock_word_key().lower() not in ('', 'ctrl'):
         # Its cases tap Ctrl: another lock key (or none) fails a working build.
         ap.error(f'--cases {a.cases} needs LockWordKey unset or ctrl on the VM')
+    if a.cases == 'symbols' and any(v.split('=')[0].lower() in ('doublehyphentoemdash', 'macros') for v in a.set or []):
+        # The suite sets the first itself and puts it back; the second must be on.
+        ap.error('--cases symbols sets DoubleHyphenToEmDash and needs Macros on: neither takes --set')
     settings = ime.parse_settings(a.set)
     # The guess suites are the same keys with Đoán dấu's switches on and off:
     # guess-off is the control of guess. GATED suites rely on words shown as

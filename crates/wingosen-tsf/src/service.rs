@@ -1178,6 +1178,10 @@ impl TextService_Impl {
         if read_only(ctx) || self.private_here(ctx) {
             return None;
         }
+        // An address stays as typed, as on Linux.
+        if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) {
+            return None;
+        }
         let (key, text) = wingosen_typing::symbol_candidates(&run)
             .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (k.to_string(), t)))?;
         let edit = SymbolEdit { ctx: ctx_id(ctx), run, key, text };
@@ -1224,8 +1228,11 @@ impl TextService_Impl {
     /// cannot be read now.
     fn closer_after_caret(&self, ctx: &ITfContext, c: char) -> Option<bool> {
         if is_imm_emulated(ctx) {
-            let feed = imm::document_feed(imm::focus()?)?;
-            return Some(feed.char_after() == Some(c));
+            let hwnd = imm::focus()?;
+            if imm::edit_has_selection(hwnd) {
+                return Some(false);
+            }
+            return Some(imm::document_feed(hwnd)?.char_after() == Some(c));
         }
         if self.has_queue(ctx) {
             return None;

@@ -53,7 +53,9 @@ impl SymbolRun {
                 let fits = symbol(c) || c.is_ascii_alphanumeric();
                 let path = c == '/' && raw_slash && !self.run.chars().any(|c| c.is_ascii_alphanumeric());
                 let starts = self.may_start || !self.run.is_empty();
-                if fits && !path && starts && self.run.chars().count() < MAX_WORD_CHARS {
+                // Symbols before the key (`(` of `(>=`) stay outside it: room
+                // for as many as the key's own characters.
+                if fits && !path && starts && self.run.chars().count() < 2 * MAX_WORD_CHARS {
                     self.run.push(c);
                 } else {
                     self.run.clear();
@@ -167,9 +169,10 @@ mod tests {
     #[test]
     fn a_long_run_is_no_key() {
         let mut run = SymbolRun::default();
-        let long = ">".repeat(MAX_WORD_CHARS + 1);
+        let long = ">".repeat(2 * MAX_WORD_CHARS + 1);
         assert_eq!(typed(&mut run, &format!("{long} ")), None);
-        let most = ">".repeat(MAX_WORD_CHARS);
+        // A key as long as allowed after a bracket.
+        let most = format!("({}", ">".repeat(MAX_WORD_CHARS));
         assert_eq!(typed(&mut run, &format!("{most} ")), Some(most));
     }
 
