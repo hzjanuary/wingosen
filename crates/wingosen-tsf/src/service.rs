@@ -2217,7 +2217,16 @@ impl TextService_Impl {
                 sync_word(&mut inner, &before);
                 // Text styled as protected refuses deletion: previewed first,
                 // so a word left alone keeps its keys.
-                let fits = |new: &str| feed.is_edit_control() || imm::scintilla_changeable(hwnd, suffix_edit(word, new).0);
+                // An Edit control at its length limit refuses the edit: the
+                // engine must not count a fix or guess nobody saw.
+                let fits = |new: &str| {
+                    let (del_chars, insert) = suffix_edit(word, new);
+                    if feed.is_edit_control() {
+                        imm::edit_fits(hwnd, feed, utf16_len_of_last_chars(word, del_chars), insert)
+                    } else {
+                        imm::scintilla_changeable(hwnd, del_chars)
+                    }
+                };
                 if safe && inner.word.end_changes(ch) && fits(&inner.word.end_word(ch)) {
                     rewrite = true;
                     inner.word.type_key(ch, word).to_owned()
