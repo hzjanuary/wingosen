@@ -691,13 +691,14 @@ impl TextService_Impl {
     /// edit back only after the page processes it. Keys that arrive closer
     /// than about 20 ms apart then read a stale word, so the tone lands on
     /// the last letter ("laaus" gives "laaá"). A composition keeps the word
-    /// itself, so the thread composes in them. Except in a browser's URL
-    /// field: the address bar draws any composition underlined, ignoring the
-    /// plain display attribute, and reads back its edits at once (24/24
-    /// words with overlapping keys, Edge on Windows 11). Pages and the
-    /// address bar share one window class, so the field's input scope tells
-    /// them apart; a page's `<input type=url>` edits in place too. Electron
-    /// and WebView2 apps, which have no address bar, always compose.
+    /// itself, so the thread composes in them. Except in a browser's own
+    /// fields, which draw any composition underlined, ignoring the plain
+    /// display attribute, and read back their edits at once (24/24 words
+    /// with overlapping keys, Edge on Windows 11): the address bar, told
+    /// from pages in the same window by its URL input scope (a page's
+    /// `<input type=url>` edits in place too), and bars in popups of their
+    /// own such as the find bar. Electron and WebView2 apps, which have
+    /// neither, always compose.
     /// Checked per key: the focus window may not exist yet when the service
     /// activates, and one browser thread holds both.
     fn compose_in_chromium(&self, ctx: &ITfContext) {
@@ -709,16 +710,16 @@ impl TextService_Impl {
                 return;
             }
         }
-        if !imm::focus().is_some_and(imm::is_chromium) {
-            return;
-        }
+        let Some(focus) = imm::focus().filter(|h| imm::is_chromium(*h)) else { return };
         let browser = config::browser_process();
+        let popup = browser && imm::is_owned_popup(focus);
         // Read again at each word's first key: Chromium shares a context
         // between fields of one kind and gives the scope of the focused one.
         let id = ctx_id(ctx);
         let word_start = self.inner.borrow().word.shown().is_empty();
         let known = self.inner.borrow().url_fields.get(&id).copied();
         let url = browser
+            && !popup
             && match known {
                 Some(url) if !word_start => url,
                 _ => {
@@ -729,17 +730,18 @@ impl TextService_Impl {
                     url
                 }
             };
+        let own_field = popup || url;
         let mut inner = self.inner.borrow_mut();
-        if !url && !inner.chromium_composes {
+        if !own_field && !inner.chromium_composes {
             inner.mode = EditMode::Composition;
             inner.chromium_composes = true;
             drop(inner);
             start_composition_mode();
             config::log("chromium window: composition mode");
-        } else if url && inner.chromium_composes {
+        } else if own_field && inner.chromium_composes {
             inner.mode = EditMode::Auto;
             inner.chromium_composes = false;
-            config::log("chromium url field: in place");
+            config::log(if popup { "chromium popup bar: in place" } else { "chromium url field: in place" });
         }
     }
 
