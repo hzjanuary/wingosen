@@ -1659,12 +1659,19 @@ fn passes_to_linux(exe: &str) -> bool {
 ///
 /// Each console has a conhost.exe. Usually the program that made the
 /// console is its parent; started as `conhost.exe cmd.exe`, the conhost is
-/// cmd's parent instead. Walking up from a program (itself included), the
-/// first process that is a conhost, is a conhost's child or made exactly
-/// one conhost names its console: ssh started with `start` from cmd makes
-/// its own window and is not cmd's. A process that made several conhosts
-/// cannot tell which one is its own: 0x08 then, as before.
+/// cmd's parent instead, and has children. Walking up from a program
+/// (itself included), the first process that is a conhost, is a conhost's
+/// child or made exactly one childless conhost names its console: ssh
+/// started with `start` from cmd makes its own window and is not cmd's. A
+/// process that made several conhosts cannot tell which one is its own:
+/// 0x08 then, as before.
 pub fn classic_console_erase<'a>(procs: impl IntoIterator<Item = (u32, u32, &'a str)>, own: u32) -> ConsoleErase {
+    if classic_console_remote(procs, own).is_some() { ConsoleErase::Del } else { ConsoleErase::Backspace }
+}
+
+/// The ssh or WSL program running in this classic console, if any: the
+/// console erases with DEL until it ends. See `classic_console_erase`.
+pub fn classic_console_remote<'a>(procs: impl IntoIterator<Item = (u32, u32, &'a str)>, own: u32) -> Option<u32> {
     let procs: Vec<_> = procs.into_iter().collect();
     let parent = |pid: u32| procs.iter().find(|p| p.0 == pid).map(|p| p.1);
     // (conhost, its parent)
@@ -1683,7 +1690,9 @@ pub fn classic_console_erase<'a>(procs: impl IntoIterator<Item = (u32, u32, &'a 
             {
                 return p == own;
             }
-            let mut made = hosts.iter().filter(|h| h.1 == pid);
+            // A conhost with children was started as `conhost.exe x`: it
+            // is x's console, not the console of the process that ran it.
+            let mut made = hosts.iter().filter(|h| h.1 == pid && !procs.iter().any(|p| p.1 == h.0));
             if let Some(&(host, _)) = made.next() {
                 return made.next().is_none() && host == own;
             }
@@ -1694,8 +1703,7 @@ pub fn classic_console_erase<'a>(procs: impl IntoIterator<Item = (u32, u32, &'a 
         }
         false
     };
-    let remote = procs.iter().any(|&(pid, _, exe)| passes_to_linux(exe) && in_this_console(pid));
-    if remote { ConsoleErase::Del } else { ConsoleErase::Backspace }
+    procs.iter().find(|&&(pid, _, exe)| passes_to_linux(exe) && in_this_console(pid)).map(|p| p.0)
 }
 
 /// What to send a console to turn `old` into `new`: one erase character
@@ -2747,6 +2755,14 @@ mod tests {
         // which conhost is cmd's own cannot be told, so ssh changes nothing.
         let two = [(90, 1, "cmd.exe"), (91, 90, "conhost.exe"), (92, 90, "conhost.exe"), (93, 90, "ssh.exe")];
         assert_eq!(classic_console_erase(two, 91), bs);
+        // Mixed: PowerShell 101 runs in cmd's console (conhost 11) and
+        // starts `conhost.exe cmd.exe` (102, 103). ssh run in PowerShell is
+        // in cmd's window, not in the new one.
+        let mixed = with(&[(101, 10, "powershell.exe"), (102, 101, "conhost.exe"), (103, 102, "cmd.exe"), (104, 101, "ssh.exe")]);
+        assert_eq!(classic_console_erase(mixed.clone(), 11), del);
+        assert_eq!(classic_console_erase(mixed.clone(), 102), bs);
+        // The program found is the one to watch for ending.
+        assert_eq!(classic_console_remote(mixed, 11), Some(104));
         // Git Bash's bash.exe reads the console itself.
         assert_eq!(classic_console_erase(with(&[(20, 10, "bash.exe")]), 11), bs);
         // Parent ids that loop (reused ids) end the walk.

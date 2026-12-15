@@ -1145,8 +1145,10 @@ impl TextService_Impl {
         self.set_guess_here(ctx);
         let composing = self.inner.borrow().composition.is_some();
         if modifier_down() {
-            // A shortcut (Ctrl+Z, Ctrl+V) may change the text out of sight.
+            // A shortcut (Ctrl+Z, Ctrl+V) may change the text out of sight,
+            // and Ctrl+C or Ctrl+D may end the console's program.
             self.inner.borrow_mut().recall = None;
+            config::console_may_change();
             return if composing { Plan::EndComposition } else { Plan::Pass };
         }
         if wingosen_typing::raw_after_slash_on() && (letter_for(vk).is_some() || is_printable(vk)) {
@@ -1175,7 +1177,8 @@ impl TextService_Impl {
             self.inner.borrow_mut().window_back = true;
         }
         if self.console_on() {
-            if vk == VK_RETURN.0 as usize || modifier_down() {
+            if vk == VK_RETURN.0 as usize {
+                // The line may start or end a program.
                 config::console_may_change();
             }
             // Only keys that consult the engine sync it: syncing on Backspace
@@ -1783,8 +1786,9 @@ impl TextService_Impl {
         };
         let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
         let done = self.commit_text(ctx, &text);
-        // A new line starts, rewritten or not.
+        // A new line starts, rewritten or not, and may start a program.
         self.inner.borrow_mut().tail.reset();
+        config::console_may_change();
         // Counts only: never the text.
         config::detail(&format!("console: line end, send {} units, {}", text.encode_utf16().count(), yes_no(done)));
     }
