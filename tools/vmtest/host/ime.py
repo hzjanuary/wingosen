@@ -1,6 +1,7 @@
 """Input method state, checked by typing: log lines and keyboard layout
 handles cannot tell which input method a window uses (every process logs, and
 the layout reads the same under wingosen and the plain keyboard)."""
+import base64
 import time
 
 from vm import key, read_all, type_, u
@@ -68,6 +69,36 @@ def restore_shorthand_counts():
 def shorthand_counts():
     """The counts file as one line, tabs and line ends shown."""
     return u(f'[IO.File]::ReadAllText("{KEPT_SHORTHAND}")').replace('\t', ' ').replace('\r', '').replace('\n', '; ')
+
+
+MACROS_KEY = r'HKCU:\Software\NgoSen\Macros'
+
+
+def macro_table():
+    """The macro table on the VM, for `set_macro_table`: None when unset,
+    TIMEOUT if the agent did not answer. Sent as base64: the agent's text
+    may not carry its characters."""
+    got = u(f"$t = (Get-ItemProperty '{MACROS_KEY}' -ea 0).Table; "
+            "if ($t -eq $null) { 'none' } else { 'b64:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($t -join \"`0\"))) }").strip()
+    if got == 'none':
+        return None
+    if not got.startswith('b64:'):
+        return 'TIMEOUT'
+    return base64.b64decode(got[4:]).decode('utf-8').split('\0')
+
+
+def set_macro_table(lines):
+    """Writes the table ('key\\ttext' lines; None removes it) and reads it
+    back in the same request. Returns True once it reads as written."""
+    if lines is None:
+        return u(f"Remove-ItemProperty '{MACROS_KEY}' Table -ea 0; "
+                 f"if ((Get-ItemProperty '{MACROS_KEY}' -ea 0).Table -eq $null) {{ 'gone' }}").strip() == 'gone'
+    data = base64.b64encode('\0'.join(lines).encode('utf-8')).decode()
+    back = u(f"if (-not (Test-Path '{MACROS_KEY}')) {{ New-Item '{MACROS_KEY}' | Out-Null }}; "
+             f"$t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data}')) -split \"`0\"; "
+             f"Set-ItemProperty '{MACROS_KEY}' Table ([string[]]$t) -Type MultiString; "
+             f"[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(((Get-ItemProperty '{MACROS_KEY}').Table -join \"`0\")))").strip()
+    return back == data
 
 
 def settings(**values):

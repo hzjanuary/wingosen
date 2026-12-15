@@ -107,6 +107,27 @@ SHORTHAND_SENTENCES = [
 # "vn<TAB>Việt Nam", and ChatShorthand on. Case 0 is the control: the macro
 # expands at Space here at all. "Vn" gives "Việt Nam" with CapitalizeMacros
 # on or off.
+# Macro keys with symbols, with the table `SYMBOL_TABLE` and double hyphens
+# on (correct.py sets both). Space replaces a key typed from a word start.
+SYMBOL_TABLE = ['>=\t\u2265', 'g.h\tGitHub', 'c/o\tcare of', '(c)\t\u00a9']
+SYMBOL_SENTENCES = [
+    ('>= ', '\u2265 '),
+    ('a >= b ', 'a \u2265 b '),
+    # Symbols before the key stay.
+    ('(>= ', '(\u2265 '),
+    ('g.h ', 'GitHub '),
+    ('c/o ', 'care of '),
+    ('(c) ', '\u00a9 '),
+    # Not from a word start: as typed.
+    ('x>= ', 'x>= '),
+    # The caret moved between the keys: as typed.
+    (['>=', 'LEFT', 'RIGHT', ' '], '>= '),
+    # No such key: as typed.
+    ('>=x ', '>=x '),
+    # Double hyphens still give a dash, and Space after them is a Space.
+    ('a -- b ', 'a \u2014 b '),
+]
+
 ENTER_SENTENCES = [
     ('Vn ', 'Việt Nam '),
     (['Vn', '\n', 'a'], 'Việt Nam\na'),

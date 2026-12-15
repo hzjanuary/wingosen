@@ -16,6 +16,7 @@ mod capital;
 mod quick;
 mod shorthand;
 mod slash;
+mod symbol_run;
 mod tap;
 mod terminal;
 pub use convert::{
@@ -27,11 +28,12 @@ pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, le
 pub use lists::{lists, preload_lists};
 pub use macros::{
     KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz, symbol_key,
-    valid_abbreviation, valid_text,
+    symbol_keys_on, symbol_text, valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use capital::{CapitalKey, CapitalOptions, Capitalizer, start_of_line};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
+pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
 pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_letters};

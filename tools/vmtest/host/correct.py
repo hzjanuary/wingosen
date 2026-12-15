@@ -20,7 +20,7 @@ import ime
 import probe
 import runlog
 import vm
-from cases import (CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, FIX_SENTENCES, GUESS_OFF_SENTENCES, GUESS_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES,
+from cases import (SYMBOL_SENTENCES, SYMBOL_TABLE, CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, FIX_SENTENCES, GUESS_OFF_SENTENCES, GUESS_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES,
                    LINE_SENTENCES, LOCK_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS)
 from vm import caret_blink, click, foreground, press, roll, shot
 
@@ -104,7 +104,7 @@ def main():
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
     ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret', 'lines', 'lock', 'dropkeys', 'shorthand', 'enter',
-                                        'guess', 'guess-off', 'fixtypos'],
+                                        'symbols', 'guess', 'guess-off', 'fixtypos'],
                     default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
@@ -119,7 +119,7 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter', *GUESS_SUITES) and a.roll:
+    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter', 'symbols', *GUESS_SUITES) and a.roll:
         # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
         # down into the next key (Ctrl+D) where lock and dropkeys tap it alone.
         # Nor chords (SHIFT+SPACE in shorthand).
@@ -208,7 +208,8 @@ def main():
     cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES,
              'lines': LINE_SENTENCES, 'lock': LOCK_SENTENCES, 'dropkeys': DROP_SENTENCES,
              'shorthand': SHORTHAND_SENTENCES, 'enter': ENTER_SENTENCES, 'guess': GUESS_SENTENCES,
-             'guess-off': GUESS_OFF_SENTENCES, 'fixtypos': FIX_SENTENCES}.get(a.cases, SENTENCES)
+             'guess-off': GUESS_OFF_SENTENCES, 'fixtypos': FIX_SENTENCES,
+             'symbols': SYMBOL_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label,
                           'set': {**settings, **guess_set}})
@@ -229,6 +230,18 @@ def main():
     saved_counts = learns and ime.save_shorthand_counts() == 'saved'
     if learns and not saved_counts:
         raise RuntimeError('shorthand counts not saved')
+    # The suite writes its own macro table: as found afterwards.
+    saved_table = ime.macro_table() if a.cases == 'symbols' else None
+    if saved_table == 'TIMEOUT':
+        raise RuntimeError('macro table not read')
+    if a.cases == 'symbols' and not ime.set_macro_table(SYMBOL_TABLE):
+        raise RuntimeError('macro table not written')
+    # Its last case needs double hyphens on; put back as found.
+    saved_dash = ime.setting('DoubleHyphenToEmDash') if a.cases == 'symbols' else None
+    if saved_dash not in (None, '', '0', '1'):
+        raise RuntimeError(f'DoubleHyphenToEmDash reads {saved_dash!r}: cannot put it back')
+    if a.cases == 'symbols' and not ime.restore_setting('DoubleHyphenToEmDash', '1'):
+        raise RuntimeError('DoubleHyphenToEmDash not set')
     # The app under test, closed in `finally` if a case fails midway.
     current = None
     try:
@@ -353,6 +366,12 @@ def main():
             except Exception as e:  # noqa: BLE001
                 lines.append(f'{current.name} not closed: {e}')
                 status = status or 2
+        if saved_dash is not None and not ime.restore_setting('DoubleHyphenToEmDash', saved_dash):
+            lines.append('DoubleHyphenToEmDash not restored')
+            status = status or 2
+        if a.cases == 'symbols' and not ime.set_macro_table(saved_table):
+            lines.append('macro table not restored')
+            status = status or 2
         if saved_counts and ime.restore_shorthand_counts() != 'restored':
             lines.append('shorthand counts not restored')
             status = status or 2
