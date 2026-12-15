@@ -123,6 +123,9 @@ enum Plan {
     Symbol,
     /// `Symbol` in a plain Edit control, through its window (the handle).
     WindowSymbol(usize),
+    /// `Symbol` where edits outside a composition are dropped (browsers,
+    /// Electron): the key is composed over and its text committed.
+    ComposedSymbol,
 }
 
 /// A planned replacement of a macro key with symbols: the keys typed since
@@ -1171,11 +1174,21 @@ impl TextService_Impl {
         }
         {
             let inner = self.inner.borrow();
-            if inner.composition.is_some() || inner.as_keys || inner.console {
+            if inner.as_keys || inner.console {
                 return None;
             }
         }
         if read_only(ctx) || self.private_here(ctx) {
+            return None;
+        }
+        let composed = !is_imm_emulated(ctx) && self.uses_composition(ctx);
+        // In place, a composition is not open; a composition route ends the
+        // one holding the run's last letters (`h` of `g.h`). Word rewrites
+        // committed text through the clipboard, and a web terminal reads
+        // keys: both keep the keys as typed.
+        if (!composed && self.inner.borrow().composition.is_some())
+            || (composed && (self.rewrites_committed(ctx) || self.web_terminal_here()))
+        {
             return None;
         }
         // An address stays as typed, as on Linux.
@@ -1201,8 +1214,7 @@ impl TextService_Impl {
             }
             Plan::WindowSymbol(hwnd.0 as usize)
         } else {
-            // A composition field drops edits outside its composition.
-            if self.uses_composition(ctx) || self.has_queue(ctx) || !self.sync_now(ctx) {
+            if self.has_queue(ctx) || (!composed && !self.sync_now(ctx)) {
                 return None;
             }
             let ready = Rc::new(Cell::new(false));
@@ -1217,7 +1229,7 @@ impl TextService_Impl {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return None;
             }
-            Plan::Symbol
+            if composed { Plan::ComposedSymbol } else { Plan::Symbol }
         };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
@@ -1275,6 +1287,46 @@ impl TextService_Impl {
                 return Ok(());
             }
             done2.set(true);
+            Ok(())
+        });
+        if done.get() {
+            self.symbol_written();
+        }
+        done.get()
+    }
+
+    /// `symbol_write` on a composition route: the open composition ends as
+    /// shown, then the key is composed over and its text committed. False
+    /// leaves the Space to the app.
+    fn symbol_compose(&self, ctx: &ITfContext) -> bool {
+        let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
+        if edit.ctx != ctx_id(ctx) {
+            return false;
+        }
+        let this = self.to_object();
+        let done = Rc::new(Cell::new(false));
+        let done2 = done.clone();
+        let ctx2 = ctx.clone();
+        let to = format!("{} ", edit.text);
+        self.edit(ctx, true, move |ec| {
+            if this.inner.borrow().composition.is_some() {
+                this.finish_composition(ec);
+            }
+            if symbol_at_caret(&ctx2, ec, &edit.run)?.is_none() {
+                config::detail("symbol macro: the key is not before the caret at a word start");
+                return Ok(());
+            }
+            let sink: ITfCompositionSink = this.to_interface();
+            match rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to) {
+                Ok(Some(shown)) => {
+                    // Written: the Space is in the text.
+                    done2.set(true);
+                    if !shown {
+                        config::log("symbol macro: composed, not read back");
+                    }
+                }
+                written => config::log(&format!("symbol macro: not composed: {written:?}")),
+            }
             Ok(())
         });
         if done.get() {
@@ -4888,6 +4940,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Quick(edit) => self.quick_write(ctx, edit),
                 Plan::WindowQuick(edit, hwnd) => self.window_quick(edit, hwnd),
                 Plan::Symbol => self.symbol_write(ctx),
+                Plan::ComposedSymbol => self.symbol_compose(ctx),
                 Plan::WindowSymbol(hwnd) => {
                     // Not written: Space goes on, sent again, as an IMM32
                     // app drops a key claimed and handed back.
