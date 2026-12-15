@@ -399,7 +399,7 @@ namespace NgoSen.Settings
             Save(ToEntries(next), $"Đã dùng chữ của tệp cho: {MacroFile.Some(keys)}.");
         }
 
-        void OnExport(object sender, RoutedEventArgs e)
+        async void OnExport(object sender, RoutedEventArgs e)
         {
             var dialog = new SaveFileDialog
             {
@@ -409,20 +409,42 @@ namespace NgoSen.Settings
             };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
             var pairs = entries.Select(x => new MacroPair(x.Key, x.Text)).ToList();
+            var path = dialog.FileName;
             var tabs = dialog.FilterIndex == 2;
-            try { File.WriteAllBytes(dialog.FileName, tabs ? MacroFile.WriteTabs(pairs) : MacroFile.Write(pairs)); }
+            var left = tabs ? 0 : pairs.Count(p => !MacroFile.FitsUnikey(p));
+            if (left > 0)
+            {
+                // Asked before writing: the file may be a backup it replaces.
+                var ask = new Wpf.Ui.Controls.MessageBox
+                {
+                    Owner = Window.GetWindow(this),
+                    Title = "Tệp UniKey sẽ thiếu gõ tắt",
+                    Content = new TextBlock
+                    {
+                        Text = $"{left} gõ tắt có chữ tắt quá {MacroFile.UnikeyMaxKey} ký tự hoặc dòng quá dài: UniKey đọc sai nên chúng không có trong tệp. Lưu dạng Tab (*.tsv) thì giữ đủ.",
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    PrimaryButtonText = "Lưu dạng Tab",
+                    SecondaryButtonText = "Vẫn lưu cho UniKey",
+                    CloseButtonText = "Huỷ",
+                };
+                var answer = await ask.ShowDialogAsync();
+                if (answer == Wpf.Ui.Controls.MessageBoxResult.None) return;
+                if (answer == Wpf.Ui.Controls.MessageBoxResult.Primary)
+                {
+                    tabs = true;
+                    path = Path.ChangeExtension(path, ".tsv");
+                    left = 0;
+                }
+            }
+            try { File.WriteAllBytes(path, tabs ? MacroFile.WriteTabs(pairs) : MacroFile.Write(pairs)); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 MainWindow.ShowError("Không ghi được tệp này.");
                 return;
             }
-            var left = tabs ? 0 : pairs.Count(p => !MacroFile.FitsUnikey(p));
-            var note = $"Đã lưu {pairs.Count - left} gõ tắt ra {Path.GetFileName(dialog.FileName)}.";
-            if (left > 0)
-                note += $" {left} gõ tắt không có trong tệp: chữ tắt quá {MacroFile.UnikeyMaxKey} ký tự hoặc dòng quá dài cho UniKey. Lưu dạng Tab (*.tsv) để giữ đủ.";
-            var loses = tabs ? 0 : MacroFile.UnikeyLoses(pairs) - left;
-            if (loses > 0)
-                note += $" UniKey sẽ không đọc đủ {loses} gõ tắt khác (quá {MacroFile.UnikeyMaxEntries} dòng, bảng quá lớn, hoặc có biểu tượng cảm xúc).";
+            var note = $"Đã lưu {pairs.Count - left} gõ tắt ra {Path.GetFileName(path)}.";
+            if (left > 0) note += $" {left} gõ tắt không có trong tệp.";
             MainWindow.ShowNote(note);
         }
     }

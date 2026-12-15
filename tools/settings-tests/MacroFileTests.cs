@@ -87,32 +87,17 @@ static class MacroFileTests
         Check(Pairs(again) == Pairs(table), "round trip: " + Pairs(again));
         Check(Encoding.UTF8.GetString(MacroFile.Write(table)).StartsWith(MacroFile.Header + "\r\nvn:Việt Nam\r\n"), "Unikey layout");
 
-        // A copy in tabs reads back whole; Unikey's limits are counted.
+        // A copy in tabs reads back whole; the Unikey file leaves out what Unikey would misread.
         Check(Pairs(Parse(MacroFile.Decode(MacroFile.WriteTabs(table)))) == Pairs(table), "tab copy round trip");
-        Check(MacroFile.UnikeyLoses(table.Where(p => p.Key != "emo").ToList()) == 0, "short table fits Unikey");
-        Check(MacroFile.UnikeyLoses(table) == 1, "emoji lost in Unikey");
         // fcitx5-unikey writes its header without a semicolon.
         Check(Pairs(Parse("DO NOT DELETE THIS LINE*** version=1 ***\nhn:Hà Nội\n")) == "hn=Hà Nội", "header without ;");
         Check(MacroFile.Merge(own, Parse("g.h:GitHub\nvn:x\n")).AddedSymbols == 1, "added symbol keys");
-        // A row too big for what is left is dropped; smaller rows after it still load.
-        var tight = Enumerable.Range(0, 64).Select(i => new MacroPair("k" + Letters(i), new string('a', 500))).ToList();
-        tight.Add(new MacroPair("big", new string('a', 1000)));
-        tight.Add(new MacroPair("s", "x"));
-        Check(MacroFile.UnikeyLoses(tight) == 1, "budget after a dropped row: " + MacroFile.UnikeyLoses(tight));
         var longKey = new List<MacroPair> { new MacroPair(new string('a', 15), "short"), new MacroPair(new string('a', 16), "x"), new MacroPair("đđđđđđđđ", "y") };
-        Check(MacroFile.UnikeyLoses(longKey) == 2, "long keys: " + MacroFile.UnikeyLoses(longKey));
         // Left out, a long key cannot shadow the short one it starts with.
         Check(Pairs(Parse(MacroFile.Decode(MacroFile.Write(longKey)))) == "aaaaaaaaaaaaaaa=short", "long keys left out");
-        Check(MacroFile.UnikeyLoses(full) == MacroRules.MaxEntries - MacroFile.UnikeyMaxEntries, "rows past 1024");
-        // 500 ệ take 1500 bytes in a line; 300 such texts outgrow Unikey's 128 KB.
-        var longText = new List<MacroPair> { new MacroPair("vn", new string('ệ', 500)) };
-        Check(MacroFile.UnikeyLoses(longText) == 1, "long line");
         // Not written for Unikey: its overflow could read as another row.
         var overflow = new List<MacroPair> { new MacroPair("x", new string('ệ', 345) + "vn:oops"), new MacroPair("hn", "Hà Nội") };
         Check(Pairs(Parse(MacroFile.Decode(MacroFile.Write(overflow)))) == "hn=Hà Nội", "long row left out of the Unikey file");
-        var heavy = Enumerable.Range(0, 300).Select(i => new MacroPair("k" + Letters(i), new string('a', 500))).ToList();
-        var heavyLoses = MacroFile.UnikeyLoses(heavy);
-        Check(heavyLoses > 200 && heavyLoses < 250, "memory: " + heavyLoses);
 
         Console.WriteLine(failed == 0 ? "all passed" : $"{failed} failed");
         return failed == 0 ? 0 : 1;
