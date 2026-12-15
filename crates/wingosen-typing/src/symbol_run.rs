@@ -79,6 +79,10 @@ impl SymbolRun {
             }
             RunKey::Back if !self.run.is_empty() => {
                 self.run.pop();
+                // Back where the run began: what was before it decides again.
+                if self.run.is_empty() {
+                    self.may_start = true;
+                }
                 None
             }
             RunKey::Back | RunKey::Other => self.forget(),
@@ -168,6 +172,9 @@ mod tests {
         run.key(RunKey::Back, true);
         assert_eq!(typed(&mut run, "= "), Some(">=".into()));
         // With no key left, the next ones start a run.
+        typed(&mut run, "x");
+        run.key(RunKey::Back, true);
+        assert_eq!(typed(&mut run, ">= "), Some(">=".into()));
         typed(&mut run, ">");
         run.key(RunKey::Back, true);
         run.key(RunKey::Back, true);
