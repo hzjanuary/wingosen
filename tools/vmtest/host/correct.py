@@ -132,6 +132,10 @@ def main():
     if a.cases == 'enter' and not set(a.apps.split(',')) <= ENTER_APPS:
         # As for lines; and only the routes Enter ends the word on.
         ap.error(f'--cases enter takes these apps only: {",".join(sorted(ENTER_APPS))}')
+    if a.cases in GUESS_SUITES and any(v.split('=')[0].lower() in ('transitory', 'route') for v in a.set or []):
+        # Each app is scored on its installed route: Windows 10's Notepad
+        # guesses on messagechars only.
+        ap.error(f'--cases {a.cases} runs on the installed routes only')
     if a.cases in GUESS_SUITES:
         # A case presses Enter: multiline editors only. NO_GUESS_APPS show
         # the text as typed, which only guess and guess-off expect.

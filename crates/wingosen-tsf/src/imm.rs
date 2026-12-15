@@ -11,6 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_LEFT, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindowUnicode,
     GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
 };
@@ -246,6 +247,11 @@ pub fn answers_feed(hwnd: HWND) -> bool {
 /// Asks the app for the text around its caret (IMR_DOCUMENTFEED). None when
 /// the app does not answer or the answer does not add up.
 pub fn document_feed(hwnd: HWND) -> Option<Feed> {
+    // An Edit control is read and edited as one, even one that answers the
+    // feed: its rewrites go through EM_REPLACESEL.
+    if is_edit_class(hwnd) {
+        return edit_control_feed(hwnd);
+    }
     let size = unsafe { SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), None) }.0;
     if size < HEADER as isize || size > 1 << 20 {
         return edit_control_feed(hwnd);
@@ -324,10 +330,14 @@ fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
 /// take typing: a multiline editor (Notepad), not read-only, and without a
 /// filter on what is typed (digits only, one case), which EM_REPLACESEL
 /// gets past. Single-line fields are left out: dialogs filter their keys in
-/// code (file names refuse `/`) and may cut text at their width.
+/// code (file names refuse `/`) and may cut text at their width. So are
+/// ANSI controls: a code page may not hold the rewrite, and what is stored
+/// then could not be taken back.
 pub fn edit_takes_rewrites(hwnd: HWND) -> bool {
     let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
-    style & ES_MULTILINE != 0 && style & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE) == 0
+    style & ES_MULTILINE != 0
+        && style & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE) == 0
+        && unsafe { IsWindowUnicode(hwnd) }.as_bool()
 }
 
 /// Whether replacing `units` before the caret with `text` stays within the
