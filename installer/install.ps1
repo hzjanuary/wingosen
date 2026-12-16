@@ -3,7 +3,8 @@
 # Run as the user: it asks for administrator rights only for the machine part
 # (-Machine), and not at all when that part is installed already. Run
 # elevated by the user themselves, it does both parts.
-param([switch]$Quiet, [switch]$Machine)
+# -Elevator: the setup.exe that ran this, to ask administrator rights for.
+param([switch]$Quiet, [switch]$Machine, [string]$Elevator)
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
 # from: refused before it is loaded, without changing anything.
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -15,6 +16,10 @@ if (-not [Environment]::Is64BitOperatingSystem) {
 $quiet = Test-Quiet $Quiet
 $why = Get-UnsupportedReason -Install
 if (-not $why -and $Machine -and -not (Test-Elevated)) { $why = 'Run this script as an administrator.' }
+# Checked before anything changes; elevation is not needed to read it.
+if (-not $why -and (Get-PendingDiacriticsFile)) {
+    $why = 'a file of the last uninstall is deleted at the next restart. Restart Windows, then install again.'
+}
 if ($why) {
     Write-Host "Not installed: $why" -ForegroundColor Red
     Exit-Installer $ExitRefused $quiet
@@ -47,6 +52,7 @@ function Install-MachinePart {
     Invoke-Regsvr32 $dll
     Remove-OldFiles
     [void](Remove-OldInstall)
+    Install-UninstallEntry $PSScriptRoot $dll
     Set-MachinePartDone $dll
     Write-Host "$AppName installed for this computer: $dll"
 }
@@ -121,7 +127,7 @@ try {
     } elseif (Test-MachinePartCurrent $PSScriptRoot) {
         Write-Host "$AppName is installed for this computer already; installing for $env:USERNAME."
     } else {
-        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'install.ps1') $quiet
+        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'install.ps1') $quiet $Elevator
         if ($null -eq $machineCode) {
             Write-Host 'Not installed: administrator rights are needed to install for this computer.' -ForegroundColor Red
             Exit-Installer $ExitRefused $quiet

@@ -86,12 +86,22 @@ function Test-Elevated {
 # script would change that account instead.
 # Runs $script with -Machine elevated and returns its exit code, or $null
 # when the rights were refused. Its window stays open only on failure.
-function Invoke-MachinePart([string]$script, [bool]$quiet) {
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Machine')
-    if ($quiet) { $argList += '-Quiet' }
-    $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
+    if ($elevator) {
+        # setup.exe or NgoSen-Uninstall.exe: elevated, it unpacks its own copy
+        # of the scripts where only administrators write and runs $script's
+        # machine part from there. A script in the user's temporary folder is
+        # never run elevated: anything running as the user could change it.
+        $file = $elevator
+        $argList = @('/machine')
+        if ($quiet) { $argList += '/S' }
+    } else {
+        $file = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Machine')
+        if ($quiet) { $argList += '-Quiet' }
+    }
     try {
-        $p = Start-Process $ps -Verb RunAs -Wait -PassThru -ArgumentList $argList
+        $p = Start-Process $file -Verb RunAs -Wait -PassThru -ArgumentList $argList
     } catch {
         # The UAC prompt was cancelled.
         return $null
@@ -357,10 +367,11 @@ function Get-PendingRestartPaths {
 function Get-FreeDllPath([string]$dir, [string]$name) {
     $pending = Get-PendingRestartPaths
     $stem = [IO.Path]::GetFileNameWithoutExtension($name)
+    $ext = [IO.Path]::GetExtension($name)
     $path = Join-Path $dir $name
     $n = 2
     while ((Test-Path $path) -or ($pending -contains $path)) {
-        $path = Join-Path $dir "$stem-$n.dll"
+        $path = Join-Path $dir "$stem-$n$ext"
         $n++
     }
     $path
@@ -382,6 +393,55 @@ function Remove-OldFiles {
 # stopped halfway leaves the old value or none, and the next install runs the
 # machine part again.
 $MachineKey = 'HKLM:\SOFTWARE\NgoSen'
+# The entry in Settings > Apps, and the program it runs: NgoSen-Uninstall.exe,
+# built by tools/package.sh, next to the scripts in a package.
+$UninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NgoSen'
+$UninstallExe = 'NgoSen-Uninstall.exe'
+
+function Install-UninstallEntry([string]$from, [string]$dll) {
+    $src = Join-Path $from $UninstallExe
+    # A package without it (a build without NSIS) gets no entry: it would
+    # have nothing to run.
+    if (-not (Test-Path -LiteralPath $src)) { Remove-UninstallEntry; return }
+    # A copy left by an uninstall is queued for deletion at the next restart,
+    # with its name: the new one gets another.
+    Get-ChildItem $Dest -Filter 'NgoSen-Uninstall*.exe' -ErrorAction SilentlyContinue |
+        ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
+    $exe = Get-FreeDllPath $Dest $UninstallExe
+    Copy-Item -LiteralPath $src $exe -Force
+    $kb = 0
+    foreach ($dir in $Dest, $Dest32) {
+        if (Test-Path $dir) {
+            $kb += [int](((Get-ChildItem $dir -Recurse -File | Measure-Object Length -Sum).Sum) / 1KB)
+        }
+    }
+    if (-not (Test-Path $UninstallKey)) { New-Item $UninstallKey -Force | Out-Null }
+    $values = [ordered]@{
+        DisplayName          = $AppName
+        DisplayVersion       = (Get-Item -LiteralPath $dll).VersionInfo.ProductVersion
+        Publisher            = $AppName
+        DisplayIcon          = Join-Path $Dest $SettingsExe
+        InstallLocation      = $Dest
+        UninstallString      = "`"$exe`""
+        QuietUninstallString = "`"$exe`" /S"
+        URLInfoAbout         = 'https://github.com/ngosen/wingosen'
+    }
+    foreach ($name in $values.Keys) { Set-ItemProperty $UninstallKey $name $values[$name] -Type String }
+    Set-ItemProperty $UninstallKey 'EstimatedSize' $kb -Type DWord
+    Set-ItemProperty $UninstallKey 'NoModify' 1 -Type DWord
+    Set-ItemProperty $UninstallKey 'NoRepair' 1 -Type DWord
+}
+
+function Remove-UninstallEntry {
+    Remove-Item $UninstallKey -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# The uninstaller the entry runs, or nothing.
+function Get-UninstallerPath {
+    $cmd = (Get-ItemProperty $UninstallKey -ErrorAction SilentlyContinue).UninstallString
+    if ($cmd) { $cmd.Trim('"') }
+}
+
 function Set-MachinePartDone([string]$dll) {
     if (-not (Test-Path $MachineKey)) { New-Item $MachineKey | Out-Null }
     Set-ItemProperty $MachineKey 'InstalledDll' $dll -Type String
@@ -422,6 +482,9 @@ function Test-MachineFiles([string]$from) {
     $pairs += , @($src.FullName, (Get-RegisteredDll))
     $src32 = Get-ChildItem $from -Filter 'ngosen-tsf32-*.dll' | Select-Object -First 1
     if ($src32 -and (Test-Path $Regsvr32x86)) { $pairs += , @($src32.FullName, (Get-RegisteredDll -X86)) }
+    if (Test-Path -LiteralPath (Join-Path $from $UninstallExe)) {
+        $pairs += , @((Join-Path $from $UninstallExe), (Get-UninstallerPath))
+    }
     $pending = Get-PendingRestartPaths
     foreach ($pair in $pairs) {
         $new, $installed = $pair
@@ -908,6 +971,16 @@ $DiacriticsFiles = @('diacritics.names', 'diacritics.sayings', 'diacritics.timse
 
 # Every new file is staged first, then the swaps run back to back; an app that
 # opens the files in between fails and tries again at its next activation.
+# A table file an uninstall queued for deletion at the next restart: a new
+# copy on that path would be deleted with it. The DLL maps the table by its
+# name, so it cannot take another one.
+function Get-PendingDiacriticsFile {
+    $pending = Get-PendingRestartPaths
+    foreach ($name in $DiacriticsFiles) {
+        if ($pending -contains (Join-Path $Dest $name)) { return $name }
+    }
+}
+
 function Install-DiacriticsFiles([string]$from) {
     $pending = Get-PendingRestartPaths
     $changed = @()
