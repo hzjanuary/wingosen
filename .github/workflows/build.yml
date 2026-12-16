@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# GitHub's bash shell adds pipefail: a failing step left of a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -83,6 +88,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
-            --title "Ngó Sen ${GITHUB_REF_NAME#v}" --notes "Draft: notes to be written." \
-            NgoSen-Setup-*.exe SHA256SUMS
+          # The tag must still name the commit that was built.
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          test "$tagged" = "$GITHUB_SHA" || { echo "tag $GITHUB_REF_NAME moved to $tagged, built $GITHUB_SHA" >&2; exit 1; }
+          # A retry completes the draft an earlier attempt left; a published release is never changed.
+          draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          case $draft in
+            none)
+              gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+                --title "Ngó Sen ${GITHUB_REF_NAME#v}" --notes "Draft: notes to be written." \
+                NgoSen-Setup-*.exe SHA256SUMS ;;
+            true)
+              gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber NgoSen-Setup-*.exe SHA256SUMS ;;
+            *)
+              echo "release $GITHUB_REF_NAME is published already" >&2; exit 1 ;;
+          esac
