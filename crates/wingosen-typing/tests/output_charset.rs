@@ -119,10 +119,23 @@ fn guessing_is_off_in_legacy_charsets() {
 }
 
 #[test]
-fn legacy_letters_stay_letters_after_a_switch_back() {
+fn a_word_keeps_its_charsets_letters_until_it_reloads() {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     set_settings(TypingSettings { output_charset: "TCVN3 (ABC)".to_string(), ..TypingSettings::default() });
+    let mut w = Word::new();
+    w.type_key('a', "");
+    // Another thread switches back; this thread's word still writes TCVN3.
+    std::thread::spawn(|| set_settings(TypingSettings::default())).join().unwrap();
+    let kept = wingosen_typing::is_word_char('\u{ad}');
+    // A word built for Unicode does not count TCVN3's code points.
+    let mut u = Word::new();
+    u.reset();
+    drop(w);
+    let mut fresh = Word::new();
+    fresh.type_key('a', "");
+    let copyright = wingosen_typing::is_word_char('\u{a9}');
+    drop(u);
     set_settings(TypingSettings::default());
-    // Another thread's word may still be writing TCVN3 until it reloads.
-    assert!(wingosen_typing::is_word_char('\u{ad}'));
+    assert!(kept, "U+00AD stays a letter for the TCVN3 word");
+    assert!(!copyright, "U+00A9 is no letter for a Unicode word");
 }

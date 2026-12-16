@@ -111,11 +111,20 @@ pub fn set_settings(settings: TypingSettings) {
 /// from SETTINGS.
 static LEGACY_LETTERS: std::sync::RwLock<Vec<char>> = std::sync::RwLock::new(Vec::new());
 
-/// Adds the charset's letter code points; never removes any, so a word
-/// another thread built for an earlier charset keeps its boundaries while
-/// the settings change. Unicode alone adds nothing.
+thread_local! {
+    /// The letters of the charset this thread's word engine was built with,
+    /// once built: a word another thread built for an earlier charset keeps
+    /// its boundaries while the settings change, and a Unicode word never
+    /// counts TCVN3's `©` as a letter.
+    static WORD_LETTERS: std::cell::RefCell<Option<Vec<char>>> = const { std::cell::RefCell::new(None) };
+}
+
 fn set_legacy_letters(charset: &str) {
-    let mut extra = LEGACY_LETTERS.read().unwrap_or_else(PoisonError::into_inner).clone();
+    *LEGACY_LETTERS.write().unwrap_or_else(PoisonError::into_inner) = legacy_letters(charset);
+}
+
+fn legacy_letters(charset: &str) -> Vec<char> {
+    let mut extra = Vec::new();
     if charset != "Unicode" {
         let letters: String = macros::VIETNAMESE_LETTERS.chars().flat_map(|c| [c, c.to_uppercase().next().unwrap_or(c)]).collect();
         let written = ngosen_bamboo::typing::convert_text(&letters, "Unicode", charset, ngosen_bamboo::typing::LetterCase::Keep, false)
@@ -124,7 +133,7 @@ fn set_legacy_letters(charset: &str) {
         extra.sort_unstable();
         extra.dedup();
     }
-    *LEGACY_LETTERS.write().unwrap_or_else(PoisonError::into_inner) = extra;
+    extra
 }
 
 fn settings() -> TypingSettings {
@@ -402,6 +411,8 @@ impl Word {
             let (lists, generation) = lists::snapshot();
             self.lists_built = generation;
             self.typing = Some(Typing::new(&settings, &lists));
+            let letters = legacy_letters(&settings.output_charset);
+            WORD_LETTERS.with(|w| *w.borrow_mut() = Some(letters));
             self.built_with = Some(settings);
             self.macros_given = None;
             self.options_given = None;
@@ -1841,7 +1852,12 @@ pub fn ends_word(c: char) -> bool {
 
 /// Letters the tracker treats as part of a word.
 pub fn is_word_char(c: char) -> bool {
-    c.is_alphabetic() || (!c.is_ascii() && LEGACY_LETTERS.read().unwrap_or_else(PoisonError::into_inner).binary_search(&c).is_ok())
+    c.is_alphabetic()
+        || (!c.is_ascii()
+            && WORD_LETTERS.with(|w| match &*w.borrow() {
+                Some(letters) => letters.binary_search(&c).is_ok(),
+                None => LEGACY_LETTERS.read().unwrap_or_else(PoisonError::into_inner).binary_search(&c).is_ok(),
+            }))
 }
 
 /// Whether `c` belongs to the word next to it for macros: a letter, or a
