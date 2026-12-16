@@ -19,6 +19,10 @@ pub enum RunKey {
     Space,
     /// Enter or Tab: what follows starts a word.
     Break,
+    /// Backspace with nothing selected: the last key typed is taken off,
+    /// as on Linux. Where a key typed more than one character or none
+    /// (`aa` gives `â`), the field read at Space no longer matches.
+    Back,
     /// Anything else: Backspace, Delete, arrows, a shortcut, a click, a key
     /// typed with Ctrl or Alt. What the field holds may have moved.
     Other,
@@ -73,7 +77,15 @@ impl SymbolRun {
                 self.may_start = true;
                 None
             }
-            RunKey::Other => self.forget(),
+            RunKey::Back if !self.run.is_empty() => {
+                self.run.pop();
+                // Back where the run began: what was before it decides again.
+                if self.run.is_empty() {
+                    self.may_start = true;
+                }
+                None
+            }
+            RunKey::Back | RunKey::Other => self.forget(),
         }
     }
 
@@ -151,6 +163,22 @@ mod tests {
         assert_eq!(typed(&mut run, ">= "), Some(">=".into()));
         run.key(RunKey::Break, true);
         assert_eq!(typed(&mut run, "+- "), Some("+-".into()));
+    }
+
+    #[test]
+    fn backspace_takes_the_last_key_off() {
+        let mut run = SymbolRun::default();
+        typed(&mut run, ">x");
+        run.key(RunKey::Back, true);
+        assert_eq!(typed(&mut run, "= "), Some(">=".into()));
+        // With no key left, the next ones start a run.
+        typed(&mut run, "x");
+        run.key(RunKey::Back, true);
+        assert_eq!(typed(&mut run, ">= "), Some(">=".into()));
+        typed(&mut run, ">");
+        run.key(RunKey::Back, true);
+        run.key(RunKey::Back, true);
+        assert_eq!(typed(&mut run, ">= "), Some(">=".into()));
     }
 
     #[test]

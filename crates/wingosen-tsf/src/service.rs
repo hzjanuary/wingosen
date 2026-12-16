@@ -1123,6 +1123,9 @@ impl TextService_Impl {
         if vk == VK_RETURN.0 as usize || vk == VK_TAB.0 as usize {
             return RunKey::Break;
         }
+        if vk == VK_BACK.0 as usize {
+            return RunKey::Back;
+        }
         if vk == 0x20 {
             // Shift+Space may be an editor command.
             return if key_down(VK_SHIFT.0) { RunKey::Other } else { RunKey::Space };
