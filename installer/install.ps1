@@ -27,6 +27,8 @@ function Install-MachinePart {
     $src32 = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf32-*.dll' | Select-Object -First 1
 
     Test-SettingsWindowReady (Join-Path $PSScriptRoot 'settings')
+    # Cleared before anything shared changes, written again only at the end.
+    Remove-MachinePartDone
     New-Item -ItemType Directory -Force $Dest | Out-Null
     Install-SettingsWindow (Join-Path $PSScriptRoot 'settings')
     Install-DiacriticsFiles $PSScriptRoot

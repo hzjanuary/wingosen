@@ -188,8 +188,8 @@ function Get-DefaultInputMethod {
 
 # Whether this script runs as another account than the one signed in to its
 # session: a standard user elevated with an administrator's password. Asks
-# Windows for the session's user; when it cannot tell, the script is taken
-# to run as that user, as installs before the split did.
+# Windows for the session's user; when it cannot tell, it answers yes, so
+# only the machine part runs and the user finishes with install.cmd.
 function Test-OtherAccount {
     try {
         Add-Type -Namespace NgoSen -Name Session -MemberDefinition @'
@@ -202,15 +202,15 @@ public static extern void WTSFreeMemory(IntPtr memory);
         $parts = foreach ($class in 7, 5) {
             # WTSDomainName, WTSUserName
             $buf = [IntPtr]::Zero; $n = 0
-            if (-not [NgoSen.Session]::WTSQuerySessionInformationW([IntPtr]::Zero, $session, $class, [ref]$buf, [ref]$n)) { return $false }
+            if (-not [NgoSen.Session]::WTSQuerySessionInformationW([IntPtr]::Zero, $session, $class, [ref]$buf, [ref]$n)) { return $true }
             try { [Runtime.InteropServices.Marshal]::PtrToStringUni($buf) } finally { [NgoSen.Session]::WTSFreeMemory($buf) }
         }
-        if (-not $parts[1]) { return $false }
+        if (-not $parts[1]) { return $true }
         $account = New-Object Security.Principal.NTAccount($parts[0], $parts[1])
         $sid = $account.Translate([Security.Principal.SecurityIdentifier]).Value
         return $sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     } catch {
-        return $false
+        return $true
     }
 }
 
@@ -994,12 +994,16 @@ function New-SettingsShortcut {
         Write-Host 'No Start menu folder for this account: the settings window has no shortcut.' -ForegroundColor Yellow
         return
     }
-    $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut($path)
-    $link.TargetPath = Join-Path $Dest $SettingsExe
-    $link.WorkingDirectory = $Dest
-    $link.Description = "$AppName - C$([char]0xE0)i $([char]0x111)$([char]0x1EB7)t"
-    $link.Save()
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $link = $shell.CreateShortcut($path)
+        $link.TargetPath = Join-Path $Dest $SettingsExe
+        $link.WorkingDirectory = $Dest
+        $link.Description = "$AppName - C$([char]0xE0)i $([char]0x111)$([char]0x1EB7)t"
+        $link.Save()
+    } catch {
+        Write-Host "The settings window has no Start menu shortcut: $_" -ForegroundColor Yellow
+    }
 }
 
 # Started at sign-in from the Run key, and now for the signed-in user: from
