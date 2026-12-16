@@ -123,6 +123,9 @@ enum Plan {
     Symbol,
     /// `Symbol` in a plain Edit control, through its window (the handle).
     WindowSymbol(usize),
+    /// `Symbol` where edits outside a composition are dropped (browsers,
+    /// Electron): the key is composed over and its text committed.
+    ComposedSymbol,
 }
 
 /// A planned replacement of a macro key with symbols: the keys typed since
@@ -682,6 +685,11 @@ static NO_RETYPE_SCOPES: [InputScope; 12] = [
     IS_EMAIL_USERNAME,
 ];
 
+/// Fields that hold numbers: they may drop a macro's text once its key is
+/// deleted. Email fields take any text and keep symbol macros (`@gm`).
+static NUMBER_SCOPES: [InputScope; 5] =
+    [IS_NUMBER, IS_NUMBER_FULLWIDTH, IS_DIGITS, IS_TELEPHONE_FULLTELEPHONENUMBER, IS_NUMERIC_PIN];
+
 /// Whether the field set the keyboard-disabled compartment, as browsers do
 /// for password fields.
 fn keyboard_disabled(ctx: &ITfContext) -> bool {
@@ -1171,15 +1179,29 @@ impl TextService_Impl {
         }
         {
             let inner = self.inner.borrow();
-            if inner.composition.is_some() || inner.as_keys || inner.console {
+            if inner.as_keys || inner.console {
                 return None;
             }
         }
         if read_only(ctx) || self.private_here(ctx) {
             return None;
         }
-        // An address stays as typed, as on Linux.
-        if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) {
+        let composed = !is_imm_emulated(ctx) && self.uses_composition(ctx);
+        // In place, a composition is not open; a composition route ends the
+        // one holding the run's last letters (`h` of `g.h`). Word rewrites
+        // committed text through the clipboard, and a web terminal reads
+        // keys: both keep the keys as typed.
+        if (!composed && self.inner.borrow().composition.is_some())
+            || (composed && (self.rewrites_committed(ctx) || self.web_terminal_here()))
+            // Office's fields (Excel's cell editor among them) take rewrites
+            // only through the paths made for them.
+            || config::office_app()
+        {
+            return None;
+        }
+        // An address stays as typed, as on Linux, and so does a number: the
+        // field may drop the text after the key is gone.
+        if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
             return None;
         }
         let (key, text) = wingosen_typing::symbol_candidates(&run)
@@ -1201,8 +1223,7 @@ impl TextService_Impl {
             }
             Plan::WindowSymbol(hwnd.0 as usize)
         } else {
-            // A composition field drops edits outside its composition.
-            if self.uses_composition(ctx) || self.has_queue(ctx) || !self.sync_now(ctx) {
+            if self.has_queue(ctx) || (!composed && !self.sync_now(ctx)) {
                 return None;
             }
             let ready = Rc::new(Cell::new(false));
@@ -1217,7 +1238,7 @@ impl TextService_Impl {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return None;
             }
-            Plan::Symbol
+            if composed { Plan::ComposedSymbol } else { Plan::Symbol }
         };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
@@ -1275,6 +1296,51 @@ impl TextService_Impl {
                 return Ok(());
             }
             done2.set(true);
+            Ok(())
+        });
+        if done.get() {
+            self.symbol_written();
+        }
+        done.get()
+    }
+
+    /// `symbol_write` on a composition route: the open composition ends as
+    /// shown, then the key is composed over and its text committed. False
+    /// leaves the Space to the app.
+    fn symbol_compose(&self, ctx: &ITfContext) -> bool {
+        let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
+        if edit.ctx != ctx_id(ctx) {
+            return false;
+        }
+        let this = self.to_object();
+        let done = Rc::new(Cell::new(false));
+        let done2 = done.clone();
+        let ctx2 = ctx.clone();
+        let to = format!("{} ", edit.text);
+        self.edit(ctx, true, move |ec| {
+            if this.inner.borrow().composition.is_some() {
+                this.finish_composition(ec);
+            }
+            if symbol_at_caret(&ctx2, ec, &edit.run)?.is_none() {
+                config::detail("symbol macro: the key is not before the caret at a word start");
+                return Ok(());
+            }
+            let sink: ITfCompositionSink = this.to_interface();
+            match rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to) {
+                Ok(Some(true)) => done2.set(true),
+                Ok(Some(false)) => {
+                    // The key still there: the app took nothing, and the
+                    // Space goes on to it. Unread, it is taken as written.
+                    let kept = symbol_at_caret(&ctx2, ec, &edit.run).ok().flatten().is_some();
+                    if kept {
+                        config::log("symbol macro: composition left the text as it was");
+                    } else {
+                        config::log("symbol macro: composed, not read back");
+                        done2.set(true);
+                    }
+                }
+                written => config::log(&format!("symbol macro: not composed: {written:?}")),
+            }
             Ok(())
         });
         if done.get() {
@@ -4888,6 +4954,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Quick(edit) => self.quick_write(ctx, edit),
                 Plan::WindowQuick(edit, hwnd) => self.window_quick(edit, hwnd),
                 Plan::Symbol => self.symbol_write(ctx),
+                Plan::ComposedSymbol => self.symbol_compose(ctx),
                 Plan::WindowSymbol(hwnd) => {
                     // Not written: Space goes on, sent again, as an IMM32
                     // app drops a key claimed and handed back.

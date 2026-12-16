@@ -32,9 +32,10 @@ GATED = ('caret', 'lines', 'lock', 'dropkeys', 'enter')
 LINE_APPS = {'notepad', 'npp', 'vscode'}
 # Multiline fields on the routes where Enter ends the word: in place (Notepad,
 # WPF) and Chromium compositions (textareas).
-# Routes that replace macro keys with symbols: in place and plain Edit
-# controls.
-SYMBOL_APPS = {'notepad'}
+# Routes that replace macro keys with symbols: in place, plain Edit controls
+# and Chromium's compositions. Not editors that pair brackets (VS Code): the
+# cases expect brackets typed once.
+SYMBOL_APPS = {'notepad', 'edgeweb', 'chrome', 'electronta'}
 ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta', 'npp'}
 # Multiline editors on the routes Đoán dấu writes on.
 GUESS_APPS = ENTER_APPS | {'vscode', 'npp'}

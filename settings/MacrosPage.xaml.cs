@@ -197,7 +197,7 @@ namespace NgoSen.Settings
                 : CodePoints(text) > MaxText ? $"Chữ thay dài {CodePoints(text)} ký tự, tối đa {MaxText}."
                 : replaces ? $"“{entries[other].Key}” đã có, thay bằng “{entries[other].Text}”. Bấm {AddButton.Content} để đổi."
                 : !room ? $"Bảng đã đủ {MaxEntries} gõ tắt."
-                : SymbolKey(key) ? "Chữ tắt có ký hiệu đổi khi gõ ở đầu một từ rồi gõ dấu cách. Ở ô gạch chân chữ đang gõ (trình duyệt, Electron, Word) thì chưa đổi."
+                : SymbolKey(key) ? "Chữ tắt có ký hiệu đổi khi gõ ở đầu một từ rồi gõ dấu cách. Trong Word, PowerPoint, Excel thì chưa đổi."
                 : "Chữ tắt là chữ cái, hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.";
         }
 
@@ -363,7 +363,7 @@ namespace NgoSen.Settings
             if (skipped.Count > 0)
                 details.Add($"Bỏ qua dòng không phải gõ tắt: {MacroFile.Some(skipped)}.");
             if (merged.AddedSymbols > 0)
-                details.Add($"{merged.AddedSymbols} gõ tắt có ký hiệu chưa đổi ở ô gạch chân chữ đang gõ (trình duyệt, Electron, Word).");
+                details.Add($"{merged.AddedSymbols} gõ tắt có ký hiệu chưa đổi trong Word, PowerPoint, Excel.");
             var said = string.Join(" ", details);
             if (merged.Added > 0)
             {
