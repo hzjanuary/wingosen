@@ -91,7 +91,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The tag must still name the commit that was built.
-          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)
           test "$tagged" = "$GITHUB_SHA" || { echo "tag $GITHUB_REF_NAME moved to $tagged, built $GITHUB_SHA" >&2; exit 1; }
           # Created only when GitHub confirms there is none: an existing
           # release, draft or not, is never changed here. A failed attempt's
