@@ -83,6 +83,7 @@ namespace NgoSen.Settings
         {
             ["InputMethod"] = "Kiểu gõ",
             ["Macros"] = "Gõ tắt",
+            ["CapitalizeMacros"] = "Viết hoa theo chữ tắt",
             [Store.CapitalsCommand] = "Tự viết hoa",
             ["AutoCapitalizeAfterPunctuation"] = "Viết hoa sau dấu câu",
             ["CapitalizeStartOfText"] = "Viết hoa đầu dòng",

@@ -75,6 +75,7 @@ const MENU_ABOUT: usize = 2;
 const MENU_SETTINGS: usize = 3;
 const MENU_MACROS: usize = 4;
 const MENU_CAPITALS: usize = 5;
+const MENU_CAP_MACROS: usize = 6;
 const MENU_SAVE_LOG: usize = 7;
 const MENU_METHOD: usize = 100;
 
@@ -626,6 +627,8 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         // Unset means on, as the DLL reads it.
         let macros = if sys::dword(w!("Macros")) != Some(0) { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, macros, MENU_MACROS, w!("Gõ tắt"));
+        let cap_macros = if wingosen_typing::capitalize_macros(sys::dword(w!("CapitalizeMacros"))) { MF_STRING | MF_CHECKED } else { MF_STRING };
+        let _ = AppendMenuW(menu, cap_macros, MENU_CAP_MACROS, w!("Viết hoa theo chữ tắt"));
         // One switch, read as the DLL reads it.
         let capitals = wingosen_typing::capital_options(
             sys::dword(w!("AutoCapitalizeAfterPunctuation")),
@@ -661,6 +664,7 @@ fn select(id: usize) {
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
         MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
+        MENU_CAP_MACROS => run_settings(&["--menu-toggle", "CapitalizeMacros"]),
         id if id >= MENU_METHOD => {
             if let Some(name) = methods::offered().nth(id - MENU_METHOD) {
                 run_settings(&["--menu-set", "InputMethod", name]);
