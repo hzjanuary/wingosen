@@ -64,6 +64,21 @@ def read_guest():
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
 
 
+CAPITAL_KEYS = ('AutoCapitalizeAfterPunctuation', 'CapitalizeStartOfText')
+
+
+def capitals_on(overrides, read):
+    """Whether the input method will capitalize during the run: either key at 1
+    (wingosen_typing::capital_options), after the run's --set values
+    (`overrides`, lowercased names, as ime.parse_settings gives them) over
+    what `read` gives for the VM. A read that failed counts as on."""
+    for k in CAPITAL_KEYS:
+        value = overrides[k.lower()] if k.lower() in overrides else read(k)
+        if str(value) in ('1', 'TIMEOUT'):
+            return True
+    return False
+
+
 def same_text(got, want):
     # Some apps end the copied text with a line break; the typed text never
     # does. Line breaks within it are copied as CRLF.
@@ -172,14 +187,17 @@ def main():
     if a.cases == 'symbols' and any(v.split('=')[0].lower() in ('doublehyphentoemdash', 'macros') for v in a.set or []):
         # The suite sets the first itself and puts it back; the second must be on.
         ap.error('--cases symbols sets DoubleHyphenToEmDash and needs Macros on: neither takes --set')
-    if a.cases == 'symbols' and any(v.split('=')[0].lower() == 'capitalizestartoftext' for v in a.set or []):
-        ap.error('--cases symbols needs CapitalizeStartOfText off: it takes no --set for it')
+    # Either key turns on capitals at the start of a field and after a
+    # sentence (one switch, as on Linux); the cases expect neither.
+    overrides = {n.lower(): v for n, v in ime.parse_settings(a.set).items()}
+    capitals_set = any(k.lower() in overrides for k in CAPITAL_KEYS)
+    if a.cases == 'symbols' and capitals_set:
+        ap.error('--cases symbols needs capitals off: it takes no --set for them')
     if a.cases == 'symbols' and not set(a.apps.split(',')) <= SYMBOL_APPS:
         # Only routes that replace them; others type the keys as they are.
         ap.error(f'--cases symbols takes these apps only: {",".join(sorted(SYMBOL_APPS))}')
-    if a.cases == 'symbols' and ime.setting('CapitalizeStartOfText') not in ('', '0'):
-        # Its cases start lowercase at the start of the field.
-        ap.error('--cases symbols needs CapitalizeStartOfText unset or 0 on the VM')
+    if capitals_on(overrides, ime.setting):
+        ap.error(f'--cases {a.cases} needs AutoCapitalizeAfterPunctuation and CapitalizeStartOfText off on the VM')
     settings = ime.parse_settings(a.set)
     # The guess suites are the same keys with Đoán dấu's switches on and off:
     # guess-off is the control of guess. GATED suites rely on words shown as

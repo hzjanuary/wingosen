@@ -70,6 +70,8 @@ namespace NgoSen.Settings
         /// The input method compares names without case, so this does too.
         public static string Get(string name)
         {
+            // Read as the input method reads it (wingosen_typing::capital_options).
+            if (name == Capitals && Raw(KeyPath, OldLineStart) is int old && old == 1) return "1";
             var spec = keys[name];
             object raw;
             using (var k = Registry.CurrentUser.OpenSubKey(KeyPath))
@@ -94,6 +96,30 @@ namespace NgoSen.Settings
             }
         }
 
+        /// One switch for capitals after a sentence and at the start of a
+        /// line, as on Linux (ngosen/ngosen#1426).
+        public const string Capitals = "AutoCapitalizeAfterPunctuation";
+        // The second switch before; at 1 it still turns capitals on, as the
+        // input method reads it, until the one switch is saved.
+        const string OldLineStart = "CapitalizeStartOfText";
+
+        /// The menu command for the one switch. The two setting names are
+        /// the commands of an input method from before the merge, still
+        /// loaded in apps opened before an upgrade: its menu shows two
+        /// items, so each flips its own value (FlipOldCapital).
+        public const string CapitalsCommand = "Capitals";
+
+        public static bool IsOldCapital(string name) => name == Capitals || name == OldLineStart;
+
+        /// Flips the value as the menu before the merge did (on only at 1)
+        /// and returns whether running apps were told.
+        public static bool FlipOldCapital(string name)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
+                k.SetValue(name, Raw(KeyPath, name) is int v && v == 1 ? 0 : 1, RegistryValueKind.DWord);
+            return Tsf.NotifySettingsChanged();
+        }
+
         /// Saves one of the setting's values and returns what Undo needs.
         public static Saved Set(string name, string value)
         {
@@ -104,7 +130,17 @@ namespace NgoSen.Settings
             // Kept as written, not read back: another writer may follow at once.
             saved.After = spec.Dword ? int.Parse(value) : value;
             using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
+            {
                 k.SetValue(name, saved.After, spec.Dword ? RegistryValueKind.DWord : RegistryValueKind.String);
+                // The one switch alone decides from now on; Undo puts the
+                // earlier value back with it, and is withdrawn if an older
+                // input method's menu writes it again.
+                if (name == Capitals)
+                {
+                    saved.Also = new Saved { Path = KeyPath, Name = OldLineStart, Before = Raw(KeyPath, OldLineStart), Kind = Kind(KeyPath, OldLineStart) };
+                    k.DeleteValue(OldLineStart, false);
+                }
+            }
             saved.Applied = Tsf.NotifySettingsChanged();
             return saved;
         }

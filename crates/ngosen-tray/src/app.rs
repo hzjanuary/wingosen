@@ -74,8 +74,7 @@ const WARN_GAP: Duration = Duration::from_secs(30);
 const MENU_ABOUT: usize = 2;
 const MENU_SETTINGS: usize = 3;
 const MENU_MACROS: usize = 4;
-const MENU_CAP_SENTENCE: usize = 5;
-const MENU_CAP_LINE: usize = 6;
+const MENU_CAPITALS: usize = 5;
 const MENU_SAVE_LOG: usize = 7;
 const MENU_METHOD: usize = 100;
 
@@ -627,18 +626,13 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         // Unset means on, as the DLL reads it.
         let macros = if sys::dword(w!("Macros")) != Some(0) { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, macros, MENU_MACROS, w!("Gõ tắt"));
-        if let Ok(caps) = CreatePopupMenu() {
-            for (id, text, name) in [
-                (MENU_CAP_SENTENCE, w!("Sau . ! ? và Enter"), w!("AutoCapitalizeAfterPunctuation")),
-                (MENU_CAP_LINE, w!("Đầu dòng"), w!("CapitalizeStartOfText")),
-            ] {
-                let flags = if sys::dword(name) == Some(1) { MF_STRING | MF_CHECKED } else { MF_STRING };
-                let _ = AppendMenuW(caps, flags, id, text);
-            }
-            if AppendMenuW(menu, MF_POPUP, caps.0 as usize, w!("Viết hoa tự động")).is_err() {
-                let _ = DestroyMenu(caps);
-            }
-        }
+        // One switch, read as the DLL reads it.
+        let capitals = wingosen_typing::capital_options(
+            sys::dword(w!("AutoCapitalizeAfterPunctuation")),
+            sys::dword(w!("CapitalizeStartOfText")),
+        )
+        .any();
+        let _ = AppendMenuW(menu, if capitals { MF_STRING | MF_CHECKED } else { MF_STRING }, MENU_CAPITALS, w!("Tự viết hoa"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt…"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG, w!("Lưu nhật ký gõ"));
@@ -666,8 +660,7 @@ fn select(id: usize) {
         MENU_SAVE_LOG => save_log_soon(),
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
-        MENU_CAP_SENTENCE => run_settings(&["--menu-toggle", "AutoCapitalizeAfterPunctuation"]),
-        MENU_CAP_LINE => run_settings(&["--menu-toggle", "CapitalizeStartOfText"]),
+        MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
         id if id >= MENU_METHOD => {
             if let Some(name) = methods::offered().nth(id - MENU_METHOD) {
                 run_settings(&["--menu-set", "InputMethod", name]);

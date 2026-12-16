@@ -42,8 +42,7 @@ namespace NgoSen.Settings
             Slash.IsChecked = Store.Get("RawWordAfterSlash") == "1";
             Period.IsChecked = Store.Get("DoubleSpaceToPeriod") == "1";
             Dash.IsChecked = Store.Get("DoubleHyphenToEmDash") == "1";
-            Sentence.IsChecked = Store.Get("AutoCapitalizeAfterPunctuation") == "1";
-            LineStart.IsChecked = Store.Get("CapitalizeStartOfText") == "1";
+            Sentence.IsChecked = Store.Get(Store.Capitals) == "1";
             loading = false;
         }
 
@@ -98,10 +97,7 @@ namespace NgoSen.Settings
             Save("DoubleHyphenToEmDash", Dash.IsChecked == true ? "1" : "0", "Hai gạch nối ra gạch dài");
 
         void OnSentence(object sender, RoutedEventArgs e) =>
-            Save("AutoCapitalizeAfterPunctuation", Sentence.IsChecked == true ? "1" : "0", "Viết hoa sau dấu câu");
-
-        void OnLineStart(object sender, RoutedEventArgs e) =>
-            Save("CapitalizeStartOfText", LineStart.IsChecked == true ? "1" : "0", "Viết hoa đầu dòng");
+            Save(Store.Capitals, Sentence.IsChecked == true ? "1" : "0", "Tự viết hoa đầu câu và đầu dòng");
 
         void OnBrackets(object sender, SelectionChangedEventArgs e)
         {

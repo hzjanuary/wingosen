@@ -32,7 +32,7 @@ pub use macros::{
     symbol_keys_on, symbol_text, valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
-pub use capital::{CapitalKey, CapitalOptions, Capitalizer, start_of_line};
+pub use capital::{CapitalKey, CapitalOptions, Capitalizer, capital_options, start_of_line};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
 pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};

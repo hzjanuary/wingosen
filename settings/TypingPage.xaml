@@ -113,12 +113,12 @@
                          AutomationProperties.LabeledBy="{Binding ElementName=DashLabel}" />
       </ui:CardControl>
 
-      <!-- AutoCapitalizeAfterPunctuation and CapitalizeStartOfText, the Linux options, off by default as there. -->
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,4,0,4">
+      <!-- AutoCapitalizeAfterPunctuation, one switch as on Linux, off by default as there. -->
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,4,0,0">
         <ui:CardControl.Header>
           <StackPanel>
-            <TextBlock x:Name="SentenceLabel" Text="Viết hoa sau dấu câu" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Chữ đầu tiên sau . ! ? và dấu cách, hoặc sau Enter, tự viết hoa." FontSize="12" TextWrapping="Wrap"
+            <TextBlock x:Name="SentenceLabel" Text="Tự viết hoa đầu câu và đầu dòng" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Chữ đầu tiên sau . ! ? và dấu cách, sau Enter, hoặc ở đầu ô trống tự viết hoa. Đầu ô chỉ ở ô cho đọc được chữ." FontSize="12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <TextBlock Text="xong. roi → xong. Roi" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -126,20 +126,6 @@
         </ui:CardControl.Header>
         <ui:ToggleSwitch x:Name="Sentence" Checked="OnSentence" Unchecked="OnSentence"
                          AutomationProperties.LabeledBy="{Binding ElementName=SentenceLabel}" />
-      </ui:CardControl>
-
-      <ui:CardControl Focusable="False" Padding="16,12">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock x:Name="LineStartLabel" Text="Viết hoa đầu dòng" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Chữ đầu ô trống hoặc đầu dòng mới tự viết hoa, ở ô cho đọc được chữ." FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            <TextBlock Text="chao → Chao" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ui:ToggleSwitch x:Name="LineStart" Checked="OnLineStart" Unchecked="OnLineStart"
-                         AutomationProperties.LabeledBy="{Binding ElementName=LineStartLabel}" />
       </ui:CardControl>
 
       <ui:Card Padding="16,12,16,16" Margin="0,20,0,0">

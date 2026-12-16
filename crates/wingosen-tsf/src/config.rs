@@ -347,13 +347,14 @@ pub fn raw_after_slash() -> bool {
     dword_value(&w!("RawWordAfterSlash")) != Some(0)
 }
 
-/// AutoCapitalizeAfterPunctuation and CapitalizeStartOfText, off unless 1,
-/// as on Linux.
+/// AutoCapitalizeAfterPunctuation, one switch for capitals after a sentence
+/// and at the start of a line, off unless 1, as on Linux; the earlier
+/// CapitalizeStartOfText at 1 counts too (`wingosen_typing::capital_options`).
 pub fn capital_options() -> wingosen_typing::CapitalOptions {
-    wingosen_typing::CapitalOptions {
-        after_punctuation: dword_value(&w!("AutoCapitalizeAfterPunctuation")) == Some(1),
-        start_of_text: dword_value(&w!("CapitalizeStartOfText")) == Some(1),
-    }
+    wingosen_typing::capital_options(
+        dword_value(&w!("AutoCapitalizeAfterPunctuation")),
+        dword_value(&w!("CapitalizeStartOfText")),
+    )
 }
 
 /// DoubleSpaceToPeriod and DoubleHyphenToEmDash, off unless 1, as on Linux.

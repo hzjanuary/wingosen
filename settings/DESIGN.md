@@ -64,10 +64,11 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
   ". . "); the input method replaces the first character only where it can read it just before
   the caret, so apps that report no text (LibreOffice, consoles) type the keys as usual.
-  Last two switches, off as on Linux: "Viết hoa sau dấu câu" (AutoCapitalizeAfterPunctuation: the
-  first letter after `. ! ?` and a Space, or after Enter) and "Viết hoa đầu dòng"
-  (CapitalizeStartOfText: a letter at the start of the text or of a line, where the field shows its
-  text). Capitals are typed only where the input method writes the letter itself (in place or in a
+  Last switch, off as on Linux: "Tự viết hoa đầu câu và đầu dòng" (AutoCapitalizeAfterPunctuation:
+  the first letter after `. ! ?` and a Space, after Enter, or at the start of the text where the
+  field shows its text). One switch, as Linux merged its two (ngosen/ngosen#1426); the earlier
+  CapitalizeStartOfText at 1 still turns it on, and the window removes that value when the switch
+  changes. Capitals are typed only where the input method writes the letter itself (in place or in a
   composition); keys sent as keys, IMM32 windows and consoles keep the letter the app types.
 - Đoán chữ: a switch card for adding marks ("Thêm dấu cho chữ gõ không dấu (Đoán dấu)", off by
   default), one for fixing mistyped words ("Sửa chữ gõ sai", on by default), each with an example at
@@ -127,7 +128,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ w ra ư,
   Gõ [ ] ra ơ ư, Gõ nguyên chữ bắt đầu bằng /, Hai dấu cách ra dấu chấm, Hai gạch nối ra gạch dài,
-  Viết hoa sau dấu câu, Viết hoa đầu dòng,
+  Tự viết hoa đầu câu và đầu dòng,
   Gõ thử;
   Đoán chữ: the two switches, Học từ chữ bạn gõ, Giữ chữ như đã gõ, Quên
   hết, the expander, Gõ thử;
@@ -156,5 +157,6 @@ empty log.
 
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
-has "Viết hoa tự động", a submenu with the two capital switches ("Sau . ! ? và Enter", "Đầu
-dòng"), as on Linux, saved through `--menu-toggle` like Gõ tắt.
+has "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`.
+An input method from before the merge, still loaded in an app opened before an upgrade, sends the
+two setting names instead; each flips its own value as it did then.
