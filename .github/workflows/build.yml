@@ -36,12 +36,13 @@ jobs:
       - name: Anonymous Docker Hub pulls
         run: |
           if [ -f "$HOME/.docker/config.json" ]; then
-            jq -c '{auths: ((.auths // {}) | keys), credsStore, credHelpers}' "$HOME/.docker/config.json"
+            jq -c '{auths: ((.auths // {}) | keys), credsStore, credHelpers}' "$HOME/.docker/config.json" || echo "stored Docker config unreadable"
           else
             echo "no stored Docker config"
           fi
           mkdir -p "$RUNNER_TEMP/docker-anonymous"
-          echo '{}' > "$RUNNER_TEMP/docker-anonymous/config.json"
+          # An empty Docker Hub entry: no credential helper is asked either.
+          echo '{"auths":{"https://index.docker.io/v1/":{}}}' > "$RUNNER_TEMP/docker-anonymous/config.json"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-anonymous" >> "$GITHUB_ENV"
       - name: Typing tests
         run: |
@@ -67,12 +68,13 @@ jobs:
       - name: Anonymous Docker Hub pulls
         run: |
           if [ -f "$HOME/.docker/config.json" ]; then
-            jq -c '{auths: ((.auths // {}) | keys), credsStore, credHelpers}' "$HOME/.docker/config.json"
+            jq -c '{auths: ((.auths // {}) | keys), credsStore, credHelpers}' "$HOME/.docker/config.json" || echo "stored Docker config unreadable"
           else
             echo "no stored Docker config"
           fi
           mkdir -p "$RUNNER_TEMP/docker-anonymous"
-          echo '{}' > "$RUNNER_TEMP/docker-anonymous/config.json"
+          # An empty Docker Hub entry: no credential helper is asked either.
+          echo '{"auths":{"https://index.docker.io/v1/":{}}}' > "$RUNNER_TEMP/docker-anonymous/config.json"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-anonymous" >> "$GITHUB_ENV"
       - name: Version matches the tag
         if: startsWith(github.ref, 'refs/tags/v')
