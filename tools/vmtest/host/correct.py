@@ -70,8 +70,13 @@ CAPITAL_KEYS = ('AutoCapitalizeAfterPunctuation', 'CapitalizeStartOfText')
 def capitals_on(overrides, read):
     """Whether the input method will capitalize during the run: either key at 1
     (wingosen_typing::capital_options), after the run's --set values
-    (`overrides`, lowercased names) over what `read` gives for the VM."""
-    return any(overrides.get(k.lower(), read(k)) == '1' for k in CAPITAL_KEYS)
+    (`overrides`, lowercased names, as ime.parse_settings gives them) over
+    what `read` gives for the VM. A read that failed counts as on."""
+    for k in CAPITAL_KEYS:
+        value = overrides[k.lower()] if k.lower() in overrides else read(k)
+        if str(value) in ('1', 'TIMEOUT'):
+            return True
+    return False
 
 
 def same_text(got, want):
@@ -184,7 +189,7 @@ def main():
         ap.error('--cases symbols sets DoubleHyphenToEmDash and needs Macros on: neither takes --set')
     # Either key turns on capitals at the start of a field and after a
     # sentence (one switch, as on Linux); the cases expect neither.
-    overrides = {v.split('=')[0].lower(): v.split('=', 1)[1] for v in a.set or [] if '=' in v}
+    overrides = {n.lower(): v for n, v in ime.parse_settings(a.set).items()}
     capitals_set = any(k.lower() in overrides for k in CAPITAL_KEYS)
     if a.cases == 'symbols' and capitals_set:
         ap.error('--cases symbols needs capitals off: it takes no --set for them')
