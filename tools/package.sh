@@ -53,4 +53,7 @@ python3 "$root/tools/licenses.py" "$work/metadata.json" "$out" "$HOME/.cache/win
 if grep -lP '[^\x00-\x7F]' "$out"/*.ps1; then echo "non-ASCII in installer scripts" >&2; exit 1; fi
 # Windows wants CRLF in .cmd files.
 sed -i 's/\r\?$/\r/' "$out"/*.cmd
+# NgoSen-Uninstall.exe goes into the package, which install.ps1 copies to
+# Program Files; setup.exe then carries the whole package.
+"$root/tools/build/setup.sh" "$out" "$ver" >&2
 echo "$out"

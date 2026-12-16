@@ -124,13 +124,17 @@ Needs Docker for the DLLs and the settings window.
 ```sh
 cargo test -p wingosen-typing   # on Linux
 tools/build/build.sh x64        # DLL only: x64, x86 or all, into dist/
-tools/package.sh                # both DLLs, settings window and scripts in dist/ngosen-<version>-<stamp>/
+tools/package.sh                # both DLLs, settings window and scripts in dist/ngosen-<version>-<stamp>/,
+                                # and dist/NgoSen-Setup-<version>.exe built from that folder
 ```
 
 ## Install a test build
 
-Copy the `dist/ngosen-…` folder to Windows and run `install.cmd` from the account that will
-type with it, without administrator rights. The install has two parts:
+Run `NgoSen-Setup-<version>.exe` from the account that will type with it, without
+administrator rights (`/S` runs it without its window; the exit code is the scripts' own: 0
+done, 3010 sign out or restart first, 2 refused before anything changed, 1 failed). It
+runs the same scripts as `install.cmd` in the `dist/ngosen-…` folder, which still works
+on its own. The install has two parts:
 - The part for the computer asks for administrator rights. It installs to
   `C:\Program Files\NgoSen` (the x86 DLL to `C:\Program Files (x86)\NgoSen`) and
   registers the DLLs as `ngosen-tsf-*.dll` (x64) and `ngosen-tsf32-*.dll` (x86).
@@ -140,8 +144,13 @@ type with it, without administrator rights. The install has two parts:
 A standard user who types another account's password at the prompt still gets Ngó Sen in
 their own account. A second user on the same computer runs `install.cmd` too: when this
 build is installed already, it asks for no rights. Each build has a new DLL name, since a
-DLL loaded in a running app cannot be overwritten. Switch with Win+Space. `uninstall.cmd`
-removes it the same way: your part first, then the computer's.
+DLL loaded in a running app cannot be overwritten. Switch with Win+Space.
+
+Settings > Apps lists Ngó Sen; removing it there (or with `uninstall.cmd`) works the same
+way: your part first, then the computer's. Removing it from Settings > Apps keeps the words
+Ngó Sen learned, for a later install; `uninstall.cmd` forgets them too. Right after an
+uninstall, the next install waits for a restart: files the old DLL still had open are
+deleted then.
 
 Other keyboards the user already had under Vietnamese (Windows' own Telex, Number Key or
 Vietnamese layout, or another input method) are taken off the list at install, so

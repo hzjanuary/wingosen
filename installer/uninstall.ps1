@@ -3,7 +3,8 @@
 # Run as the user: it takes the user's own part away, then asks for
 # administrator rights for the machine part (-Machine). Run elevated by the
 # user themselves, it does both.
-param([switch]$Quiet, [switch]$Machine)
+# -Elevator: the NgoSen-Uninstall.exe that ran this, to ask administrator rights for.
+param([switch]$Quiet, [switch]$Machine, [string]$Elevator)
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
 # from: refused before it is loaded, without changing anything.
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -44,17 +45,26 @@ function Uninstall-MachinePart {
     $settingsLeft = Remove-SettingsWindow
     $settingsLeft += Remove-DiacriticsFiles
     Unregister-All
-    $later = 0
+    $left = @{ $Dest = $settingsLeft; $Dest32 = 0 }
+    foreach ($dir in $Dest, $Dest32) {
+        Get-ChildItem $dir -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
+            ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $left[$dir]++ } }
+    }
+    $later = $left[$Dest] + $left[$Dest32] + (Remove-OldInstall)
+    # Last: until here a failed removal leaves the entry in Settings > Apps,
+    # and the program it runs, to try again. NgoSen-Uninstall.exe may be the
+    # program running this: then it goes at the next restart, which nothing
+    # else needs (not counted).
+    Remove-UninstallEntry
+    $uninstallerLeft = $false
+    Get-ChildItem $Dest -Filter 'NgoSen-Uninstall*.exe' -ErrorAction SilentlyContinue |
+        ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $uninstallerLeft = $true } }
     foreach ($dir in $Dest, $Dest32) {
         if (-not (Test-Path $dir)) { continue }
-        $left = if ($dir -eq $Dest) { $settingsLeft } else { 0 }
-        Get-ChildItem $dir -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
-            ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $left++ } }
-        if ($left -eq 0) { Remove-Item $dir -Force -ErrorAction SilentlyContinue }
+        $waiting = $left[$dir] -gt 0 -or ($dir -eq $Dest -and $uninstallerLeft)
+        if (-not $waiting) { Remove-Item $dir -Force -ErrorAction SilentlyContinue }
         else { [void][NgoSen.Native]::MoveFileEx($dir, [NullString]::Value, 4) }
-        $later += $left
     }
-    $later += Remove-OldInstall
     if ($later -gt 0) {
         Write-Host "$later file(s) are still loaded by running apps; Windows deletes them at the next restart."
     }
@@ -93,7 +103,7 @@ try {
         Write-Host "$AppName removed."
         $code = $ExitDone
     } else {
-        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'uninstall.ps1') $quiet
+        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'uninstall.ps1') $quiet $Elevator
         if ($null -eq $machineCode) {
             Write-Host "Taken off your keyboards, but the program files stay: administrator rights are needed to remove them. Run uninstall.cmd again to finish." -ForegroundColor Red
         } elseif ($machineCode -eq $ExitDone -or $machineCode -eq $ExitRestart) {
