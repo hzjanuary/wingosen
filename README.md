@@ -16,9 +16,16 @@
 
 ---
 
-Trong Windows, bộ gõ hiện tên là "Ngó Sen"; `wingosen` chỉ là tên repository. Chữ được sửa trực tiếp tại chỗ, không có vùng gạch chân, ở bất cứ nơi nào app cho phép. Ở chỗ cần dùng vùng composition, bộ gõ yêu cầu không gạch chân, dù một số app vẫn tự vẽ gạch chân riêng.
+Ngó Sen cho Windows là bộ gõ tiếng Việt dùng chung lõi gõ với [Ngó Sen trên Linux](https://github.com/ngosen/ngosen), hỗ trợ Telex, VNI, VIQR và bàn phím Microsoft. Ở những nơi app cho phép (như Notepad), chữ hiện và sửa thẳng tại chỗ không gạch chân; với Word, trình duyệt, Zalo, WPS Office (cả app 32-bit), VS Code hay Windows Terminal, bộ gõ tự chọn cách sửa chữ phù hợp cho từng nơi.
 
-Tình trạng: các bản test cho Windows 64-bit. Khi cài sẽ cài cả DLL x64 và x86; các app 32-bit như WPS Office nạp bản x86.
+Một vài điểm tiện khi gõ hằng ngày:
+
+- Chuyển Anh/Việt bằng `Ctrl+Shift` (đổi được sang `Alt+Z` hoặc `Ctrl+Space`) hay bấm biểu tượng `V` / `E` dưới thanh tác vụ.
+- Quên bật tiếng Việt mà gõ nhầm `tieengs vieetj`, chỉ cần bấm phím chuyển sang tiếng Việt là đổi lại thành `tiếng việt`.
+- Giữ lại đúng từ tiếng Anh lỡ bị đổi dấu (`issue`), bỏ phím thừa (`dduowjcd` thành `được`) và tách từ bị dính (`coongty` thành `công ty`).
+- Có sẵn gõ tắt, tự bung chữ viết tắt khi chat (`ko` thành `không`, `dc` thành `được`) và chuyển mã (`TCVN3`, `VNI Windows`… sang `Unicode`).
+
+Cửa sổ cài đặt mở từ Start menu hoặc biểu tượng trên thanh tác vụ. Thay đổi được lưu ngay và áp dụng cho các app đang chạy, kèm ô gõ thử và trang **Kiểm tra máy**. Đây là các bản test cho Windows 10 và 11 (64-bit).
 
 ## Mục lục
 
