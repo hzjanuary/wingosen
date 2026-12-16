@@ -403,10 +403,10 @@ function Install-UninstallEntry([string]$from, [string]$dll) {
     # A package without it (a build without NSIS) gets no entry: it would
     # have nothing to run.
     if (-not (Test-Path -LiteralPath $src)) { Remove-UninstallEntry; return }
-    # A copy left by an uninstall is queued for deletion at the next restart,
-    # with its name: the new one gets another.
-    Get-ChildItem $Dest -Filter 'NgoSen-Uninstall*.exe' -ErrorAction SilentlyContinue |
-        ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
+    # A new name each time, like the DLLs: the copy the entry runs now stays
+    # until the entry points at the new one, and a copy an uninstall queued
+    # for deletion at the next restart keeps its name.
+    $old = @(Get-ChildItem $Dest -Filter 'NgoSen-Uninstall*.exe' -ErrorAction SilentlyContinue)
     $exe = Get-FreeDllPath $Dest $UninstallExe
     Copy-Item -LiteralPath $src $exe -Force
     $kb = 0
@@ -430,10 +430,12 @@ function Install-UninstallEntry([string]$from, [string]$dll) {
     Set-ItemProperty $UninstallKey 'EstimatedSize' $kb -Type DWord
     Set-ItemProperty $UninstallKey 'NoModify' 1 -Type DWord
     Set-ItemProperty $UninstallKey 'NoRepair' 1 -Type DWord
+    $old | Where-Object { $_.FullName -ne $exe } | ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
 }
 
 function Remove-UninstallEntry {
     Remove-Item $UninstallKey -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $UninstallKey) { throw "the entry in Settings > Apps could not be removed: $UninstallKey" }
 }
 
 # The uninstaller the entry runs, or nothing.
@@ -971,12 +973,13 @@ $DiacriticsFiles = @('diacritics.names', 'diacritics.sayings', 'diacritics.timse
 
 # Every new file is staged first, then the swaps run back to back; an app that
 # opens the files in between fails and tries again at its next activation.
-# A table file an uninstall queued for deletion at the next restart: a new
-# copy on that path would be deleted with it. The DLL maps the table by its
-# name, so it cannot take another one.
-function Get-PendingDiacriticsFile {
+# A file an uninstall queued for deletion at the next restart: a new copy on
+# that path would be deleted with it. The DLL maps the table by its name, and
+# the settings window's files keep theirs, so they cannot take another one.
+# Read as the user, before asking for administrator rights.
+function Get-PendingFixedFile {
     $pending = Get-PendingRestartPaths
-    foreach ($name in $DiacriticsFiles) {
+    foreach ($name in $DiacriticsFiles + $SettingsFiles) {
         if ($pending -contains (Join-Path $Dest $name)) { return $name }
     }
 }

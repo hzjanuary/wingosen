@@ -55,10 +55,10 @@ function Uninstall-MachinePart {
     # and the program it runs, to try again. NgoSen-Uninstall.exe may be the
     # program running this: then it goes at the next restart, which nothing
     # else needs (not counted).
+    Remove-UninstallEntry
     $uninstallerLeft = $false
     Get-ChildItem $Dest -Filter 'NgoSen-Uninstall*.exe' -ErrorAction SilentlyContinue |
         ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $uninstallerLeft = $true } }
-    Remove-UninstallEntry
     foreach ($dir in $Dest, $Dest32) {
         if (-not (Test-Path $dir)) { continue }
         $waiting = $left[$dir] -gt 0 -or ($dir -eq $Dest -and $uninstallerLeft)

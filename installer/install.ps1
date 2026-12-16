@@ -17,7 +17,7 @@ $quiet = Test-Quiet $Quiet
 $why = Get-UnsupportedReason -Install
 if (-not $why -and $Machine -and -not (Test-Elevated)) { $why = 'Run this script as an administrator.' }
 # Checked before anything changes; elevation is not needed to read it.
-if (-not $why -and (Get-PendingDiacriticsFile)) {
+if (-not $why -and (Get-PendingFixedFile)) {
     $why = 'a file of the last uninstall is deleted at the next restart. Restart Windows, then install again.'
 }
 if ($why) {

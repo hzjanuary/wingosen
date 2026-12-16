@@ -8,6 +8,8 @@
 Unicode true
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
+; A file that cannot be written fails the run: silent runs would skip it.
+AllowSkipFiles off
 ManifestDPIAware true
 
 !include MUI2.nsh
@@ -51,6 +53,16 @@ Function SkipFinishOnFailure
   ${EndIf}
 FunctionEnd
 
+Var Ran
+
+; Extraction failed (disk full, a file not writable): no script ran.
+Function .onInstFailed
+  !insertmacro CleanStage
+  ${If} $Ran != 1
+    SetErrorLevel ${EXIT_FAILED}
+  ${EndIf}
+FunctionEnd
+
 Function .onInit
   !insertmacro StartMode
   ${If} $Machine == 0
@@ -69,6 +81,7 @@ Section
   !insertmacro Unpack ScriptFiles
   !insertmacro RunScript uninstall.ps1 '-Quiet -Elevator "$EXEPATH"'
   StrCpy $1 $0
+  StrCpy $Ran 1
   !insertmacro CleanStage
   SetErrorLevel $1
   ${If} $1 = ${EXIT_DONE}
