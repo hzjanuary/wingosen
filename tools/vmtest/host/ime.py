@@ -1,6 +1,7 @@
 """Input method state, checked by typing: log lines and keyboard layout
 handles cannot tell which input method a window uses (every process logs, and
 the layout reads the same under wingosen and the plain keyboard)."""
+import base64
 import time
 
 from vm import key, read_all, type_, u
@@ -68,6 +69,61 @@ def restore_shorthand_counts():
 def shorthand_counts():
     """The counts file as one line, tabs and line ends shown."""
     return u(f'[IO.File]::ReadAllText("{KEPT_SHORTHAND}")').replace('\t', ' ').replace('\r', '').replace('\n', '; ')
+
+
+MACROS_KEY = r'HKCU:\Software\NgoSen\Macros'
+
+
+BACKUP_VALUE = 'TableVmtestBackup'
+ABSENT_VALUE = 'TableVmtestAbsent'
+
+
+def save_macro_table():
+    """Copies the VM user's macro table to another value of the same key,
+    inside the guest: the key keeps the private access the installer gives
+    it (the table may hold addresses or account numbers), and the table never
+    passes through the agent's shared files. An absent table is marked as
+    such. 'saved', 'absent', 'exists' (a backup an earlier run left, kept for
+    `restore_macro_table`), 'type' (not a multi-string) or 'failed'."""
+    return u(f"$ErrorActionPreference = 'Stop'; try {{ "
+             f"if (-not (Test-Path '{MACROS_KEY}')) {{ New-Item '{MACROS_KEY}' | Out-Null }}; "
+             f"$key = Get-Item '{MACROS_KEY}'; $names = $key.GetValueNames(); "
+             f"if ($names -contains '{BACKUP_VALUE}' -or $names -contains '{ABSENT_VALUE}') {{ 'exists' }} "
+             f"elseif ($names -notcontains 'Table') {{ Set-ItemProperty '{MACROS_KEY}' {ABSENT_VALUE} 1 -Type DWord; 'absent' }} "
+             f"elseif ($key.GetValueKind('Table') -ne 'MultiString') {{ 'type' }} "
+             f"else {{ Set-ItemProperty '{MACROS_KEY}' {BACKUP_VALUE} ([string[]]$key.GetValue('Table')) -Type MultiString; 'saved' }} "
+             f"}} catch {{ 'failed' }}").strip()
+
+
+def restore_macro_table():
+    """Puts back what `save_macro_table` kept (an absent table removed, an
+    empty one kept empty), reads it back, and only then removes the copy.
+    True once done."""
+    return u(f"$ErrorActionPreference = 'Stop'; try {{ "
+             f"$key = Get-Item '{MACROS_KEY}'; $names = $key.GetValueNames(); "
+             f"if ($names -contains '{ABSENT_VALUE}') {{ "
+             f"Remove-ItemProperty '{MACROS_KEY}' Table -ea 0; "
+             f"if ((Get-Item '{MACROS_KEY}').GetValueNames() -contains 'Table') {{ 'mismatch' }} "
+             f"else {{ Remove-ItemProperty '{MACROS_KEY}' {ABSENT_VALUE}; 'restored' }} }} "
+             f"elseif ($names -contains '{BACKUP_VALUE}') {{ "
+             f"$b = [string[]]$key.GetValue('{BACKUP_VALUE}'); "
+             f"Set-ItemProperty '{MACROS_KEY}' Table $b -Type MultiString; "
+             f"$t = [string[]](Get-Item '{MACROS_KEY}').GetValue('Table'); "
+             f"if (($t -join \"`0\") -ne ($b -join \"`0\")) {{ 'mismatch' }} "
+             f"else {{ Remove-ItemProperty '{MACROS_KEY}' {BACKUP_VALUE}; 'restored' }} }} "
+             f"else {{ 'nothing' }} "
+             f"}} catch {{ 'failed' }}").strip() == 'restored'
+
+
+def set_macro_table(lines):
+    """Writes a table of the suite's own ('key\\ttext' lines) and reads it
+    back in the same request. Returns True once it reads as written."""
+    data = base64.b64encode('\0'.join(lines).encode('utf-8')).decode()
+    back = u(f"if (-not (Test-Path '{MACROS_KEY}')) {{ New-Item '{MACROS_KEY}' | Out-Null }}; "
+             f"$t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data}')) -split \"`0\"; "
+             f"Set-ItemProperty '{MACROS_KEY}' Table ([string[]]$t) -Type MultiString; "
+             f"[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(((Get-ItemProperty '{MACROS_KEY}').Table -join \"`0\")))").strip()
+    return back == data
 
 
 def settings(**values):

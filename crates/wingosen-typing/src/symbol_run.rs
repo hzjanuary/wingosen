@@ -1,0 +1,202 @@
+//! Macro keys with symbols, as `>=` for ≥ or `g.h` for GitHub, as on
+//! Linux: the engine ends a word at each symbol, so the keys typed since a
+//! word start are followed here, and Space after them asks for the text.
+//! Only keys typed in turn count: a run is never read from the field, which
+//! could show an old `>=` the caret was clicked behind. Where the caret may
+//! have moved, the run starts again, and the field read when Space ends it
+//! says whether it is at a word start (`at_word_start`).
+
+use crate::MAX_WORD_CHARS;
+use crate::macros::KEY_SYMBOLS;
+
+/// A key, as the run sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunKey {
+    /// A key that types this character, as the field shows it (a capital
+    /// typed by auto capitals is one).
+    Typed(char),
+    /// Space, which ends a run.
+    Space,
+    /// Enter or Tab: what follows starts a word.
+    Break,
+    /// Anything else: Backspace, Delete, arrows, a shortcut, a click, a key
+    /// typed with Ctrl or Alt. What the field holds may have moved.
+    Other,
+}
+
+/// The keys typed since a word start, while they may make a key.
+/// `may_start`: no key since the run began rules a key out (a letter of
+/// another word, a `/` starting a path).
+#[derive(Clone, Debug)]
+pub struct SymbolRun {
+    run: String,
+    may_start: bool,
+}
+
+impl Default for SymbolRun {
+    fn default() -> Self {
+        Self { run: String::new(), may_start: true }
+    }
+}
+
+fn symbol(c: char) -> bool {
+    KEY_SYMBOLS.contains(c)
+}
+
+impl SymbolRun {
+    /// Follows one key. `raw_slash`: a word starting with `/` stays as
+    /// typed, so a `/` with no letter before it in the run starts a path,
+    /// not a key. Returns the run that Space ends, when it holds a symbol.
+    pub fn key(&mut self, key: RunKey, raw_slash: bool) -> Option<String> {
+        match key {
+            RunKey::Typed(c) => {
+                let fits = symbol(c) || c.is_ascii_alphanumeric();
+                let path = c == '/' && raw_slash && !self.run.chars().any(|c| c.is_ascii_alphanumeric());
+                let starts = self.may_start || !self.run.is_empty();
+                // Symbols before the key (`(` of `(>=`) stay outside it: room
+                // for as many as the key's own characters.
+                if fits && !path && starts && self.run.chars().count() < 2 * MAX_WORD_CHARS {
+                    self.run.push(c);
+                } else {
+                    self.run.clear();
+                }
+                self.may_start = false;
+                None
+            }
+            RunKey::Space => {
+                let run = std::mem::take(&mut self.run);
+                self.may_start = true;
+                run.chars().any(symbol).then_some(run)
+            }
+            RunKey::Break => {
+                self.run.clear();
+                self.may_start = true;
+                None
+            }
+            RunKey::Other => self.forget(),
+        }
+    }
+
+    /// Whether no key is followed: one typed now would start a run.
+    pub fn is_empty(&self) -> bool {
+        self.run.is_empty()
+    }
+
+    /// The caret may be anywhere (a click, an arrow, another field): the
+    /// keys before are dropped, and the next ones start a run.
+    pub fn forget(&mut self) -> Option<String> {
+        self.run.clear();
+        self.may_start = true;
+        None
+    }
+}
+
+/// Characters an editor that pairs them may step over rather than type
+/// (a closing bracket or quote, `>` after `<`): typed there, they add nothing
+/// to the field.
+pub fn may_step_over(c: char) -> bool {
+    matches!(c, ')' | ']' | '}' | '>' | '"' | '\'' | '`')
+}
+
+/// The keys to look up for a run, longest first: symbols before its first
+/// letter may stay as typed, as `(` before `>=`; letters belong to the key.
+pub fn candidates(run: &str) -> impl Iterator<Item = &str> {
+    let first_letter = run.find(|c: char| c.is_ascii_alphanumeric()).unwrap_or(run.len());
+    let last = first_letter.min(run.len().saturating_sub(1));
+    run.char_indices().take_while(move |&(at, _)| at <= last).map(move |(at, _)| &run[at..])
+}
+
+/// Whether `before`, the text before the caret, ends with `run` typed at a
+/// word start: nothing before it, or a space. Browsers report a space before
+/// the caret as U+00A0.
+pub fn at_word_start(before: &str, run: &str) -> bool {
+    !run.is_empty()
+        && before.ends_with(run)
+        && before[..before.len() - run.len()].chars().next_back().is_none_or(|c| c.is_whitespace() || c == '\u{a0}')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(run: &mut SymbolRun, keys: &str) -> Option<String> {
+        let mut out = None;
+        for c in keys.chars() {
+            out = run.key(if c == ' ' { RunKey::Space } else { RunKey::Typed(c) }, true);
+        }
+        out
+    }
+
+    #[test]
+    fn space_after_a_run_with_a_symbol_gives_it() {
+        let mut run = SymbolRun::default();
+        assert_eq!(typed(&mut run, ">= "), Some(">=".into()));
+        assert_eq!(typed(&mut run, "g.h "), Some("g.h".into()));
+        assert_eq!(typed(&mut run, "(c) "), Some("(c)".into()));
+        assert_eq!(typed(&mut run, "c/o "), Some("c/o".into()));
+        // Letters alone are the engine's.
+        assert_eq!(typed(&mut run, "vn "), None);
+    }
+
+    #[test]
+    fn a_run_starts_only_at_a_word_start() {
+        let mut run = SymbolRun::default();
+        assert_eq!(typed(&mut run, "x>= "), Some("x>=".into()));
+        // Vietnamese letters end it.
+        assert_eq!(typed(&mut run, "đ.t "), None);
+        // Any other key drops the keys before it; the field decides.
+        typed(&mut run, ">");
+        run.key(RunKey::Other, true);
+        assert_eq!(typed(&mut run, "= "), Some("=".into()));
+        assert_eq!(typed(&mut run, ">= "), Some(">=".into()));
+        run.key(RunKey::Break, true);
+        assert_eq!(typed(&mut run, "+- "), Some("+-".into()));
+    }
+
+    #[test]
+    fn a_slash_starting_a_word_is_a_path() {
+        let mut run = SymbolRun::default();
+        assert_eq!(typed(&mut run, "/x.y "), None);
+        // One after a letter is in the key.
+        assert_eq!(typed(&mut run, "c/o "), Some("c/o".into()));
+        let mut off = SymbolRun::default();
+        for c in "/>".chars() {
+            off.key(RunKey::Typed(c), false);
+        }
+        assert_eq!(off.key(RunKey::Space, false), Some("/>".into()));
+    }
+
+    #[test]
+    fn a_long_run_is_no_key() {
+        let mut run = SymbolRun::default();
+        let long = ">".repeat(2 * MAX_WORD_CHARS + 1);
+        assert_eq!(typed(&mut run, &format!("{long} ")), None);
+        // A key as long as allowed after a bracket.
+        let most = format!("({}", ">".repeat(MAX_WORD_CHARS));
+        assert_eq!(typed(&mut run, &format!("{most} ")), Some(most));
+    }
+
+    #[test]
+    fn closing_marks_may_be_stepped_over() {
+        assert!(")]}>\"'`".chars().all(may_step_over));
+        assert!(!"(<=.g".chars().any(may_step_over));
+    }
+
+    #[test]
+    fn candidates_drop_leading_symbols_only() {
+        assert_eq!(candidates("(>=").collect::<Vec<_>>(), ["(>=", ">=", "="]);
+        assert_eq!(candidates("(g.h").collect::<Vec<_>>(), ["(g.h", "g.h"]);
+        assert_eq!(candidates("g.h").collect::<Vec<_>>(), ["g.h"]);
+    }
+
+    #[test]
+    fn the_run_must_be_at_a_word_start_in_the_field() {
+        assert!(at_word_start(">=", ">="));
+        assert!(at_word_start("a >=", ">="));
+        assert!(at_word_start("a\u{a0}>=", ">="));
+        assert!(at_word_start("dòng\n>=", ">="));
+        assert!(!at_word_start("a>=", ">="));
+        assert!(!at_word_start("≥", ">="));
+        assert!(!at_word_start("", ""));
+    }
+}

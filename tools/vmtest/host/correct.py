@@ -20,7 +20,7 @@ import ime
 import probe
 import runlog
 import vm
-from cases import (CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, FIX_SENTENCES, GUESS_OFF_SENTENCES, GUESS_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES,
+from cases import (SYMBOL_SENTENCES, SYMBOL_TABLE, CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, FIX_SENTENCES, GUESS_OFF_SENTENCES, GUESS_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES,
                    LINE_SENTENCES, LOCK_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS)
 from vm import caret_blink, click, foreground, press, roll, shot
 
@@ -32,6 +32,9 @@ GATED = ('caret', 'lines', 'lock', 'dropkeys', 'enter')
 LINE_APPS = {'notepad', 'npp', 'vscode'}
 # Multiline fields on the routes where Enter ends the word: in place (Notepad,
 # WPF) and Chromium compositions (textareas).
+# Routes that replace macro keys with symbols: in place and plain Edit
+# controls.
+SYMBOL_APPS = {'notepad'}
 ENTER_APPS = {'notepad', 'wpf', 'chrome', 'electronta', 'npp'}
 # Multiline editors on the routes Đoán dấu writes on.
 GUESS_APPS = ENTER_APPS | {'vscode', 'npp'}
@@ -104,7 +107,7 @@ def main():
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
     ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret', 'lines', 'lock', 'dropkeys', 'shorthand', 'enter',
-                                        'guess', 'guess-off', 'fixtypos'],
+                                        'symbols', 'guess', 'guess-off', 'fixtypos'],
                     default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
@@ -119,7 +122,7 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter', *GUESS_SUITES) and a.roll:
+    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter', 'symbols', *GUESS_SUITES) and a.roll:
         # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
         # down into the next key (Ctrl+D) where lock and dropkeys tap it alone.
         # Nor chords (SHIFT+SPACE in shorthand).
@@ -159,6 +162,17 @@ def main():
     if a.cases in ('lock', 'dropkeys', 'lines') and ime.lock_word_key().lower() not in ('', 'ctrl'):
         # Its cases tap Ctrl: another lock key (or none) fails a working build.
         ap.error(f'--cases {a.cases} needs LockWordKey unset or ctrl on the VM')
+    if a.cases == 'symbols' and any(v.split('=')[0].lower() in ('doublehyphentoemdash', 'macros') for v in a.set or []):
+        # The suite sets the first itself and puts it back; the second must be on.
+        ap.error('--cases symbols sets DoubleHyphenToEmDash and needs Macros on: neither takes --set')
+    if a.cases == 'symbols' and any(v.split('=')[0].lower() == 'capitalizestartoftext' for v in a.set or []):
+        ap.error('--cases symbols needs CapitalizeStartOfText off: it takes no --set for it')
+    if a.cases == 'symbols' and not set(a.apps.split(',')) <= SYMBOL_APPS:
+        # Only routes that replace them; others type the keys as they are.
+        ap.error(f'--cases symbols takes these apps only: {",".join(sorted(SYMBOL_APPS))}')
+    if a.cases == 'symbols' and ime.setting('CapitalizeStartOfText') not in ('', '0'):
+        # Its cases start lowercase at the start of the field.
+        ap.error('--cases symbols needs CapitalizeStartOfText unset or 0 on the VM')
     settings = ime.parse_settings(a.set)
     # The guess suites are the same keys with Đoán dấu's switches on and off:
     # guess-off is the control of guess. GATED suites rely on words shown as
@@ -208,7 +222,8 @@ def main():
     cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES,
              'lines': LINE_SENTENCES, 'lock': LOCK_SENTENCES, 'dropkeys': DROP_SENTENCES,
              'shorthand': SHORTHAND_SENTENCES, 'enter': ENTER_SENTENCES, 'guess': GUESS_SENTENCES,
-             'guess-off': GUESS_OFF_SENTENCES, 'fixtypos': FIX_SENTENCES}.get(a.cases, SENTENCES)
+             'guess-off': GUESS_OFF_SENTENCES, 'fixtypos': FIX_SENTENCES,
+             'symbols': SYMBOL_SENTENCES}.get(a.cases, SENTENCES)
     run = runlog.new_run(a.topic, f'correct-{a.label or "run"}-{pace.replace(" ", "").replace("/", "-")}',
                          {'gap': a.gap, 'roll': a.roll, 'cases': a.cases, 'label': a.label,
                           'set': {**settings, **guess_set}})
@@ -229,9 +244,29 @@ def main():
     saved_counts = learns and ime.save_shorthand_counts() == 'saved'
     if learns and not saved_counts:
         raise RuntimeError('shorthand counts not saved')
+    # The suite writes its own macro table: as found afterwards.
+    saved_dash = None
+    if a.cases == 'symbols':
+        if ime.setting('Macros') not in ('', '1'):
+            # Its cases expand macros: switched off, a working build fails them.
+            ap.error('--cases symbols needs Macros unset or 1 on the VM')
+        # Its last case needs double hyphens on; put back as found, as a DWORD.
+        saved_dash = ime.setting('DoubleHyphenToEmDash')
+        kind = ime.setting_kind('DoubleHyphenToEmDash')
+        if saved_dash not in ('', '0', '1') or kind not in ('', 'DWord') or (saved_dash == '') != (kind == ''):
+            ap.error(f'DoubleHyphenToEmDash reads {saved_dash!r} ({kind or "unset"}): cannot put it back')
+        # The VM user's table, kept inside the guest.
+        saved = ime.save_macro_table()
+        if saved not in ('saved', 'absent'):
+            raise RuntimeError(f'macro table not saved: {saved} (exists: a backup an earlier run left, restore it first)')
     # The app under test, closed in `finally` if a case fails midway.
     current = None
     try:
+        # Written inside: the cleanup below puts both back whatever fails.
+        if a.cases == 'symbols' and not ime.set_macro_table(SYMBOL_TABLE):
+            raise RuntimeError('macro table not written')
+        if a.cases == 'symbols' and not ime.restore_setting('DoubleHyphenToEmDash', '1'):
+            raise RuntimeError('DoubleHyphenToEmDash not set')
         for name, want in guess_set.items():
             # Read back before any case runs: a run with the wrong value
             # would score another suite.
@@ -353,6 +388,17 @@ def main():
             except Exception as e:  # noqa: BLE001
                 lines.append(f'{current.name} not closed: {e}')
                 status = status or 2
+        if a.cases == 'symbols':
+            for what, put_back in (('macro table', ime.restore_macro_table),
+                                   ('DoubleHyphenToEmDash', lambda: ime.restore_setting('DoubleHyphenToEmDash', saved_dash))):
+                try:
+                    restored = put_back()
+                except Exception as e:  # noqa: BLE001
+                    restored = False
+                    lines.append(f'{what}: {e}')
+                if not restored:
+                    lines.append(f'{what} not restored')
+                    status = status or 2
         if saved_counts and ime.restore_shorthand_counts() != 'restored':
             lines.append('shorthand counts not restored')
             status = status or 2

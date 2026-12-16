@@ -117,9 +117,11 @@ struct Source {
 struct Shared {
     source: Option<Source>,
     macros: Option<Macros>,
+    /// The keys with symbols, looked up when Space ends one (`symbol_text`).
+    symbols: Option<Macros>,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { source: None, macros: None });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { source: None, macros: None, symbols: None });
 
 /// Counts changes to the shared macros; a word compares it with the one it
 /// last gave its engine.
@@ -133,17 +135,11 @@ pub fn set_macros(on: bool, capitalize: bool, lines: Vec<String>) {
     if shared.source.as_ref() == Some(&source) {
         return;
     }
-    let entries = live_entries(parse_table(&source.lines));
+    let (entries, symbols) = split_entries(parse_table(&source.lines));
     shared.macros = (source.on && !entries.is_empty()).then(|| Macros::new(entries, source.capitalize));
+    shared.symbols = (source.on && !symbols.is_empty()).then(|| Macros::new(symbols, source.capitalize));
     shared.source = Some(source);
     GENERATION.fetch_add(1, Ordering::SeqCst);
-}
-
-/// The entries the engine gets. Keys with symbols are stored but not
-/// replaced while typing yet; given to the engine they would only hold back
-/// its fixes (a key `w.x` keeps `nguoif w` as typed).
-fn live_entries(entries: Vec<(String, String)>) -> Vec<(String, String)> {
-    entries.into_iter().filter(|(key, _)| !symbol_key(key)).collect()
 }
 
 /// Tells every word to give its engine the expansions again.
@@ -153,6 +149,50 @@ pub(crate) fn bump() {
 
 pub(crate) fn generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
+}
+
+/// The keys the words' engines get, and the keys with symbols, which only
+/// the lookup engine gets (`symbol_text`).
+fn split_entries(entries: Vec<(String, String)>) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let (symbols, words) = entries.into_iter().partition(|(key, _)| symbol_key(key));
+    (words, symbols)
+}
+
+/// Whether any key with symbols may be replaced.
+pub fn symbol_keys_on() -> bool {
+    SHARED.lock().unwrap_or_else(PoisonError::into_inner).symbols.is_some()
+}
+
+thread_local! {
+    /// An engine for looking keys with symbols up, with only those keys:
+    /// given to the words' engines they would hold back their fixes (a key
+    /// `w.x` keeps `nguoif w` as typed). Remade when the settings or the
+    /// table change.
+    static LOOKUP: std::cell::RefCell<Option<(u64, crate::TypingSettings, ngosen_bamboo::typing::Typing)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The text a key with symbols, as typed (`g.h`, `G.H`), gives: in the
+/// case the key was typed in when the table says so, `$DATE` and `$TIME`
+/// filled in. None when no such key is on.
+pub fn symbol_text(key: &str) -> Option<String> {
+    // One snapshot: `set_macros` changes the table and its generation under
+    // this lock.
+    let (symbols, generation) = {
+        let shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+        (shared.symbols.clone()?, generation())
+    };
+    let settings = crate::settings();
+    LOOKUP.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let fresh = cell.as_ref().is_some_and(|(g, s, _)| *g == generation && *s == settings);
+        if !fresh {
+            let mut typing = ngosen_bamboo::typing::Typing::new(&settings, crate::lists::lists());
+            typing.set_macros(Some(&symbols));
+            *cell = Some((generation, settings, typing));
+        }
+        cell.as_ref().and_then(|(_, _, typing)| typing.symbol_macro_text(key))
+    })
 }
 
 pub(crate) fn current() -> Option<Macros> {
@@ -246,9 +286,10 @@ mod tests {
     }
 
     #[test]
-    fn keys_with_symbols_stay_out_of_the_engine_for_now() {
-        let table = parse_table(&lines(&["vn\tViệt Nam", "w.x\tX", ">=\t≥"]));
-        assert_eq!(live_entries(table), [("vn".to_string(), "Việt Nam".to_string())]);
+    fn keys_with_symbols_go_to_the_lookup_engine_only() {
+        let (words, symbols) = split_entries(parse_table(&lines(&["vn\tViệt Nam", "w.x\tX", ">=\t≥"])));
+        assert_eq!(words, [("vn".to_string(), "Việt Nam".to_string())]);
+        assert_eq!(symbols.len(), 2);
     }
 
     #[test]

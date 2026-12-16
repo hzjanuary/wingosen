@@ -13,7 +13,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
-    VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use windows::Win32::UI::TextServices::{
@@ -33,7 +33,7 @@ use windows::Win32::UI::TextServices::{
     TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_SHIFT, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, 
+use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun, 
     ConsoleErase, ConsoleTail, MAX_WORD_CHARS, ModifierTap, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
@@ -118,6 +118,21 @@ enum Plan {
     /// The same through this window and editor document (Notepad++ swaps
     /// documents in one window when its tab changes).
     WindowTakeBack(usize, isize),
+    /// Space after a macro key with symbols (`>=`, `g.h`): the key, just
+    /// before the caret, is replaced with its text (`Inner::symbol_edit`).
+    Symbol,
+    /// `Symbol` in a plain Edit control, through its window (the handle).
+    WindowSymbol(usize),
+}
+
+/// A planned replacement of a macro key with symbols: the keys typed since
+/// the word start, the part of them that is the key, and its text.
+struct SymbolEdit {
+    /// The context it was planned in (0 through a window).
+    ctx: usize,
+    run: String,
+    key: String,
+    text: String,
 }
 
 /// A word composed where the text cannot be read back (a field that hides
@@ -256,6 +271,11 @@ struct Inner {
     /// Clicks seen at the last key: a click between the keys of a pair
     /// breaks it, the caret may have moved to another such character.
     quick_presses: Option<u32>,
+    /// Macro keys with symbols: the keys since a word start, the clicks seen
+    /// at the last key, and the replacement planned for this Space.
+    symbols: SymbolRun,
+    symbol_presses: Option<u32>,
+    symbol_edit: Option<SymbolEdit>,
     /// Auto capitals: which are on, the keys followed, and whether the
     /// letter being planned is typed as a capital.
     capital_options: CapitalOptions,
@@ -427,6 +447,9 @@ impl TextService {
                 quick_options: QuickOptions::default(),
                 quick: QuickPunct::default(),
                 quick_presses: None,
+                symbols: SymbolRun::default(),
+                symbol_presses: None,
+                symbol_edit: None,
                 capital_options: CapitalOptions::default(),
                 capital: Capitalizer::default(),
                 capital_presses: None,
@@ -563,6 +586,21 @@ fn quick_at_caret(ctx: &ITfContext, ec: u32, edit: QuickEdit) -> Result<Option<I
     // Chromium's contenteditable reports a trailing space as U+00A0.
     let same = before == edit.from || (edit.from == " " && before == "\u{a0}");
     Ok(same.then_some(sel))
+}
+
+/// The caret, when the keys of `run` are just before it at a word start, with
+/// nothing selected.
+fn symbol_at_caret(ctx: &ITfContext, ec: u32, run: &str) -> Result<Option<ITfRange>> {
+    if edit::selection_count(ctx, ec)? != 1 {
+        return Ok(None);
+    }
+    let Some(sel) = edit::selection(ctx, ec)? else { return Ok(None) };
+    if !edit::is_empty(&sel, ec)? {
+        return Ok(None);
+    }
+    // One more unit shows what comes before the run.
+    let before = edit::text_before(&sel, ec, run.encode_utf16().count() + 1)?;
+    Ok(wingosen_typing::at_word_start(&before, run).then_some(sel))
 }
 
 /// The caret and the text before it, when the caret is still where the Space
@@ -847,6 +885,7 @@ impl TextService_Impl {
             // A letter watched before the switch is not replayed after it.
             inner.watch_letter = None;
             inner.watch_raw.clear();
+            inner.symbols.forget();
             inner.vanished = None;
             inner.vanished_word = None;
             inner.seed_next = None;
@@ -957,7 +996,10 @@ impl TextService_Impl {
         self.inner.borrow_mut().terminal.key();
         let cap = self.capital_key(ctx, vk);
         self.inner.borrow_mut().cap_now = cap;
-        let plan = self.plan_quick(ctx, vk).unwrap_or_else(|| self.plan_key(ctx, vk));
+        let plan = self
+            .plan_symbol(ctx, vk)
+            .or_else(|| self.plan_quick(ctx, vk))
+            .unwrap_or_else(|| self.plan_key(ctx, vk));
         self.inner.borrow_mut().cap_now = false;
         if cap {
             config::detail(if plan == Plan::Pass { "capital: left to the app" } else { "capital: typed" });
@@ -1063,6 +1105,219 @@ impl TextService_Impl {
             Ok(())
         });
         start.get()
+    }
+
+    /// The key as macro keys with symbols see it.
+    fn run_key(&self, vk: usize) -> RunKey {
+        if modifier_down() {
+            return RunKey::Other;
+        }
+        if vk == VK_RETURN.0 as usize || vk == VK_TAB.0 as usize {
+            return RunKey::Break;
+        }
+        if vk == 0x20 {
+            // Shift+Space may be an editor command.
+            return if key_down(VK_SHIFT.0) { RunKey::Other } else { RunKey::Space };
+        }
+        let typed = match letter_for(vk) {
+            // A letter auto capitals types as a capital shows as one.
+            Some(c) if self.inner.borrow().cap_now => Some(c.to_ascii_uppercase()),
+            Some(c) => Some(c),
+            None if is_printable(vk) => typed_char(vk),
+            None => None,
+        };
+        typed.map_or(RunKey::Other, RunKey::Typed)
+    }
+
+    /// Space after a macro key with symbols (`>=` for ≥, `g.h` for
+    /// GitHub), typed from a word start and shown just before the caret: as
+    /// on Linux, the key is replaced with its text. Symbols before the key
+    /// stay (`(>=` gives `(≥`). Every key goes through here, so the keys are
+    /// followed whatever plans them. Only where the field can be read and
+    /// written outside a composition: in place, and in plain Edit controls.
+    fn plan_symbol(&self, ctx: &ITfContext, vk: usize) -> Option<Plan> {
+        if is_toggle_or_shift(vk) {
+            return None;
+        }
+        let mut key = self.run_key(vk);
+        // An editor that paired a bracket or quote steps over its closing
+        // one: the key types nothing, and the run must not count it, or Space
+        // would delete the editor's character.
+        if let RunKey::Typed(c) = key
+            && wingosen_typing::may_step_over(c)
+            && wingosen_typing::symbol_keys_on()
+            && self.closer_after_caret(ctx, c) != Some(false)
+        {
+            key = RunKey::Other;
+        }
+        let presses = clickwatch::start().then(clickwatch::presses);
+        let run = {
+            let mut inner = self.inner.borrow_mut();
+            inner.symbol_edit = None;
+            // Clicks cannot be seen: one may have moved the caret into
+            // another word at any key.
+            if presses.is_none() {
+                inner.symbols.forget();
+                return None;
+            }
+            // A click may have moved the caret.
+            if std::mem::replace(&mut inner.symbol_presses, presses) != presses {
+                inner.symbols.forget();
+            }
+            inner.symbols.key(key, wingosen_typing::raw_after_slash_on())?
+        };
+        if !wingosen_typing::symbol_keys_on() {
+            return None;
+        }
+        {
+            let inner = self.inner.borrow();
+            if inner.composition.is_some() || inner.as_keys || inner.console {
+                return None;
+            }
+        }
+        if read_only(ctx) || self.private_here(ctx) {
+            return None;
+        }
+        // An address stays as typed, as on Linux.
+        if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) {
+            return None;
+        }
+        let (key, text) = wingosen_typing::symbol_candidates(&run)
+            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (k.to_string(), t)))?;
+        let edit = SymbolEdit { ctx: ctx_id(ctx), run, key, text };
+        let plan = if is_imm_emulated(ctx) {
+            if !self.wants_window(ctx) {
+                return None;
+            }
+            let hwnd = imm::focus()?;
+            let feed = imm::document_feed(hwnd)?;
+            // A Unicode control that scrolls: a code page may not hold the
+            // text, and one that cannot grow may refuse it.
+            if !feed.is_edit_control()
+                || !imm::edit_takes_back(hwnd)
+                || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
+            {
+                return None;
+            }
+            Plan::WindowSymbol(hwnd.0 as usize)
+        } else {
+            // A composition field drops edits outside its composition.
+            if self.uses_composition(ctx) || self.has_queue(ctx) || !self.sync_now(ctx) {
+                return None;
+            }
+            let ready = Rc::new(Cell::new(false));
+            let ready2 = ready.clone();
+            let ctx2 = ctx.clone();
+            let run = edit.run.clone();
+            self.edit(ctx, false, move |ec| {
+                ready2.set(symbol_at_caret(&ctx2, ec, &run)?.is_some());
+                Ok(())
+            });
+            if !ready.get() {
+                config::detail("symbol macro: the key is not before the caret at a word start");
+                return None;
+            }
+            Plan::Symbol
+        };
+        self.inner.borrow_mut().symbol_edit = Some(edit);
+        Some(plan)
+    }
+
+    /// Whether `c` is just after the caret, which an editor may step over;
+    /// false over a selection, which the key replaces; None when the field
+    /// cannot be read now.
+    fn closer_after_caret(&self, ctx: &ITfContext, c: char) -> Option<bool> {
+        // Plain Edit controls, the only windows replaced through, pair
+        // nothing: the key is typed.
+        if is_imm_emulated(ctx) {
+            return Some(false);
+        }
+        if self.has_queue(ctx) {
+            return None;
+        }
+        let after = Rc::new(Cell::new(None));
+        let after2 = after.clone();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            if let Some(sel) = edit::selection(&ctx2, ec)? {
+                after2.set(Some(edit::is_empty(&sel, ec)? && edit::char_after(&sel, ec)? == Some(c)));
+            }
+            Ok(())
+        });
+        after.get()
+    }
+
+    /// Writes a planned symbol macro; false leaves the Space to the app.
+    fn symbol_write(&self, ctx: &ITfContext) -> bool {
+        let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
+        // Planned for another field, before a focus change.
+        if edit.ctx != ctx_id(ctx) {
+            return false;
+        }
+        let done = Rc::new(Cell::new(false));
+        let done2 = done.clone();
+        let ctx2 = ctx.clone();
+        let units = edit.key.encode_utf16().count();
+        let to = format!("{} ", edit.text);
+        let run = edit.run.clone();
+        self.edit(ctx, true, move |ec| {
+            let Some(sel) = symbol_at_caret(&ctx2, ec, &run)? else { return Ok(()) };
+            let r = edit::write_before(ec, &sel, units, &to, 0)?;
+            // Written: the Space is in the text, and the key must not reach
+            // the app as well, unless the app left the text as it was.
+            if let Some(r) = r {
+                let _ = edit::set_caret(&ctx2, ec, &r);
+            }
+            let read = to.encode_utf16().count().max(run.encode_utf16().count());
+            let back = edit::selection(&ctx2, ec).ok().flatten().and_then(|sel| edit::text_before(&sel, ec, read).ok());
+            if back.as_ref().is_some_and(|b| !b.ends_with(to.as_str()) && b.ends_with(run.as_str())) {
+                config::log("symbol macro: edit left the text as it was");
+                return Ok(());
+            }
+            done2.set(true);
+            Ok(())
+        });
+        if done.get() {
+            self.symbol_written();
+        }
+        done.get()
+    }
+
+    /// `symbol_write` for a plain Edit control: false leaves the Space to it.
+    fn window_symbol(&self, planned: usize) -> bool {
+        let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
+        // Checked again: the focus may have moved since the plan.
+        let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
+        let Some(feed) = imm::document_feed(hwnd) else { return false };
+        if !feed.is_edit_control()
+            || !imm::edit_takes_back(hwnd)
+            || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
+        {
+            return false;
+        }
+        let done = imm::replace_in_edit(hwnd, &feed, edit.key.encode_utf16().count(), &format!("{} ", edit.text));
+        if done {
+            self.symbol_written();
+        }
+        done
+    }
+
+    fn symbol_written(&self) {
+        let mut inner = self.inner.borrow_mut();
+        // The engine's word (the `h` of `g.h`) is gone, and a Backspace must
+        // not bring keys back over the new text.
+        inner.word.forget_take_back();
+        inner.word.moved();
+        inner.recall = None;
+        // The text ends with the Space: a second one is the pair's second.
+        let options = inner.quick_options;
+        inner.quick.forget();
+        let _ = inner.quick.key(Some(' '), options, false);
+        // Punctuation in the key (`x!`) is gone from the field: it does not
+        // start a sentence.
+        inner.capital.forget();
+        drop(inner);
+        config::detail("symbol macro: replaced");
     }
 
     /// Quick punctuation, when the key is the second of a pair and the
@@ -3969,6 +4224,8 @@ impl TextService_Impl {
             inner.window_back_at = None;
             inner.private = None;
             inner.quick.forget();
+            inner.symbols.forget();
+            inner.symbol_edit = None;
             inner.capital.forget();
             inner.word.reset();
             // A lock in the document left behind does not join words here.
@@ -4630,6 +4887,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
                 Plan::Quick(edit) => self.quick_write(ctx, edit),
                 Plan::WindowQuick(edit, hwnd) => self.window_quick(edit, hwnd),
+                Plan::Symbol => self.symbol_write(ctx),
+                Plan::WindowSymbol(hwnd) => {
+                    // Not written: Space goes on, sent again, as an IMM32
+                    // app drops a key claimed and handed back.
+                    // Only to the window that claimed it.
+                    self.window_symbol(hwnd)
+                        || (is_imm_emulated(ctx)
+                            && imm::focus().filter(|h| h.0 as usize == hwnd).is_some_and(|h| repost::key(h, wparam, lparam)))
+                }
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
                     if !done {
@@ -4939,6 +5205,7 @@ impl TextService_Impl {
         inner.convert_key = config::convert_key();
         inner.quick_options = config::quick_options();
         inner.quick.forget();
+        inner.symbols.forget();
         inner.capital_options = config::capital_options();
         inner.capital.forget();
         inner.guess = guess;
@@ -5047,6 +5314,8 @@ impl TextService_Impl {
         let (had_comp, seeded, watched) = {
             let mut inner = self.inner.borrow_mut();
             let had_comp = std::mem::take(&mut inner.lock_had_comp);
+            // A symbol key typed before the tap stays as typed too.
+            inner.symbols.forget();
             // A click before the tap moved the caret then, not after the lock.
             let watched = check_clicks(&mut inner);
             clickwatch::take();
@@ -5354,6 +5623,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
                 // go on there.
                 inner.capital.forget();
                 inner.quick.forget();
+                inner.symbols.forget();
             }
             Ok(())
         })
@@ -5367,6 +5637,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
                 // go on there.
                 inner.capital.forget();
                 inner.quick.forget();
+                inner.symbols.forget();
             }
             Ok(())
         })
