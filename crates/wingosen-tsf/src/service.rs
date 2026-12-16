@@ -342,7 +342,7 @@ struct Inner {
     composition: Option<ITfComposition>,
     /// Set once the first key after a focus change has been logged.
     key_seen: bool,
-    /// Experimental switch for the console path.
+    /// Whether consoles type directly (`config::console_del`).
     console_del: bool,
     /// Clicks seen when the console tail was last trusted.
     console_clicks: u32,

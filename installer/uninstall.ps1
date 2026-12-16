@@ -29,7 +29,7 @@ function Uninstall-UserPart {
     Move-OldData
     Remove-LegacyLogs
     Remove-TipFromUser
-    Remove-TestSettings
+    Remove-RetiredSettings -OldRoutes
     Revoke-AppPackagesRead
     Remove-UserEntries
     Restore-WindowsCtrlShift

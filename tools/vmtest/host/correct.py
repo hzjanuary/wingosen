@@ -12,6 +12,7 @@ sentence, so a variant that sends fake keys shows up here too.
 """
 import argparse
 import json
+import re
 import sys
 import time
 
@@ -151,10 +152,15 @@ def main():
         ap.error('--cases caret runs each app once')
     if a.cases in GATED or a.cases in GUESS_SUITES:
         # Values left by an earlier run would change the route as well.
-        # The installer writes these ($TestSettings in installer/common.ps1);
-        # anything else, per-app lists included, is a different route.
+        # The routes measured: the input method's defaults from 1.0.0, values
+        # the installer wrote before (later installs keep them, an old DLL
+        # reads them). Any other value, per-app lists included, is a
+        # different route.
+        measured = {'Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars'}
         left = sorted(ime.route_settings().split())
-        if left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
+        version = re.search(r'ngosen-tsf-(\d+)\.', ime.installed_dll() or '')
+        old_dll = version is None or int(version.group(1)) < 1
+        if (set(left) != measured) if old_dll else not set(left) <= measured:
             ap.error(f'--cases {a.cases} runs on the installed routes only; the VM has {left}')
     if a.cases in ('shorthand', 'enter') and ime.chat_shorthand() not in ('', '1'):
         # Their cases expand chat abbreviations: switched off, a working

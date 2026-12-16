@@ -23,6 +23,7 @@ for t in "${targets[@]}"; do
     -v "$HOME/.cache/wingosen-cargo:/cargo-home" -e CARGO_HOME=/cargo-home \
     --tmpfs /build:rw,exec,size=8g -e CARGO_TARGET_DIR=/build \
     -e RUSTFLAGS="-C target-feature=+crt-static" \
+    -e WINGOSEN_VERSIONINFO=required \
     "$image" bash -c "set -e; cargo build --release -p wingosen-tsf --target $t; cp /build/$t/release/wingosen_tsf.dll /src/dist/wingosen-$t.dll
       # set -e skips a failure on the left of &&: steps are separate commands.
       # The tray program runs on 64-bit Windows only, like the installer.
