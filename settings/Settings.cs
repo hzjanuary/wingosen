@@ -94,6 +94,27 @@ namespace NgoSen.Settings
             }
         }
 
+        /// One switch for capitals after a sentence and at the start of a
+        /// line, as on Linux (ngosen/ngosen#1426).
+        public const string Capitals = "AutoCapitalizeAfterPunctuation";
+        // The second switch before; at 1 it still turns capitals on, as the
+        // input method reads it, until the one switch is saved.
+        const string OldLineStart = "CapitalizeStartOfText";
+
+        public static bool CapitalsOn() => Get(Capitals) == "1" || Raw(KeyPath, OldLineStart) is int v && v == 1;
+
+        /// Removes the earlier start-of-line switch, so the one switch alone
+        /// decides. Whether there was one.
+        public static bool ForgetOldCapitals()
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(KeyPath, true))
+            {
+                if (k?.GetValue(OldLineStart) == null) return false;
+                k.DeleteValue(OldLineStart, false);
+                return true;
+            }
+        }
+
         /// Saves one of the setting's values and returns what Undo needs.
         public static Saved Set(string name, string value)
         {

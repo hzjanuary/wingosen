@@ -42,8 +42,7 @@ namespace NgoSen.Settings
             Slash.IsChecked = Store.Get("RawWordAfterSlash") == "1";
             Period.IsChecked = Store.Get("DoubleSpaceToPeriod") == "1";
             Dash.IsChecked = Store.Get("DoubleHyphenToEmDash") == "1";
-            Sentence.IsChecked = Store.Get("AutoCapitalizeAfterPunctuation") == "1";
-            LineStart.IsChecked = Store.Get("CapitalizeStartOfText") == "1";
+            Sentence.IsChecked = Store.CapitalsOn();
             loading = false;
         }
 
@@ -97,11 +96,15 @@ namespace NgoSen.Settings
         void OnDash(object sender, RoutedEventArgs e) =>
             Save("DoubleHyphenToEmDash", Dash.IsChecked == true ? "1" : "0", "Hai gạch nối ra gạch dài");
 
-        void OnSentence(object sender, RoutedEventArgs e) =>
-            Save("AutoCapitalizeAfterPunctuation", Sentence.IsChecked == true ? "1" : "0", "Viết hoa sau dấu câu");
-
-        void OnLineStart(object sender, RoutedEventArgs e) =>
-            Save("CapitalizeStartOfText", LineStart.IsChecked == true ? "1" : "0", "Viết hoa đầu dòng");
+        void OnSentence(object sender, RoutedEventArgs e)
+        {
+            if (loading) return;
+            var value = Sentence.IsChecked == true ? "1" : "0";
+            // Before the save, whose notice makes the input method read both;
+            // with the one switch unchanged there is no save to tell it.
+            if (Store.ForgetOldCapitals() && Store.Get(Store.Capitals) == value) Tsf.NotifySettingsChanged();
+            Save(Store.Capitals, value, "Tự viết hoa đầu câu và đầu dòng");
+        }
 
         void OnBrackets(object sender, SelectionChangedEventArgs e)
         {

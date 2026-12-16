@@ -83,8 +83,7 @@ namespace NgoSen.Settings
         {
             ["InputMethod"] = "Kiểu gõ",
             ["Macros"] = "Gõ tắt",
-            ["AutoCapitalizeAfterPunctuation"] = "Viết hoa sau dấu câu",
-            ["CapitalizeStartOfText"] = "Viết hoa đầu dòng",
+            ["AutoCapitalizeAfterPunctuation"] = "Tự viết hoa",
         };
 
         /// Saves a choice from the tray menu. A toggle flips the value read
@@ -114,8 +113,16 @@ namespace NgoSen.Settings
                 {
                     try
                     {
-                        if (toggle) value = Store.Get(name) == "0" ? "1" : "0";
-                        if (Store.Get(name) != value)
+                        if (toggle && name == Store.Capitals) value = Store.CapitalsOn() ? "0" : "1";
+                        else if (toggle) value = Store.Get(name) == "0" ? "1" : "0";
+                        var forgot = name == Store.Capitals && Store.ForgetOldCapitals();
+                        if (Store.Get(name) == value && forgot)
+                        {
+                            // Only the old switch changed: tell the input method.
+                            Tsf.NotifySettingsChanged();
+                            TellOpenWindow();
+                        }
+                        else if (Store.Get(name) != value)
                         {
                             if (!Store.Set(name, value).Applied)
                             {
