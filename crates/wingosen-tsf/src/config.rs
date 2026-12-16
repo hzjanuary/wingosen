@@ -375,6 +375,11 @@ pub fn macros_on() -> bool {
     wingosen_typing::macros_on(dword_value(&w!("Macros")))
 }
 
+/// CapitalizeMacros: a macro typed with a capital comes out capitalized.
+pub fn capitalize_macros_on() -> bool {
+    wingosen_typing::capitalize_macros(dword_value(&w!("CapitalizeMacros")))
+}
+
 /// The key whose tap alone keeps the word as shown: LockWordKey=ctrl (the
 /// default, as on Linux), shift or off. Alt is not offered: Windows does not
 /// pass it to the input method's key sink.

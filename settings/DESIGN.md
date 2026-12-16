@@ -157,6 +157,7 @@ empty log.
 
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
-has "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`.
+has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", named as on the Gõ tắt
+page) and "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`.
 An input method from before the merge, still loaded in an app opened before an upgrade, sends the
 two setting names instead; each flips its own value as it did then.
