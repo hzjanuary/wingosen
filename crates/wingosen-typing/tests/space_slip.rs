@@ -409,3 +409,13 @@ fn text_changed_further_back_resets_unless_the_caret_stayed() {
     assert_eq!(composed_reading("abc !nguoif wddi ", false), "Abc nguoif wddi ");
     assert_eq!(composed_reading("abc nguoif wddi ", false), "abc người đi ");
 }
+
+#[test]
+fn two_words_typed_together_are_not_read_as_a_tone_slip() {
+    // The core takes a slip in a kept tail only when no key is lost.
+    let off = GuessOptions { fixing: Fixing::Off, ..GuessOptions::default() };
+    for options in [GuessOptions::default(), off] {
+        assert_eq!(typed_with(options.clone(), true, 0, "bowvow "), "bơ vơ ", "{options:?}");
+        assert_eq!(typed_with(options, true, 0, "cowmno "), "cơm no ");
+    }
+}
