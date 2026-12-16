@@ -236,4 +236,7 @@ FIX_SENTENCES = [
     ('hom nay troi dep qua ', 'hom nay troi dep qua '),
     # Only Medium and Strong fix these.
     ('xem lma ', 'xem lma '),
+    # Two words typed together are split, not read as a tone-key slip.
+    ('bowvow ', 'b\u01a1 v\u01a1 '),
+    ('cowmno ', 'c\u01a1m no '),
 ]

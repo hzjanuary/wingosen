@@ -37,17 +37,24 @@ fn table() -> Arc<Vec<u8>> {
                 .flatten()
                 .filter(|d| d.file_name().to_string_lossy().starts_with("ngosen-"))
                 .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-                .filter(|d| d.file_name().to_string_lossy().starts_with(&CORE_REV[..7]))
+                .filter(|d| d.file_name().to_string_lossy().starts_with(&core_rev()[..7]))
                 .map(|d| d.path().join("data").join("diacritics.timsen"))
                 .find(|p| p.exists())
-                .unwrap_or_else(|| panic!("diacritics.timsen of core {CORE_REV} not under {}", checkouts.display()));
+                .unwrap_or_else(|| panic!("diacritics.timsen of core {} not under {}", core_rev(), checkouts.display()));
             Arc::new(std::fs::read(found).unwrap())
         })
         .clone()
 }
 
-/// The core commit Cargo.toml pins.
-const CORE_REV: &str = "3c3cd8ab3a8e";
+/// The core commit Cargo.toml pins, read from it so a bump cannot leave
+/// the tests on an older checkout.
+fn core_rev() -> &'static str {
+    let manifest = include_str!("../Cargo.toml");
+    let line = manifest.lines().find(|l| l.starts_with("ngosen-bamboo")).expect("ngosen-bamboo in Cargo.toml");
+    let rev = line.split("rev = \"").nth(1).and_then(|r| r.split('"').next()).expect("a rev for ngosen-bamboo");
+    assert!(rev.len() >= 7, "rev too short: {rev}");
+    rev
+}
 
 fn store(name: &str) -> Store {
     let dir = std::env::temp_dir().join(format!("wingosen-slip-{name}-{}", std::process::id()));
@@ -401,4 +408,28 @@ fn text_changed_further_back_resets_unless_the_caret_stayed() {
     // watch can say the caret stayed.
     assert_eq!(composed_reading("abc !nguoif wddi ", false), "Abc nguoif wddi ");
     assert_eq!(composed_reading("abc nguoif wddi ", false), "abc người đi ");
+}
+
+#[test]
+fn two_words_typed_together_are_not_read_as_a_tone_slip() {
+    // The core takes a slip in a kept tail only when no key is lost.
+    let off = GuessOptions { fixing: Fixing::Off, ..GuessOptions::default() };
+    for options in [GuessOptions::default(), off] {
+        assert_eq!(typed_with(options.clone(), true, 0, "bowvow "), "bơ vơ ", "{options:?}");
+        assert_eq!(typed_with(options, true, 0, "cowmno "), "cơm no ");
+    }
+}
+
+#[test]
+fn a_neighbouring_tone_key_is_a_typo_fix() {
+    // `a` read as the tone key `s` beside it only where typos are fixed.
+    let off = GuessOptions { fixing: Fixing::Off, ..GuessOptions::default() };
+    assert_eq!(typed_with(GuessOptions::default(), true, 0, "huowang "), "hướng ");
+    assert_eq!(typed_with(off, true, 0, "huowang "), "huơ ang ");
+}
+
+#[test]
+fn a_capital_after_a_missed_space_is_not_read_as_a_tone_key() {
+    // A capital starts a new word (a name): "cô An", not "cốn".
+    assert_eq!(typed("cooAn "), "cô An ");
 }
