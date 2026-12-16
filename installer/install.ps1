@@ -45,6 +45,7 @@ function Install-MachinePart {
     Invoke-Regsvr32 $dll
     Remove-OldFiles
     [void](Remove-OldInstall)
+    Set-MachinePartDone $dll
     Write-Host "$AppName installed for this computer: $dll"
 }
 

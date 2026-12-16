@@ -383,7 +383,21 @@ function Remove-OldFiles {
 # Whether the machine part of the package in $from is installed as it is:
 # every file the same, the DLLs registered, nothing queued for deletion. A
 # second user then installs without administrator rights.
+# Written last by the machine part: the DLL it registered. Registration that
+# stopped halfway leaves the old value or none, and the next install runs the
+# machine part again.
+$MachineKey = 'HKLM:\SOFTWARE\NgoSen'
+function Set-MachinePartDone([string]$dll) {
+    if (-not (Test-Path $MachineKey)) { New-Item $MachineKey | Out-Null }
+    Set-ItemProperty $MachineKey 'InstalledDll' $dll -Type String
+}
+function Remove-MachinePartDone {
+    Remove-Item $MachineKey -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Test-MachinePartCurrent([string]$from) {
+    $done = (Get-ItemProperty $MachineKey -ErrorAction SilentlyContinue).InstalledDll
+    if (-not $done -or $done -ne (Get-RegisteredDll)) { return $false }
     # The profile itself, with the US layout under it: unregistering can
     # leave the TIP's empty keys behind.
     $profileKey = "HKLM:\SOFTWARE\Microsoft\CTF\TIP\$Clsid\LanguageProfile\0x0000042a\$ProfileId"
@@ -806,7 +820,11 @@ $SettingsFiles = @($SettingsExe, "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Ab
     'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
     'System.Runtime.CompilerServices.Unsafe.dll',
     'WPF-UI-LICENSE.md', 'WPF-UI-ThirdPartyNotices.txt', 'NET-PACKAGES-LICENSE.txt', $TrayExe)
-$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk"
+# The user's own Start menu entry. Looked up when used: an account with no
+# Start menu (SYSTEM) still runs the machine part.
+function Get-ShortcutPath {
+    Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk"
+}
 # Apps in an app container (Start search) read the settings only when the key
 # lets ALL APPLICATION PACKAGES read it (measured 2026-12-09).
 $AppPackagesSid = 'S-1-15-2-1'
@@ -960,7 +978,7 @@ function Install-SettingsWindow([string]$from) {
 # The Start menu entry of the settings window, in the user's own menu.
 function New-SettingsShortcut {
     $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut($Shortcut)
+    $link = $shell.CreateShortcut((Get-ShortcutPath))
     $link.TargetPath = Join-Path $Dest $SettingsExe
     $link.WorkingDirectory = $Dest
     $link.Description = "$AppName - C$([char]0xE0)i $([char]0x111)$([char]0x1EB7)t"
@@ -980,7 +998,8 @@ function Start-Tray {
 # The user's own entries: the tray's start at sign-in and the shortcut.
 function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
-    Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
+    $shortcut = Get-ShortcutPath
+    if ($shortcut) { Remove-Item $shortcut -Force -ErrorAction SilentlyContinue }
 }
 
 function Remove-SettingsWindow {
