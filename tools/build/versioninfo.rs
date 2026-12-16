@@ -59,6 +59,8 @@ END
     };
     let windres = format!("{arch}-w64-mingw32-windres");
     println!("cargo:rerun-if-env-changed=WINGOSEN_VERSIONINFO");
+    // A compiler added to PATH later is found on the next build.
+    println!("cargo:rerun-if-env-changed=PATH");
     // tools/build/build.sh requires the resource; a type check elsewhere
     // (no link, maybe no llvm-mingw) goes on without it.
     let required = std::env::var("WINGOSEN_VERSIONINFO").as_deref() == Ok("required");
