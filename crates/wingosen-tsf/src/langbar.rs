@@ -187,7 +187,7 @@ impl ModeButton {
                         }
                     }
                     // The menu says which charset is on, as it is easy to forget.
-                    let label = HSTRING::from(format!("Bảng mã: {current}"));
+                    let label = HSTRING::from(charset_label(current));
                     if AppendMenuW(menu, MF_POPUP, charsets.0 as usize, &label).is_err() {
                         let _ = DestroyMenu(charsets);
                     }
@@ -299,7 +299,7 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                     }
                 }
                 let current = config::output_charset();
-                let name: Vec<u16> = format!("Bảng mã: {current}").encode_utf16().collect();
+                let name: Vec<u16> = charset_label(current).encode_utf16().collect();
                 let mut sub = None;
                 unsafe {
                     menu.AddMenuItem(0, TF_LBMENUF_SUBMENU, HBITMAP::default(), HBITMAP::default(), &name, &mut sub)?
@@ -629,5 +629,15 @@ fn show_later(text: String, icon: MESSAGEBOX_STYLE) {
     PENDING.with(|p| *p.borrow_mut() = Some((text, icon)));
     unsafe {
         SetTimer(None, 0, 10, Some(fire));
+    }
+}
+
+/// The charset submenu's label: the charset this app types in. A console
+/// types Unicode whatever is saved; the check mark stays on the saved one.
+fn charset_label(saved: &str) -> String {
+    if config::console_host() && saved != "Unicode" {
+        format!("Bảng mã: Unicode ở dòng lệnh ({saved} ở app khác)")
+    } else {
+        format!("Bảng mã: {saved}")
     }
 }
