@@ -133,8 +133,9 @@ namespace NgoSen.Settings
             {
                 k.SetValue(name, saved.After, spec.Dword ? RegistryValueKind.DWord : RegistryValueKind.String);
                 // The one switch alone decides from now on; Undo puts the
-                // earlier value back with it.
-                if (name == Capitals && Raw(KeyPath, OldLineStart) != null)
+                // earlier value back with it, and is withdrawn if an older
+                // input method's menu writes it again.
+                if (name == Capitals)
                 {
                     saved.Also = new Saved { Path = KeyPath, Name = OldLineStart, Before = Raw(KeyPath, OldLineStart), Kind = Kind(KeyPath, OldLineStart) };
                     k.DeleteValue(OldLineStart, false);

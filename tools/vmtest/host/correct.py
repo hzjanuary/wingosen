@@ -64,6 +64,16 @@ def read_guest():
 CLICK_SECONDS = 0.15 + 0.06 + 0.3
 
 
+CAPITAL_KEYS = ('AutoCapitalizeAfterPunctuation', 'CapitalizeStartOfText')
+
+
+def capitals_on(overrides, read):
+    """Whether the input method will capitalize during the run: either key at 1
+    (wingosen_typing::capital_options), after the run's --set values
+    (`overrides`, lowercased names) over what `read` gives for the VM."""
+    return any(overrides.get(k.lower(), read(k)) == '1' for k in CAPITAL_KEYS)
+
+
 def same_text(got, want):
     # Some apps end the copied text with a line break; the typed text never
     # does. Line breaks within it are copied as CRLF.
@@ -174,15 +184,15 @@ def main():
         ap.error('--cases symbols sets DoubleHyphenToEmDash and needs Macros on: neither takes --set')
     # Either key turns on capitals at the start of a field and after a
     # sentence (one switch, as on Linux); the cases expect neither.
-    capital_keys = ('AutoCapitalizeAfterPunctuation', 'CapitalizeStartOfText')
-    capitals_set = any(v.split('=')[0].lower() in [k.lower() for k in capital_keys] for v in a.set or [])
+    overrides = {v.split('=')[0].lower(): v.split('=', 1)[1] for v in a.set or [] if '=' in v}
+    capitals_set = any(k.lower() in overrides for k in CAPITAL_KEYS)
     if a.cases == 'symbols' and capitals_set:
         ap.error('--cases symbols needs capitals off: it takes no --set for them')
     if a.cases == 'symbols' and not set(a.apps.split(',')) <= SYMBOL_APPS:
         # Only routes that replace them; others type the keys as they are.
         ap.error(f'--cases symbols takes these apps only: {",".join(sorted(SYMBOL_APPS))}')
-    if not capitals_set and any(ime.setting(k) not in ('', '0') for k in capital_keys):
-        ap.error(f'--cases {a.cases} needs AutoCapitalizeAfterPunctuation and CapitalizeStartOfText unset or 0 on the VM')
+    if capitals_on(overrides, ime.setting):
+        ap.error(f'--cases {a.cases} needs AutoCapitalizeAfterPunctuation and CapitalizeStartOfText off on the VM')
     settings = ime.parse_settings(a.set)
     # The guess suites are the same keys with Đoán dấu's switches on and off:
     # guess-off is the control of guess. GATED suites rely on words shown as
