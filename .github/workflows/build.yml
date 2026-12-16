@@ -53,6 +53,8 @@ jobs:
         run: test "v$(tools/version.sh)" = "$GITHUB_REF_NAME"
       - name: Package
         run: |
+          PACKAGE_STAMP="$(date -u +%Y%m%d%H%M)-ci$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          export PACKAGE_STAMP
           out=$(tools/package.sh | tail -1)
           echo "PACKAGE=$out" >> "$GITHUB_ENV"
           echo "SETUP=$PWD/dist/NgoSen-Setup-$(tools/version.sh).exe" >> "$GITHUB_ENV"
@@ -91,15 +93,14 @@ jobs:
           # The tag must still name the commit that was built.
           tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
           test "$tagged" = "$GITHUB_SHA" || { echo "tag $GITHUB_REF_NAME moved to $tagged, built $GITHUB_SHA" >&2; exit 1; }
-          # A retry completes the draft an earlier attempt left; a published release is never changed.
-          draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
-          case $draft in
-            none)
-              gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-                --title "Ngó Sen ${GITHUB_REF_NAME#v}" --notes "Draft: notes to be written." \
-                NgoSen-Setup-*.exe SHA256SUMS ;;
-            true)
-              gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber NgoSen-Setup-*.exe SHA256SUMS ;;
-            *)
-              echo "release $GITHUB_REF_NAME is published already" >&2; exit 1 ;;
-          esac
+          # Created only when GitHub confirms there is none: an existing
+          # release, draft or not, is never changed here. A failed attempt's
+          # draft is deleted by hand before running the job again.
+          if out=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" 2>&1); then
+            echo "release $GITHUB_REF_NAME exists already; delete the draft to make it again" >&2; exit 1
+          elif [ "$out" != "release not found" ]; then
+            echo "could not look up release $GITHUB_REF_NAME: $out" >&2; exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Ngó Sen ${GITHUB_REF_NAME#v}" --notes "Draft: notes to be written." \
+            NgoSen-Setup-*.exe SHA256SUMS

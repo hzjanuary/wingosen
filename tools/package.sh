@@ -8,7 +8,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 command -v python3 >/dev/null || { echo "python3 is needed to collect the licenses" >&2; exit 1; }
 "$root/tools/build/build.sh" all >/dev/null
 "$root/tools/build/settings.sh" >/dev/null
-stamp=$(date -u +%Y%m%d%H%M)
+# PACKAGE_STAMP: set by CI, where two builds can package in the same minute.
+stamp=${PACKAGE_STAMP:-$(date -u +%Y%m%d%H%M)}
+[[ $stamp =~ ^[A-Za-z0-9-]+$ ]] || { echo "bad PACKAGE_STAMP: '$stamp'" >&2; exit 1; }
 ver=$("$root/tools/version.sh")
 out="$root/dist/ngosen-$ver-$stamp"
 mkdir -p "$out"
