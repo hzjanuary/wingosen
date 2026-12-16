@@ -429,8 +429,10 @@ impl Word {
         let whole = !self.committed.chars().next_back().is_some_and(is_word_char)
             && !self.lead.chars().next().is_some_and(joins_word);
         let line = self.line_macros || !self.ending_line;
-        let want = (macros::generation(), whole && !self.found_start && !self.joined && line, self.chat);
         let legacy = self.legacy();
+        // A word end armed before a switch to a legacy charset must not
+        // carry chat abbreviations into the new engine.
+        let want = (macros::generation(), whole && !self.found_start && !self.joined && line, self.chat && !legacy);
         let typing = self.typing.as_mut().expect("made above");
         if self.options_given != Some(self.options) {
             // Punctuation or Enter after a word's Space leaves the word as the
@@ -625,6 +627,9 @@ impl Word {
         self.typing = None;
         self.built_with = None;
         self.macros_given = None;
+        // Until the next engine is built, the word read at the caret splits
+        // as the current settings do.
+        WORD_LETTERS.with(|w| *w.borrow_mut() = None);
     }
 
     /// Whether this word types with settings other than `new`, or with lists

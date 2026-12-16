@@ -7,6 +7,8 @@ use std::sync::{Mutex, PoisonError};
 use wingosen_typing::{TypingSettings, Word, set_settings, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
+/// Chat abbreviations are on or off for the whole process too.
+static CHAT: Mutex<()> = Mutex::new(());
 
 /// Types `keys` as the in-place route does, with `charset` set.
 fn typed(charset: &str, keys: &str) -> String {
@@ -14,8 +16,15 @@ fn typed(charset: &str, keys: &str) -> String {
     set_settings(TypingSettings { output_charset: charset.to_string(), ..TypingSettings::default() });
     let mut w = Word::new();
     let mut doc = String::new();
+    type_into(&mut w, &mut doc, keys);
+    set_settings(TypingSettings::default());
+    doc
+}
+
+/// Types `keys` with the word `w` at the end of `doc`, in place.
+fn type_into(w: &mut Word, doc: &mut String, keys: &str) {
     for ch in keys.chars() {
-        let before = trailing_word(&doc).unwrap_or("").to_string();
+        let before = trailing_word(doc).unwrap_or("").to_string();
         let end = w.is_word_end(ch);
         w.set_gives_back(end);
         let rewrite = if end { w.end_changes(ch) } else { w.would_change(ch) };
@@ -26,10 +35,8 @@ fn typed(charset: &str, keys: &str) -> String {
         } else {
             doc.push(ch);
         }
-        w.sync(trailing_word(&doc).unwrap_or(""));
+        w.sync(trailing_word(doc).unwrap_or(""));
     }
-    set_settings(TypingSettings::default());
-    doc
 }
 
 /// Types `keys` as a composition route does (Word, Chromium): each word is
@@ -94,6 +101,7 @@ fn composed_words() {
 fn legacy_charsets_make_no_edit_backspace_cannot_undo() {
     // The core takes nothing back in a legacy charset: a chat abbreviation
     // expanded at Space would stay, so it is not expanded.
+    let _chat = CHAT.lock().unwrap_or_else(PoisonError::into_inner);
     wingosen_typing::set_chat_shorthand(true, None);
     let legacy = typed("TCVN3 (ABC)", "ko ");
     let unicode = typed("Unicode", "ko ");
@@ -138,4 +146,39 @@ fn a_word_keeps_its_charsets_letters_until_it_reloads() {
     set_settings(TypingSettings::default());
     assert!(kept, "U+00AD stays a letter for the TCVN3 word");
     assert!(!copyright, "U+00A9 is no letter for a Unicode word");
+}
+
+#[test]
+fn a_reload_splits_words_as_the_new_charset_does() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    set_settings(TypingSettings { output_charset: "TCVN3 (ABC)".to_string(), ..TypingSettings::default() });
+    let mut w = Word::new();
+    w.type_key('a', "");
+    set_settings(TypingSettings::default());
+    w.reload();
+    // Before any key builds the next engine: the caret may be read first.
+    let copyright = wingosen_typing::is_word_char('\u{a9}');
+    assert!(!copyright);
+}
+
+#[test]
+fn no_chat_abbreviation_reaches_a_word_switched_to_a_legacy_charset() {
+    let _chat = CHAT.lock().unwrap_or_else(PoisonError::into_inner);
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    wingosen_typing::set_chat_shorthand(true, None);
+    set_settings(TypingSettings::default());
+    let mut w = Word::new();
+    let mut doc = String::new();
+    type_into(&mut w, &mut doc, "ko ");
+    set_settings(TypingSettings { output_charset: "TCVN3 (ABC)".to_string(), ..TypingSettings::default() });
+    w.reload();
+    let mut switched = String::new();
+    type_into(&mut w, &mut switched, "ddky");
+    let mut fresh_word = Word::new();
+    let mut fresh = String::new();
+    type_into(&mut fresh_word, &mut fresh, "ddky");
+    wingosen_typing::set_chat_shorthand(false, None);
+    set_settings(TypingSettings::default());
+    assert_eq!(doc, "không ");
+    assert_eq!(switched, fresh);
 }
