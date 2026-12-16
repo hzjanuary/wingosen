@@ -89,3 +89,40 @@ fn composed_words() {
     assert_eq!(composed("TCVN3 (ABC)", "ddoongf trais nuwowcs "), "\u{ae}\u{e5}ng tr\u{b8}i n\u{ad}\u{ed}c ");
     assert_eq!(composed("VNI Windows", "ddoongf trais nuwowcs "), "\u{f1}o\u{e0}ng tra\u{f9}i n\u{f6}\u{f4}\u{f9}c ");
 }
+
+#[test]
+fn legacy_charsets_make_no_edit_backspace_cannot_undo() {
+    // The core takes nothing back in a legacy charset: a chat abbreviation
+    // expanded at Space would stay, so it is not expanded.
+    wingosen_typing::set_chat_shorthand(true, None);
+    let legacy = typed("TCVN3 (ABC)", "ko ");
+    let unicode = typed("Unicode", "ko ");
+    wingosen_typing::set_chat_shorthand(false, None);
+    assert_eq!(unicode, "không ", "the abbreviation expands in Unicode");
+    assert_eq!(legacy, "ko ");
+}
+
+#[test]
+fn guessing_is_off_in_legacy_charsets() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    set_settings(TypingSettings { output_charset: "VNI Windows".to_string(), ..TypingSettings::default() });
+    let dir = std::env::temp_dir().join(format!("wingosen-charset-guess-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = wingosen_typing::Store::open_shared(std::sync::Arc::new(include_bytes!("data/tiny.timsen").to_vec()), &[], dir.join("learned")).unwrap();
+    let mut w = Word::new();
+    w.set_guess(Some(&store));
+    w.type_key('a', "");
+    let guesses = w.guesses();
+    set_settings(TypingSettings::default());
+    assert!(!guesses);
+}
+
+#[test]
+fn legacy_letters_stay_letters_after_a_switch_back() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    set_settings(TypingSettings { output_charset: "TCVN3 (ABC)".to_string(), ..TypingSettings::default() });
+    set_settings(TypingSettings::default());
+    // Another thread's word may still be writing TCVN3 until it reloads.
+    assert!(wingosen_typing::is_word_char('\u{ad}'));
+}

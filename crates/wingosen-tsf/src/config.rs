@@ -379,12 +379,15 @@ pub fn output_charset() -> &'static str {
 }
 
 /// Whether this process hosts consoles (conhost, OpenConsole, Windows
-/// Terminal), which always get Unicode.
+/// Terminal, ConsoleProcs such as Alacritty), which always get Unicode. A
+/// terminal inside another app (VS Code's) shares that app's charset.
 fn console_host() -> bool {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
         .is_some_and(|n| matches!(n.as_str(), "conhost.exe" | "openconsole.exe" | "windowsterminal.exe"))
+        // Terminals the service types into as consoles (ConsoleProcs).
+        || listed_console()
 }
 
 pub fn input_method() -> &'static str {
