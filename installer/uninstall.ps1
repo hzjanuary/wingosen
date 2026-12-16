@@ -75,7 +75,9 @@ $code = $ExitFailed
 try {
     $elevated = Test-Elevated
     if (-not $elevated -or -not (Test-OtherAccount)) {
-        Stop-SettingsWindow
+        # Best effort: a window this user cannot stop is stopped again by
+        # the machine part, which needs it closed.
+        try { Stop-SettingsWindow } catch { Write-Host "$_" -ForegroundColor Yellow }
         Uninstall-UserPart
     } else {
         # Elevated with another account's password: that account's keyboards
