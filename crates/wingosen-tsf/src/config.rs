@@ -382,6 +382,11 @@ pub fn restore_on() -> bool {
     dword_value(&w!("AutoNonVnRestore")) != Some(0)
 }
 
+/// EnableDictionary, for the menus: on only at 1, as on Linux.
+pub fn dictionary_on() -> bool {
+    dword_value(&w!("EnableDictionary")) == Some(1)
+}
+
 /// CapitalizeMacros: a macro typed with a capital comes out capitalized.
 pub fn capitalize_macros_on() -> bool {
     wingosen_typing::capitalize_macros(dword_value(&w!("CapitalizeMacros")))
@@ -478,11 +483,40 @@ pub fn load_macros() {
 /// The table's lines; none when the subkey is missing, unreadable or too
 /// large. The text is never logged.
 fn macro_lines() -> Vec<String> {
+    multi_sz(w!("Software\\NgoSen\\Macros"), w!("Table"))
+}
+
+/// Most words EnableDictionary adds: a mistaken paste stays cheap to build.
+const MAX_DICTIONARY_WORDS: usize = 10_000;
+
+/// DictionaryWords: words counted as Vietnamese on top of the core's list
+/// while EnableDictionary is 1 (off unless 1, as on Linux). A REG_MULTI_SZ in
+/// the main key, which app containers such as Start search read too. Only
+/// words of letters are kept; the words are never logged.
+pub fn dictionary_words() -> Vec<String> {
+    if dword_value(&w!("EnableDictionary")) != Some(1) {
+        return Vec::new();
+    }
+    let mut words: Vec<String> = multi_sz(w!("Software\\NgoSen"), w!("DictionaryWords"))
+        .into_iter()
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| !w.is_empty() && w.chars().all(char::is_alphabetic))
+        .take(MAX_DICTIONARY_WORDS)
+        .collect();
+    words.sort();
+    words.dedup();
+    log(&format!("dictionary: {} words added", words.len()));
+    words
+}
+
+/// A REG_MULTI_SZ value of HKCU's `key`; none when missing, unreadable or
+/// too large.
+fn multi_sz(key: windows_core::PCWSTR, value: windows_core::PCWSTR) -> Vec<String> {
     let read = |buf: Option<&mut [u16]>, size: &mut u32| unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\NgoSen\\Macros"),
-            w!("Table"),
+            key,
+            value,
             RRF_RT_REG_MULTI_SZ,
             None,
             buf.map(|b| b.as_mut_ptr().cast()),
@@ -495,7 +529,7 @@ fn macro_lines() -> Vec<String> {
     }
     let units = size as usize / 2;
     if units > MAX_TABLE_UNITS {
-        log("macros: the table is too large, left out");
+        log("a multi-string value is too large, left out");
         return Vec::new();
     }
     // The value may grow between the two reads: room for some more.

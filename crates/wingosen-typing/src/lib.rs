@@ -26,7 +26,7 @@ pub use convert::{
 };
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
-pub use lists::{lists, preload_lists};
+pub use lists::{lists, lists_generation, preload_lists, set_dictionary_words};
 pub use macros::{
     KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz, symbol_key,
     symbol_keys_on, symbol_text, valid_abbreviation, valid_text,
@@ -107,6 +107,8 @@ pub struct Word {
     typing: Option<Typing>,
     /// The settings `typing` was made with.
     built_with: Option<TypingSettings>,
+    /// `lists_generation()` when the engine was built.
+    lists_built: u64,
     /// The macros generation `typing` was last given, whether they were on
     /// (a locked start turns them off, see `typing`), and whether the chat
     /// abbreviations were.
@@ -288,6 +290,7 @@ impl Word {
         Self {
             typing: None,
             built_with: None,
+            lists_built: 0,
             macros_given: None,
             shown: String::new(),
             out: String::new(),
@@ -340,7 +343,8 @@ impl Word {
     fn typing(&mut self) -> &mut Typing {
         if self.typing.is_none() {
             let settings = settings();
-            self.typing = Some(Typing::new(&settings, lists()));
+            self.lists_built = lists::lists_generation();
+            self.typing = Some(Typing::new(&settings, &lists()));
             self.built_with = Some(settings);
             self.macros_given = None;
             self.options_given = None;
@@ -545,11 +549,12 @@ impl Word {
         self.macros_given = None;
     }
 
-    /// Whether this word types with settings other than `new`. Each word
+    /// Whether this word types with settings other than `new`, or with lists
+    /// from before the dictionary words changed. Each word
     /// compares with its own: another input thread in the process may have
     /// taken up `new` already. False before the first key.
     pub fn built_for_other(&self, new: &TypingSettings) -> bool {
-        self.built_with.as_ref().is_some_and(|s| s != new)
+        self.built_with.as_ref().is_some_and(|s| s != new || self.lists_built != lists::lists_generation())
     }
 
     /// Whether the input method builds words with `ch` though it is not a
@@ -1851,7 +1856,7 @@ mod tests {
     fn word_with(input_method: &str) -> Word {
         let settings = TypingSettings { input_method: input_method.into(), ..TypingSettings::default() };
         let mut w = Word::new();
-        w.typing = Some(Typing::new(&settings, lists()));
+        w.typing = Some(Typing::new(&settings, &lists()));
         w
     }
 
@@ -1899,7 +1904,7 @@ mod tests {
         let mut out = String::new();
         let words: Vec<&str> = keys.split(' ').collect();
         for (i, word) in words.iter().enumerate() {
-            let mut t = Typing::new(&settings(), lists());
+            let mut t = Typing::new(&settings(), &lists());
             for ch in word.chars() {
                 t.key(Key::Char(ch));
                 out.push_str(&t.take_commit());

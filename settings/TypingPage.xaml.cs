@@ -41,6 +41,9 @@ namespace NgoSen.Settings
             ShowBracketsFor(Store.Get("InputMethod"));
             Slash.IsChecked = Store.Get("RawWordAfterSlash") == "1";
             Restore.IsChecked = Store.Get("AutoNonVnRestore") == "1";
+            Dict.IsChecked = Store.Get("EnableDictionary") == "1";
+            DictList.ItemsSource = Store.GetDictionaryWords();
+            DictNeedsRestore.Visibility = Restore.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
             Period.IsChecked = Store.Get("DoubleSpaceToPeriod") == "1";
             Dash.IsChecked = Store.Get("DoubleHyphenToEmDash") == "1";
             Sentence.IsChecked = Store.Get(Store.Capitals) == "1";
@@ -91,8 +94,67 @@ namespace NgoSen.Settings
         void OnSlash(object sender, RoutedEventArgs e) =>
             Save("RawWordAfterSlash", Slash.IsChecked == true ? "1" : "0", "Gõ nguyên chữ bắt đầu bằng /");
 
-        void OnRestore(object sender, RoutedEventArgs e) =>
+        void OnRestore(object sender, RoutedEventArgs e)
+        {
+            DictNeedsRestore.Visibility = Restore.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
             Save("AutoNonVnRestore", Restore.IsChecked == true ? "1" : "0", "Tự khôi phục từ gõ sai");
+        }
+
+        void OnDict(object sender, RoutedEventArgs e) =>
+            Save("EnableDictionary", Dict.IsChecked == true ? "1" : "0", "Từ điển tuỳ chỉnh");
+
+        /// The word in the box, made ready to store, or null with why not.
+        string DictCandidate(out string why)
+        {
+            var word = DictWord.Text.Trim().ToLowerInvariant();
+            why = null;
+            if (word.Length == 0) return null;
+            if (!word.All(char.IsLetter)) { why = "Chỉ gõ một chữ, không dấu cách, số hay dấu câu."; return null; }
+            if (Store.GetDictionaryWords().Contains(word)) { why = $"“{word}” đã có trong danh sách."; return null; }
+            return word;
+        }
+
+        void OnDictWordChanged(object sender, TextChangedEventArgs e)
+        {
+            var word = DictCandidate(out var why);
+            DictAdd.IsEnabled = word != null;
+            DictHint.Text = why ?? "";
+            DictHint.Visibility = why == null ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        void OnDictWordKey(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Enter && DictAdd.IsEnabled) { OnDictAdd(sender, e); e.Handled = true; }
+            else if (e.Key == System.Windows.Input.Key.Escape) { DictWord.Text = ""; e.Handled = true; }
+        }
+
+        void OnDictAdd(object sender, RoutedEventArgs e)
+        {
+            var word = DictCandidate(out _);
+            if (word == null) return;
+            var next = Store.GetDictionaryWords().Append(word).OrderBy(w => w, System.StringComparer.Ordinal).ToArray();
+            if (SaveDict(next, $"Đã thêm “{word}” vào từ điển.")) DictWord.Text = "";
+        }
+
+        void OnDictDelete(object sender, RoutedEventArgs e)
+        {
+            if (((FrameworkElement)sender).DataContext is not string word) return;
+            SaveDict(Store.GetDictionaryWords().Where(w => w != word).ToArray(), $"Đã xoá “{word}” khỏi từ điển.");
+        }
+
+        bool SaveDict(string[] words, string done)
+        {
+            Saved saved;
+            try { saved = Store.SetDictionaryWords(words); }
+            catch (System.Exception ex) when (Store.IsWriteError(ex))
+            {
+                MainWindow.ShowError("Không lưu được từ điển: Windows không cho ghi cài đặt.");
+                return false;
+            }
+            DictList.ItemsSource = words;
+            MainWindow.ShowDone(done, saved);
+            return true;
+        }
 
         void OnPeriod(object sender, RoutedEventArgs e) =>
             Save("DoubleSpaceToPeriod", Period.IsChecked == true ? "1" : "0", "Hai dấu cách ra dấu chấm");

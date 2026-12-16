@@ -85,6 +85,7 @@ namespace NgoSen.Settings
             ["Macros"] = "Gõ tắt",
             ["CapitalizeMacros"] = "Viết hoa theo chữ tắt",
             ["AutoNonVnRestore"] = "Tự khôi phục từ gõ sai",
+            ["EnableDictionary"] = "Từ điển tuỳ chỉnh",
             [Store.CapitalsCommand] = "Tự viết hoa",
             ["AutoCapitalizeAfterPunctuation"] = "Viết hoa sau dấu câu",
             ["CapitalizeStartOfText"] = "Viết hoa đầu dòng",

@@ -78,6 +78,7 @@ const MENU_CAPITALS: usize = 5;
 const MENU_CAP_MACROS: usize = 6;
 const MENU_SAVE_LOG: usize = 7;
 const MENU_RESTORE: usize = 8;
+const MENU_DICTIONARY: usize = 9;
 const MENU_METHOD: usize = 100;
 
 struct App {
@@ -640,6 +641,9 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         // Unset means on, as the DLL reads it.
         let restore = if sys::dword(w!("AutoNonVnRestore")) != Some(0) { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, restore, MENU_RESTORE, w!("Tự khôi phục từ gõ sai"));
+        // On only at 1, as the DLL reads it.
+        let dictionary = if sys::dword(w!("EnableDictionary")) == Some(1) { MF_STRING | MF_CHECKED } else { MF_STRING };
+        let _ = AppendMenuW(menu, dictionary, MENU_DICTIONARY, w!("Từ điển tuỳ chỉnh"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt…"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG, w!("Lưu nhật ký gõ"));
@@ -669,6 +673,7 @@ fn select(id: usize) {
         MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
         MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
         MENU_RESTORE => run_settings(&["--menu-toggle", "AutoNonVnRestore"]),
+        MENU_DICTIONARY => run_settings(&["--menu-toggle", "EnableDictionary"]),
         MENU_CAP_MACROS => run_settings(&["--menu-toggle", "CapitalizeMacros"]),
         id if id >= MENU_METHOD => {
             if let Some(name) = methods::offered().nth(id - MENU_METHOD) {

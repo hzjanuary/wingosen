@@ -99,6 +99,58 @@
                          AutomationProperties.LabeledBy="{Binding ElementName=RestoreLabel}" />
       </ui:CardControl>
 
+      <!-- EnableDictionary, the Linux option, off by default as there; DictionaryWords adds to the built-in list. -->
+      <ui:Card Padding="16,12" Margin="0,4,0,0">
+        <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,12,0">
+              <TextBlock x:Name="DictLabel" Text="Từ điển tuỳ chỉnh" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+              <TextBlock Text="Chữ thêm vào đây được coi là tiếng Việt, không bị trả về phím đã gõ. Đoán dấu cũng dùng danh sách này." FontSize="12" TextWrapping="Wrap"
+                         Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+              <TextBlock x:Name="DictNeedsRestore" Text="Cần bật Tự khôi phục từ gõ sai thì từ điển mới có tác dụng." FontSize="12" TextWrapping="Wrap"
+                         Visibility="Collapsed" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <ui:ToggleSwitch x:Name="Dict" Grid.Column="1" VerticalAlignment="Center" Checked="OnDict" Unchecked="OnDict"
+                             AutomationProperties.LabeledBy="{Binding ElementName=DictLabel}" />
+          </Grid>
+          <Grid Margin="0,8,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <ui:TextBox x:Name="DictWord" PlaceholderText="Chữ cần thêm, vd. roé" MaxLength="10" Margin="0,0,8,0"
+                        FontSize="{StaticResource TypedFontSize}" KeyDown="OnDictWordKey" TextChanged="OnDictWordChanged"
+                        AutomationProperties.Name="Chữ cần thêm vào từ điển" />
+            <ui:Button x:Name="DictAdd" Grid.Column="1" Content="Thêm" MinWidth="80" Click="OnDictAdd" IsEnabled="False" />
+          </Grid>
+          <TextBlock x:Name="DictHint" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"
+                     Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          <ItemsControl x:Name="DictList" Focusable="False" Margin="0,8,0,0"
+                        KeyboardNavigation.TabNavigation="Continue" AutomationProperties.Name="Chữ đã thêm vào từ điển">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" Padding="0,6">
+                  <Grid MinHeight="32">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding}" FontSize="{StaticResource TypedFontSize}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" Margin="0,0,12,0"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <ui:Button Grid.Column="1" Content="Xoá" MinWidth="80" VerticalAlignment="Center" Click="OnDictDelete" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ui:Card>
+
       <!-- DoubleSpaceToPeriod and DoubleHyphenToEmDash, the Linux options, off by default as there. -->
       <ui:CardControl Focusable="False" Padding="16,12" Margin="0,4,0,4">
         <ui:CardControl.Header>

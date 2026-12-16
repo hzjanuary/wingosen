@@ -145,6 +145,24 @@ namespace NgoSen.Settings
             return saved;
         }
 
+        const string DictionaryName = "DictionaryWords";
+
+        /// Words EnableDictionary adds, one per entry, in the main key: they
+        /// are not secret, so Start search types with them too.
+        public static string[] GetDictionaryWords() => Raw(KeyPath, DictionaryName) as string[] ?? new string[0];
+
+        /// Saves the added words and returns what Undo needs.
+        public static Saved SetDictionaryWords(string[] words)
+        {
+            var saved = new Saved { Path = KeyPath, Name = DictionaryName, Before = Raw(KeyPath, DictionaryName), Kind = Kind(KeyPath, DictionaryName) };
+            var kept = words.Where(w => w.Length > 0 && w.IndexOf('\0') < 0).ToArray();
+            using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
+                k.SetValue(DictionaryName, kept, RegistryValueKind.MultiString);
+            saved.After = kept;
+            saved.Applied = Tsf.NotifySettingsChanged();
+            return saved;
+        }
+
         /// The macro table as stored: lines of "abbreviation<TAB>text".
         public static string[] GetMacroLines() => Raw(MacrosPath, TableName) as string[] ?? new string[0];
 

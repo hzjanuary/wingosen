@@ -9,7 +9,7 @@ fn main() {
         println!("drop_kept_tail={drop}");
         for w in ["issue", "thiss", "dduowjcd", "coongty", "test", "tesst", "google", "vieetj", "office", "status"] {
             for end in [' ', '.', ','] {
-                let mut t = Typing::new(&Settings::default(), lists);
+                let mut t = Typing::new(&Settings::default(), &lists);
                 for c in w.chars() {
                     t.key(Key::Char(c));
                 }

@@ -4771,6 +4771,8 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     wingosen_typing::set_raw_after_slash(config::raw_after_slash());
                     config::load_macros();
                     wingosen_typing::preload_lists();
+                    // Built here when there are words: about 45 ms, once.
+                    wingosen_typing::set_dictionary_words(&config::dictionary_words());
                     preload_store_if_used(inner.guess);
                     inner.word.reload();
                 }
@@ -5254,6 +5256,8 @@ impl TextService_Impl {
         // The option decides whether a composition left open is a word typed
         // as it is: a new value ends the word too.
         let raw_after_slash = config::raw_after_slash();
+        // New words give new lists, which the word below compares with.
+        wingosen_typing::set_dictionary_words(&config::dictionary_words());
         let changed = {
             let inner = self.inner.borrow();
             inner.word.built_for_other(&typing)

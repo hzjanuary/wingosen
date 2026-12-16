@@ -30,6 +30,7 @@ const MENU_MACROS: u32 = 4;
 const MENU_CAPITALS: u32 = 5;
 const MENU_CAP_MACROS: u32 = 6;
 const MENU_RESTORE: u32 = 8;
+const MENU_DICTIONARY: u32 = 9;
 const MENU_SAVE_LOG: u32 = 7;
 /// "Kiểu gõ" items: this plus the input method's place in the list.
 const MENU_METHOD: u32 = 100;
@@ -112,6 +113,7 @@ impl ModeButton {
             MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
             MENU_CAP_MACROS => run_settings(&["--menu-toggle", "CapitalizeMacros"]),
             MENU_RESTORE => run_settings(&["--menu-toggle", "AutoNonVnRestore"]),
+            MENU_DICTIONARY => run_settings(&["--menu-toggle", "EnableDictionary"]),
             MENU_SAVE_LOG => save_log(),
             id if id >= MENU_METHOD => {
                 if let Some(name) = wingosen_typing::offered_input_methods().nth((id - MENU_METHOD) as usize) {
@@ -176,6 +178,8 @@ impl ModeButton {
                 let _ = AppendMenuW(menu, capitals, MENU_CAPITALS as usize, w!("Tự viết hoa"));
                 let restore = if config::restore_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
                 let _ = AppendMenuW(menu, restore, MENU_RESTORE as usize, w!("Tự khôi phục từ gõ sai"));
+                let dictionary = if config::dictionary_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
+                let _ = AppendMenuW(menu, dictionary, MENU_DICTIONARY as usize, w!("Từ điển tuỳ chỉnh"));
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
                 let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS as usize, w!("Cài đặt…"));
             }
@@ -276,6 +280,7 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                 add(MENU_CAP_MACROS, if config::capitalize_macros_on() { TF_LBMENUF_CHECKED } else { 0 }, "Viết hoa theo chữ tắt")?;
                 add(MENU_CAPITALS, if config::capital_options().any() { TF_LBMENUF_CHECKED } else { 0 }, "Tự viết hoa")?;
                 add(MENU_RESTORE, if config::restore_on() { TF_LBMENUF_CHECKED } else { 0 }, "Tự khôi phục từ gõ sai")?;
+                add(MENU_DICTIONARY, if config::dictionary_on() { TF_LBMENUF_CHECKED } else { 0 }, "Từ điển tuỳ chỉnh")?;
                 add(0, TF_LBMENUF_SEPARATOR, "")?;
                 add(MENU_SETTINGS, 0, "Cài đặt…")?;
             }
