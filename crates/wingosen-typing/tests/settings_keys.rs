@@ -256,3 +256,19 @@ fn convert_hotkey_values_are_the_keys_the_input_method_knows() {
     assert_eq!(keys, [None, Some(ConvertKey::CtrlShiftF9), Some(ConvertKey::CtrlAltF9)]);
     assert_eq!(convert_key(Some(&k.default)), None);
 }
+
+#[test]
+fn capital_switch_reads_as_one() {
+    use wingosen_typing::{CapitalOptions, capital_options};
+    let both = CapitalOptions { after_punctuation: true, start_of_text: true };
+    // One switch, as on Linux (ngosen/ngosen#1426): AutoCapitalizeAfterPunctuation
+    // turns on capitals after a sentence and at the start of a line.
+    assert_eq!(capital_options(None, None), CapitalOptions::default());
+    assert_eq!(capital_options(Some(1), None), both);
+    assert_eq!(capital_options(Some(0), Some(0)), CapitalOptions::default());
+    // Someone who had only the start-of-line switch on keeps capitals.
+    assert_eq!(capital_options(None, Some(1)), both);
+    assert_eq!(capital_options(Some(0), Some(1)), both);
+    // The window keeps the one switch only.
+    assert!(keys().iter().all(|k| k.name != "CapitalizeStartOfText"));
+}

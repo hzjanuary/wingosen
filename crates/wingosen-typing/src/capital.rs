@@ -16,6 +16,16 @@ impl CapitalOptions {
     }
 }
 
+/// The options the settings give. One switch, as on Linux
+/// (ngosen/ngosen#1426): AutoCapitalizeAfterPunctuation at 1 turns on both
+/// kinds of capitals. CapitalizeStartOfText, the second switch before, at 1
+/// does the same, so someone who had only it on keeps capitals; the
+/// settings window clears it when the one switch changes.
+pub fn capital_options(after_punctuation: Option<u32>, start_of_text: Option<u32>) -> CapitalOptions {
+    let on = after_punctuation == Some(1) || start_of_text == Some(1);
+    CapitalOptions { after_punctuation: on, start_of_text: on }
+}
+
 /// A key as the tracker sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CapitalKey {
