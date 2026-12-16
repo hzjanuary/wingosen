@@ -66,16 +66,37 @@ function Get-UnsupportedReason([switch]$Install) {
     if (-not [Environment]::Is64BitProcess) {
         return 'Run this script with 64-bit PowerShell: 32-bit PowerShell installs to the wrong places.'
     }
-    $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
-    if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        return 'Run this script as an administrator.'
-    }
     if ($Install) {
         $ndp = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue
         if (-not $ndp -or $ndp.Release -lt 528040) {
             return "$AppName needs .NET Framework 4.8 (Windows 10 version 1903 or later has it): update Windows, then install again."
         }
     }
+}
+
+function Test-Elevated {
+    $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# The install and uninstall are split: the machine part (program files,
+# registration) needs administrator rights, the user part (keyboard list,
+# settings, Ctrl+Shift, shortcut, tray) runs as the user signed in. A
+# standard user elevates with another account's password, and an elevated
+# script would change that account instead.
+# Runs $script with -Machine elevated and returns its exit code, or $null
+# when the rights were refused. Its window stays open only on failure.
+function Invoke-MachinePart([string]$script, [bool]$quiet) {
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Machine')
+    if ($quiet) { $argList += '-Quiet' }
+    $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    try {
+        $p = Start-Process $ps -Verb RunAs -Wait -PassThru -ArgumentList $argList
+    } catch {
+        # The UAC prompt was cancelled.
+        return $null
+    }
+    $p.ExitCode
 }
 
 # The ways of typing that are still behind switches in the service, turned on
@@ -329,6 +350,33 @@ function Remove-OldFiles {
             Where-Object { $current -notcontains $_.FullName } |
             ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
     }
+}
+
+# Whether the machine part of the package in $from is installed as it is:
+# every file the same, the DLLs registered, nothing queued for deletion. A
+# second user then installs without administrator rights.
+function Test-MachinePartCurrent([string]$from) {
+    if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\CTF\TIP\$Clsid")) { return $false }
+    $pairs = @()
+    foreach ($name in $SettingsFiles) {
+        $pairs += , @((Join-Path (Join-Path $from 'settings') $name), (Join-Path $Dest $name))
+    }
+    foreach ($name in $DiacriticsFiles) {
+        $pairs += , @((Join-Path $from $name), (Join-Path $Dest $name))
+    }
+    $src = Get-ChildItem $from -Filter 'ngosen-tsf-*.dll' | Select-Object -First 1
+    if (-not $src) { return $false }
+    $pairs += , @($src.FullName, (Get-RegisteredDll))
+    $src32 = Get-ChildItem $from -Filter 'ngosen-tsf32-*.dll' | Select-Object -First 1
+    if ($src32 -and (Test-Path $Regsvr32x86)) { $pairs += , @($src32.FullName, (Get-RegisteredDll -X86)) }
+    $pending = Get-PendingRestartPaths
+    foreach ($pair in $pairs) {
+        $new, $installed = $pair
+        if (-not $installed -or -not (Test-Path -LiteralPath $new) -or -not (Test-Path -LiteralPath $installed)) { return $false }
+        if ($pending -contains $installed) { return $false }
+        if ((Get-FileHash -LiteralPath $new).Hash -ne (Get-FileHash -LiteralPath $installed).Hash) { return $false }
+    }
+    $true
 }
 
 # English and Vietnamese are switched by Windows, between its English
@@ -874,6 +922,10 @@ function Install-SettingsWindow([string]$from) {
             if (-not $keepBackups) { Remove-Item (Join-Path $Dest "$name.bak") -Force -ErrorAction SilentlyContinue }
         }
     }
+}
+
+# The Start menu entry of the settings window, in the user's own menu.
+function New-SettingsShortcut {
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut($Shortcut)
     $link.TargetPath = Join-Path $Dest $SettingsExe
@@ -892,10 +944,14 @@ function Start-Tray {
     if (Test-SignedInUser) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" }
 }
 
-function Remove-SettingsWindow {
-    Stop-SettingsWindow
+# The user's own entries: the tray's start at sign-in and the shortcut.
+function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
     Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
+}
+
+function Remove-SettingsWindow {
+    Stop-SettingsWindow
     # The number left for a restart: the folder cannot go before them.
     $left = 0
     foreach ($name in $SettingsFiles) {

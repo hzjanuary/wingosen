@@ -1,6 +1,9 @@
 # Exits 0 when installed, 3010 when installed but a sign-in is needed first,
 # 2 when refused before anything changed, 1 when it failed (see common.ps1).
-param([switch]$Quiet)
+# Run as the user: it asks for administrator rights only for the machine part
+# (-Machine), and not at all when that part is installed already. Run
+# elevated by the user themselves, it does both parts.
+param([switch]$Quiet, [switch]$Machine)
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
 # from: refused before it is loaded, without changing anything.
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -11,12 +14,14 @@ if (-not [Environment]::Is64BitOperatingSystem) {
 . (Join-Path $PSScriptRoot 'common.ps1')
 $quiet = Test-Quiet $Quiet
 $why = Get-UnsupportedReason -Install
+if (-not $why -and $Machine -and -not (Test-Elevated)) { $why = 'Run this script as an administrator.' }
 if ($why) {
     Write-Host "Not installed: $why" -ForegroundColor Red
     Exit-Installer $ExitRefused $quiet
 }
-$code = $ExitFailed
-try {
+
+# Program files and registration. Throws on failure.
+function Install-MachinePart {
     $src = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf-*.dll' | Select-Object -First 1
     if (-not $src) { throw 'ngosen-tsf-*.dll not found next to install.ps1' }
     $src32 = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf32-*.dll' | Select-Object -First 1
@@ -38,6 +43,13 @@ try {
     $dll = Get-FreeDllPath $Dest $src.Name
     Copy-Item $src.FullName $dll -Force
     Invoke-Regsvr32 $dll
+    Remove-OldFiles
+    [void](Remove-OldInstall)
+    Write-Host "$AppName installed for this computer: $dll"
+}
+
+# What is the signed-in user's own. Returns the exit code.
+function Install-UserPart {
     Move-OldSettings
     Move-OldData
     Set-TestSettings
@@ -54,26 +66,71 @@ try {
     $hotkeys = Get-HotkeyValues
     try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
 
-    Remove-OldFiles
-    [void](Remove-OldInstall)
+    New-SettingsShortcut
     Start-Tray
-    Write-Host "$AppName installed: $dll"
+    Write-Host "$AppName installed for $env:USERNAME."
     if ($hadVietnamese -and -not (Test-SignInPending)) {
         Write-Host 'Ctrl+Shift (or Win+Space) switches between English and Vietnamese. Apps that were already open may need a restart.'
-        $code = $ExitDone
-    } else {
-        # Windows keeps the keyboard layout it loaded when Vietnamese was added
-        # until the next sign-in; until then the number row types Vietnamese letters.
-        Write-Host 'Vietnamese was added to your languages. Restart Windows (or sign out and in) once,' -ForegroundColor Yellow
-        Write-Host 'then Ctrl+Shift (or Win+Space) switches between English and Vietnamese.' -ForegroundColor Yellow
-        $code = $ExitRestart
+        return $ExitDone
     }
-} catch {
-    Write-Host "Install failed: $_" -ForegroundColor Red
-    # The tray program was stopped to replace it; the copy left in place
-    # runs again rather than waiting for the next sign-in.
+    # Windows keeps the keyboard layout it loaded when Vietnamese was added
+    # until the next sign-in; until then the number row types Vietnamese letters.
+    Write-Host 'Vietnamese was added to your languages. Restart Windows (or sign out and in) once,' -ForegroundColor Yellow
+    Write-Host 'then Ctrl+Shift (or Win+Space) switches between English and Vietnamese.' -ForegroundColor Yellow
+    $ExitRestart
+}
+
+# The tray program was stopped to replace its file; the copy left in place
+# runs again rather than waiting for the next sign-in. Not from another
+# account: its Run key is not the user's.
+function Restart-Tray {
+    if ((Test-Elevated) -and -not (Test-SignedInUser)) { return }
     if ((Test-Path (Join-Path $Dest $TrayExe)) -and -not (Get-Process ngosen-tray -ErrorAction SilentlyContinue)) {
         try { Start-Tray } catch { }
     }
+}
+
+if ($Machine) {
+    $code = $ExitFailed
+    try {
+        Install-MachinePart
+        $code = $ExitDone
+    } catch {
+        Write-Host "Install failed: $_" -ForegroundColor Red
+    }
+    # The user part, run after this, starts the tray again.
+    Exit-Installer $code ($quiet -or $code -eq $ExitDone)
+}
+
+$code = $ExitFailed
+try {
+    if (Test-Elevated) {
+        Install-MachinePart
+        if (-not (Test-SignedInUser)) {
+            # Elevated with another account's password: that account's
+            # keyboards and settings are not the ones to change.
+            Write-Host "Not installed for you yet: this window runs as $env:USERNAME, not as the user signed in." -ForegroundColor Yellow
+            Write-Host 'Run install.cmd again from your own account, without administrator rights, to finish.' -ForegroundColor Yellow
+            Exit-Installer $ExitFailed $quiet
+        }
+    } elseif (Test-MachinePartCurrent $PSScriptRoot) {
+        Write-Host "$AppName is installed for this computer already; installing for $env:USERNAME."
+    } else {
+        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'install.ps1') $quiet
+        if ($null -eq $machineCode) {
+            Write-Host 'Not installed: administrator rights are needed to install for this computer.' -ForegroundColor Red
+            Exit-Installer $ExitRefused $quiet
+        }
+        if ($machineCode -ne $ExitDone) {
+            Restart-Tray
+            Write-Host "Not installed: the part for this computer did not finish (exit code $machineCode)." -ForegroundColor Red
+            $code = if ($machineCode -eq $ExitRefused) { $ExitRefused } else { $ExitFailed }
+            Exit-Installer $code $quiet
+        }
+    }
+    $code = Install-UserPart
+} catch {
+    Write-Host "Install failed: $_" -ForegroundColor Red
+    Restart-Tray
 }
 Exit-Installer $code $quiet
