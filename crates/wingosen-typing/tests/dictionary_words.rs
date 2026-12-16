@@ -47,7 +47,7 @@ fn added_words_count_as_vietnamese() {
 }
 
 #[test]
-fn a_word_built_before_new_words_is_built_for_other_lists() {
+fn new_words_change_the_lists_number_once() {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     set_settings(TypingSettings::default());
     set_dictionary_words(&[]);
@@ -58,7 +58,8 @@ fn a_word_built_before_new_words_is_built_for_other_lists() {
     let before = lists_generation();
     set_dictionary_words(&["roé".to_string()]);
     assert_ne!(lists_generation(), before);
-    assert!(w.built_for_other(&settings));
+    // Newer lists alone do not end the word: it takes them up after a reset.
+    assert!(!w.built_for_other(&settings));
     // The same words again change nothing.
     let now = lists_generation();
     set_dictionary_words(&["roé".to_string()]);
@@ -99,7 +100,7 @@ fn stored_words_are_composed_lowercase_letters() {
 }
 
 #[test]
-fn words_published_by_another_thread_wait_for_the_sentence_to_end() {
+fn words_published_by_another_thread_reach_the_next_word_without_guessing() {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     set_settings(TypingSettings::default());
     set_dictionary_words(&[]);
@@ -107,9 +108,34 @@ fn words_published_by_another_thread_wait_for_the_sentence_to_end() {
     assert_eq!(typed_in(&mut w, "tooi "), "tôi ");
     // As the preload thread does after activation: no settings reload.
     std::thread::spawn(|| set_dictionary_words(&["roé".to_string()])).join().unwrap();
-    // Not mid-sentence: the next focus change or click takes them up.
-    assert_eq!(typed_in(&mut w, "rose "), "rose ");
-    w.reset();
+    // Without Đoán dấu the engine keeps no sentence: the next word takes
+    // them up. With it, the sentence goes on with the old lists (space_slip).
     assert_eq!(typed_in(&mut w, "rose "), "roé ");
+    set_dictionary_words(&[]);
+}
+
+#[test]
+fn words_published_after_a_reset_reach_the_next_word() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    set_settings(TypingSettings::default());
+    set_dictionary_words(&[]);
+    let mut w = Word::new();
+    assert_eq!(typed_in(&mut w, "tooi "), "tôi ");
+    // Back in the app before the worker has finished.
+    w.reset();
+    std::thread::spawn(|| set_dictionary_words(&["roé".to_string()])).join().unwrap();
+    assert_eq!(typed_in(&mut w, "rose "), "roé ");
+    set_dictionary_words(&[]);
+}
+
+#[test]
+fn new_lists_alone_do_not_end_the_word_on_a_settings_save() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    set_settings(TypingSettings::default());
+    set_dictionary_words(&[]);
+    let mut w = Word::new();
+    typed_in(&mut w, "tooi");
+    std::thread::spawn(|| set_dictionary_words(&["roé".to_string()])).join().unwrap();
+    assert!(!w.built_for_other(&TypingSettings::default()));
     set_dictionary_words(&[]);
 }
