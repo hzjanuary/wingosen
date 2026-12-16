@@ -23,6 +23,11 @@
 Var Machine
 Var Stage
 
+; Started with "Run as administrator", the wizard loads plugins (its own
+; pages need nsDialogs) from the plugins folder under the user's temp, as any
+; NSIS wizard does; only the /machine run is kept plugin-free. Refusing such
+; starts would refuse every start on a computer with UAC turned off.
+
 ; Sets $Machine to 1 for "/machine", the elevated run a script asks for, and
 ; makes that run silent. Otherwise refuses 32-bit Windows before anything
 ; changes (the scripts check the rest: ARM64, the Windows version, .NET).
