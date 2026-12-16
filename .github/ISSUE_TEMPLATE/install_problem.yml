@@ -1,0 +1,80 @@
+name: Lỗi cài đặt hoặc cập nhật
+description: Lỗi khi cài, cập nhật, gỡ hoặc Ngó Sen không hiện hay không chạy sau khi cài.
+labels: ['cài đặt']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Nếu mở được cửa sổ cài đặt: "Ngó Sen" → "Kiểm tra máy" → "Chép thông tin máy", rồi dán vào ô bên dưới.
+        Nếu gõ ra sai chữ, dùng form "Báo lỗi".
+
+  - type: dropdown
+    id: step
+    attributes:
+      label: Bạn gặp lỗi ở bước nào?
+      options:
+        - Cài lần đầu
+        - Cập nhật
+        - Gỡ
+        - Sau khi cài, không gõ được / không thấy Ngó Sen
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Cách cài Ngó Sen
+      options:
+        - File cài đặt NgoSen-Setup-<version>.exe
+        - install.cmd trong thư mục ngosen-<version>
+        - Gỡ trong Settings > Apps
+        - uninstall.cmd
+        - Khác
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Thông báo lỗi
+      description: Chép nguyên văn thông báo, hoặc chụp màn hình. Với install.cmd hay uninstall.cmd, dán toàn bộ chữ trong cửa sổ, từ đầu đến cuối.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnose
+    attributes:
+      label: Thông tin máy
+      description: Chọn "Chép thông tin máy" ở trang "Kiểm tra máy" rồi dán vào đây.
+      render: shell
+
+  - type: input
+    id: version
+    attributes:
+      label: Version Ngó Sen đã thử cài
+      placeholder: 1.0.0
+
+  - type: input
+    id: windows
+    attributes:
+      label: Version Windows
+      description: Ghi Windows 10 hay 11 và số build (bấm Win+R, gõ `winver`).
+      placeholder: Windows 10 22H2 (build 19045)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: account
+    attributes:
+      label: Tài khoản Windows đang dùng
+      options:
+        - Tài khoản quản trị (administrator)
+        - Tài khoản thường, nhập mật khẩu quản trị khi được hỏi
+        - Không rõ
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Thông tin thêm
+      description: Ảnh chụp màn hình, bộ gõ khác đang cài (UniKey, EVKey...) và những cách đã thử.

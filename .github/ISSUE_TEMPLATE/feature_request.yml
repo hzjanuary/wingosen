@@ -1,0 +1,41 @@
+name: Yêu cầu tính năng
+description: Đề xuất tính năng còn thiếu cho Ngó Sen trên Windows.
+labels: ['tính năng']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tìm trong [các yêu cầu đã có](https://github.com/ngosen/wingosen/issues?q=label%3A%22t%C3%ADnh+n%C4%83ng%22) trước.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Bạn muốn làm gì, và đang vướng ở đâu?
+      placeholder: Khi nhập password trong terminal, tôi phải tự tắt tiếng Việt rồi bật lại sau đó.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Bạn muốn Ngó Sen hoạt động thế nào?
+      description: Mô tả phím bấm, menu hoặc setting bạn muốn có.
+    validations:
+      required: true
+
+  - type: input
+    id: apps
+    attributes:
+      label: App liên quan
+      placeholder: Word, Excel, Zalo, VS Code, ...
+
+  - type: textarea
+    id: reference
+    attributes:
+      label: Bộ gõ hoặc app đã làm được việc này
+      description: Ghi tên, link hoặc ảnh chụp màn hình.
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Thông tin thêm

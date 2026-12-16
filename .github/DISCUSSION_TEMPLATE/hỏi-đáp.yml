@@ -1,0 +1,26 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Hỏi về cách cài hoặc dùng Ngó Sen trên Windows ở đây.
+        Nếu Ngó Sen gõ sai chữ hoặc treo, mở issue bằng form [Báo lỗi](https://github.com/ngosen/wingosen/issues/new/choose).
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Bạn muốn làm gì?
+      description: Ghi việc bạn muốn làm và những cách đã thử.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version Ngó Sen
+      placeholder: 1.0.0
+
+  - type: input
+    id: windows
+    attributes:
+      label: Version Windows
+      description: Ghi Windows 10 hay 11 và số build (bấm Win+R, gõ `winver`).

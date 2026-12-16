@@ -1,0 +1,36 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ghi app gõ tốt với Ngó Sen và máy bạn đang dùng để bổ sung vào danh sách tương thích.
+        Nếu gặp lỗi, mở [issue](https://github.com/ngosen/wingosen/issues/new/choose).
+
+  - type: input
+    id: app
+    attributes:
+      label: App gõ tốt
+      description: Ghi tên app và version. Nếu là trang web, ghi trình duyệt và trang web.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version Ngó Sen
+      placeholder: 1.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Version Windows
+      description: Ghi Windows 10 hay 11 và số build (bấm Win+R, gõ `winver`).
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Ghi chú
+      description: Bạn đã gõ gì, đổi cài đặt nào hoặc có điều gì cần biết khi dùng app này?
