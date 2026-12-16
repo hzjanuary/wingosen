@@ -409,3 +409,27 @@ fn text_changed_further_back_resets_unless_the_caret_stayed() {
     assert_eq!(composed_reading("abc !nguoif wddi ", false), "Abc nguoif wddi ");
     assert_eq!(composed_reading("abc nguoif wddi ", false), "abc người đi ");
 }
+
+#[test]
+fn two_words_typed_together_are_not_read_as_a_tone_slip() {
+    // The core takes a slip in a kept tail only when no key is lost.
+    let off = GuessOptions { fixing: Fixing::Off, ..GuessOptions::default() };
+    for options in [GuessOptions::default(), off] {
+        assert_eq!(typed_with(options.clone(), true, 0, "bowvow "), "bơ vơ ", "{options:?}");
+        assert_eq!(typed_with(options, true, 0, "cowmno "), "cơm no ");
+    }
+}
+
+#[test]
+fn a_neighbouring_tone_key_is_a_typo_fix() {
+    // `a` read as the tone key `s` beside it only where typos are fixed.
+    let off = GuessOptions { fixing: Fixing::Off, ..GuessOptions::default() };
+    assert_eq!(typed_with(GuessOptions::default(), true, 0, "huowang "), "hướng ");
+    assert_eq!(typed_with(off, true, 0, "huowang "), "huơ ang ");
+}
+
+#[test]
+fn a_capital_after_a_missed_space_is_not_read_as_a_tone_key() {
+    // A capital starts a new word (a name): "cô An", not "cốn".
+    assert_eq!(typed("cooAn "), "cô An ");
+}

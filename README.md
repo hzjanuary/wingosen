@@ -129,13 +129,19 @@ tools/package.sh                # both DLLs, settings window and scripts in dist
 
 ## Install a test build
 
-Copy the `dist/ngosen-…` folder to Windows and run `install.cmd`. It asks for
-administrator rights, installs to `C:\Program Files\NgoSen` (the x86 DLL to
-`C:\Program Files (x86)\NgoSen`), registers the DLLs as `ngosen-tsf-*.dll` (x64) and
-`ngosen-tsf32-*.dll` (x86) and adds
-Ngó Sen to the Vietnamese input methods of the current user. Each build has a new DLL
-name, since a DLL loaded in a running app cannot be overwritten. Switch with Win+Space.
-`uninstall.cmd` removes it.
+Copy the `dist/ngosen-…` folder to Windows and run `install.cmd` from the account that will
+type with it, without administrator rights. The install has two parts:
+- The part for the computer asks for administrator rights. It installs to
+  `C:\Program Files\NgoSen` (the x86 DLL to `C:\Program Files (x86)\NgoSen`) and
+  registers the DLLs as `ngosen-tsf-*.dll` (x64) and `ngosen-tsf32-*.dll` (x86).
+- The part for the user runs as you. It adds Ngó Sen to your Vietnamese input methods,
+  with your settings, Ctrl+Shift and the Start menu entry.
+
+A standard user who types another account's password at the prompt still gets Ngó Sen in
+their own account. A second user on the same computer runs `install.cmd` too: when this
+build is installed already, it asks for no rights. Each build has a new DLL name, since a
+DLL loaded in a running app cannot be overwritten. Switch with Win+Space. `uninstall.cmd`
+removes it the same way: your part first, then the computer's.
 
 Other keyboards the user already had under Vietnamese (Windows' own Telex, Number Key or
 Vietnamese layout, or another input method) are taken off the list at install, so
