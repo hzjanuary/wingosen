@@ -456,15 +456,14 @@ fn fixing_typos_is_at_full_strength_by_default() {
 fn wide_fixing_around_moves() {
     // What the default (strongest, with wide fixing) gives where the tests
     // above, without wide fixing, keep or repair the keys:
-    // - a move put back with Backspace still fixes the next word: wrong for
-    //   the person typing, fixed upstream (ngosen/ngosen#1441) and changes
-    //   at the next core bump;
+    // - a word begun by a key put back with Backspace stays as typed
+    //   (ngosen/ngosen#1441);
     // - a word that only lacks its tone keeps its keys, so the tone key
     //   typed after the Space still moves back (ngosen/ngosen#1437);
     // - after Shift+Space, `s` stays in the composition: with "trước" on
     //   screen it almost always starts the next word.
     let on = GuessOptions::default();
-    assert_eq!(typed_with(on, true, 0, "truowc s<ddi "), "truowc đi ");
+    assert_eq!(typed_with(on, true, 0, "truowc s<ddi "), "truowc sddi ");
     assert_eq!(typed_with(on, true, 0, "hieeu rooi "), "hieeu rooi ");
     assert_eq!(typed_with(on, true, 0, "hieeu rooif "), "hiểu rồi ");
     assert_eq!(typed_with(on, true, 0, "hieeuk "), "hiệu ");
