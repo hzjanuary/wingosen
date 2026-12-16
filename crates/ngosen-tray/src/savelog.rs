@@ -224,57 +224,21 @@ pub fn save() -> Saved {
         missed: &missed,
     };
     let text = typing_log::render(&header, &lines, offset);
-    let saved = match write_new(&typing_log::file_name(now), text.as_bytes()) {
-        Ok(file) => Saved::File(file, from_apps),
-        Err(e) => Saved::Failed(e),
+    let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|base| std::path::Path::new(&base).join("NgoSen")) else {
+        return Saved::Failed("no LOCALAPPDATA".into());
     };
-    remove_old_logs();
-    saved
-}
-
-/// Keeps the newest `KEEP_SAVED` typing logs: a save may be asked for by
-/// any app, and each one writes a file.
-fn remove_old_logs() {
-    let Some(dir) = data_dir() else { return };
-    let Ok(entries) = std::fs::read_dir(&dir) else { return };
-    let names: Vec<String> = entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
-    for name in typing_log::old_saved_logs(&names, typing_log::KEEP_SAVED) {
-        if let Err(e) = std::fs::remove_file(dir.join(&name)) {
-            sys::log(&format!("tray: old typing log not removed: {e}"));
-        }
-    }
-}
-
-fn data_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|base| std::path::Path::new(&base).join("NgoSen"))
-}
-
-/// Writes a file that did not exist; a second save in the same second gets
-/// "-2" and so on.
-fn write_new(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    use std::io::Write;
-    let Some(dir) = data_dir() else { return Err("no LOCALAPPDATA".into()) };
     let _ = std::fs::create_dir_all(&dir);
-    let stem = name.trim_end_matches(".log");
-    let mut last = String::new();
-    for n in 1..100 {
-        let file = if n == 1 { dir.join(name) } else { dir.join(format!("{stem}-{n}.log")) };
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
-            Ok(mut f) => {
-                return f.write_all(bytes).map(|()| file).map_err(|e| e.to_string());
+    match typing_log::write_capture(&dir, &typing_log::file_name(now), text.as_bytes()) {
+        Ok(file) => {
+            // Only after a whole save: a save may be asked for by any app, and
+            // each one writes a file.
+            for e in typing_log::prune_captures(&dir, &file) {
+                sys::log(&format!("tray: old typing log not removed: {e}"));
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                last = e.to_string();
-                break;
-            }
+            Saved::File(file, from_apps)
         }
+        Err(e) => Saved::Failed(e.to_string()),
     }
-    Err(last)
 }
 
 /// Opens Explorer with the file selected.

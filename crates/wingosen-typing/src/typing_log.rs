@@ -268,7 +268,9 @@ impl Collector {
 }
 
 /// The saved typing logs among `names` to delete so that `keep` newest stay.
-pub fn old_saved_logs(names: &[String], keep: usize) -> Vec<String> {
+/// `written`, the file just saved, always stays and counts as one of them,
+/// whatever its time says.
+pub fn old_saved_logs(names: &[String], keep: usize, written: &str) -> Vec<String> {
     // "typing-YYYYMMDD-HHMMSS.log" or "...-N.log": ordered by time, then N.
     let key = |name: &str| -> Option<(u64, u32)> {
         let rest = name.strip_prefix("typing-")?.strip_suffix(".log")?;
@@ -283,10 +285,51 @@ pub fn old_saved_logs(names: &[String], keep: usize) -> Vec<String> {
         }
         Some((format!("{date}{time}").parse().ok()?, n))
     };
-    let mut saved: Vec<_> = names.iter().filter_map(|n| key(n).map(|k| (k, n))).collect();
+    let mut saved: Vec<_> = names.iter().filter(|n| *n != written).filter_map(|n| key(n).map(|k| (k, n))).collect();
     saved.sort();
-    let extra = saved.len().saturating_sub(keep);
+    let extra = saved.len().saturating_sub(keep.saturating_sub(1));
     saved.into_iter().take(extra).map(|(_, n)| n.clone()).collect()
+}
+
+/// Writes a saved typing log as `name` in `dir`, or "-2", "-3"... when that
+/// name is taken, through a temporary file renamed only once complete; the
+/// temporary file goes on failure. Returns the file written.
+pub fn write_capture(dir: &std::path::Path, name: &str, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    // Not a saved log's name, so retention and the uninstaller leave it alone.
+    let temp = dir.join(format!(".{name}.{}.part", std::process::id()));
+    let written = (|| {
+        let mut f = std::fs::File::create(&temp)?;
+        f.write_all(bytes)?;
+        drop(f);
+        let stem = name.trim_end_matches(".log");
+        for n in 1..100 {
+            let file = if n == 1 { dir.join(name) } else { dir.join(format!("{stem}-{n}.log")) };
+            if file.exists() {
+                continue;
+            }
+            std::fs::rename(&temp, &file)?;
+            return Ok(file);
+        }
+        Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+/// Deletes the saved typing logs in `dir` beyond the newest `KEEP_SAVED`,
+/// never `written`.
+pub fn prune_captures(dir: &std::path::Path, written: &std::path::Path) -> Vec<std::io::Error> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let names: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    let written = written.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    old_saved_logs(&names, KEEP_SAVED, written).iter().filter_map(|n| std::fs::remove_file(dir.join(n)).err()).collect()
 }
 
 static RING: Mutex<Ring> = Mutex::new(Ring::new(RING_LINES, RING_BYTES));
@@ -485,10 +528,79 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        let mut old = old_saved_logs(&names, 2);
+        let mut old = old_saved_logs(&names, 2, "typing-20261216-100000.log");
         old.sort();
         assert_eq!(old, ["typing-20261215-235959.log", "typing-20261216-090507.log"]);
-        assert!(old_saved_logs(&names, 20).is_empty());
+        assert!(old_saved_logs(&names, 20, "typing-20261216-100000.log").is_empty());
+    }
+
+    #[test]
+    fn the_file_just_written_stays_whatever_the_clock_did() {
+        let names: Vec<String> = [
+            "typing-20261216-090507.log",
+            "typing-20261216-100000.log",
+            // Written last, with the clock set back.
+            "typing-20200101-000000.log",
+            // A save still being written is not a saved log.
+            ".typing-20261216-110000.log.part",
+            "typing-20261216-110000.log.part",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let old = old_saved_logs(&names, 2, "typing-20200101-000000.log");
+        assert_eq!(old, ["typing-20261216-090507.log"]);
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("wingosen-typing-log-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn listing(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_capture_is_written_whole_under_a_free_name() {
+        let dir = scratch("capture");
+        let name = "typing-20261216-090507.log";
+        let first = write_capture(&dir, name, b"one").unwrap();
+        let second = write_capture(&dir, name, b"two").unwrap();
+        assert_eq!(first, dir.join(name));
+        assert_eq!(second, dir.join("typing-20261216-090507-2.log"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"one");
+        assert_eq!(std::fs::read(&second).unwrap(), b"two");
+        // No temporary file is left (sorted: "-" before ".").
+        assert_eq!(listing(&dir), ["typing-20261216-090507-2.log", name]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // A folder that cannot be written: an error and nothing left.
+        assert!(write_capture(&dir.join("missing"), name, b"x").is_err());
+    }
+
+    #[test]
+    fn pruning_keeps_the_newest_and_the_one_just_written() {
+        let dir = scratch("prune");
+        for i in 0..(KEEP_SAVED + 3) {
+            std::fs::write(dir.join(format!("typing-20261216-1000{i:02}.log")), "x").unwrap();
+        }
+        std::fs::write(dir.join("ime.log"), "x").unwrap();
+        std::fs::write(dir.join("typing-notes.log"), "x").unwrap();
+        // Written last with the clock set back.
+        let written = write_capture(&dir, "typing-20200101-000000.log", b"x").unwrap();
+        assert!(prune_captures(&dir, &written).is_empty());
+        let left = listing(&dir);
+        assert!(left.contains(&"typing-20200101-000000.log".to_string()));
+        assert!(left.contains(&"ime.log".to_string()) && left.contains(&"typing-notes.log".to_string()));
+        assert_eq!(left.iter().filter(|n| n.starts_with("typing-2")).count(), KEEP_SAVED);
+        // The oldest by name went.
+        assert!(!left.contains(&"typing-20261216-100000.log".to_string()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
