@@ -157,9 +157,12 @@ namespace NgoSen.Settings
         /// lowercase, a-z and Vietnamese letters only, not too long; else null.
         public static string DictionaryWord(string raw)
         {
-            var word = raw.Trim().Normalize(System.Text.NormalizationForm.FormC).ToLowerInvariant();
+            string word;
+            // Text with a lone surrogate cannot be normalized: not a word.
+            try { word = raw.Trim().Normalize(System.Text.NormalizationForm.FormC).ToLowerInvariant(); }
+            catch (ArgumentException) { return null; }
             if (word.Length == 0 || word.Length > MaxDictionaryWordChars) return null;
-            return word.All(c => c >= 'a' && c <= 'z' || MacroFile.VietnameseLetters.IndexOf(c) >= 0) ? word : null;
+            return word.All(c => c >= 'a' && c <= 'z' || MacroRules.VietnameseLetters.IndexOf(c) >= 0) ? word : null;
         }
 
         /// Words EnableDictionary adds, one per entry, in the main key: they

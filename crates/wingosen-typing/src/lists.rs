@@ -79,33 +79,31 @@ pub fn set_dictionary_words(words: &[String]) {
     set_dictionary_words_from(|| words.to_vec());
 }
 
-/// As `set_dictionary_words`, with the words read under the same lock that
-/// publishes them: two threads reloading at once cannot put older words
-/// back over newer ones.
+/// Held from reading the words to publishing their lists, so two threads
+/// reloading at once cannot put older words back over newer ones. Typing
+/// never waits on it: EDITED is held only to swap the finished lists.
+static WRITER: Mutex<()> = Mutex::new(());
+
+/// As `set_dictionary_words`, with the words read under the writers' lock.
 pub fn set_dictionary_words_from(read: impl FnOnce() -> Vec<String>) {
-    let mut edited = EDITED.lock().unwrap_or_else(PoisonError::into_inner);
+    let _writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
     let words = read();
-    let words = words.as_slice();
-    let (same, generation) = match edited.as_ref() {
-        Some((_, old, g)) => (old.as_slice() == words, *g),
+    let (same, generation) = match EDITED.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+        Some((_, old, g)) => (*old == words, *g),
         None => (words.is_empty(), 0),
     };
     if same {
         return;
     }
     let lists = if words.is_empty() { built_in().clone() } else { built_in().with_dictionary_edits(&words.join("\n"), "") };
-    *edited = Some((lists, words.to_vec(), generation + 1));
+    *EDITED.lock().unwrap_or_else(PoisonError::into_inner) = Some((lists, words, generation + 1));
 }
 
-/// Starts building the lists on a thread of their own, then the lists with
-/// the words `read` gives: a word typed before they are ready is built again
-/// at the next word.
+/// Builds the lists on a thread of their own, then the lists with the words
+/// `read` gives. Called at each activation: words changed while the input
+/// method was inactive in this process are read again. A word typed before
+/// the new lists are ready is built again at the next word.
 pub fn preload_lists(read: impl FnOnce() -> Vec<String> + Send + 'static) {
-    // Once per process: later changes come through the settings reload.
-    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
     let _ = std::thread::Builder::new().name("wingosen-lists".into()).spawn(|| {
         built_in();
         set_dictionary_words_from(read);

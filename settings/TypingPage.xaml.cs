@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace NgoSen.Settings
 {
@@ -137,6 +138,30 @@ namespace NgoSen.Settings
             DictAdd.IsEnabled = word != null;
             DictHint.Text = why ?? "";
             DictHint.Visibility = why == null ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        // The box keeps one line of a paste and drops the rest: a paste of
+        // several lines is refused whole instead.
+        void OnDictPaste(object sender, DataObjectPastingEventArgs e)
+        {
+            if (e.DataObject.GetData(DataFormats.UnicodeText) is string text && text.Trim().IndexOfAny(new[] { '\r', '\n' }) >= 0)
+            {
+                e.CancelCommand();
+                DictHint.Text = "Chỉ dán một chữ mỗi lần.";
+                DictHint.Visibility = Visibility.Visible;
+            }
+        }
+
+        // At the top or bottom of the word list, or with nothing to scroll,
+        // the wheel scrolls the page instead.
+        void OnDictWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+        {
+            if (!(VisualTreeHelper.GetChild(DictList, 0) is ScrollViewer inner)) return;
+            bool up = e.Delta > 0;
+            if (up ? inner.VerticalOffset > 0 : inner.VerticalOffset < inner.ScrollableHeight) return;
+            e.Handled = true;
+            var forward = new System.Windows.Input.MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = UIElement.MouseWheelEvent };
+            ((UIElement)DictList.Parent).RaiseEvent(forward);
         }
 
         void OnDictWordKey(object sender, System.Windows.Input.KeyEventArgs e)
