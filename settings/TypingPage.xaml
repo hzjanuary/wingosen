@@ -89,7 +89,7 @@
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock x:Name="RestoreLabel" Text="Tự khôi phục từ gõ sai" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Chữ không phải tiếng Việt trả về đúng các phím đã gõ." FontSize="12" TextWrapping="Wrap"
+            <TextBlock Text="Chữ không phải tiếng Việt trả về đúng các phím đã gõ. Khi bật Đoán dấu, chữ tiếng Anh vẫn có thể được giữ theo câu dù tắt mục này." FontSize="12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <TextBlock Text="windows → windows    rose → rose" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />

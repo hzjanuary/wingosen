@@ -61,6 +61,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   /" (RawWordAfterSlash, on as on Linux), with `/dd → /dd    ./dd → ./dd` at the typed size.
   Then "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), with
   `windows → windows    rose → rose`: off, a word that is not Vietnamese keeps the marks its keys made.
+  Đoán dấu still keeps an English word from its sentence: the core does not tie its guesses to this
+  switch, so the card says so.
   Then two more switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
   `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
