@@ -1,0 +1,88 @@
+# Builds and tests on GitHub's Linux runners with the same containers as a
+# local build: the DLLs, the settings window and NgoSen-Setup.exe never need
+# Windows. A tag v<version> also makes a draft release with the setup program.
+name: build
+
+on:
+  pull_request:
+  push:
+    branches: [first-tsf-build]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Typing tests
+        run: |
+          docker build -q -t wingosen-build:1 tools/build
+          mkdir -p "$HOME/.cache/wingosen-cargo"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src \
+            -v "$HOME/.cache/wingosen-cargo:/cargo-home" -e CARGO_HOME=/cargo-home \
+            --tmpfs /build:rw,exec,size=8g -e CARGO_TARGET_DIR=/build \
+            wingosen-build:1 cargo test -q -p wingosen-typing --no-fail-fast
+      - name: Settings window tests
+        run: tools/build/settings-tests.sh
+
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version matches the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "v$(tools/version.sh)" = "$GITHUB_REF_NAME"
+      - name: Package
+        run: |
+          out=$(tools/package.sh | tail -1)
+          echo "PACKAGE=$out" >> "$GITHUB_ENV"
+          echo "SETUP=$PWD/dist/NgoSen-Setup-$(tools/version.sh).exe" >> "$GITHUB_ENV"
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum "$(basename "$SETUP")" > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup
+          path: |
+            ${{ env.SETUP }}
+            dist/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: ${{ env.PACKAGE }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: setup
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Ngó Sen ${GITHUB_REF_NAME#v}" --notes "Draft: notes to be written." \
+            NgoSen-Setup-*.exe SHA256SUMS
