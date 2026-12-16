@@ -144,12 +144,19 @@ namespace NgoSen.Settings
         // several lines is refused whole instead.
         void OnDictPaste(object sender, DataObjectPastingEventArgs e)
         {
-            if (e.DataObject.GetData(DataFormats.UnicodeText) is string text && text.Trim().IndexOfAny(new[] { '\r', '\n' }) >= 0)
+            if (!(e.DataObject.GetData(DataFormats.UnicodeText) is string text) || text.IndexOfAny(new[] { '\r', '\n' }) < 0) return;
+            e.CancelCommand();
+            var line = text.Trim();
+            if (line.IndexOfAny(new[] { '\r', '\n' }) >= 0)
             {
-                e.CancelCommand();
                 DictHint.Text = "Chỉ dán một chữ mỗi lần.";
                 DictHint.Visibility = Visibility.Visible;
+                return;
             }
+            // A word copied with its line break: the word alone goes in.
+            DictWord.SelectedText = line;
+            DictWord.CaretIndex = DictWord.SelectionStart + line.Length;
+            DictWord.SelectionLength = 0;
         }
 
         // At the top or bottom of the word list, or with nothing to scroll,

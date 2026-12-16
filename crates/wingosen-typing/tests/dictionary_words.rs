@@ -99,7 +99,7 @@ fn stored_words_are_composed_lowercase_letters() {
 }
 
 #[test]
-fn words_published_by_another_thread_reach_the_next_word() {
+fn words_published_by_another_thread_wait_for_the_sentence_to_end() {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     set_settings(TypingSettings::default());
     set_dictionary_words(&[]);
@@ -107,6 +107,9 @@ fn words_published_by_another_thread_reach_the_next_word() {
     assert_eq!(typed_in(&mut w, "tooi "), "tôi ");
     // As the preload thread does after activation: no settings reload.
     std::thread::spawn(|| set_dictionary_words(&["roé".to_string()])).join().unwrap();
+    // Not mid-sentence: the next focus change or click takes them up.
+    assert_eq!(typed_in(&mut w, "rose "), "rose ");
+    w.reset();
     assert_eq!(typed_in(&mut w, "rose "), "roé ");
     set_dictionary_words(&[]);
 }

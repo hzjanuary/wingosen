@@ -100,9 +100,9 @@ pub fn set_dictionary_words_from(read: impl FnOnce() -> Vec<String>) {
 }
 
 /// Builds the lists on a thread of their own, then the lists with the words
-/// `read` gives. Called at each activation: words changed while the input
-/// method was inactive in this process are read again. A word typed before
-/// the new lists are ready is built again at the next word.
+/// `read` gives. Called at each activation and settings change, so typing
+/// never waits for them; a word takes them up at its next reset (a focus
+/// change or a click), not in the middle of a sentence.
 pub fn preload_lists(read: impl FnOnce() -> Vec<String> + Send + 'static) {
     let _ = std::thread::Builder::new().name("wingosen-lists".into()).spawn(|| {
         built_in();

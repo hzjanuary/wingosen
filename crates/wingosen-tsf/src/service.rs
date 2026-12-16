@@ -5255,8 +5255,9 @@ impl TextService_Impl {
         // The option decides whether a composition left open is a word typed
         // as it is: a new value ends the word too.
         let raw_after_slash = config::raw_after_slash();
-        // New words give new lists, which the word below compares with.
-        wingosen_typing::set_dictionary_words_from(config::dictionary_words);
+        // New words give new lists, built off this thread (about 45 ms) and
+        // taken up at the next focus change or click.
+        wingosen_typing::preload_lists(config::dictionary_words);
         let changed = {
             let inner = self.inner.borrow();
             inner.word.built_for_other(&typing)
