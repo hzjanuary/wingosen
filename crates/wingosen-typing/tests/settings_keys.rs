@@ -282,3 +282,15 @@ fn capital_switch_reads_as_one() {
     // The window keeps the one switch only.
     assert!(keys().iter().all(|k| k.name != "CapitalizeStartOfText"));
 }
+
+#[test]
+fn output_charsets_are_ones_the_core_knows() {
+    let k = key("OutputCharset");
+    let offered: Vec<String> = wingosen_typing::OUTPUT_CHARSETS.iter().map(|c| c.to_string()).collect();
+    assert_eq!(k.values, offered);
+    assert_eq!(k.default, TypingSettings::default().output_charset);
+    let known = wingosen_typing::charsets();
+    for c in wingosen_typing::OUTPUT_CHARSETS {
+        assert!(known.iter().any(|k| k == c), "{c} is not a core charset name");
+    }
+}

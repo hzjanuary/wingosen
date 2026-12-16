@@ -80,6 +80,8 @@ const MENU_SAVE_LOG: usize = 7;
 const MENU_RESTORE: usize = 8;
 const MENU_DICTIONARY: usize = 9;
 const MENU_METHOD: usize = 100;
+/// After the input methods, which run from MENU_METHOD.
+const MENU_CHARSET: usize = 200;
 
 struct App {
     hwnd: HWND,
@@ -626,6 +628,21 @@ fn show_menu(hwnd: HWND, pt: POINT) {
                 let _ = DestroyMenu(methods);
             }
         }
+        if let Ok(charsets) = CreatePopupMenu() {
+            let current = sys::string(w!("OutputCharset")).and_then(|c| wingosen_typing::output_charset(&c)).unwrap_or("Unicode");
+            for (i, name) in wingosen_typing::OUTPUT_CHARSETS.iter().enumerate() {
+                let _ = AppendMenuW(charsets, MF_STRING, MENU_CHARSET + i, &HSTRING::from(*name));
+                if *name == current {
+                    let id = (MENU_CHARSET + i) as u32;
+                    let _ = CheckMenuRadioItem(charsets, MENU_CHARSET as u32, id, id, MF_BYCOMMAND.0);
+                }
+            }
+            // The menu says which charset is on, as it is easy to forget.
+            let label = HSTRING::from(format!("Bảng mã: {current}"));
+            if AppendMenuW(menu, MF_POPUP, charsets.0 as usize, &label).is_err() {
+                let _ = DestroyMenu(charsets);
+            }
+        }
         // Unset means on, as the DLL reads it.
         let macros = if sys::dword(w!("Macros")) != Some(0) { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, macros, MENU_MACROS, w!("Gõ tắt"));
@@ -675,6 +692,11 @@ fn select(id: usize) {
         MENU_RESTORE => run_settings(&["--menu-toggle", "AutoNonVnRestore"]),
         MENU_DICTIONARY => run_settings(&["--menu-toggle", "EnableDictionary"]),
         MENU_CAP_MACROS => run_settings(&["--menu-toggle", "CapitalizeMacros"]),
+        id if id >= MENU_CHARSET => {
+            if let Some(name) = wingosen_typing::OUTPUT_CHARSETS.get(id - MENU_CHARSET) {
+                run_settings(&["--menu-set", "OutputCharset", name]);
+            }
+        }
         id if id >= MENU_METHOD => {
             if let Some(name) = methods::offered().nth(id - MENU_METHOD) {
                 run_settings(&["--menu-set", "InputMethod", name]);

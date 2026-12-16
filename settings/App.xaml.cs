@@ -82,6 +82,7 @@ namespace NgoSen.Settings
         static readonly System.Collections.Generic.Dictionary<string, string> menuLabels = new()
         {
             ["InputMethod"] = "Kiểu gõ",
+            ["OutputCharset"] = "Bảng mã",
             ["Macros"] = "Gõ tắt",
             ["CapitalizeMacros"] = "Viết hoa theo chữ tắt",
             ["AutoNonVnRestore"] = "Tự khôi phục từ gõ sai",

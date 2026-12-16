@@ -58,6 +58,17 @@ pub fn offered_input_method(stored: &str) -> Option<&'static str> {
     offered_input_methods().find(|m| m.eq_ignore_ascii_case(stored))
 }
 
+/// Charsets typing can write out in: Unicode, and the two legacy ones old
+/// documents still use (fonts such as .VnTime and VNI-Times). The core knows
+/// more; converting text covers those.
+pub const OUTPUT_CHARSETS: [&str; 3] = ["Unicode", "TCVN3 (ABC)", "VNI Windows"];
+
+/// The offered charset a stored `OutputCharset` names, in any case; None for
+/// any other, which types Unicode.
+pub fn output_charset(stored: &str) -> Option<&'static str> {
+    OUTPUT_CHARSETS.iter().copied().find(|c| c.eq_ignore_ascii_case(stored))
+}
+
 /// Where `w` types `ư` (W2U) and `[ ]` type `ơ ư` (BracketTransform): the
 /// names the Linux options store, without case. None for any other value.
 fn where_mode(stored: &str) -> Option<u8> {
@@ -90,7 +101,39 @@ pub fn bracket_mode(stored: &str) -> Option<BracketMode> {
 /// The input method and tone place new words are typed with. A `Word` picks
 /// them up at its next `reload`.
 pub fn set_settings(settings: TypingSettings) {
+    set_legacy_letters(&settings.output_charset);
     *SETTINGS.lock().unwrap_or_else(PoisonError::into_inner) = Some(settings);
+}
+
+/// Characters a legacy charset writes Vietnamese letters with that are not
+/// letters themselves (TCVN3 writes đ as `®`, ư as U+00AD): empty for
+/// Unicode. Read on every character the tracker looks at, so kept apart
+/// from SETTINGS.
+static LEGACY_LETTERS: std::sync::RwLock<Vec<char>> = std::sync::RwLock::new(Vec::new());
+
+thread_local! {
+    /// The letters of the charset this thread's word engine was built with,
+    /// once built: a word another thread built for an earlier charset keeps
+    /// its boundaries while the settings change, and a Unicode word never
+    /// counts TCVN3's `©` as a letter.
+    static WORD_LETTERS: std::cell::RefCell<Option<Vec<char>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn set_legacy_letters(charset: &str) {
+    *LEGACY_LETTERS.write().unwrap_or_else(PoisonError::into_inner) = legacy_letters(charset);
+}
+
+fn legacy_letters(charset: &str) -> Vec<char> {
+    let mut extra = Vec::new();
+    if charset != "Unicode" {
+        let letters: String = macros::VIETNAMESE_LETTERS.chars().flat_map(|c| [c, c.to_uppercase().next().unwrap_or(c)]).collect();
+        let written = ngosen_bamboo::typing::convert_text(&letters, "Unicode", charset, ngosen_bamboo::typing::LetterCase::Keep, false)
+            .unwrap_or_default();
+        extra.extend(written.chars().filter(|c| !c.is_alphabetic() && !c.is_ascii()));
+        extra.sort_unstable();
+        extra.dedup();
+    }
+    extra
 }
 
 fn settings() -> TypingSettings {
@@ -368,6 +411,8 @@ impl Word {
             let (lists, generation) = lists::snapshot();
             self.lists_built = generation;
             self.typing = Some(Typing::new(&settings, &lists));
+            let letters = legacy_letters(&settings.output_charset);
+            WORD_LETTERS.with(|w| *w.borrow_mut() = Some(letters));
             self.built_with = Some(settings);
             self.macros_given = None;
             self.options_given = None;
@@ -384,7 +429,10 @@ impl Word {
         let whole = !self.committed.chars().next_back().is_some_and(is_word_char)
             && !self.lead.chars().next().is_some_and(joins_word);
         let line = self.line_macros || !self.ending_line;
-        let want = (macros::generation(), whole && !self.found_start && !self.joined && line, self.chat);
+        let legacy = self.legacy();
+        // A word end armed before a switch to a legacy charset must not
+        // carry chat abbreviations into the new engine.
+        let want = (macros::generation(), whole && !self.found_start && !self.joined && line, self.chat && !legacy);
         let typing = self.typing.as_mut().expect("made above");
         if self.options_given != Some(self.options) {
             // Punctuation or Enter after a word's Space leaves the word as the
@@ -399,12 +447,14 @@ impl Word {
             self.options_given = Some(self.options);
         }
         // The same store again keeps the sentence being guessed.
-        typing.set_store(self.guess.as_ref());
+        // A legacy charset cannot give keys back (the core refuses), so
+        // nothing that Backspace would have to undo runs there.
+        typing.set_store(if legacy { None } else { self.guess.as_ref() });
         // The core moves nothing with fixing off or without a store. At once
         // too: the in-place route writes the change after any key.
         // Nor across a word end that may not be written over (Shift+Space):
         // a move the field drops stays open in the engine for the next end.
-        let moves = self.moves && self.guess_writes && self.walled == 0;
+        let moves = self.moves && self.guess_writes && self.walled == 0 && !legacy;
         let given = (moves, moves && self.moves_at_once);
         if self.wide_given != Some(self.wide) {
             typing.set_wide_fixing(self.wide);
@@ -456,7 +506,14 @@ impl Word {
     }
 
     fn guessing(&self) -> bool {
-        self.guess.is_some()
+        self.guess.is_some() && !self.legacy()
+    }
+
+    /// Whether this word's engine writes a legacy charset (TCVN3, VNI), which
+    /// the core cannot take back from: guesses, moves, dropped keys and chat
+    /// abbreviations stay off there.
+    fn legacy(&self) -> bool {
+        self.built_with.as_ref().is_some_and(|s| s.output_charset != "Unicode")
     }
 
     /// Whether Đoán dấu is on for this word (`set_guess`).
@@ -570,6 +627,9 @@ impl Word {
         self.typing = None;
         self.built_with = None;
         self.macros_given = None;
+        // Until the next engine is built, the word read at the caret splits
+        // as the current settings do.
+        WORD_LETTERS.with(|w| *w.borrow_mut() = None);
     }
 
     /// Whether this word types with settings other than `new`, or with lists
@@ -894,15 +954,15 @@ impl Word {
 
     /// Whether Space may drop keys here, see `set_drop_tail`.
     pub fn drops_tail(&self) -> bool {
-        self.drop_tail
+        self.drop_tail && !self.legacy()
     }
 
     /// Tells the engine whether the word end `end` about to be peeked or
     /// typed may drop keys.
     fn arm_end(&mut self, end: Key) {
         // Which word ends expand a chat abbreviation is the engine's rule.
-        self.chat = self.gives_back && !self.private;
-        let on = self.drop_tail;
+        self.chat = self.gives_back && !self.private && !self.legacy();
+        let on = self.drop_tail && !self.legacy();
         self.typing().set_drop_kept_tail(on && end == Key::Char(' '));
     }
 
@@ -1798,6 +1858,11 @@ pub fn ends_word(c: char) -> bool {
 /// Letters the tracker treats as part of a word.
 pub fn is_word_char(c: char) -> bool {
     c.is_alphabetic()
+        || (!c.is_ascii()
+            && WORD_LETTERS.with(|w| match &*w.borrow() {
+                Some(letters) => letters.binary_search(&c).is_ok(),
+                None => LEGACY_LETTERS.read().unwrap_or_else(PoisonError::into_inner).binary_search(&c).is_ok(),
+            }))
 }
 
 /// Whether `c` belongs to the word next to it for macros: a letter, or a
