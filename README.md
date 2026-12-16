@@ -18,6 +18,8 @@
 
 Ngó Sen cho Windows là bộ gõ tiếng Việt dùng chung lõi gõ với [Ngó Sen trên Linux](https://github.com/ngosen/ngosen), hỗ trợ Telex, VNI, VIQR và bàn phím Microsoft. Ở những nơi app cho phép (như Notepad), chữ hiện và sửa thẳng tại chỗ không gạch chân; với Word, trình duyệt, Zalo, WPS Office (cả app 32-bit), VS Code hay Windows Terminal, bộ gõ tự chọn cách sửa chữ phù hợp cho từng nơi.
 
+Đây là bộ gõ hiện đại, gõ qua TSF (Text Services Framework, hệ thống bộ gõ chính thức có sẵn của Windows) giống cách các bộ gõ của chính Windows hoạt động, không móc bàn phím như UniKey hay EVKey. Phần bộ gõ là mã gốc viết bằng Rust, còn cửa sổ cài đặt là ứng dụng Windows gốc dùng WPF trên .NET Framework 4.8, đã có sẵn trên Windows 10 (bản 1903 trở lên) và Windows 11 nên không cần cài thêm gì.
+
 Một vài điểm tiện khi gõ hằng ngày:
 
 - Chuyển Anh/Việt bằng `Ctrl+Shift` (đổi được sang `Alt+Z` hoặc `Ctrl+Space`) hay bấm biểu tượng `V` / `E` dưới thanh tác vụ.
