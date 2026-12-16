@@ -8,7 +8,7 @@ use ngosen_bamboo::typing::{Key, Settings, Typing};
 fn main() {
     let lists = wingosen_typing::lists();
     for reset_first in [false, true] {
-        let mut t = Typing::new(&Settings::default(), lists);
+        let mut t = Typing::new(&Settings::default(), &lists);
         for i in 0..2000 {
             if reset_first {
                 t.reset();
@@ -23,13 +23,13 @@ fn main() {
         let p = t.peek(Key::Char('s'));
         println!("reset_first={reset_first} peek {:?} preedit {:?}", start.elapsed(), p.preedit);
     }
-    let mut t = Typing::new(&Settings::default(), lists);
+    let mut t = Typing::new(&Settings::default(), &lists);
     t.reset();
     t.rebuild("café");
     print!("rebuild café after reset: preedit {:?}", t.preedit());
     let took = t.key(Key::Char('s'));
     println!(" then s: took {took} commit {:?} preedit {:?}", t.take_commit(), t.preedit());
-    let mut t = Typing::new(&Settings::default(), lists);
+    let mut t = Typing::new(&Settings::default(), &lists);
     t.rebuild("café");
     println!("rebuild café fresh: preedit {:?}", t.preedit());
 }

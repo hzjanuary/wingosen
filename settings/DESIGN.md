@@ -63,6 +63,11 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   `windows → windows    rose → rose`: off, a word that is not Vietnamese keeps the marks its keys made.
   Đoán dấu still keeps an English word from its sentence: the core does not tie its guesses to this
   switch, so the card says so.
+  Then "Từ điển tuỳ chỉnh" (EnableDictionary, off as on Linux): a switch, a box to add one word
+  (letters only; Enter adds, Escape clears) and the added words with Xoá. The words, DictionaryWords, are a
+  REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a newer
+  built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
+  The card says Đoán dấu uses them too, and shows that they need "Tự khôi phục từ gõ sai" while it is off.
   Then two more switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
   `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
@@ -163,7 +168,7 @@ The tray menu opens the window ("Cài đặt…") except in app-container proces
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
 has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", named as on the Gõ tắt
 page), "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`, and
-"Tự khôi phục từ gõ sai" (AutoNonVnRestore). An app opened before an upgrade keeps the old DLL, which
+"Tự khôi phục từ gõ sai" (AutoNonVnRestore) and "Từ điển tuỳ chỉnh" (EnableDictionary). An app opened before an upgrade keeps the old DLL, which
 does not read AutoNonVnRestore: the switch reaches it once it is opened again.
 An input method from before the merge, still loaded in an app opened before an upgrade, sends the
 two setting names instead; each flips its own value as it did then.

@@ -187,7 +187,7 @@ pub fn symbol_text(key: &str) -> Option<String> {
         let mut cell = cell.borrow_mut();
         let fresh = cell.as_ref().is_some_and(|(g, s, _)| *g == generation && *s == settings);
         if !fresh {
-            let mut typing = ngosen_bamboo::typing::Typing::new(&settings, crate::lists::lists());
+            let mut typing = ngosen_bamboo::typing::Typing::new(&settings, &crate::lists::lists());
             typing.set_macros(Some(&symbols));
             *cell = Some((generation, settings, typing));
         }

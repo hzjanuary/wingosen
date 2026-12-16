@@ -26,7 +26,10 @@ pub use convert::{
 };
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
-pub use lists::{lists, preload_lists};
+pub use lists::{
+    MAX_DICTIONARY_WORD_CHARS, MAX_DICTIONARY_WORDS, dictionary_word, dictionary_words, lists, lists_generation, preload_lists, set_dictionary_words,
+    set_dictionary_words_from,
+};
 pub use macros::{
     KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz, symbol_key,
     symbol_keys_on, symbol_text, valid_abbreviation, valid_text,
@@ -107,6 +110,10 @@ pub struct Word {
     typing: Option<Typing>,
     /// The settings `typing` was made with.
     built_with: Option<TypingSettings>,
+    /// `lists_generation()` when the engine was built.
+    /// A reset since the last key: newer lists may replace the engine.
+    at_reset: bool,
+    lists_built: u64,
     /// The macros generation `typing` was last given, whether they were on
     /// (a locked start turns them off, see `typing`), and whether the chat
     /// abbreviations were.
@@ -288,6 +295,8 @@ impl Word {
         Self {
             typing: None,
             built_with: None,
+            lists_built: 0,
+            at_reset: false,
             macros_given: None,
             shown: String::new(),
             out: String::new(),
@@ -337,10 +346,28 @@ impl Word {
         }
     }
 
+    /// At the first key after a reset, where the engine has forgotten the
+    /// sentence anyway: lists another thread published since (the words read
+    /// at activation, or changed in the settings) are taken up.
+    fn take_up_new_lists(&mut self) {
+        // Only while no word was read back into the engine since: one at the
+        // caret (a click into a word) lives in that engine and must stay.
+        if std::mem::take(&mut self.at_reset)
+            && !self.can_take_back()
+            && self.shown.is_empty()
+            && self.committed.is_empty()
+            && self.lists_built != lists::lists_generation()
+        {
+            self.typing = None;
+        }
+    }
+
     fn typing(&mut self) -> &mut Typing {
         if self.typing.is_none() {
             let settings = settings();
-            self.typing = Some(Typing::new(&settings, lists()));
+            let (lists, generation) = lists::snapshot();
+            self.lists_built = generation;
+            self.typing = Some(Typing::new(&settings, &lists));
             self.built_with = Some(settings);
             self.macros_given = None;
             self.options_given = None;
@@ -545,10 +572,12 @@ impl Word {
         self.macros_given = None;
     }
 
-    /// Whether this word types with settings other than `new`. Each word
+    /// Whether this word types with settings other than `new`, or with lists
+    /// from before the dictionary words changed. Each word
     /// compares with its own: another input thread in the process may have
     /// taken up `new` already. False before the first key.
     pub fn built_for_other(&self, new: &TypingSettings) -> bool {
+        // Newer lists alone wait for the next reset: they do not end a word.
         self.built_with.as_ref().is_some_and(|s| s != new)
     }
 
@@ -752,7 +781,14 @@ impl Word {
             if self.back.is_some() {
                 self.held = true;
             } else {
+                // Ends the sentence, which Đoán dấu learns from, before
+                // newer lists replace the engine: here if they are ready,
+                // before the word at the caret is read back into it.
                 t.reset();
+                self.at_reset = true;
+                if self.lists_built != lists::lists_generation() {
+                    self.typing = None;
+                }
             }
         }
         // The engine forgets the words a move could reach.
@@ -798,6 +834,7 @@ impl Word {
     /// When false the key can go to the app untouched. Leaves the engine as
     /// it was.
     pub fn would_change(&mut self, ch: char) -> bool {
+        self.take_up_new_lists();
         self.back = None;
         self.fixed = false;
         self.slipped = false;
@@ -1489,6 +1526,7 @@ impl Word {
     /// Types `ch` after `before` (the word left of the caret) and returns the
     /// new word that should replace `before`.
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
+        self.take_up_new_lists();
         self.sync(before);
         // The engine types this key: the field will not show it as the app's.
         self.announced = None;
@@ -1851,7 +1889,7 @@ mod tests {
     fn word_with(input_method: &str) -> Word {
         let settings = TypingSettings { input_method: input_method.into(), ..TypingSettings::default() };
         let mut w = Word::new();
-        w.typing = Some(Typing::new(&settings, lists()));
+        w.typing = Some(Typing::new(&settings, &lists()));
         w
     }
 
@@ -1899,7 +1937,7 @@ mod tests {
         let mut out = String::new();
         let words: Vec<&str> = keys.split(' ').collect();
         for (i, word) in words.iter().enumerate() {
-            let mut t = Typing::new(&settings(), lists());
+            let mut t = Typing::new(&settings(), &lists());
             for ch in word.chars() {
                 t.key(Key::Char(ch));
                 out.push_str(&t.take_commit());

@@ -145,6 +145,42 @@ namespace NgoSen.Settings
             return saved;
         }
 
+        const string DictionaryName = "DictionaryWords";
+
+        /// The input method's MAX_DICTIONARY_WORDS: it reads no more.
+        public const int MaxDictionaryWords = 10000;
+
+        /// The input method's MAX_DICTIONARY_WORD_CHARS.
+        public const int MaxDictionaryWordChars = 10;
+
+        /// A word as the input method keeps it (dictionary_word): composed,
+        /// lowercase, a-z and Vietnamese letters only, not too long; else null.
+        public static string DictionaryWord(string raw)
+        {
+            string word;
+            // Text with a lone surrogate cannot be normalized: not a word.
+            try { word = raw.Trim().Normalize(System.Text.NormalizationForm.FormC).ToLowerInvariant(); }
+            catch (ArgumentException) { return null; }
+            if (word.Length == 0 || word.Length > MaxDictionaryWordChars) return null;
+            return word.All(c => c >= 'a' && c <= 'z' || MacroRules.VietnameseLetters.IndexOf(c) >= 0) ? word : null;
+        }
+
+        /// Words EnableDictionary adds, one per entry, in the main key: they
+        /// are not secret, so Start search types with them too.
+        public static string[] GetDictionaryWords() => Raw(KeyPath, DictionaryName) as string[] ?? new string[0];
+
+        /// Saves the added words and returns what Undo needs.
+        public static Saved SetDictionaryWords(string[] words)
+        {
+            var saved = new Saved { Path = KeyPath, Name = DictionaryName, Before = Raw(KeyPath, DictionaryName), Kind = Kind(KeyPath, DictionaryName) };
+            var kept = words.Where(w => w.Length > 0 && w.IndexOf('\0') < 0).ToArray();
+            using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
+                k.SetValue(DictionaryName, kept, RegistryValueKind.MultiString);
+            saved.After = kept;
+            saved.Applied = Tsf.NotifySettingsChanged();
+            return saved;
+        }
+
         /// The macro table as stored: lines of "abbreviation<TAB>text".
         public static string[] GetMacroLines() => Raw(MacrosPath, TableName) as string[] ?? new string[0];
 

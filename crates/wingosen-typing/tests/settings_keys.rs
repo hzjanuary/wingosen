@@ -139,6 +139,13 @@ fn the_macro_page_checks_the_input_methods_limits() {
     assert_eq!(constant("MaxKey"), wingosen_typing::MAX_WORD_CHARS);
     assert_eq!(constant("MaxText"), wingosen_typing::MAX_TEXT_CHARS);
     assert_eq!(constant("MaxEntries"), wingosen_typing::MAX_ENTRIES);
+    let store = include_str!("../../../settings/Settings.cs");
+    let mark = "public const int MaxDictionaryWords = ";
+    let at = store.find(mark).expect("MaxDictionaryWords missing") + mark.len();
+    assert_eq!(store[at..at + store[at..].find(';').unwrap()].parse::<usize>().unwrap(), wingosen_typing::MAX_DICTIONARY_WORDS);
+    let mark = "public const int MaxDictionaryWordChars = ";
+    let at = store.find(mark).expect("MaxDictionaryWordChars missing") + mark.len();
+    assert_eq!(store[at..at + store[at..].find(';').unwrap()].parse::<usize>().unwrap(), wingosen_typing::MAX_DICTIONARY_WORD_CHARS);
     let mark = "public const string VietnameseLetters = \"";
     let letters = code.find(mark).expect("VietnameseLetters missing") + mark.len();
     let letters = &code[letters..];

@@ -12,7 +12,7 @@ fn main() {
         let line = line.unwrap();
         let mut out = String::new();
         for word in line.split(' ') {
-            let mut t = Typing::new(&settings, wingosen_typing::lists());
+            let mut t = Typing::new(&settings, &wingosen_typing::lists());
             for ch in word.chars() {
                 if !t.key(Key::Char(ch)) {
                     out.push_str(&t.take_commit());

@@ -4,6 +4,8 @@
 # reads each key and uses the same default.
 # The macro table itself is not here: it is a list of lines kept in the
 # subkey Macros (value Table), which app containers may not read.
+# DictionaryWords (REG_MULTI_SZ, main key) holds the words EnableDictionary adds:
+# not secret, so app containers read it too.
 # Convert*: the Linux names; ConvertCase 0 keep, 1 upper, 2 lower, 3 sentence, 4 title.
 # Log: 0 off, 1 events, 2 each key decision too; never the typed text.
 # name	type	default	values (| between them)
@@ -13,6 +15,7 @@ W2U	string	non-start	disabled|non-start|everywhere
 BracketTransform	string	disabled	disabled|non-start|everywhere
 RawWordAfterSlash	dword	1	1|0
 AutoNonVnRestore	dword	1	1|0
+EnableDictionary	dword	0	1|0
 DoubleSpaceToPeriod	dword	0	1|0
 DoubleHyphenToEmDash	dword	0	1|0
 AutoCapitalizeAfterPunctuation	dword	0	1|0
