@@ -113,10 +113,11 @@ pub fn main() {
     if std::env::args().nth(1).as_deref() == Some("--save-log") {
         // For the settings window and the DLL: the running copy saves; with
         // none running, this one saves and exits.
+        // Saved here when the post fails too: the running copy may be closing.
         if let Ok(hwnd) = unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }
             && !hwnd.0.is_null()
+            && unsafe { PostMessageW(Some(hwnd), MSG_SAVE_LOG, WPARAM(0), LPARAM(0)) }.is_ok()
         {
-            let _ = unsafe { PostMessageW(Some(hwnd), MSG_SAVE_LOG, WPARAM(0), LPARAM(0)) };
             return;
         }
         unsafe {
@@ -690,22 +691,39 @@ fn save_log_soon() {
     sys::trim_memory();
 }
 
-/// Gathers the typing log and shows the file in Explorer.
+/// Gathers the typing log and shows the file in Explorer. One save at a
+/// time: a request that arrives during the collection or the message box
+/// after it (both pump messages) is dropped.
 fn save_log() {
+    thread_local!(static SAVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if SAVING.replace(true) {
+        sys::log("tray: typing log save dropped, one is under way");
+        return;
+    }
     match savelog::save() {
-        savelog::Saved::File(file) => {
+        savelog::Saved::File(file, true) => {
             sys::log("tray: typing log saved");
             savelog::show(&file);
+        }
+        savelog::Saved::File(file, false) => {
+            sys::log("tray: typing log saved with no app's lines");
+            savelog::show(&file);
+            message(
+                "Không lấy được nhật ký từ app đang gõ: app đó chạy với quyền quản trị hoặc đang treo. Tên app có trong tệp vừa lưu.",
+                MB_ICONWARNING,
+            );
         }
         savelog::Saved::Nothing => message(
             "Chưa có nhật ký gõ nào để lưu. Hãy gõ vài chữ ở app bị lỗi rồi chọn Lưu nhật ký gõ lại.",
             MB_ICONINFORMATION,
         ),
+        savelog::Saved::Busy => sys::log("tray: typing log save dropped, one is under way"),
         savelog::Saved::Failed(e) => {
             sys::log(&format!("tray: typing log not saved: {e}"));
             message("Không lưu được nhật ký gõ.", MB_ICONWARNING);
         }
     }
+    SAVING.set(false);
 }
 
 fn message(text: &str, icon: MESSAGEBOX_STYLE) {

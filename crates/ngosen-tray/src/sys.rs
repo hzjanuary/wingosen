@@ -87,10 +87,45 @@ pub fn log(msg: &str) {
         if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
             let dir = std::path::Path::new(&dir).join("NgoSen");
             let mut check = CAP_CHECK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            wingosen_typing::typing_log::append_line(&dir, &file_line, &mut check, wingosen_typing::typing_log::LOG_CAP_BYTES);
+            wingosen_typing::typing_log::append_line(
+                &dir,
+                &file_line,
+                &mut check,
+                wingosen_typing::typing_log::LOG_CAP_BYTES,
+                RotateLock::take,
+            );
         }
     }
     wingosen_typing::typing_log::record(line);
+}
+
+/// Held while ime.log is set aside, by every process that writes it. Must
+/// match the other writer's name (wingosen-tsf config.rs, ngosen-tray sys.rs).
+struct RotateLock(windows::Win32::Foundation::HANDLE);
+
+impl RotateLock {
+    /// Waits a moment at most: the log never holds up typing.
+    fn take() -> Option<RotateLock> {
+        use windows::Win32::Foundation::{CloseHandle, WAIT_ABANDONED_0, WAIT_OBJECT_0};
+        use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+        let h = unsafe { CreateMutexW(None, false, windows_core::w!("Local\\NgoSenLogRotate")) }.ok()?;
+        let got = unsafe { WaitForSingleObject(h, 100) };
+        if got == WAIT_OBJECT_0 || got == WAIT_ABANDONED_0 {
+            Some(RotateLock(h))
+        } else {
+            let _ = unsafe { CloseHandle(h) };
+            None
+        }
+    }
+}
+
+impl Drop for RotateLock {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::System::Threading::ReleaseMutex(self.0);
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
 }
 
 /// Gives back the memory pages not in use; they come back from the page

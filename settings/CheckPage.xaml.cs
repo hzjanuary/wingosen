@@ -69,12 +69,12 @@ namespace NgoSen.Settings
         void ShowFolder()
         {
             var file = new FileInfo(Machine.LogFile);
-            var own = Machine.PrivateLogs();
+            var own = Machine.PrivateLogApps();
             OpenFolder.IsEnabled = Directory.Exists(Machine.LogFolder);
-            FolderHelp.Text = !file.Exists && own.Count == 0
+            FolderHelp.Text = !file.Exists && own == 0
                 ? "Chưa có nhật ký liên tục. Nhật ký gõ đã lưu cũng nằm trong thư mục này."
                 : $@"%LOCALAPPDATA%\NgoSen · {Size(file.Exists ? file.Length : 0)}"
-                  + (own.Count == 0 ? "" : $" · {own.Count} app từ Store ghi riêng trong thư mục của app đó");
+                  + (own == 0 ? "" : $" · {own} app từ Store ghi riêng trong thư mục của app đó");
         }
 
         static string Size(long bytes) =>

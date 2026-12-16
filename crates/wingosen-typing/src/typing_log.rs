@@ -188,18 +188,105 @@ impl CapCheck {
 /// the file aside as ime.old.log, replacing an older one, when `check` says
 /// to look and the file reached `cap` bytes. Failures are ignored: a log
 /// must never stop typing.
-pub fn append_line(dir: &std::path::Path, line: &str, check: &mut CapCheck, cap: u64) {
+pub fn append_line<G>(
+    dir: &std::path::Path,
+    line: &str,
+    check: &mut CapCheck,
+    cap: u64,
+    rotate_lock: impl FnOnce() -> Option<G>,
+) {
     use std::io::Write;
     let _ = std::fs::create_dir_all(dir);
     let file = dir.join("ime.log");
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
         let _ = f.write_all(line.as_bytes());
     }
-    if check.wrote(line.len() as u64) && std::fs::metadata(&file).is_ok_and(|m| m.len() >= cap) {
-        // Replaces ime.old.log. Another process may set the file aside at
-        // the same time; one of the two renames then fails, which is fine.
+    let over = || std::fs::metadata(&file).is_ok_and(|m| m.len() >= cap);
+    if !check.wrote(line.len() as u64) || !over() {
+        return;
+    }
+    // Writers in other processes rotate too: under the lock the size is
+    // looked at again, so a file another one just made is not set aside
+    // over its archive. Not taken in time: the next look tries again.
+    let Some(_held) = rotate_lock() else { return };
+    if over() {
         let _ = std::fs::rename(&file, dir.join("ime.old.log"));
     }
+}
+
+/// A part larger than any ring is not taken.
+pub const MAX_PART: usize = 2 * RING_BYTES + RING_LINES * 24;
+/// Bytes taken from all apps in one save.
+pub const MAX_SAVE_BYTES: usize = 32 * 1024 * 1024;
+/// Saved typing logs kept; older ones go after a save.
+pub const KEEP_SAVED: usize = 20;
+
+/// The replies of one save. Each app is asked with its own token; while it
+/// is asked, one reply with that token is taken, and none at other times.
+pub struct Collector {
+    asking: Option<(usize, Option<Vec<u8>>)>,
+    parts: Vec<Vec<u8>>,
+    total: usize,
+    max_total: usize,
+}
+
+impl Collector {
+    pub fn new(max_total: usize) -> Self {
+        Collector { asking: None, parts: Vec::new(), total: 0, max_total }
+    }
+
+    /// Starts asking one app with `token`.
+    pub fn ask(&mut self, token: usize) {
+        self.asking = Some((token, None));
+    }
+
+    /// A reply; whether it was taken.
+    pub fn offer(&mut self, token: usize, part: &[u8]) -> bool {
+        let Some((asked, slot @ None)) = self.asking.as_mut() else { return false };
+        if *asked != token || part.len() > MAX_PART || self.total + part.len() > self.max_total {
+            return false;
+        }
+        self.total += part.len();
+        *slot = Some(part.to_vec());
+        true
+    }
+
+    /// Stops asking; whether the app answered.
+    pub fn done(&mut self) -> bool {
+        match self.asking.take() {
+            Some((_, Some(part))) => {
+                self.parts.push(part);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn into_parts(self) -> Vec<Vec<u8>> {
+        self.parts
+    }
+}
+
+/// The saved typing logs among `names` to delete so that `keep` newest stay.
+pub fn old_saved_logs(names: &[String], keep: usize) -> Vec<String> {
+    // "typing-YYYYMMDD-HHMMSS.log" or "...-N.log": ordered by time, then N.
+    let key = |name: &str| -> Option<(u64, u32)> {
+        let rest = name.strip_prefix("typing-")?.strip_suffix(".log")?;
+        let (stamp, n) = match rest.get(15..) {
+            Some("") => (rest, 1),
+            Some(tail) => (&rest[..15], tail.strip_prefix('-')?.parse().ok()?),
+            None => return None,
+        };
+        let (date, time) = stamp.split_once('-')?;
+        if date.len() != 8 || time.len() != 6 || !(date.bytes().chain(time.bytes())).all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some((format!("{date}{time}").parse().ok()?, n))
+    };
+    let mut saved: Vec<_> = names.iter().filter_map(|n| key(n).map(|k| (k, n))).collect();
+    saved.sort();
+    let extra = saved.len().saturating_sub(keep);
+    saved.into_iter().take(extra).map(|(_, n)| n.clone()).collect()
 }
 
 static RING: Mutex<Ring> = Mutex::new(Ring::new(RING_LINES, RING_BYTES));
@@ -345,6 +432,96 @@ mod tests {
         assert!(c.wrote(CAP_CHECK_BYTES * 3));
     }
 
+    fn no_lock() -> Option<()> {
+        Some(())
+    }
+
+    #[test]
+    fn a_reply_is_taken_only_while_its_app_is_asked() {
+        let mut c = Collector::new(1000);
+        // Before any question.
+        assert!(!c.offer(1, b"1\tearly\n"));
+        c.ask(7);
+        assert!(!c.offer(8, b"1\twrong token\n"));
+        assert!(c.offer(7, b"1\tfirst\n"));
+        // One reply per question.
+        assert!(!c.offer(7, b"1\tsecond\n"));
+        assert!(c.done());
+        // Late, after the question.
+        assert!(!c.offer(7, b"1\tlate\n"));
+        c.ask(9);
+        assert!(!c.done());
+        assert_eq!(c.into_parts(), [b"1\tfirst\n".to_vec()]);
+    }
+
+    #[test]
+    fn replies_are_capped_in_size_per_part_and_per_save() {
+        let mut c = Collector::new(10);
+        c.ask(1);
+        assert!(c.offer(1, b"123456"));
+        c.done();
+        c.ask(2);
+        // Would pass the save's total.
+        assert!(!c.offer(2, b"123456"));
+        assert!(!c.done());
+        let mut c = Collector::new(MAX_SAVE_BYTES);
+        c.ask(3);
+        assert!(!c.offer(3, &vec![b'x'; MAX_PART + 1]));
+        // An empty ring still answers.
+        assert!(c.offer(3, b""));
+        assert!(c.done());
+    }
+
+    #[test]
+    fn only_the_newest_saved_logs_stay() {
+        let names: Vec<String> = [
+            "typing-20261216-090507.log",
+            "ime.log",
+            "typing-20261216-090507-2.log",
+            "typing-20261215-235959.log",
+            "typing-notes.log",
+            "typing-20261216-100000.log",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let mut old = old_saved_logs(&names, 2);
+        old.sort();
+        assert_eq!(old, ["typing-20261215-235959.log", "typing-20261216-090507.log"]);
+        assert!(old_saved_logs(&names, 20).is_empty());
+    }
+
+    #[test]
+    fn a_header_alone_names_the_apps_that_did_not_answer() {
+        let missed = vec!["cmd.exe:9".to_string()];
+        let header = Header { version: "0.1.0", windows: "W", saved_local_ms: T, answered: 0, missed: &missed };
+        let text = render(&header, &[], 0);
+        assert!(text.contains("# Processes: 0 answered; no answer from cmd.exe:9\n"));
+        assert!(text.ends_with("\n\n"));
+    }
+
+    #[test]
+    fn rotation_waits_for_the_lock_and_looks_again_under_it() {
+        let dir = std::env::temp_dir().join(format!("wingosen-typing-log-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = "y".repeat(CAP_CHECK_BYTES as usize) + "\n";
+        let cap = line.len() as u64;
+        // The lock not taken in time: no rotation.
+        append_line(&dir, &line, &mut CapCheck::new(), cap, || None::<()>);
+        assert!(!dir.join("ime.old.log").exists());
+        // Another process set the file aside while this one waited: the
+        // small new file must not replace its archive.
+        append_line(&dir, &line, &mut CapCheck::new(), cap, || {
+            std::fs::rename(dir.join("ime.log"), dir.join("ime.old.log")).unwrap();
+            std::fs::write(dir.join("ime.log"), "z\n").unwrap();
+            Some(())
+        });
+        assert_eq!(std::fs::metadata(dir.join("ime.old.log")).unwrap().len(), 2 * line.len() as u64);
+        assert_eq!(std::fs::metadata(dir.join("ime.log")).unwrap().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn ime_log_is_set_aside_once_it_reaches_the_cap() {
         let dir = std::env::temp_dir().join(format!("wingosen-typing-log-{}", std::process::id()));
@@ -356,18 +533,18 @@ mod tests {
         // The cap is two lines, but the size is only looked at after the
         // fourth: it is past the cap by then.
         for _ in 0..3 {
-            append_line(&dir, &line, &mut check, cap);
+            append_line(&dir, &line, &mut check, cap, no_lock);
         }
         assert_eq!(std::fs::metadata(dir.join("ime.log")).unwrap().len(), 3 * line.len() as u64);
         assert!(!dir.join("ime.old.log").exists());
-        append_line(&dir, &line, &mut check, cap);
+        append_line(&dir, &line, &mut check, cap, no_lock);
         assert_eq!(std::fs::metadata(dir.join("ime.old.log")).unwrap().len(), 4 * line.len() as u64);
         assert!(!dir.join("ime.log").exists());
-        append_line(&dir, &line, &mut check, cap);
+        append_line(&dir, &line, &mut check, cap, no_lock);
         assert_eq!(std::fs::metadata(dir.join("ime.log")).unwrap().len(), line.len() as u64);
         // A second rollover replaces the older file.
         for _ in 0..3 {
-            append_line(&dir, &line, &mut check, cap);
+            append_line(&dir, &line, &mut check, cap, no_lock);
         }
         assert_eq!(std::fs::metadata(dir.join("ime.old.log")).unwrap().len(), 4 * line.len() as u64);
         assert!(!dir.join("ime.log").exists());

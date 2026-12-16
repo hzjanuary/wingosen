@@ -46,22 +46,17 @@ const ASK_MS: u32 = 1000;
 const ALL_WITHIN: Duration = Duration::from_secs(8);
 /// No more windows than this are asked.
 const MAX_WINDOWS: usize = 1024;
-/// A part larger than any ring is not taken.
-const MAX_PART: usize = 2 * typing_log::RING_BYTES + typing_log::RING_LINES * 24;
-
 pub enum Saved {
-    File(PathBuf),
+    /// The file, and whether any app's lines are in it: without them it
+    /// only names the apps that did not answer.
+    File(PathBuf, bool),
     Nothing,
+    Busy,
     Failed(String),
 }
 
-struct Collecting {
-    token: usize,
-    parts: Vec<Vec<u8>>,
-}
-
 thread_local! {
-    static COLLECTING: RefCell<Option<Collecting>> = const { RefCell::new(None) };
+    static COLLECTING: RefCell<Option<typing_log::Collector>> = const { RefCell::new(None) };
 }
 
 unsafe extern "system" fn saver_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -69,16 +64,12 @@ unsafe extern "system" fn saver_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
     let Some(data) = (unsafe { (lp.0 as *const COPYDATASTRUCT).as_ref() }) else { return LRESULT(0) };
-    let taken = COLLECTING.with_borrow_mut(|c| {
-        let Some(c) = c.as_mut() else { return false };
-        let len = data.cbData as usize;
-        if data.dwData != c.token || len > MAX_PART || (len > 0 && data.lpData.is_null()) {
-            return false;
-        }
-        let bytes = if len == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(data.lpData as *const u8, len) }.to_vec() };
-        c.parts.push(bytes);
-        true
-    });
+    let len = data.cbData as usize;
+    if len > typing_log::MAX_PART || (len > 0 && data.lpData.is_null()) {
+        return LRESULT(0);
+    }
+    let bytes: &[u8] = if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data.lpData as *const u8, len) } };
+    let taken = COLLECTING.with_borrow_mut(|c| c.as_mut().is_some_and(|c| c.offer(data.dwData, bytes)));
     LRESULT(taken as isize)
 }
 
@@ -124,10 +115,6 @@ fn ring_windows() -> Vec<HWND> {
     found
 }
 
-fn parts_taken() -> usize {
-    COLLECTING.with_borrow(|c| c.as_ref().map_or(0, |c| c.parts.len()))
-}
-
 /// "exe:pid" of a process that gave no answer.
 fn process_name(pid: u32) -> String {
     let name = (|| {
@@ -159,10 +146,12 @@ fn utc_offset_ms() -> i64 {
 
 /// Asks every app for its lines and writes the file.
 pub fn save() -> Saved {
-    // 32 bits: a 32-bit app gets lParam cut to 32 bits and answers with that.
-    let token = std::collections::hash_map::RandomState::new().build_hasher().finish() as u32 as usize;
+    if COLLECTING.with_borrow(|c| c.is_some()) {
+        return Saved::Busy;
+    }
     let Some(saver) = saver_window() else { return Saved::Failed("no window".into()) };
-    COLLECTING.with_borrow_mut(|c| *c = Some(Collecting { token, parts: Vec::new() }));
+    COLLECTING.with_borrow_mut(|c| *c = Some(typing_log::Collector::new(typing_log::MAX_SAVE_BYTES)));
+    let random = std::collections::hash_map::RandomState::new();
     let start = Instant::now();
     let mut answered = BTreeSet::new();
     let mut missed = BTreeSet::new();
@@ -177,7 +166,12 @@ pub fn save() -> Saved {
             missed.insert(pid);
             continue;
         }
-        let before = parts_taken();
+        // A token per question, 32 bits: a 32-bit app gets lParam cut to 32
+        // bits and answers with that.
+        let mut h = random.build_hasher();
+        h.write_usize(hwnd.0 as usize);
+        let token = h.finish() as u32 as usize;
+        COLLECTING.with_borrow_mut(|c| c.as_mut().map(|c| c.ask(token)));
         let mut result = 0usize;
         unsafe {
             SendMessageTimeoutW(
@@ -190,7 +184,7 @@ pub fn save() -> Saved {
                 Some(&mut result),
             )
         };
-        if parts_taken() > before {
+        if COLLECTING.with_borrow_mut(|c| c.as_mut().is_some_and(|c| c.done())) {
             answered.insert(pid);
             missed.remove(&pid);
         } else {
@@ -198,7 +192,7 @@ pub fn save() -> Saved {
         }
     }
     let _ = unsafe { DestroyWindow(saver) };
-    let parts = COLLECTING.with_borrow_mut(|c| c.take()).map(|c| c.parts).unwrap_or_default();
+    let parts = COLLECTING.with_borrow_mut(|c| c.take()).map(|c| c.into_parts()).unwrap_or_default();
     let mut decoded: Vec<_> = parts.iter().map(|p| typing_log::decode(p)).collect();
     // This program's own lines alone tell nothing about typing.
     let from_apps = decoded.iter().any(|p| !p.is_empty());
@@ -212,7 +206,7 @@ pub fn save() -> Saved {
         lines.len(),
         start.elapsed().as_millis()
     ));
-    if !from_apps {
+    if !from_apps && missed.is_empty() {
         return Saved::Nothing;
     }
     let offset = utc_offset_ms();
@@ -230,15 +224,40 @@ pub fn save() -> Saved {
         missed: &missed,
     };
     let text = typing_log::render(&header, &lines, offset);
-    write_new(&typing_log::file_name(now), text.as_bytes())
+    let saved = match write_new(&typing_log::file_name(now), text.as_bytes()) {
+        Ok(file) => Saved::File(file, from_apps),
+        Err(e) => Saved::Failed(e),
+    };
+    remove_old_logs();
+    saved
+}
+
+/// Keeps the newest `KEEP_SAVED` typing logs: a save may be asked for by
+/// any app, and each one writes a file.
+fn remove_old_logs() {
+    let Some(dir) = data_dir() else { return };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    let names: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    for name in typing_log::old_saved_logs(&names, typing_log::KEEP_SAVED) {
+        if let Err(e) = std::fs::remove_file(dir.join(&name)) {
+            sys::log(&format!("tray: old typing log not removed: {e}"));
+        }
+    }
+}
+
+fn data_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| std::path::Path::new(&base).join("NgoSen"))
 }
 
 /// Writes a file that did not exist; a second save in the same second gets
 /// "-2" and so on.
-fn write_new(name: &str, bytes: &[u8]) -> Saved {
+fn write_new(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     use std::io::Write;
-    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return Saved::Failed("no LOCALAPPDATA".into()) };
-    let dir = std::path::Path::new(&base).join("NgoSen");
+    let Some(dir) = data_dir() else { return Err("no LOCALAPPDATA".into()) };
     let _ = std::fs::create_dir_all(&dir);
     let stem = name.trim_end_matches(".log");
     let mut last = String::new();
@@ -246,10 +265,7 @@ fn write_new(name: &str, bytes: &[u8]) -> Saved {
         let file = if n == 1 { dir.join(name) } else { dir.join(format!("{stem}-{n}.log")) };
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
             Ok(mut f) => {
-                return match f.write_all(bytes) {
-                    Ok(()) => Saved::File(file),
-                    Err(e) => Saved::Failed(e.to_string()),
-                };
+                return f.write_all(bytes).map(|()| file).map_err(|e| e.to_string());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
@@ -258,7 +274,7 @@ fn write_new(name: &str, bytes: &[u8]) -> Saved {
             }
         }
     }
-    Saved::Failed(last)
+    Err(last)
 }
 
 /// Opens Explorer with the file selected.
