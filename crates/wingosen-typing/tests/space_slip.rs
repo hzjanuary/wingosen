@@ -454,12 +454,17 @@ fn fixing_typos_is_at_full_strength_by_default() {
 
 #[test]
 fn wide_fixing_around_moves() {
-    // What the default (strongest, with wide fixing) does where the tests
-    // above, without it, keep the keys; asked upstream whether the first two
-    // are meant. A put-back move still fixes the next word, a word that only
-    // lacks its tone gets one, and a key after Shift+Space waits.
+    // What the default (strongest, with wide fixing) gives today where the
+    // tests above, without wide fixing, keep or repair the keys. Reported
+    // upstream; the first, second and last are wrong for the person typing
+    // and change when the core is fixed:
+    // - a move put back with Backspace still fixes the next word;
+    // - a word that only lacks its tone gets one, so the tone key typed
+    //   after the Space can no longer move back ("hiểu rồi" wanted);
+    // - a key after Shift+Space waits instead of moving at once.
     let on = GuessOptions::default();
     assert_eq!(typed_with(on, true, 0, "truowc s<ddi "), "truowc đi ");
     assert_eq!(typed_with(on, true, 0, "hieeu rooi "), "hiệu rooi ");
+    assert_eq!(typed_with(on, true, 0, "hieeu rooif "), "hiệu rồi ");
     assert_eq!(typed_with(on, true, 0, "nguoif^ddi truowc s"), "nguoif đi trước s");
 }
