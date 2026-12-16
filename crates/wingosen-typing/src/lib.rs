@@ -350,7 +350,14 @@ impl Word {
     /// sentence anyway: lists another thread published since (the words read
     /// at activation, or changed in the settings) are taken up.
     fn take_up_new_lists(&mut self) {
-        if std::mem::take(&mut self.at_reset) && !self.can_take_back() && self.lists_built != lists::lists_generation() {
+        // Only while no word was read back into the engine since: one at the
+        // caret (a click into a word) lives in that engine and must stay.
+        if std::mem::take(&mut self.at_reset)
+            && !self.can_take_back()
+            && self.shown.is_empty()
+            && self.committed.is_empty()
+            && self.lists_built != lists::lists_generation()
+        {
             self.typing = None;
         }
     }
@@ -775,9 +782,13 @@ impl Word {
                 self.held = true;
             } else {
                 // Ends the sentence, which Đoán dấu learns from, before
-                // newer lists may replace the engine at the next key.
+                // newer lists replace the engine: here if they are ready,
+                // before the word at the caret is read back into it.
                 t.reset();
                 self.at_reset = true;
+                if self.lists_built != lists::lists_generation() {
+                    self.typing = None;
+                }
             }
         }
         // The engine forgets the words a move could reach.

@@ -522,3 +522,33 @@ fn new_dictionary_lists_keep_the_sentence_a_tone_key_moves_back_into() {
     assert_eq!(typed_with_lists_published("truowc ", "s ", true), plain);
 }
 
+
+/// Clicks at the end of `doc` and types `keys`; with `publish`, dictionary
+/// words arrive just before the click.
+fn typed_after_click(doc: &str, keys: &str, publish: bool) -> String {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_chat_shorthand(false, None);
+    let s = store(&format!("click-{publish}"));
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    w.set_guess_options(CAUTIOUS);
+    w.set_wide_fixing(false);
+    w.set_moves(true, true);
+    let mut doc = doc.to_string();
+    type_in_place(&mut w, &mut doc, "tooi ", 0);
+    if publish {
+        std::thread::spawn(|| wingosen_typing::set_dictionary_words(&["roé".to_string()])).join().unwrap();
+    }
+    w.reset();
+    doc.push_str("ban");
+    type_in_place(&mut w, &mut doc, keys, 0);
+    wingosen_typing::set_dictionary_words(&[]);
+    doc
+}
+
+#[test]
+fn new_dictionary_lists_keep_the_word_clicked_into() {
+    let plain = typed_after_click("", "s", false);
+    assert_eq!(plain, "tôi bán");
+    assert_eq!(typed_after_click("", "s", true), plain);
+}
