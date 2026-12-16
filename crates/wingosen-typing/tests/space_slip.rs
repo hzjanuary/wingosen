@@ -427,3 +427,9 @@ fn a_neighbouring_tone_key_is_a_typo_fix() {
     assert_eq!(typed_with(GuessOptions::default(), true, 0, "huowang "), "hướng ");
     assert_eq!(typed_with(off, true, 0, "huowang "), "huơ ang ");
 }
+
+#[test]
+fn a_capital_after_a_missed_space_is_not_read_as_a_tone_key() {
+    // A capital starts a new word (a name): "cô An", not "cốn".
+    assert_eq!(typed("cooAn "), "cô An ");
+}
