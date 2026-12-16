@@ -419,3 +419,11 @@ fn two_words_typed_together_are_not_read_as_a_tone_slip() {
         assert_eq!(typed_with(options, true, 0, "cowmno "), "cơm no ");
     }
 }
+
+#[test]
+fn a_neighbouring_tone_key_is_a_typo_fix() {
+    // `a` read as the tone key `s` beside it only where typos are fixed.
+    let off = GuessOptions { fixing: Fixing::Off, ..GuessOptions::default() };
+    assert_eq!(typed_with(GuessOptions::default(), true, 0, "huowang "), "hướng ");
+    assert_eq!(typed_with(off, true, 0, "huowang "), "huơ ang ");
+}
