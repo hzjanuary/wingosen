@@ -34,6 +34,8 @@ const MENU_DICTIONARY: u32 = 9;
 const MENU_SAVE_LOG: u32 = 7;
 /// "Kiểu gõ" items: this plus the input method's place in the list.
 const MENU_METHOD: u32 = 100;
+/// After the input methods, which run from MENU_METHOD.
+const MENU_CHARSET: u32 = 200;
 
 /// Cookie handed out for the one sink TSF advises.
 const SINK_COOKIE: u32 = 1;
@@ -115,6 +117,11 @@ impl ModeButton {
             MENU_RESTORE => run_settings(&["--menu-toggle", "AutoNonVnRestore"]),
             MENU_DICTIONARY => run_settings(&["--menu-toggle", "EnableDictionary"]),
             MENU_SAVE_LOG => save_log(),
+            id if id >= MENU_CHARSET => {
+                if let Some(name) = wingosen_typing::OUTPUT_CHARSETS.get((id - MENU_CHARSET) as usize) {
+                    run_settings(&["--menu-set", "OutputCharset", name]);
+                }
+            }
             id if id >= MENU_METHOD => {
                 if let Some(name) = wingosen_typing::offered_input_methods().nth((id - MENU_METHOD) as usize) {
                     run_settings(&["--menu-set", "InputMethod", name]);
@@ -168,6 +175,21 @@ impl ModeButton {
                     // Once attached, DestroyMenu below takes the submenu with it.
                     if AppendMenuW(menu, MF_POPUP, methods.0 as usize, w!("Kiểu gõ")).is_err() {
                         let _ = DestroyMenu(methods);
+                    }
+                }
+                if let Ok(charsets) = CreatePopupMenu() {
+                    let current = config::output_charset();
+                    for (i, name) in wingosen_typing::OUTPUT_CHARSETS.iter().enumerate() {
+                        let id = MENU_CHARSET + i as u32;
+                        let _ = AppendMenuW(charsets, MF_STRING, id as usize, &HSTRING::from(*name));
+                        if *name == current {
+                            let _ = CheckMenuRadioItem(charsets, MENU_CHARSET, id, id, MF_BYCOMMAND.0);
+                        }
+                    }
+                    // The menu says which charset is on, as it is easy to forget.
+                    let label = HSTRING::from(format!("Bảng mã: {current}"));
+                    if AppendMenuW(menu, MF_POPUP, charsets.0 as usize, &label).is_err() {
+                        let _ = DestroyMenu(charsets);
                     }
                 }
                 let macros = if config::macros_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
@@ -267,6 +289,28 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                         unsafe {
                             sub.AddMenuItem(
                                 MENU_METHOD + i as u32,
+                                flags,
+                                HBITMAP::default(),
+                                HBITMAP::default(),
+                                &text,
+                                std::ptr::null_mut(),
+                            )?
+                        };
+                    }
+                }
+                let current = config::output_charset();
+                let name: Vec<u16> = format!("Bảng mã: {current}").encode_utf16().collect();
+                let mut sub = None;
+                unsafe {
+                    menu.AddMenuItem(0, TF_LBMENUF_SUBMENU, HBITMAP::default(), HBITMAP::default(), &name, &mut sub)?
+                };
+                if let Some(sub) = sub {
+                    for (i, c) in wingosen_typing::OUTPUT_CHARSETS.iter().enumerate() {
+                        let flags = if *c == current { TF_LBMENUF_RADIOCHECKED } else { 0 };
+                        let text: Vec<u16> = c.encode_utf16().collect();
+                        unsafe {
+                            sub.AddMenuItem(
+                                MENU_CHARSET + i as u32,
                                 flags,
                                 HBITMAP::default(),
                                 HBITMAP::default(),

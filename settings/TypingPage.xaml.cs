@@ -25,6 +25,7 @@ namespace NgoSen.Settings
         {
             InitializeComponent();
             Method.ItemsSource = Store.Spec("InputMethod").Values;
+            Charset.ItemsSource = Store.Spec("OutputCharset").Values;
             Pages.Attach(this);
             Reload();
         }
@@ -34,6 +35,7 @@ namespace NgoSen.Settings
         {
             loading = true;
             Method.SelectedItem = Store.Get("InputMethod");
+            Charset.SelectedItem = Store.Get("OutputCharset");
             Example.Text = examples.TryGetValue(Store.Get("InputMethod"), out var ex) ? ex : "";
             var tone = Store.Get("ModernStyle");
             Tone.SelectedItem = Tone.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == tone);
@@ -66,6 +68,11 @@ namespace NgoSen.Settings
                 ShowBracketsFor(name);
                 Save("InputMethod", name, "Kiểu gõ");
             }
+        }
+
+        void OnCharset(object sender, SelectionChangedEventArgs e)
+        {
+            if (Charset.SelectedItem is string name) Save("OutputCharset", name, "Bảng mã");
         }
 
         void OnTone(object sender, SelectionChangedEventArgs e)

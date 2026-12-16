@@ -316,6 +316,11 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
             None => log("W2U not known, keeping the default"),
         }
     }
+    // Consoles hand text to programs that read Unicode: legacy charsets
+    // would only garble them.
+    if !console_host() {
+        settings.output_charset = output_charset().to_string();
+    }
     if let Some(value) = string_value(&w!("BracketTransform")) {
         match wingosen_typing::bracket_mode(&value) {
             Some(mode) => settings.brackets = mode,
@@ -368,6 +373,20 @@ pub fn quick_options() -> wingosen_typing::QuickOptions {
 }
 
 /// The input method `typing_settings` types with, as the tray menu marks it.
+/// OutputCharset: Unicode unless it names one of OUTPUT_CHARSETS.
+pub fn output_charset() -> &'static str {
+    string_value(&w!("OutputCharset")).and_then(|name| wingosen_typing::output_charset(&name)).unwrap_or("Unicode")
+}
+
+/// Whether this process hosts consoles (conhost, OpenConsole, Windows
+/// Terminal), which always get Unicode.
+fn console_host() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
+        .is_some_and(|n| matches!(n.as_str(), "conhost.exe" | "openconsole.exe" | "windowsterminal.exe"))
+}
+
 pub fn input_method() -> &'static str {
     string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::offered_input_method(&name)).unwrap_or("Telex")
 }

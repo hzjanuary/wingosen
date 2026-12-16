@@ -58,6 +58,17 @@ pub fn offered_input_method(stored: &str) -> Option<&'static str> {
     offered_input_methods().find(|m| m.eq_ignore_ascii_case(stored))
 }
 
+/// Charsets typing can write out in: Unicode, and the two legacy ones old
+/// documents still use (fonts such as .VnTime and VNI-Times). The core knows
+/// more; converting text covers those.
+pub const OUTPUT_CHARSETS: [&str; 3] = ["Unicode", "TCVN3 (ABC)", "VNI Windows"];
+
+/// The offered charset a stored `OutputCharset` names, in any case; None for
+/// any other, which types Unicode.
+pub fn output_charset(stored: &str) -> Option<&'static str> {
+    OUTPUT_CHARSETS.iter().copied().find(|c| c.eq_ignore_ascii_case(stored))
+}
+
 /// Where `w` types `ư` (W2U) and `[ ]` type `ơ ư` (BracketTransform): the
 /// names the Linux options store, without case. None for any other value.
 fn where_mode(stored: &str) -> Option<u8> {
@@ -90,7 +101,27 @@ pub fn bracket_mode(stored: &str) -> Option<BracketMode> {
 /// The input method and tone place new words are typed with. A `Word` picks
 /// them up at its next `reload`.
 pub fn set_settings(settings: TypingSettings) {
+    set_legacy_letters(&settings.output_charset);
     *SETTINGS.lock().unwrap_or_else(PoisonError::into_inner) = Some(settings);
+}
+
+/// Characters a legacy charset writes Vietnamese letters with that are not
+/// letters themselves (TCVN3 writes đ as `®`, ư as U+00AD): empty for
+/// Unicode. Read on every character the tracker looks at, so kept apart
+/// from SETTINGS.
+static LEGACY_LETTERS: std::sync::RwLock<Vec<char>> = std::sync::RwLock::new(Vec::new());
+
+fn set_legacy_letters(charset: &str) {
+    let mut extra = Vec::new();
+    if charset != "Unicode" {
+        let letters: String = macros::VIETNAMESE_LETTERS.chars().flat_map(|c| [c, c.to_uppercase().next().unwrap_or(c)]).collect();
+        let written = ngosen_bamboo::typing::convert_text(&letters, "Unicode", charset, ngosen_bamboo::typing::LetterCase::Keep, false)
+            .unwrap_or_default();
+        extra = written.chars().filter(|c| !c.is_alphabetic() && !c.is_ascii()).collect();
+        extra.sort_unstable();
+        extra.dedup();
+    }
+    *LEGACY_LETTERS.write().unwrap_or_else(PoisonError::into_inner) = extra;
 }
 
 fn settings() -> TypingSettings {
@@ -1797,7 +1828,7 @@ pub fn ends_word(c: char) -> bool {
 
 /// Letters the tracker treats as part of a word.
 pub fn is_word_char(c: char) -> bool {
-    c.is_alphabetic()
+    c.is_alphabetic() || (!c.is_ascii() && LEGACY_LETTERS.read().unwrap_or_else(PoisonError::into_inner).binary_search(&c).is_ok())
 }
 
 /// Whether `c` belongs to the word next to it for macros: a letter, or a

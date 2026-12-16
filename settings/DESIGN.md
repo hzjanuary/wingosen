@@ -54,7 +54,9 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 - Pages: Gõ chữ, Đoán chữ, Gõ tắt, Chuyển mã, Phím, Giao diện, Kiểm tra máy, Giới thiệu.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
-- Gõ chữ: Kiểu gõ, Cách bỏ dấu, then "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
+- Gõ chữ: Kiểu gõ, Bảng mã (OutputCharset: Unicode, TCVN3 (ABC), VNI Windows; Unicode by default,
+  the help line says legacy charsets are for documents in old fonts and that consoles always get
+  Unicode), Cách bỏ dấu, then "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
   BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
   and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
   is disabled while it is chosen, with a line that says so. Last a switch, "Gõ nguyên chữ bắt đầu bằng
@@ -135,7 +137,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 ## Keyboard
 
-- Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Cách bỏ dấu, Gõ w ra ư,
+- Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Bảng mã, Cách bỏ dấu, Gõ w ra ư,
   Gõ [ ] ra ơ ư, Gõ nguyên chữ bắt đầu bằng /, Hai dấu cách ra dấu chấm, Hai gạch nối ra gạch dài,
   Tự viết hoa đầu câu và đầu dòng,
   Gõ thử;
@@ -168,7 +170,9 @@ The tray menu opens the window ("Cài đặt…") except in app-container proces
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
 has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", named as on the Gõ tắt
 page), "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`, and
-"Tự khôi phục từ gõ sai" (AutoNonVnRestore) and "Từ điển tuỳ chỉnh" (EnableDictionary). An app opened before an upgrade keeps the old DLL, which
+"Tự khôi phục từ gõ sai" (AutoNonVnRestore) and "Từ điển tuỳ chỉnh" (EnableDictionary). A submenu
+"Bảng mã: <name>" after Kiểu gõ names the charset in use, as a legacy one left on garbles every other
+field, and picks one of the three (`--menu-set OutputCharset`). An app opened before an upgrade keeps the old DLL, which
 does not read AutoNonVnRestore: the switch reaches it once it is opened again.
 An input method from before the merge, still loaded in an app opened before an upgrade, sends the
 two setting names instead; each flips its own value as it did then.

@@ -24,6 +24,18 @@
       <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
         <ui:CardControl.Header>
           <StackPanel>
+            <TextBlock x:Name="CharsetLabel" Text="Bảng mã" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Unicode cho mọi việc. Chỉ chọn TCVN3 (ABC) hay VNI Windows khi soạn văn bản dùng font cũ như .VnTime, VNI-Times: ở nơi khác chữ sẽ ra ký tự lạ. Cửa sổ dòng lệnh luôn gõ Unicode." FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ComboBox x:Name="Charset" MinWidth="200" SelectionChanged="OnCharset"
+                  AutomationProperties.LabeledBy="{Binding ElementName=CharsetLabel}" />
+      </ui:CardControl>
+
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
+        <ui:CardControl.Header>
+          <StackPanel>
             <TextBlock x:Name="ToneLabel" Text="Cách bỏ dấu" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
             <TextBlock Text="Dấu nằm ở đâu khi chữ có hai nguyên âm." FontSize="12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
