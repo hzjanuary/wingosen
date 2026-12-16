@@ -186,11 +186,6 @@ def main():
             if settings.get(name, value) != value:
                 ap.error(f'--cases {a.cases} sets {name} itself')
             settings[name] = value
-        # Where fixing is on, the cases are for the cautious level: check the
-        # value the run will have, --set or the VM's.
-        level = settings['GuessFixStrength'] if 'GuessFixStrength' in settings else ime.setting('GuessFixStrength')
-        if want_guess[1] and str(level or '').lower() not in ('', 'cautious'):
-            ap.error(f'--cases {a.cases} needs GuessFixStrength unset or cautious, not {level!r}')
     # Put back as found, absent or not: the operator may have set them.
     saved_guess = {}
     for name in GUESS_KEYS:

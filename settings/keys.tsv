@@ -23,7 +23,6 @@ CapitalizeMacros	dword	1	1|0
 ChatShorthand	dword	1	1|0
 GuessDiacritics	dword	0	1|0
 FixTypos	dword	1	1|0
-GuessFixStrength	string	cautious	cautious|medium|strong
 LearnDiacritics	dword	1	1|0
 KeepAfter	dword	2	1|2|3
 ConvertFrom	string	TCVN3 (ABC)	Unicode|BKHCM 1|BKHCM 2|NCR Decimal|NCR Hex|TCVN3 (ABC)|UTF-8|Unicode C string Decimal|Unicode C string Hex|Unicode tổ hợp|VIQR|VISCII|VNI Windows|VPS|Vietware Full|Vietware X|Windows 1258 codepage

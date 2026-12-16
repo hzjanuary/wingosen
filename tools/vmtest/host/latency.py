@@ -164,11 +164,10 @@ def main():
                 will[name] = (ime.setting(name), ime.setting_kind(name))
         marks = will['GuessDiacritics'] == ('1', 'DWord')
         fixing = will['FixTypos'] != ('0', 'DWord')
-        cautious = will['GuessFixStrength'][0].lower() in ('', 'cautious')
         if 'end-guess' in names and not marks:
             ap.error(f'--cases end-guess needs GuessDiacritics=1 (DWORD); it would be {will["GuessDiacritics"]}')
-        if 'end-fix' in names and (marks or not fixing or not cautious):
-            ap.error(f'--cases end-fix needs marks off and cautious fixing on; it would be {will}')
+        if 'end-fix' in names and (marks or not fixing):
+            ap.error(f'--cases end-fix needs marks off and fixing on; it would be {will}')
     if settings:
         ime.settings(**settings)
     run = runlog.new_run(a.topic, f'latency-{a.label or a.state}',

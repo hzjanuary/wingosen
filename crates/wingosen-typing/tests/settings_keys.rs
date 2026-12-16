@@ -163,26 +163,22 @@ fn macro_switches_mean_what_the_window_says() {
 
 #[test]
 fn guess_settings_mean_what_the_window_says() {
-    use wingosen_typing::{Fixing, GuessOptions, fix_strength, guess_options};
+    use wingosen_typing::{Fixing, GuessOptions, guess_options};
     let marks = key("GuessDiacritics");
     let fix = key("FixTypos");
-    let level = key("GuessFixStrength");
     assert_eq!(marks.values, ["1", "0"]);
     assert_eq!(fix.values, ["1", "0"]);
-    assert_eq!(level.values, ["cautious", "medium", "strong"]);
-    let table_level = fix_strength(Some(&level.default)).unwrap();
-    let table = guess_options(Some(marks.default.parse().unwrap()), Some(fix.default.parse().unwrap()), table_level);
-    // Unset reads as the table's defaults, which are the core's: marks off,
-    // fixing cautious, as on Linux.
-    assert_eq!(guess_options(None, None, fix_strength(None).unwrap()), table);
+    let table = guess_options(Some(marks.default.parse().unwrap()), Some(fix.default.parse().unwrap()));
+    // Unset reads as the table's defaults, which are Linux's: marks off,
+    // fixing on, and on means the strongest level (one switch, no level).
+    assert_eq!(guess_options(None, None), table);
     assert_eq!(table, GuessOptions::default());
-    assert_eq!(table.fixing, Fixing::default());
-    assert_eq!(guess_options(Some(1), Some(0), Fixing::Strong), GuessOptions { marks: true, fixing: Fixing::Off });
+    assert_eq!(table.fixing, Fixing::Strong);
+    assert_eq!(guess_options(Some(1), Some(0)), GuessOptions { marks: true, fixing: Fixing::Off });
     // Values the window does not offer read as its defaults.
-    assert_eq!(guess_options(Some(2), Some(2), Fixing::Cautious), GuessOptions::default());
-    assert_eq!(fix_strength(Some("Medium")), Some(Fixing::Medium));
-    assert_eq!(fix_strength(Some("strong")), Some(Fixing::Strong));
-    assert_eq!(fix_strength(Some("bold")), None);
+    assert_eq!(guess_options(Some(2), Some(2)), GuessOptions::default());
+    // The level is no setting any more.
+    assert!(keys().iter().all(|k| k.name != "GuessFixStrength"));
 }
 
 #[test]
@@ -210,9 +206,8 @@ fn the_guess_page_reads_and_writes_what_the_input_method_does() {
     // Only 1 turns marks on and only 0 turns fixing off, as `guess_options`.
     assert!(code.contains(r#"Store.Get("GuessDiacritics") == "1""#));
     assert!(code.contains(r#"Store.Get("FixTypos") != "0""#));
-    for value in key("GuessFixStrength").values {
-        assert!(xaml.contains(&format!("Tag=\"{value}\"")), "the level list offers {value}");
-    }
+    // Fixing is one switch: the page offers no level.
+    assert!(!code.contains("GuessFixStrength") && !xaml.contains("Strength"));
     // Only 0 turns learning off, as `learn_on`.
     assert!(code.contains(r#"Store.Get("LearnDiacritics") != "0""#));
     for value in key("KeepAfter").values {

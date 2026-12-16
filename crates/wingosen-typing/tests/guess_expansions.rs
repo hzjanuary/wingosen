@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use wingosen_typing::{GuessOptions, Store, Word, set_chat_shorthand, set_macros, trailing_word};
+use wingosen_typing::{Fixing, GuessOptions, Store, Word, set_chat_shorthand, set_macros, trailing_word};
 
 /// The macros and the chat abbreviations are set for the whole process:
 /// the tests here take turns.
@@ -57,7 +57,10 @@ fn type_in_place(w: &mut Word, doc: &mut String, keys: &str) {
 fn typed(store: Option<&Store>, keys: &str) -> String {
     let mut w = Word::new();
     w.set_guess(store);
-    w.set_guess_options(GuessOptions::MARKS);
+    // The tiny test table lacks "Nam": the strongest level and wide fixing
+    // read it as a slip ("Này"); the full table keeps it.
+    w.set_guess_options(GuessOptions { marks: true, fixing: Fixing::Cautious });
+    w.set_wide_fixing(false);
     let mut doc = String::new();
     type_in_place(&mut w, &mut doc, keys);
     doc

@@ -11,6 +11,12 @@ use std::sync::Mutex;
 
 use wingosen_typing::{Fixing, GuessOptions, Store, Word, set_chat_shorthand, trailing_word};
 
+/// The level these tests were written for, with no wide fixing: they check
+/// how keys move across a Space, which the default (the strongest level,
+/// with wide fixing) changes in places (`wide_fixing_around_moves`). The
+/// helpers turn wide fixing on at the strongest level only.
+const CAUTIOUS: GuessOptions = GuessOptions { marks: false, fixing: Fixing::Cautious };
+
 /// Chat abbreviations are process-wide: the tests take turns.
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -124,6 +130,7 @@ fn typed_full(options: GuessOptions, moves: bool, fails: usize, chat: bool, keys
     let mut w = Word::new();
     w.set_guess(Some(&s));
     w.set_guess_options(options);
+    w.set_wide_fixing(options.fixing == Fixing::Strong);
     w.set_moves(moves, moves);
     let mut doc = String::new();
     type_in_place(&mut w, &mut doc, keys, fails);
@@ -225,7 +232,8 @@ fn composed(moves: bool, fails: bool, keys: &str) -> String {
     let s = store(&format!("c{}{moves}{fails}", keys.len()));
     let mut w = Word::new();
     w.set_guess(Some(&s));
-    w.set_guess_options(GuessOptions::default());
+    w.set_guess_options(CAUTIOUS);
+    w.set_wide_fixing(false);
     // At once needs a write after any key: a composition gets none.
     w.set_moves(moves, false);
     let mut doc = String::new();
@@ -234,7 +242,7 @@ fn composed(moves: bool, fails: bool, keys: &str) -> String {
 }
 
 fn typed(keys: &str) -> String {
-    typed_with(GuessOptions::default(), true, 0, keys)
+    typed_with(CAUTIOUS, true, 0, keys)
 }
 
 #[test]
@@ -273,21 +281,21 @@ fn words_typed_without_marks_stay() {
 
 #[test]
 fn nothing_moves_with_fixing_off() {
-    let off = GuessOptions { fixing: Fixing::Off, ..GuessOptions::default() };
+    let off = GuessOptions { fixing: Fixing::Off, ..CAUTIOUS };
     assert_eq!(typed_with(off, true, 0, "truowc sddi "), "truowc sddi ");
 }
 
 #[test]
 fn nothing_moves_where_the_host_cannot_write_before_the_word() {
-    assert_eq!(typed_with(GuessOptions::default(), false, 0, "truowc sddi "), "truowc sddi ");
-    assert_eq!(typed_with(GuessOptions::default(), false, 0, "nguoif wddi "), "nguoif wddi ");
+    assert_eq!(typed_with(CAUTIOUS, false, 0, "truowc sddi "), "truowc sddi ");
+    assert_eq!(typed_with(CAUTIOUS, false, 0, "nguoif wddi "), "nguoif wddi ");
 }
 
 #[test]
 fn a_move_the_field_did_not_take_waits_for_the_next_word() {
     // The core hears the edit was dropped and keeps the key with the next
     // word: once that word ends, the wait mode moves it.
-    let fails = |n, keys| typed_with(GuessOptions::default(), true, n, keys);
+    let fails = |n, keys| typed_with(CAUTIOUS, true, n, keys);
     assert_eq!(fails(1, "truowc s"), "truowc s");
     assert_eq!(fails(usize::MAX, "truowc sddi"), "truowc sddi");
     assert_eq!(fails(1, "truowc sddi "), "trước đi ");
@@ -300,7 +308,7 @@ fn a_key_after_shift_space_is_kept() {
     assert_eq!(typed("nguoif^w"), "nguoif w");
     assert_eq!(typed("truowc^s"), "truowc s");
     // Nor does a move cross it once the next word ends.
-    let off = |keys| typed_with(GuessOptions::default(), false, 0, keys);
+    let off = |keys| typed_with(CAUTIOUS, false, 0, keys);
     assert_eq!(typed("nguoif^wddi "), off("nguoif^wddi "));
     assert_eq!(typed("truowc^sddi "), off("truowc^sddi "));
     // Past the word after it, keys move again.
@@ -312,7 +320,7 @@ fn with_chat_abbreviations_on_a_key_one_may_start_waits_for_the_word() {
     // Chat abbreviations are on by default on Windows. The core moves no key
     // at once that may start one (`sx` is `sản xuất`): `s` and `c` wait for
     // the next word to end, while `w` starts none and goes back at once.
-    let chat = |keys| typed_full(GuessOptions::default(), true, 0, true, keys);
+    let chat = |keys| typed_full(CAUTIOUS, true, 0, true, keys);
     assert_eq!(chat("truowc s"), "truowc s");
     assert_eq!(chat("truowc sddi "), "trước đi ");
     assert_eq!(chat("vieej c"), "vieej c");
@@ -380,7 +388,8 @@ fn composed_reading(keys: &str, stayed: bool) -> String {
     let s = store(&format!("w{}", keys.len()));
     let mut w = Word::new();
     w.set_guess(Some(&s));
-    w.set_guess_options(GuessOptions::default());
+    w.set_guess_options(CAUTIOUS);
+    w.set_wide_fixing(false);
     w.set_moves(true, false);
     let mut doc = String::new();
     STAYED.with(|c| c.set(stayed));
@@ -413,8 +422,8 @@ fn text_changed_further_back_resets_unless_the_caret_stayed() {
 #[test]
 fn two_words_typed_together_are_not_read_as_a_tone_slip() {
     // The core takes a slip in a kept tail only when no key is lost.
-    let off = GuessOptions { fixing: Fixing::Off, ..GuessOptions::default() };
-    for options in [GuessOptions::default(), off] {
+    let off = GuessOptions { fixing: Fixing::Off, ..CAUTIOUS };
+    for options in [CAUTIOUS, off] {
         assert_eq!(typed_with(options.clone(), true, 0, "bowvow "), "bơ vơ ", "{options:?}");
         assert_eq!(typed_with(options, true, 0, "cowmno "), "cơm no ");
     }
@@ -423,8 +432,8 @@ fn two_words_typed_together_are_not_read_as_a_tone_slip() {
 #[test]
 fn a_neighbouring_tone_key_is_a_typo_fix() {
     // `a` read as the tone key `s` beside it only where typos are fixed.
-    let off = GuessOptions { fixing: Fixing::Off, ..GuessOptions::default() };
-    assert_eq!(typed_with(GuessOptions::default(), true, 0, "huowang "), "hướng ");
+    let off = GuessOptions { fixing: Fixing::Off, ..CAUTIOUS };
+    assert_eq!(typed_with(CAUTIOUS, true, 0, "huowang "), "hướng ");
     assert_eq!(typed_with(off, true, 0, "huowang "), "huơ ang ");
 }
 
@@ -432,4 +441,25 @@ fn a_neighbouring_tone_key_is_a_typo_fix() {
 fn a_capital_after_a_missed_space_is_not_read_as_a_tone_key() {
     // A capital starts a new word (a name): "cô An", not "cốn".
     assert_eq!(typed("cooAn "), "cô An ");
+}
+
+#[test]
+fn fixing_typos_is_at_full_strength_by_default() {
+    // One switch, as on Linux (ngosen/ngosen#1421): on, it fixes at its
+    // strongest, words two or three keys off included.
+    let on = GuessOptions::default();
+    assert_eq!(typed_with(on, true, 0, "tooi chweir "), "tôi chửi ");
+    assert_eq!(typed_with(on, true, 0, "ngay rhyws "), "ngay thứ ");
+}
+
+#[test]
+fn wide_fixing_around_moves() {
+    // What the default (strongest, with wide fixing) does where the tests
+    // above, without it, keep the keys; asked upstream whether the first two
+    // are meant. A put-back move still fixes the next word, a word that only
+    // lacks its tone gets one, and a key after Shift+Space waits.
+    let on = GuessOptions::default();
+    assert_eq!(typed_with(on, true, 0, "truowc s<ddi "), "truowc đi ");
+    assert_eq!(typed_with(on, true, 0, "hieeu rooi "), "hiệu rooi ");
+    assert_eq!(typed_with(on, true, 0, "nguoif^ddi truowc s"), "nguoif đi trước s");
 }
