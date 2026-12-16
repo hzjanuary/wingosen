@@ -3,7 +3,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use wingosen_typing::{TypingSettings, Word, lists_generation, set_dictionary_words, set_settings, trailing_word};
+use wingosen_typing::{TypingSettings, Word, dictionary_word, dictionary_words, lists_generation, set_dictionary_words, set_settings, trailing_word};
 
 /// Types `keys` as the in-place route does.
 fn typed(keys: &str) -> String {
@@ -75,4 +75,16 @@ fn building_the_lists_with_words_is_quick() {
     let took = start.elapsed();
     set_dictionary_words(&[]);
     eprintln!("lists with 50 added words built in {took:?}");
+}
+
+#[test]
+fn stored_words_are_composed_lowercase_letters() {
+    assert_eq!(dictionary_word(" Roe\u{301} ").as_deref(), Some("roé"));
+    assert_eq!(dictionary_word("roé").as_deref(), Some("roé"));
+    assert_eq!(dictionary_word("ĐƯỜNG").as_deref(), Some("đường"));
+    assert_eq!(dictionary_word("a b"), None);
+    assert_eq!(dictionary_word("x1"), None);
+    assert_eq!(dictionary_word(""), None);
+    let stored: Vec<String> = ["roé", "roe\u{301}", "b", "a"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(dictionary_words(&stored), ["a", "b", "roé"]);
 }

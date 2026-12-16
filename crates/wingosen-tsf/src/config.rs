@@ -486,25 +486,15 @@ fn macro_lines() -> Vec<String> {
     multi_sz(w!("Software\\NgoSen\\Macros"), w!("Table"))
 }
 
-/// Most words EnableDictionary adds: a mistaken paste stays cheap to build.
-const MAX_DICTIONARY_WORDS: usize = 10_000;
-
 /// DictionaryWords: words counted as Vietnamese on top of the core's list
 /// while EnableDictionary is 1 (off unless 1, as on Linux). A REG_MULTI_SZ in
-/// the main key, which app containers such as Start search read too. Only
-/// words of letters are kept; the words are never logged.
+/// the main key, which app containers such as Start search read too. The
+/// words are never logged.
 pub fn dictionary_words() -> Vec<String> {
     if dword_value(&w!("EnableDictionary")) != Some(1) {
         return Vec::new();
     }
-    let mut words: Vec<String> = multi_sz(w!("Software\\NgoSen"), w!("DictionaryWords"))
-        .into_iter()
-        .map(|w| w.trim().to_lowercase())
-        .filter(|w| !w.is_empty() && w.chars().all(char::is_alphabetic))
-        .take(MAX_DICTIONARY_WORDS)
-        .collect();
-    words.sort();
-    words.dedup();
+    let words = wingosen_typing::dictionary_words(&multi_sz(w!("Software\\NgoSen"), w!("DictionaryWords")));
     log(&format!("dictionary: {} words added", words.len()));
     words
 }

@@ -147,6 +147,9 @@ namespace NgoSen.Settings
 
         const string DictionaryName = "DictionaryWords";
 
+        /// The input method's MAX_DICTIONARY_WORDS: it reads no more.
+        public const int MaxDictionaryWords = 10000;
+
         /// Words EnableDictionary adds, one per entry, in the main key: they
         /// are not secret, so Start search types with them too.
         public static string[] GetDictionaryWords() => Raw(KeyPath, DictionaryName) as string[] ?? new string[0];

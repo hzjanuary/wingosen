@@ -111,7 +111,7 @@
               <TextBlock x:Name="DictLabel" Text="Từ điển tuỳ chỉnh" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
               <TextBlock Text="Chữ thêm vào đây được coi là tiếng Việt, không bị trả về phím đã gõ. Đoán dấu cũng dùng danh sách này." FontSize="12" TextWrapping="Wrap"
                          Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-              <TextBlock x:Name="DictNeedsRestore" Text="Cần bật Tự khôi phục từ gõ sai thì từ điển mới có tác dụng." FontSize="12" TextWrapping="Wrap"
+              <TextBlock x:Name="DictNeedsRestore" Text="Tự khôi phục từ gõ sai đang tắt: danh sách này chỉ còn dùng cho Đoán dấu." FontSize="12" TextWrapping="Wrap"
                          Visibility="Collapsed" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             </StackPanel>
             <ui:ToggleSwitch x:Name="Dict" Grid.Column="1" VerticalAlignment="Center" Checked="OnDict" Unchecked="OnDict"
@@ -139,10 +139,11 @@
                       <ColumnDefinition Width="*" />
                       <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding}" FontSize="{StaticResource TypedFontSize}" VerticalAlignment="Center"
+                    <TextBlock Text="{Binding Word}" FontSize="{StaticResource TypedFontSize}" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" Margin="0,0,12,0"
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <ui:Button Grid.Column="1" Content="Xoá" MinWidth="80" VerticalAlignment="Center" Click="OnDictDelete" />
+                    <ui:Button Grid.Column="1" Content="Xoá" MinWidth="80" VerticalAlignment="Center" Click="OnDictDelete"
+                               AutomationProperties.Name="{Binding DeleteName}" />
                   </Grid>
                 </Border>
               </DataTemplate>

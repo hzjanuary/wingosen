@@ -42,7 +42,7 @@ namespace NgoSen.Settings
             Slash.IsChecked = Store.Get("RawWordAfterSlash") == "1";
             Restore.IsChecked = Store.Get("AutoNonVnRestore") == "1";
             Dict.IsChecked = Store.Get("EnableDictionary") == "1";
-            DictList.ItemsSource = Store.GetDictionaryWords();
+            ShowDict(Store.GetDictionaryWords());
             DictNeedsRestore.Visibility = Restore.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
             Period.IsChecked = Store.Get("DoubleSpaceToPeriod") == "1";
             Dash.IsChecked = Store.Get("DoubleHyphenToEmDash") == "1";
@@ -103,14 +103,31 @@ namespace NgoSen.Settings
         void OnDict(object sender, RoutedEventArgs e) =>
             Save("EnableDictionary", Dict.IsChecked == true ? "1" : "0", "Từ điển tuỳ chỉnh");
 
+        public sealed class DictEntry
+        {
+            public DictEntry(string word) { Word = word; }
+            public string Word { get; }
+            public string DeleteName => $"Xoá “{Word}”";
+        }
+
+        void ShowDict(string[] words)
+        {
+            DictList.ItemsSource = words.Select(w => new DictEntry(w)).ToArray();
+            // The saved list decides whether the draft is new: check it again.
+            OnDictWordChanged(null, null);
+        }
+
         /// The word in the box, made ready to store, or null with why not.
+        /// Composed as the input method composes it: a pasted e plus U+0301 is é.
         string DictCandidate(out string why)
         {
-            var word = DictWord.Text.Trim().ToLowerInvariant();
+            var word = DictWord.Text.Trim().Normalize(System.Text.NormalizationForm.FormC).ToLowerInvariant();
             why = null;
             if (word.Length == 0) return null;
             if (!word.All(char.IsLetter)) { why = "Chỉ gõ một chữ, không dấu cách, số hay dấu câu."; return null; }
-            if (Store.GetDictionaryWords().Contains(word)) { why = $"“{word}” đã có trong danh sách."; return null; }
+            var saved = Store.GetDictionaryWords();
+            if (saved.Contains(word)) { why = $"“{word}” đã có trong danh sách."; return null; }
+            if (saved.Length >= Store.MaxDictionaryWords) { why = $"Danh sách đã đủ {Store.MaxDictionaryWords:N0} chữ: hãy xoá bớt trước."; return null; }
             return word;
         }
 
@@ -138,8 +155,8 @@ namespace NgoSen.Settings
 
         void OnDictDelete(object sender, RoutedEventArgs e)
         {
-            if (((FrameworkElement)sender).DataContext is not string word) return;
-            SaveDict(Store.GetDictionaryWords().Where(w => w != word).ToArray(), $"Đã xoá “{word}” khỏi từ điển.");
+            if (((FrameworkElement)sender).DataContext is not DictEntry entry) return;
+            SaveDict(Store.GetDictionaryWords().Where(w => w != entry.Word).ToArray(), $"Đã xoá “{entry.Word}” khỏi từ điển.");
         }
 
         bool SaveDict(string[] words, string done)
@@ -151,7 +168,7 @@ namespace NgoSen.Settings
                 MainWindow.ShowError("Không lưu được từ điển: Windows không cho ghi cài đặt.");
                 return false;
             }
-            DictList.ItemsSource = words;
+            ShowDict(words);
             MainWindow.ShowDone(done, saved);
             return true;
         }

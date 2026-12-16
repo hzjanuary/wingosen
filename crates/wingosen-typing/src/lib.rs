@@ -26,7 +26,10 @@ pub use convert::{
 };
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
-pub use lists::{lists, lists_generation, preload_lists, set_dictionary_words};
+pub use lists::{
+    MAX_DICTIONARY_WORDS, dictionary_word, dictionary_words, lists, lists_generation, preload_lists, set_dictionary_words,
+    set_dictionary_words_from,
+};
 pub use macros::{
     KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz, symbol_key,
     symbol_keys_on, symbol_text, valid_abbreviation, valid_text,
