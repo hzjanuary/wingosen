@@ -83,14 +83,16 @@ namespace NgoSen.Settings
         {
             ["InputMethod"] = "Kiểu gõ",
             ["Macros"] = "Gõ tắt",
-            ["AutoCapitalizeAfterPunctuation"] = "Tự viết hoa",
+            [Store.CapitalsCommand] = "Tự viết hoa",
+            ["AutoCapitalizeAfterPunctuation"] = "Viết hoa sau dấu câu",
+            ["CapitalizeStartOfText"] = "Viết hoa đầu dòng",
         };
 
         /// Saves a choice from the tray menu. A toggle flips the value read
         /// here, so two quick clicks give two flips.
         static bool MenuSave(bool toggle, string name, string value)
         {
-            name = Store.Current(name);
+            var old = toggle && Store.IsOldCapital(name);
             var label = menuLabels.TryGetValue(name, out var l) ? l : name;
             // Started from a packaged app, a copy that kept its package would
             // write to that package's private registry, where the value would
@@ -114,10 +116,17 @@ namespace NgoSen.Settings
                 {
                     try
                     {
-                        if (toggle) value = Store.Get(name) == "0" ? "1" : "0";
-                        if (Store.Get(name) != value)
+                        bool? applied = null;
+                        if (old) applied = Store.FlipOldCapital(name);
+                        else
                         {
-                            if (!Store.Set(name, value).Applied)
+                            if (name == Store.CapitalsCommand) name = Store.Capitals;
+                            if (toggle) value = Store.Get(name) == "0" ? "1" : "0";
+                            if (Store.Get(name) != value) applied = Store.Set(name, value).Applied;
+                        }
+                        if (applied != null)
+                        {
+                            if (applied == false)
                             {
                                 message = $"Đã lưu “{label}”. Các ứng dụng đang mở sẽ dùng nó khi mở lại.";
                                 error = false;

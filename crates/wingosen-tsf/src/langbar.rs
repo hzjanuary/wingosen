@@ -107,7 +107,7 @@ impl ModeButton {
             MENU_SETTINGS => run_settings(&[]),
             // The settings app flips it: two quick clicks give two flips.
             MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
-            MENU_CAPITALS => run_settings(&["--menu-toggle", "AutoCapitalizeAfterPunctuation"]),
+            MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
             MENU_SAVE_LOG => save_log(),
             id if id >= MENU_METHOD => {
                 if let Some(name) = wingosen_typing::offered_input_methods().nth((id - MENU_METHOD) as usize) {

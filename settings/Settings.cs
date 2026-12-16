@@ -103,9 +103,22 @@ namespace NgoSen.Settings
         // input method reads it, until the one switch is saved.
         const string OldLineStart = "CapitalizeStartOfText";
 
-        /// A setting name as a command may give it: an input method from
-        /// before the merge sends the earlier switch's name from its menu.
-        public static string Current(string name) => name == OldLineStart ? Capitals : name;
+        /// The menu command for the one switch. The two setting names are
+        /// the commands of an input method from before the merge, still
+        /// loaded in apps opened before an upgrade: its menu shows two
+        /// items, so each flips its own value (FlipOldCapital).
+        public const string CapitalsCommand = "Capitals";
+
+        public static bool IsOldCapital(string name) => name == Capitals || name == OldLineStart;
+
+        /// Flips the value as the menu before the merge did (on only at 1)
+        /// and returns whether running apps were told.
+        public static bool FlipOldCapital(string name)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
+                k.SetValue(name, Raw(KeyPath, name) is int v && v == 1 ? 0 : 1, RegistryValueKind.DWord);
+            return Tsf.NotifySettingsChanged();
+        }
 
         /// Saves one of the setting's values and returns what Undo needs.
         public static Saved Set(string name, string value)

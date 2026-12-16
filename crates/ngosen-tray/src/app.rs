@@ -660,7 +660,7 @@ fn select(id: usize) {
         MENU_SAVE_LOG => save_log_soon(),
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
-        MENU_CAPITALS => run_settings(&["--menu-toggle", "AutoCapitalizeAfterPunctuation"]),
+        MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
         id if id >= MENU_METHOD => {
             if let Some(name) = methods::offered().nth(id - MENU_METHOD) {
                 run_settings(&["--menu-set", "InputMethod", name]);

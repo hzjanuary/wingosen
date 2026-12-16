@@ -172,16 +172,17 @@ def main():
     if a.cases == 'symbols' and any(v.split('=')[0].lower() in ('doublehyphentoemdash', 'macros') for v in a.set or []):
         # The suite sets the first itself and puts it back; the second must be on.
         ap.error('--cases symbols sets DoubleHyphenToEmDash and needs Macros on: neither takes --set')
-    # Either key turns on capitals at the start of a field (one switch, as on Linux).
+    # Either key turns on capitals at the start of a field and after a
+    # sentence (one switch, as on Linux); the cases expect neither.
     capital_keys = ('AutoCapitalizeAfterPunctuation', 'CapitalizeStartOfText')
-    if a.cases == 'symbols' and any(v.split('=')[0].lower() in [k.lower() for k in capital_keys] for v in a.set or []):
+    capitals_set = any(v.split('=')[0].lower() in [k.lower() for k in capital_keys] for v in a.set or [])
+    if a.cases == 'symbols' and capitals_set:
         ap.error('--cases symbols needs capitals off: it takes no --set for them')
     if a.cases == 'symbols' and not set(a.apps.split(',')) <= SYMBOL_APPS:
         # Only routes that replace them; others type the keys as they are.
         ap.error(f'--cases symbols takes these apps only: {",".join(sorted(SYMBOL_APPS))}')
-    if a.cases == 'symbols' and any(ime.setting(k) not in ('', '0') for k in capital_keys):
-        # Its cases start lowercase at the start of the field.
-        ap.error('--cases symbols needs AutoCapitalizeAfterPunctuation and CapitalizeStartOfText unset or 0 on the VM')
+    if not capitals_set and any(ime.setting(k) not in ('', '0') for k in capital_keys):
+        ap.error(f'--cases {a.cases} needs AutoCapitalizeAfterPunctuation and CapitalizeStartOfText unset or 0 on the VM')
     settings = ime.parse_settings(a.set)
     # The guess suites are the same keys with Đoán dấu's switches on and off:
     # guess-off is the control of guess. GATED suites rely on words shown as
