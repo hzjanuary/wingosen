@@ -473,3 +473,23 @@ fn wide_fixing_around_moves() {
     assert_eq!(typed_with(on, true, 0, "hieeuk "), "hiệu ");
     assert_eq!(typed_with(on, true, 0, "nguoif^ddi truowc s"), "nguoif đi trước s");
 }
+
+#[test]
+fn new_dictionary_lists_wait_for_backspace_to_put_a_move_back() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_chat_shorthand(false, None);
+    let s = store("lists");
+    let mut w = Word::new();
+    w.set_guess(Some(&s));
+    // As `typed` sets it up, whose "truowc s<" gives "truowc s".
+    w.set_guess_options(CAUTIOUS);
+    w.set_wide_fixing(false);
+    w.set_moves(true, true);
+    let mut doc = String::new();
+    type_in_place(&mut w, &mut doc, "truowc s", 0);
+    // The preload thread publishes the user's words between two keys.
+    std::thread::spawn(|| wingosen_typing::set_dictionary_words(&["roé".to_string()])).join().unwrap();
+    type_in_place(&mut w, &mut doc, "<", 0);
+    wingosen_typing::set_dictionary_words(&[]);
+    assert_eq!(doc, "truowc s");
+}

@@ -343,17 +343,22 @@ impl Word {
         }
     }
 
-    fn typing(&mut self) -> &mut Typing {
-        // Between words, lists another thread published since are taken up
-        // for the new word. A word kept for giving back waits for its end.
+    /// At a key that may start a word: lists another thread published since
+    /// are taken up for it. While Backspace can still give keys back (a word
+    /// kept, a fix, a move across the Space) or a word is open, the engine
+    /// that holds them stays until a later word.
+    fn take_up_new_lists(&mut self) {
         if self.typing.is_some()
-            && self.back.is_none()
+            && !self.can_take_back()
             && self.shown.is_empty()
             && self.committed.is_empty()
             && self.lists_built != lists::lists_generation()
         {
             self.typing = None;
         }
+    }
+
+    fn typing(&mut self) -> &mut Typing {
         if self.typing.is_none() {
             let settings = settings();
             let (lists, generation) = lists::snapshot();
@@ -817,6 +822,7 @@ impl Word {
     /// When false the key can go to the app untouched. Leaves the engine as
     /// it was.
     pub fn would_change(&mut self, ch: char) -> bool {
+        self.take_up_new_lists();
         self.back = None;
         self.fixed = false;
         self.slipped = false;
@@ -1508,6 +1514,7 @@ impl Word {
     /// Types `ch` after `before` (the word left of the caret) and returns the
     /// new word that should replace `before`.
     pub fn type_key(&mut self, ch: char, before: &str) -> &str {
+        self.take_up_new_lists();
         self.sync(before);
         // The engine types this key: the field will not show it as the app's.
         self.announced = None;
