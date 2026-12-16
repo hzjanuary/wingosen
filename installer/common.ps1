@@ -186,6 +186,34 @@ function Get-DefaultInputMethod {
     [string](Get-ItemProperty $UserProfileKey -ErrorAction SilentlyContinue).InputMethodOverride
 }
 
+# Whether this script runs as another account than the one signed in to its
+# session: a standard user elevated with an administrator's password. Asks
+# Windows for the session's user; when it cannot tell, the script is taken
+# to run as that user, as installs before the split did.
+function Test-OtherAccount {
+    try {
+        Add-Type -Namespace NgoSen -Name Session -MemberDefinition @'
+[DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool WTSQuerySessionInformationW(IntPtr server, int session, int infoClass, out IntPtr buffer, out int bytes);
+[DllImport("wtsapi32.dll")]
+public static extern void WTSFreeMemory(IntPtr memory);
+'@ -ErrorAction SilentlyContinue
+        $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        $parts = foreach ($class in 7, 5) {
+            # WTSDomainName, WTSUserName
+            $buf = [IntPtr]::Zero; $n = 0
+            if (-not [NgoSen.Session]::WTSQuerySessionInformationW([IntPtr]::Zero, $session, $class, [ref]$buf, [ref]$n)) { return $false }
+            try { [Runtime.InteropServices.Marshal]::PtrToStringUni($buf) } finally { [NgoSen.Session]::WTSFreeMemory($buf) }
+        }
+        if (-not $parts[1]) { return $false }
+        $account = New-Object Security.Principal.NTAccount($parts[0], $parts[1])
+        $sid = $account.Translate([Security.Principal.SecurityIdentifier]).Value
+        return $sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    } catch {
+        return $false
+    }
+}
+
 # Whether this script runs as the user signed in to this session. A standard
 # user who elevates with another account's password runs it as that account:
 # then the keyboards of the wrong user would be changed, so they are left
@@ -356,7 +384,12 @@ function Remove-OldFiles {
 # every file the same, the DLLs registered, nothing queued for deletion. A
 # second user then installs without administrator rights.
 function Test-MachinePartCurrent([string]$from) {
-    if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\CTF\TIP\$Clsid")) { return $false }
+    # The profile itself, with the US layout under it: unregistering can
+    # leave the TIP's empty keys behind.
+    $profileKey = "HKLM:\SOFTWARE\Microsoft\CTF\TIP\$Clsid\LanguageProfile\0x0000042a\$ProfileId"
+    $profile = Get-ItemProperty $profileKey -ErrorAction SilentlyContinue
+    if (-not $profile -or $profile.SubstituteLayout -ne '0x04090409') { return $false }
+    if ($profile.IconFile -ne (Get-RegisteredDll)) { return $false }
     $pairs = @()
     foreach ($name in $SettingsFiles) {
         $pairs += , @((Join-Path (Join-Path $from 'settings') $name), (Join-Path $Dest $name))

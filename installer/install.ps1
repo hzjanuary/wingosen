@@ -81,10 +81,12 @@ function Install-UserPart {
 }
 
 # The tray program was stopped to replace its file; the copy left in place
-# runs again rather than waiting for the next sign-in. Not from another
-# account: its Run key is not the user's.
+# runs again rather than waiting for the next sign-in. Only for a user it
+# starts for already, and not from another account: its Run key is not the
+# user's.
 function Restart-Tray {
-    if ((Test-Elevated) -and -not (Test-SignedInUser)) { return }
+    if ((Test-Elevated) -and (Test-OtherAccount)) { return }
+    if (-not (Get-ItemProperty $RunKey -ErrorAction SilentlyContinue).$RunValue) { return }
     if ((Test-Path (Join-Path $Dest $TrayExe)) -and -not (Get-Process ngosen-tray -ErrorAction SilentlyContinue)) {
         try { Start-Tray } catch { }
     }
@@ -106,7 +108,7 @@ $code = $ExitFailed
 try {
     if (Test-Elevated) {
         Install-MachinePart
-        if (-not (Test-SignedInUser)) {
+        if (Test-OtherAccount) {
             # Elevated with another account's password: that account's
             # keyboards and settings are not the ones to change.
             Write-Host "Not installed for you yet: this window runs as $env:USERNAME, not as the user signed in." -ForegroundColor Yellow

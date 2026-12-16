@@ -72,7 +72,7 @@ if ($Machine) {
 $code = $ExitFailed
 try {
     $elevated = Test-Elevated
-    if (-not $elevated -or (Test-SignedInUser)) {
+    if (-not $elevated -or -not (Test-OtherAccount)) {
         Stop-SettingsWindow
         Uninstall-UserPart
     } else {
