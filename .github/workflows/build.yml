@@ -6,7 +6,7 @@ name: build
 on:
   pull_request:
   push:
-    branches: [first-tsf-build]
+    branches: [main, next, patch]
     tags: ['v*']
   workflow_dispatch:
 

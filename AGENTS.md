@@ -24,6 +24,15 @@ Delta on top of the workspace `AGENTS.md`.
 - The profile must keep the US substitute layout, or the number row types ă â ê ô.
 - PowerShell 5 reads installer scripts as ANSI: keep them ASCII (`tools/package.sh` checks).
 
+## Branches
+
+Same layout as ngosen/ngosen:
+
+- `main` holds what was released; release tags (`v*`) sit on it.
+- `next` holds features; feature PRs target it.
+- `patch` holds fixes for the current release; fix PRs target it.
+- After a release, merge `main` back into `next` and `patch` through PRs.
+
 ## Commits
 
 Conventional Commits, English. End the message with `Assisted-by: AI` when AI drafted it.
