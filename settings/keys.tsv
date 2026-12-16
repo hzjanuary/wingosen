@@ -12,6 +12,7 @@ ModernStyle	dword	1	1|0
 W2U	string	non-start	disabled|non-start|everywhere
 BracketTransform	string	disabled	disabled|non-start|everywhere
 RawWordAfterSlash	dword	1	1|0
+AutoNonVnRestore	dword	1	1|0
 DoubleSpaceToPeriod	dword	0	1|0
 DoubleHyphenToEmDash	dword	0	1|0
 AutoCapitalizeAfterPunctuation	dword	0	1|0
