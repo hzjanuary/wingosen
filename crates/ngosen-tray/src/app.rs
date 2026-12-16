@@ -405,14 +405,14 @@ impl App {
         let mut data = self.data();
         data.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.hIcon = if on { pair.v } else { pair.e };
-        sys::fill(
-            &mut data.szTip,
-            if on {
-                "Ngó Sen: gõ tiếng Việt\nBấm để chuyển sang tiếng Anh"
-            } else {
-                "Ngó Sen: đang gõ tiếng Anh\nBấm để chuyển sang tiếng Việt"
-            },
-        );
+        // The dot on the V says a legacy charset is on; the tip names it.
+        let charset = sys::string(w!("OutputCharset")).and_then(|v| wingosen_typing::output_charset(&v)).unwrap_or("Unicode");
+        let tip = match (on, charset) {
+            (true, "Unicode") => "Ngó Sen: gõ tiếng Việt\nBấm để chuyển sang tiếng Anh".to_string(),
+            (true, legacy) => format!("Ngó Sen: gõ tiếng Việt, bảng mã {legacy}\nBấm để chuyển sang tiếng Anh"),
+            (false, _) => "Ngó Sen: đang gõ tiếng Anh\nBấm để chuyển sang tiếng Việt".to_string(),
+        };
+        sys::fill(&mut data.szTip, &tip);
         if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
             self.shown = Some(on);
         }

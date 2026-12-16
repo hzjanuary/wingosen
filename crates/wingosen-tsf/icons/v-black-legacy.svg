@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <path d="M 8.5 7 L 16 25 L 23.5 7" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- A legacy output charset (TCVN3, VNI) is on. -->
+  <circle cx="25.5" cy="25.5" r="5.5" fill="#f59e0b" stroke="#f3f3f3" stroke-width="1.6"/>
+</svg>

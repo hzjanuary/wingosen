@@ -72,6 +72,10 @@ static V_COLOUR: [&[u8]; 6] = icon_set!("v");
 // Plain letters (TrayIcon=letters), one colour as Windows draws its own.
 static V_WHITE: [&[u8]; 6] = icon_set!("v-white");
 static V_BLACK: [&[u8]; 6] = icon_set!("v-black");
+// With an orange dot while a legacy output charset is on.
+static V_COLOUR_LEGACY: [&[u8]; 6] = icon_set!("v-legacy");
+static V_WHITE_LEGACY: [&[u8]; 6] = icon_set!("v-white-legacy");
+static V_BLACK_LEGACY: [&[u8]; 6] = icon_set!("v-black-legacy");
 
 #[implement(ITfLangBarItemButton, windows::Win32::UI::TextServices::ITfSource, Agile = false)]
 pub struct ModeButton {
@@ -343,10 +347,15 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
 
     fn GetIcon(&self) -> Result<HICON> {
         guard("GetIcon", || {
-            let set = match (config::tray_letters(), light_taskbar()) {
-                (false, _) => &V_COLOUR,
-                (true, false) => &V_WHITE,
-                (true, true) => &V_BLACK,
+            // The saved charset, as the tray shows it, even in a console.
+            let legacy = config::output_charset() != "Unicode";
+            let set = match (config::tray_letters(), light_taskbar(), legacy) {
+                (false, _, false) => &V_COLOUR,
+                (false, _, true) => &V_COLOUR_LEGACY,
+                (true, false, false) => &V_WHITE,
+                (true, false, true) => &V_WHITE_LEGACY,
+                (true, true, false) => &V_BLACK,
+                (true, true, true) => &V_BLACK_LEGACY,
             };
             let want = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
             let i = SIZES.iter().position(|&s| s >= want).unwrap_or(SIZES.len() - 1);
