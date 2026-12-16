@@ -16,8 +16,6 @@
 
 ---
 
-Tôi chỉ **vibecode** dự án này.
-
 Trong Windows, bộ gõ hiện tên là "Ngó Sen"; `wingosen` chỉ là tên repository. Chữ được sửa trực tiếp tại chỗ, không có vùng gạch chân, ở bất cứ nơi nào app cho phép. Ở chỗ cần dùng vùng composition, bộ gõ yêu cầu không gạch chân, dù một số app vẫn tự vẽ gạch chân riêng.
 
 Tình trạng: các bản test cho Windows 64-bit. Khi cài sẽ cài cả DLL x64 và x86; các app 32-bit như WPS Office nạp bản x86.
@@ -145,8 +143,7 @@ GPL-3.0-only. Lõi gõ chữ lấy từ `ngosen-bamboo` trong [ngosen/ngosen](ht
 ## English
 
 Ngó Sen for Windows is a Vietnamese input method built as a Text Services Framework (TSF) text service; wingosen is
-only the repository name. The maintainer only **vibecodes** this project: an AI coding agent writes the code, then
-the maintainer measures and uses it daily. It shares its typing core with [Ngó Sen for Linux](https://github.com/ngosen/ngosen)
+only the repository name. It shares its typing core with [Ngó Sen for Linux](https://github.com/ngosen/ngosen)
 and offers Telex, VNI and VIQR, Cứu chữ (retyping text typed in English by mistake), macros, chat abbreviations and a
 charset converter. Download `NgoSen-Setup-<version>.exe` from [Releases](https://github.com/ngosen/wingosen/releases)
 and run it without administrator rights; it needs 64-bit Windows 10 or 11. Licensed under GPL-3.0-only.
