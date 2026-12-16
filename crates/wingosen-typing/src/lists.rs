@@ -57,9 +57,33 @@ pub fn dictionary_word(raw: &str) -> Option<String> {
     if raw.is_empty() {
         return None;
     }
-    let word = convert_text(raw, "Unicode tổ hợp", "Unicode", LetterCase::Lower, false).unwrap_or_else(|| raw.to_lowercase());
+    let word = convert_text(&compose_vowel_marks(raw), "Unicode tổ hợp", "Unicode", LetterCase::Lower, false)
+        .unwrap_or_else(|| raw.to_lowercase());
     let letter = |c: char| c.is_ascii_lowercase() || crate::VIETNAMESE_LETTERS.contains(c);
     (word.chars().count() <= MAX_DICTIONARY_WORD_CHARS && word.chars().all(letter)).then_some(word)
+}
+
+/// Joins a vowel with a following combining circumflex, breve or horn
+/// (`e` + U+0302 is `ê`), as NFC does: the decoder then takes the tone
+/// mark that may follow (`roe` U+0302 U+0301 is `roế`).
+fn compose_vowel_marks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let joined = match (out.chars().last(), c) {
+            (Some(b), '\u{302}') => "aâAÂeêEÊoôOÔ".chars().collect::<Vec<_>>().chunks(2).find(|p| p[0] == b).map(|p| p[1]),
+            (Some(b), '\u{306}') => "aăAĂ".chars().collect::<Vec<_>>().chunks(2).find(|p| p[0] == b).map(|p| p[1]),
+            (Some(b), '\u{31b}') => "oơOƠuưUƯ".chars().collect::<Vec<_>>().chunks(2).find(|p| p[0] == b).map(|p| p[1]),
+            _ => None,
+        };
+        match joined {
+            Some(j) => {
+                out.pop();
+                out.push(j);
+            }
+            None => out.push(c),
+        }
+    }
+    out
 }
 
 /// The stored words as the dictionary takes them: each through

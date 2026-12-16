@@ -85,6 +85,9 @@ fn building_the_lists_with_words_is_quick() {
 fn stored_words_are_composed_lowercase_letters() {
     assert_eq!(dictionary_word(" Roe\u{301} ").as_deref(), Some("roé"));
     assert_eq!(dictionary_word("roé").as_deref(), Some("roé"));
+    // Two combining marks, as NFC in the settings window composes them.
+    assert_eq!(dictionary_word("roe\u{302}\u{301}").as_deref(), Some("roế"));
+    assert_eq!(dictionary_word("ngu\u{31b}o\u{31b}\u{300}i").as_deref(), Some("người"));
     assert_eq!(dictionary_word("ĐƯỜNG").as_deref(), Some("đường"));
     assert_eq!(dictionary_word("a b"), None);
     assert_eq!(dictionary_word("x1"), None);
