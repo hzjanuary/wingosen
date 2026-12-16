@@ -5,10 +5,14 @@
 !include FileFunc.nsh
 !include x64.nsh
 
-; Where an elevated run unpacks its scripts: under Program Files, which only
-; administrators write. The user's temporary folder is never used elevated:
-; anything running as the user could change a script there before it runs.
+; Where an elevated run unpacks its scripts, one folder per run: under
+; Program Files, which only administrators write. The user's temporary folder
+; is never used for scripts run elevated: anything running as the user could
+; change one there before it runs.
 !define STAGE "$PROGRAMFILES64\NgoSen Setup"
+; This program is 32-bit: System32 would give the 32-bit PowerShell, which
+; installs into the wrong Program Files and registry view.
+!define POWERSHELL "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 
 ; The exit codes of install.ps1 and uninstall.ps1.
 !define EXIT_DONE 0
@@ -19,21 +23,20 @@
 Var Machine
 Var Stage
 
-; Sets $Machine to 1 for "/machine", the elevated run the script asks for.
-!macro ReadMode
+; Sets $Machine to 1 for "/machine", the elevated run a script asks for, and
+; makes that run silent. Otherwise refuses 32-bit Windows before anything
+; changes (the scripts check the rest: ARM64, the Windows version, .NET).
+; The /machine run skips that check: RunningX64 loads a plugin, and the
+; scripts refuse 32-bit Windows too.
+!macro StartMode
   StrCpy $Machine 0
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/machine" $R1
   ${IfNot} ${Errors}
     StrCpy $Machine 1
-  ${EndIf}
-!macroend
-
-; Refuses 32-bit Windows before anything changes. The scripts check the rest
-; (ARM64, the Windows version, .NET).
-!macro Require64Bit
-  ${IfNot} ${RunningX64}
+    SetSilent silent
+  ${ElseIfNot} ${RunningX64}
     IfSilent +2
       MessageBox MB_ICONSTOP "Ngó Sen cần Windows 64-bit. Chưa có gì thay đổi."
     SetErrorLevel ${EXIT_REFUSED}
@@ -41,20 +44,51 @@ Var Stage
   ${EndIf}
 !macroend
 
-; $0: 1 when this process runs elevated.
-!macro IsElevated
-  System::Call 'shell32::IsUserAnAdmin() i .r0'
+; Makes a new folder under ${STAGE} for this run and puts it in $Stage, or
+; leaves $Stage empty when this process cannot write there (not elevated).
+; Built-in instructions only.
+!macro NewStage
+  StrCpy $Stage ""
+  CreateDirectory "${STAGE}"
+  GetTempFileName $Stage "${STAGE}"
+  ${If} $Stage != ""
+    Delete "$Stage"
+    ClearErrors
+    CreateDirectory "$Stage"
+    ${If} ${Errors}
+      StrCpy $Stage ""
+    ${EndIf}
+  ${EndIf}
 !macroend
 
-; Unpacks the scripts into $Stage: ${STAGE} when elevated, else the plugins
-; folder. FILES is a macro that runs the File commands.
+; The /machine run, elevated by the script that asked for it: unpacks into a
+; protected folder, runs SCRIPT's machine part and quits with its exit code.
+; Built-in instructions only, so no plugin DLL is loaded from the user's
+; temporary folder while elevated. Not elevated, it refuses.
+!macro MachineRun SCRIPT FILES
+  !insertmacro NewStage
+  ${If} $Stage == ""
+    SetErrorLevel ${EXIT_REFUSED}
+    Quit
+  ${EndIf}
+  SetOutPath "$Stage"
+  !insertmacro ${FILES}
+  ClearErrors
+  ExecWait '"${POWERSHELL}" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" -Machine -Quiet' $0
+  ${If} ${Errors}
+    StrCpy $0 ${EXIT_FAILED}
+  ${EndIf}
+  !insertmacro CleanStage
+  SetErrorLevel $0
+  Quit
+!macroend
+
+; Unpacks the scripts into a new folder under ${STAGE} when elevated (the
+; user ran this as administrator), else into the plugins folder. FILES is a
+; macro that runs the File commands.
 !macro Unpack FILES
-  !insertmacro IsElevated
-  ${If} $0 <> 0
-    StrCpy $Stage "${STAGE}"
-    RMDir /r "$Stage"
-    CreateDirectory "$Stage"
-  ${Else}
+  !insertmacro NewStage
+  ${If} $Stage == ""
     InitPluginsDir
     StrCpy $Stage "$PLUGINSDIR\files"
   ${EndIf}
@@ -62,23 +96,32 @@ Var Stage
   !insertmacro ${FILES}
 !macroend
 
-; Runs SCRIPT from $Stage with ARGS through 64-bit PowerShell and leaves its
-; exit code in $0. This program is 32-bit: System32 would give the 32-bit
-; PowerShell, which installs into the wrong Program Files and registry view.
+; Runs SCRIPT from $Stage with ARGS and leaves its exit code in $0, its
+; output in the details view.
 !macro RunScript SCRIPT ARGS
-  nsExec::ExecToLog '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" ${ARGS}'
-  Pop $0
-  ${If} $0 == "error"
-  ${OrIf} $0 == "timeout"
-    DetailPrint "PowerShell could not run: $0"
+  ClearErrors
+  nsExec::ExecToLog '"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$Stage\${SCRIPT}" ${ARGS}'
+  ${If} ${Errors}
+    ; The plugin did not load: the stack holds no exit code.
     StrCpy $0 ${EXIT_FAILED}
+  ${Else}
+    Pop $0
+    IntOp $R9 $0 + 0
+    ${If} "$R9" != "$0"
+      DetailPrint "PowerShell could not run: $0"
+      StrCpy $0 ${EXIT_FAILED}
+    ${EndIf}
   ${EndIf}
 !macroend
 
-; Removes the elevated staging folder.
+; Removes this run's folder under ${STAGE}, and ${STAGE} once no other run
+; uses it. A folder in the plugins folder goes with it.
 !macro CleanStage
-  ${If} $Stage == "${STAGE}"
-    SetOutPath "$TEMP"
+  StrLen $R8 "${STAGE}\"
+  StrCpy $R7 $Stage $R8
+  ${If} $R7 == "${STAGE}\"
+    SetOutPath "$WINDIR"
     RMDir /r "$Stage"
+    RMDir "${STAGE}"
   ${EndIf}
 !macroend

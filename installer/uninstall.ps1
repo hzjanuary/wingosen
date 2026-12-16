@@ -42,27 +42,29 @@ function Uninstall-UserPart {
 function Uninstall-MachinePart {
     # First: a removal that stops halfway is never taken as installed.
     Remove-MachinePartDone
-    Remove-UninstallEntry
-    # NgoSen-Uninstall.exe may be the program running this: then it goes at
-    # the next restart, which is not needed for anything else (not counted).
-    $uninstallerLeft = $false
-    Get-ChildItem $Dest -Filter 'NgoSen-Uninstall*.exe' -ErrorAction SilentlyContinue |
-        ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $uninstallerLeft = $true } }
     $settingsLeft = Remove-SettingsWindow
     $settingsLeft += Remove-DiacriticsFiles
     Unregister-All
-    $later = 0
+    $left = @{ $Dest = $settingsLeft; $Dest32 = 0 }
+    foreach ($dir in $Dest, $Dest32) {
+        Get-ChildItem $dir -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
+            ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $left[$dir]++ } }
+    }
+    $later = $left[$Dest] + $left[$Dest32] + (Remove-OldInstall)
+    # Last: until here a failed removal leaves the entry in Settings > Apps,
+    # and the program it runs, to try again. NgoSen-Uninstall.exe may be the
+    # program running this: then it goes at the next restart, which nothing
+    # else needs (not counted).
+    $uninstallerLeft = $false
+    Get-ChildItem $Dest -Filter 'NgoSen-Uninstall*.exe' -ErrorAction SilentlyContinue |
+        ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $uninstallerLeft = $true } }
+    Remove-UninstallEntry
     foreach ($dir in $Dest, $Dest32) {
         if (-not (Test-Path $dir)) { continue }
-        $left = if ($dir -eq $Dest) { $settingsLeft } else { 0 }
-        Get-ChildItem $dir -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
-            ForEach-Object { if (-not (Remove-FileOrLater $_.FullName)) { $left++ } }
-        $waiting = $left -gt 0 -or ($dir -eq $Dest -and $uninstallerLeft)
+        $waiting = $left[$dir] -gt 0 -or ($dir -eq $Dest -and $uninstallerLeft)
         if (-not $waiting) { Remove-Item $dir -Force -ErrorAction SilentlyContinue }
         else { [void][NgoSen.Native]::MoveFileEx($dir, [NullString]::Value, 4) }
-        $later += $left
     }
-    $later += Remove-OldInstall
     if ($later -gt 0) {
         Write-Host "$later file(s) are still loaded by running apps; Windows deletes them at the next restart."
     }

@@ -57,26 +57,12 @@ Function SkipFinishOnFailure
 FunctionEnd
 
 Function .onInit
-  !insertmacro Require64Bit
-  !insertmacro ReadMode
-  ${If} $Machine == 1
-    SetSilent silent
-  ${EndIf}
+  !insertmacro StartMode
 FunctionEnd
 
 Section
   ${If} $Machine == 1
-    ; Asked for by install.ps1 below, run elevated.
-    !insertmacro IsElevated
-    ${If} $0 = 0
-      SetErrorLevel ${EXIT_REFUSED}
-      Quit
-    ${EndIf}
-    !insertmacro Unpack PackageFiles
-    !insertmacro RunScript install.ps1 "-Machine -Quiet"
-    !insertmacro CleanStage
-    SetErrorLevel $0
-    Quit
+    !insertmacro MachineRun install.ps1 PackageFiles
   ${EndIf}
 
   DetailPrint "Đang cài Ngó Sen…"

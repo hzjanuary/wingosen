@@ -52,11 +52,8 @@ Function SkipFinishOnFailure
 FunctionEnd
 
 Function .onInit
-  !insertmacro Require64Bit
-  !insertmacro ReadMode
-  ${If} $Machine == 1
-    SetSilent silent
-  ${Else}
+  !insertmacro StartMode
+  ${If} $Machine == 0
     IfSilent +3
       MessageBox MB_YESNO|MB_ICONQUESTION "Gỡ Ngó Sen khỏi máy này?$\r$\n$\r$\nChữ Ngó Sen đã học vẫn được giữ." IDYES +2
       Quit
@@ -65,16 +62,7 @@ FunctionEnd
 
 Section
   ${If} $Machine == 1
-    !insertmacro IsElevated
-    ${If} $0 = 0
-      SetErrorLevel ${EXIT_REFUSED}
-      Quit
-    ${EndIf}
-    !insertmacro Unpack ScriptFiles
-    !insertmacro RunScript uninstall.ps1 "-Machine -Quiet"
-    !insertmacro CleanStage
-    SetErrorLevel $0
-    Quit
+    !insertmacro MachineRun uninstall.ps1 ScriptFiles
   ${EndIf}
 
   DetailPrint "Đang gỡ Ngó Sen…"
