@@ -4,6 +4,8 @@
 # The DLL name carries the stamp: a DLL loaded in a running app cannot be overwritten.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# tools/licenses.py runs on this machine.
+command -v python3 >/dev/null || { echo "python3 is needed to collect the licenses" >&2; exit 1; }
 "$root/tools/build/build.sh" all >/dev/null
 "$root/tools/build/settings.sh" >/dev/null
 stamp=$(date -u +%Y%m%d%H%M)
@@ -36,11 +38,17 @@ done
 cp "$root"/crates/wingosen-typing/data/*.license "$out/"
 # Ngo Sen's own license, and those of the crates built into the DLLs and the tray.
 cp "$root/LICENSE" "$out/LICENSE.txt"
-docker run --rm --user "$(id -u):$(id -g)" -v "$root:/src" -w /src \
-  -v "$HOME/.cache/wingosen-cargo:/cargo-home" -e CARGO_HOME=/cargo-home wingosen-build:1 \
-  cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-gnullvm > "$out/.metadata.json"
-python3 "$root/tools/licenses.py" "$out/.metadata.json" "$out" "$HOME/.cache/wingosen-cargo" "$root"
-rm "$out/.metadata.json"
+# The crate list, and the standard library's notices from the toolchain that built them.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+docker run --rm --user "$(id -u):$(id -g)" -v "$root:/src" -w /src -v "$work:/work" \
+  -v "$HOME/.cache/wingosen-cargo:/cargo-home" -e CARGO_HOME=/cargo-home wingosen-build:1 bash -c '
+    set -e
+    cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-gnullvm > /work/metadata.json
+    cp -r "$(rustc --print sysroot)/share/doc/rust" /work/rust-docs
+    rustc -V > /work/rustc'
+python3 "$root/tools/licenses.py" "$work/metadata.json" "$out" "$HOME/.cache/wingosen-cargo" "$root" \
+  "$work/rust-docs" "$(cat "$work/rustc")"
 # PowerShell 5 reads BOM-less scripts as ANSI; keep them ASCII.
 if grep -lP '[^\x00-\x7F]' "$out"/*.ps1; then echo "non-ASCII in installer scripts" >&2; exit 1; fi
 # Windows wants CRLF in .cmd files.

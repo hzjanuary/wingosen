@@ -151,10 +151,12 @@ def main():
         ap.error('--cases caret runs each app once')
     if a.cases in GATED or a.cases in GUESS_SUITES:
         # Values left by an earlier run would change the route as well.
-        # The input method's defaults are the routes measured; any value
-        # set, per-app lists included, is a different route.
+        # The input method's defaults are the routes measured. Installs
+        # before 1.0.0 wrote them as values, which later installs keep (an
+        # old DLL reads them); any other value, per-app lists included, is a
+        # different route.
         left = sorted(ime.route_settings().split())
-        if left:
+        if left and left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
             ap.error(f'--cases {a.cases} runs on the installed routes only; the VM has {left}')
     if a.cases in ('shorthand', 'enter') and ime.chat_shorthand() not in ('', '1'):
         # Their cases expand chat abbreviations: switched off, a working

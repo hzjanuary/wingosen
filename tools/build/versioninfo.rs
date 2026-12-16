@@ -9,6 +9,12 @@ fn versioninfo(description: &str, dll: bool) {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    // The resource compiler comes with llvm-mingw (tools/build/Dockerfile);
+    // an MSVC build goes without version information.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:warning=no VERSIONINFO: built for MSVC");
+        return;
+    }
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();
     let parts: Vec<u16> = version.split('.').map(|p| p.parse().expect("x.y.z version")).collect();
     assert_eq!(parts.len(), 3, "x.y.z version, got {version}");
@@ -52,6 +58,8 @@ END
         other => panic!("no resource compiler for {other}"),
     };
     let status = std::process::Command::new(format!("{arch}-w64-mingw32-windres"))
+        // llvm-mingw ignores `#pragma code_page`: without this "Ngó" reads "NgÃ³".
+        .arg("--codepage=65001")
         .arg("-i")
         .arg(&rc)
         .arg("-o")

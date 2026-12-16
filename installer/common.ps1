@@ -103,24 +103,28 @@ function Invoke-MachinePart([string]$script, [bool]$quiet) {
 $AppName = "Ng$([char]0xF3) Sen"
 $SettingsKey = 'HKCU:\Software\NgoSen'
 $OldSettingsKey = 'HKCU:\Software\wingosen'
-# Values earlier test installs wrote. The input method now has them as its
-# defaults; a value set to something else is kept, as someone chose it.
-$RetiredSettings = [ordered]@{
-    Transitory       = 'messagechars'
-    Route            = 'emulated'
-    Console          = 'del'
-    ConsoleProcs     = 'alacritty.exe'
-    IgnoreAfterCaret = $null
+# Written by earlier test installs; removed at install and uninstall.
+$RetiredSettings = @('IgnoreAfterCaret')
+
+# Values earlier test installs wrote, now the input method's defaults. Install
+# leaves them: an app still running an old DLL reads them until it restarts.
+# Uninstall removes them, unless set to something else, which someone chose.
+$OldRouteSettings = [ordered]@{
+    Transitory   = 'messagechars'
+    Route        = 'emulated'
+    Console      = 'del'
+    ConsoleProcs = 'alacritty.exe'
 }
 
-function Remove-RetiredSettings {
+function Remove-RetiredSettings([switch]$OldRoutes) {
     if (-not (Test-Path $SettingsKey)) { return }
+    foreach ($name in $RetiredSettings) {
+        Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
+    }
+    if (-not $OldRoutes) { return }
     $key = Get-Item $SettingsKey
-    foreach ($name in $RetiredSettings.Keys) {
-        $value = $key.GetValue($name)
-        if ($null -eq $value) { continue }
-        $written = $RetiredSettings[$name]
-        if ($null -eq $written -or "$value" -eq $written) {
+    foreach ($name in $OldRouteSettings.Keys) {
+        if ("$($key.GetValue($name))" -eq $OldRouteSettings[$name]) {
             Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
         }
     }
