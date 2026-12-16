@@ -29,7 +29,7 @@
           <StackPanel>
             <TextBlock x:Name="FixLabel" Text="Sửa chữ gõ sai" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Sửa chữ gõ trượt phím, giữ đúng dấu bạn gõ. Bấm Backspace ngay sau dấu cách thì trả lại chữ như đã gõ."
+            <TextBlock Text="Sửa chữ gõ trượt phím. Gõ Telex thì sửa cả chữ trượt hai, ba phím, như trên bàn phím điện thoại: rhyws thành thứ. Thỉnh thoảng đổi cả chữ vốn đúng, như env thành ven. Bấm Backspace ngay sau dấu cách thì trả lại chữ như đã gõ."
                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <TextBlock Text="xem phmi → xem phim" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -37,24 +37,6 @@
         </ui:CardControl.Header>
         <ui:ToggleSwitch x:Name="Fix" Checked="OnSwitch" Unchecked="OnSwitch"
                          AutomationProperties.LabeledBy="{Binding ElementName=FixLabel}" />
-      </ui:CardControl>
-
-      <!-- Disabled, not hidden, while fixing is off: it shows where the level lives. -->
-      <ui:CardControl x:Name="LevelCard" Focusable="False" Padding="16,12">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock x:Name="LevelLabel" Text="Sửa mạnh tay đến đâu" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock x:Name="LevelHelp" Text="Mức mạnh hơn sửa được nhiều lỗi gõ hơn, nhưng thỉnh thoảng đổi cả chữ vốn đã đúng. Mức mới có hiệu lực từ chữ gõ tiếp theo."
-                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ComboBox x:Name="Level" MinWidth="200" SelectionChanged="OnLevel"
-                  AutomationProperties.LabeledBy="{Binding ElementName=LevelLabel}">
-          <ComboBoxItem Content="Thận trọng" Tag="cautious" />
-          <ComboBoxItem Content="Vừa" Tag="medium" />
-          <ComboBoxItem Content="Mạnh" Tag="strong" />
-        </ComboBox>
       </ui:CardControl>
 
       <TextBlock Text="Chưa chạy trong Word, PowerPoint, Terminal (cả terminal trong VS Code), Zalo, app Java và vài app khác." FontSize="12" TextWrapping="Wrap" Margin="2,8,0,0"

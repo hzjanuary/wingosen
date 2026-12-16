@@ -12,9 +12,10 @@ use std::time::Instant;
 pub use ngosen_bamboo::typing::{Fixing, Store};
 
 /// What Đoán dấu does where it runs, from the settings: add marks to words
-/// typed without them (GuessDiacritics), fix mistyped words (FixTypos, at
-/// GuessFixStrength). The defaults are the Linux addon's: marks off, fixing
-/// on and cautious.
+/// typed without them (GuessDiacritics), fix mistyped words (FixTypos). The
+/// defaults are the Linux addon's: marks off, fixing on. Fixing is one
+/// switch, as on Linux (ngosen/ngosen#1421): on, it is at its strongest;
+/// tests pin other levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GuessOptions {
     pub marks: bool,
@@ -23,13 +24,13 @@ pub struct GuessOptions {
 
 impl Default for GuessOptions {
     fn default() -> Self {
-        Self { marks: false, fixing: Fixing::Cautious }
+        Self { marks: false, fixing: Fixing::Strong }
     }
 }
 
 impl GuessOptions {
     /// Marks on and fixing at its default.
-    pub const MARKS: Self = Self { marks: true, fixing: Fixing::Cautious };
+    pub const MARKS: Self = Self { marks: true, fixing: Fixing::Strong };
 
     /// Whether Đoán dấu has anything to do, so the store is needed.
     pub fn any(&self) -> bool {
@@ -37,27 +38,14 @@ impl GuessOptions {
     }
 }
 
-/// The options the settings give: GuessDiacritics (on only at 1), FixTypos
-/// (off only at 0) and the level GuessFixStrength gives (`fix_strength`). A
-/// value the window does not offer reads as the default, as the window
-/// reads it.
-pub fn guess_options(marks: Option<u32>, fix: Option<u32>, level: Fixing) -> GuessOptions {
+/// The options the settings give: GuessDiacritics (on only at 1) and
+/// FixTypos (off only at 0). A value the window does not offer reads as the
+/// default, as the window reads it. GuessFixStrength, an earlier choice of
+/// level, is not read.
+pub fn guess_options(marks: Option<u32>, fix: Option<u32>) -> GuessOptions {
     GuessOptions {
         marks: marks == Some(1),
-        fixing: if fix == Some(0) { Fixing::Off } else { level },
-    }
-}
-
-/// The level the GuessFixStrength setting names: cautious (also when unset),
-/// medium or strong. None when the value is not one of them. Case is ignored,
-/// as the settings window ignores it.
-pub fn fix_strength(value: Option<&str>) -> Option<Fixing> {
-    let Some(value) = value else { return Some(Fixing::Cautious) };
-    match value.to_ascii_lowercase().as_str() {
-        "cautious" => Some(Fixing::Cautious),
-        "medium" => Some(Fixing::Medium),
-        "strong" => Some(Fixing::Strong),
-        _ => None,
+        fixing: if fix == Some(0) { Fixing::Off } else { GuessOptions::default().fixing },
     }
 }
 

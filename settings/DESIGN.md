@@ -72,8 +72,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   composition); keys sent as keys, IMM32 windows and consoles keep the letter the app types.
 - Đoán chữ: a switch card for adding marks ("Thêm dấu cho chữ gõ không dấu (Đoán dấu)", off by
   default), one for fixing mistyped words ("Sửa chữ gõ sai", on by default), each with an example at
-  the typed size, then "Sửa mạnh tay đến đâu" (Thận trọng, Vừa, Mạnh), disabled rather than hidden
-  while fixing is off. A secondary line names where guessing does not run. Then a "Học" heading:
+  the typed size. Fixing has no level: on, it fixes at its strongest, words two or three keys off
+  included, as on Linux. A secondary line names where guessing does not run. Then a "Học" heading:
   "Học từ chữ bạn gõ" (on by default, disabled while both switches above are off; chat abbreviations
   are not learned, and neither it nor "Quên hết…" changes the ones kept as typed), "Giữ chữ như
   đã gõ khi trả về" (Một, Hai, Ba lần; disabled while not learning), a card with "Quên hết…", and a
@@ -130,7 +130,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Gõ [ ] ra ơ ư, Gõ nguyên chữ bắt đầu bằng /, Hai dấu cách ra dấu chấm, Hai gạch nối ra gạch dài,
   Tự viết hoa đầu câu và đầu dòng,
   Gõ thử;
-  Đoán chữ: the two switches, Sửa mạnh tay đến đâu, Học từ chữ bạn gõ, Giữ chữ như đã gõ, Quên
+  Đoán chữ: the two switches, Học từ chữ bạn gõ, Giữ chữ như đã gõ, Quên
   hết, the expander, Gõ thử;
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and

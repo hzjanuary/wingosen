@@ -24,7 +24,7 @@ pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
     copied_without_selection, in_place_edits, letter_edits, not_in_source,
 };
-pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_strength, guess_options, preload_store, store};
+pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
 pub use lists::{lists, preload_lists};
 pub use macros::{
@@ -216,6 +216,10 @@ pub struct Word {
     /// What the engine was last told of `moves`: telling it again would
     /// end the Backspace that puts a move back.
     moves_given: Option<(bool, bool)>,
+    /// Whether fixing reaches words two or three keys off, see
+    /// `set_wide_fixing`, and what the engine was last given.
+    wide: bool,
+    wide_given: Option<bool>,
     /// Characters before the replaced word the last `type_key` result also
     /// replaces, see `take_reach`.
     reach: usize,
@@ -320,6 +324,8 @@ impl Word {
             end_reaches: false,
             end_unmoved: String::new(),
             moves_given: None,
+            wide: true,
+            wide_given: None,
             reach: 0,
             replaced: String::new(),
             slipped: false,
@@ -339,6 +345,7 @@ impl Word {
             self.macros_given = None;
             self.options_given = None;
             self.moves_given = None;
+            self.wide_given = None;
             self.held = false;
         }
         if std::mem::take(&mut self.held) {
@@ -372,6 +379,10 @@ impl Word {
         // a move the field drops stays open in the engine for the next end.
         let moves = self.moves && self.guess_writes && self.walled == 0;
         let given = (moves, moves && self.moves_at_once);
+        if self.wide_given != Some(self.wide) {
+            typing.set_wide_fixing(self.wide);
+            self.wide_given = Some(self.wide);
+        }
         if self.moves_given != Some(given) {
             typing.set_moving_slipped_keys(given.0);
             typing.set_moving_keys_at_once(given.1);
@@ -402,6 +413,13 @@ impl Word {
     /// the sentence being guessed.
     pub fn set_guess(&mut self, store: Option<&Store>) {
         self.guess = store.cloned();
+    }
+
+    /// Whether fixing typos reaches words two or three keys off (Telex only).
+    /// On by default, as on Linux (ngosen/ngosen#1421), where users have no
+    /// switch for it; tests turn it off to pin an earlier behaviour.
+    pub fn set_wide_fixing(&mut self, on: bool) {
+        self.wide = on;
     }
 
     /// What Đoán dấu does where `set_guess` gives it a store: add marks, fix

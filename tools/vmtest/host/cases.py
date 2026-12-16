@@ -246,7 +246,8 @@ GUESS_OFF_SENTENCES = [(k, p) for k, _, p in _GUESS]
 
 # Sửa chữ gõ sai alone, the default: mistyped words are fixed, no marks are
 # added. Expected text from the shipped table through the typing layer on
-# Linux. At the cautious level a typo needs a word before it.
+# Linux. Fixing is at its strongest, with wide fixing (Telex words two or
+# three keys off), as on Linux since ngosen/ngosen#1421.
 FIX_SENTENCES = [
     ('xem phmi ', 'xem phim '),
     ('di xem phmi ', 'di xem phim '),
@@ -259,8 +260,10 @@ FIX_SENTENCES = [
     # No marks are added: these change only with Đoán dấu on.
     ('toi di hoc ', 'toi di hoc '),
     ('hom nay troi dep qua ', 'hom nay troi dep qua '),
-    # Only Medium and Strong fix these.
-    ('xem lma ', 'xem lma '),
+    # Fixed at the strongest level, not at the cautious one.
+    ('xem lma ', 'xem lam '),
+    # Wide fixing: two or three keys slipped.
+    ('ngay rhyws ', 'ngay th\u1ee9 '),
     # Two words typed together are split, not read as a tone-key slip.
     ('bowvow ', 'b\u01a1 v\u01a1 '),
     ('cowmno ', 'c\u01a1m no '),

@@ -26,29 +26,15 @@ namespace NgoSen.Settings
             // turns fixing off.
             Marks.IsChecked = Store.Get("GuessDiacritics") == "1";
             Fix.IsChecked = Store.Get("FixTypos") != "0";
-            var level = Store.Get("GuessFixStrength");
-            Level.SelectedItem = Level.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == level)
-                ?? Level.Items[0];
             Learn.IsChecked = Store.Get("LearnDiacritics") != "0";
             var keep = Store.Get("KeepAfter");
             Keep.SelectedItem = Keep.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == keep)
                 ?? Keep.Items[1];
-            ShowLevel();
             ShowLearn();
             loading = false;
         }
 
         public void SetNarrow(bool narrow) => Pages.Fit(Body, narrow);
-
-        // The level only matters while fixing is on. The card does not dim
-        // its own text, so the label and help line go grey with the box.
-        void ShowLevel()
-        {
-            var on = Fix.IsChecked == true;
-            LevelCard.IsEnabled = on;
-            LevelLabel.SetResourceReference(TextBlock.ForegroundProperty, on ? "TextFillColorPrimaryBrush" : "TextFillColorDisabledBrush");
-            LevelHelp.SetResourceReference(TextBlock.ForegroundProperty, on ? "TextFillColorSecondaryBrush" : "TextFillColorDisabledBrush");
-        }
 
         // Nothing learns while nothing guesses. The count only matters while
         // Đoán chữ learns.
@@ -68,7 +54,6 @@ namespace NgoSen.Settings
 
         void OnSwitch(object sender, RoutedEventArgs e)
         {
-            if (sender == Fix) ShowLevel();
             ShowLearn();
             if (loading) return;
             if (sender == Marks) Pages.Save(this, "GuessDiacritics", Marks.IsChecked == true ? "1" : "0", "Thêm dấu cho chữ gõ không dấu");
@@ -114,12 +99,6 @@ namespace NgoSen.Settings
             if (result == Learned.Result.Done) MainWindow.ShowNote("Đã quên hết những gì Đoán dấu đã học.");
             else if (result == Learned.Result.NotInstalled) MainWindow.ShowError("Không quên được: chưa thấy Ngó Sen được cài trên máy này.");
             else MainWindow.ShowError("Không quên hết được. Thử lại sau, hoặc gửi “Chép thông tin máy” ở trang Kiểm tra máy.");
-        }
-
-        void OnLevel(object sender, SelectionChangedEventArgs e)
-        {
-            if (!loading && Level.SelectedItem is ComboBoxItem item)
-                Pages.Save(this, "GuessFixStrength", (string)item.Tag, "Sửa mạnh tay đến đâu");
         }
     }
 }

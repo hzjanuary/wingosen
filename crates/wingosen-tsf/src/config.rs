@@ -497,16 +497,11 @@ fn macro_lines() -> Vec<String> {
 }
 
 /// What Đoán dấu does: GuessDiacritics adds marks to words typed without
-/// them (off when unset), FixTypos fixes mistyped words (on when unset) at
-/// GuessFixStrength. The names and defaults are the Linux addon's. The
-/// earlier GuessMarks is not read: no settings window offered it, so only
-/// test machines set it by hand.
+/// them (off when unset), FixTypos fixes mistyped words (on when unset). The
+/// names and defaults are the Linux addon's. The earlier GuessMarks and
+/// GuessFixStrength are not read.
 pub fn guess_options() -> wingosen_typing::GuessOptions {
-    let level = wingosen_typing::fix_strength(string_value(&w!("GuessFixStrength")).as_deref()).unwrap_or_else(|| {
-        log("GuessFixStrength not known, using cautious");
-        wingosen_typing::Fixing::Cautious
-    });
-    wingosen_typing::guess_options(dword_value(&w!("GuessDiacritics")), dword_value(&w!("FixTypos")), level)
+    wingosen_typing::guess_options(dword_value(&w!("GuessDiacritics")), dword_value(&w!("FixTypos")))
 }
 
 /// TrayIcon=letters shows a plain V in the taskbar instead of the colour
