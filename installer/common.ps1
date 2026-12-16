@@ -99,39 +99,34 @@ function Invoke-MachinePart([string]$script, [bool]$quiet) {
     $p.ExitCode
 }
 
-# The ways of typing that are still behind switches in the service, turned on
-# for test installs. Measured 6/6 in Notepad, Notepad++, VS Code, Edge,
-# Obsidian, MarkText, Electron, Windows Terminal and Alacritty.
 # The name users see. Built from a code point: these scripts must stay ASCII.
 $AppName = "Ng$([char]0xF3) Sen"
 $SettingsKey = 'HKCU:\Software\NgoSen'
 $OldSettingsKey = 'HKCU:\Software\wingosen'
-$TestSettings = [ordered]@{
-    Transitory       = 'messagechars'
-    Route            = 'emulated'
-    Console          = 'del'
-    ConsoleProcs     = 'alacritty.exe'
-}
-
 # Written by earlier test installs; removed at install and uninstall.
 $RetiredSettings = @('IgnoreAfterCaret')
 
-function Set-TestSettings {
-    # New-Item -Force on an existing key would wipe the user's other values.
-    if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey | Out-Null }
+# Values earlier test installs wrote, now the input method's defaults. Install
+# leaves them: an app still running an old DLL reads them until it restarts.
+# Uninstall removes them, unless set to something else, which someone chose.
+$OldRouteSettings = [ordered]@{
+    Transitory   = 'messagechars'
+    Route        = 'emulated'
+    Console      = 'del'
+    ConsoleProcs = 'alacritty.exe'
+}
+
+function Remove-RetiredSettings([switch]$OldRoutes) {
+    if (-not (Test-Path $SettingsKey)) { return }
     foreach ($name in $RetiredSettings) {
         Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
     }
-    foreach ($name in $TestSettings.Keys) {
-        $value = $TestSettings[$name]
-        $type = if ($value -is [int]) { 'DWord' } else { 'String' }
-        Set-ItemProperty $SettingsKey $name $value -Type $type
-    }
-}
-
-function Remove-TestSettings {
-    foreach ($name in @($TestSettings.Keys) + $RetiredSettings) {
-        Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
+    if (-not $OldRoutes) { return }
+    $key = Get-Item $SettingsKey
+    foreach ($name in $OldRouteSettings.Keys) {
+        if ("$($key.GetValue($name))" -eq $OldRouteSettings[$name]) {
+            Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
+        }
     }
 }
 

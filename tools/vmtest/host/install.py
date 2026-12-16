@@ -1,7 +1,7 @@
 """Install or remove a wingosen test package in the VM, the way a user would
 (install.ps1 elevated, as the signed-in user), and optionally reboot.
 
-  python3 tools/vmtest/host/install.py install dist/ngosen-0.1.0-<stamp> [--reboot]
+  python3 tools/vmtest/host/install.py install dist/ngosen-<version>-<stamp> [--reboot]
   python3 tools/vmtest/host/install.py uninstall
 """
 import argparse
