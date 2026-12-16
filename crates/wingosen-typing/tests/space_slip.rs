@@ -454,17 +454,19 @@ fn fixing_typos_is_at_full_strength_by_default() {
 
 #[test]
 fn wide_fixing_around_moves() {
-    // What the default (strongest, with wide fixing) gives today where the
-    // tests above, without wide fixing, keep or repair the keys. Reported
-    // upstream; the first, second and last are wrong for the person typing
-    // and change when the core is fixed:
-    // - a move put back with Backspace still fixes the next word;
-    // - a word that only lacks its tone gets one, so the tone key typed
-    //   after the Space can no longer move back ("hiểu rồi" wanted);
-    // - a key after Shift+Space waits instead of moving at once.
+    // What the default (strongest, with wide fixing) gives where the tests
+    // above, without wide fixing, keep or repair the keys:
+    // - a move put back with Backspace still fixes the next word: wrong for
+    //   the person typing, fixed upstream (ngosen/ngosen#1441) and changes
+    //   at the next core bump;
+    // - a word that only lacks its tone keeps its keys, so the tone key
+    //   typed after the Space still moves back (ngosen/ngosen#1437);
+    // - after Shift+Space, `s` stays in the composition: with "trước" on
+    //   screen it almost always starts the next word.
     let on = GuessOptions::default();
     assert_eq!(typed_with(on, true, 0, "truowc s<ddi "), "truowc đi ");
-    assert_eq!(typed_with(on, true, 0, "hieeu rooi "), "hiệu rooi ");
-    assert_eq!(typed_with(on, true, 0, "hieeu rooif "), "hiệu rồi ");
+    assert_eq!(typed_with(on, true, 0, "hieeu rooi "), "hieeu rooi ");
+    assert_eq!(typed_with(on, true, 0, "hieeu rooif "), "hiểu rồi ");
+    assert_eq!(typed_with(on, true, 0, "hieeuk "), "hiệu ");
     assert_eq!(typed_with(on, true, 0, "nguoif^ddi truowc s"), "nguoif đi trước s");
 }
