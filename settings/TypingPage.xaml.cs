@@ -121,10 +121,10 @@ namespace NgoSen.Settings
         /// Composed as the input method composes it: a pasted e plus U+0301 is é.
         string DictCandidate(out string why)
         {
-            var word = DictWord.Text.Trim().Normalize(System.Text.NormalizationForm.FormC).ToLowerInvariant();
             why = null;
-            if (word.Length == 0) return null;
-            if (!word.All(char.IsLetter)) { why = "Chỉ gõ một chữ, không dấu cách, số hay dấu câu."; return null; }
+            if (DictWord.Text.Trim().Length == 0) return null;
+            var word = Store.DictionaryWord(DictWord.Text);
+            if (word == null) { why = $"Chỉ một chữ tiếng Việt, tối đa {Store.MaxDictionaryWordChars} chữ cái: không dấu cách, số hay dấu câu."; return null; }
             var saved = Store.GetDictionaryWords();
             if (saved.Contains(word)) { why = $"“{word}” đã có trong danh sách."; return null; }
             if (saved.Length >= Store.MaxDictionaryWords) { why = $"Danh sách đã đủ {Store.MaxDictionaryWords:N0} chữ: hãy xoá bớt trước."; return null; }

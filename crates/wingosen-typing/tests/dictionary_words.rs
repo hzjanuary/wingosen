@@ -7,7 +7,10 @@ use wingosen_typing::{TypingSettings, Word, dictionary_word, dictionary_words, l
 
 /// Types `keys` as the in-place route does.
 fn typed(keys: &str) -> String {
-    let mut w = Word::new();
+    typed_in(&mut Word::new(), keys)
+}
+
+fn typed_in(w: &mut Word, keys: &str) -> String {
     let mut doc = String::new();
     for ch in keys.chars() {
         let before = trailing_word(&doc).unwrap_or("").to_string();
@@ -85,6 +88,25 @@ fn stored_words_are_composed_lowercase_letters() {
     assert_eq!(dictionary_word("a b"), None);
     assert_eq!(dictionary_word("x1"), None);
     assert_eq!(dictionary_word(""), None);
+    // What the window refuses too: letters other than Vietnamese ones, and
+    // words past the longest the dictionary takes.
+    assert_eq!(dictionary_word("İpek"), None);
+    assert_eq!(dictionary_word("über"), None);
+    assert_eq!(dictionary_word("nghiêng").as_deref(), Some("nghiêng"));
+    assert_eq!(dictionary_word("abcdefghijk"), None);
     let stored: Vec<String> = ["roé", "roe\u{301}", "b", "a"].iter().map(|s| s.to_string()).collect();
     assert_eq!(dictionary_words(&stored), ["a", "b", "roé"]);
+}
+
+#[test]
+fn words_published_by_another_thread_reach_the_next_word() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    set_settings(TypingSettings::default());
+    set_dictionary_words(&[]);
+    let mut w = Word::new();
+    assert_eq!(typed_in(&mut w, "tooi "), "tôi ");
+    // As the preload thread does after activation: no settings reload.
+    std::thread::spawn(|| set_dictionary_words(&["roé".to_string()])).join().unwrap();
+    assert_eq!(typed_in(&mut w, "rose "), "roé ");
+    set_dictionary_words(&[]);
 }

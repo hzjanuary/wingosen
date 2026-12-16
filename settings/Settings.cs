@@ -150,6 +150,18 @@ namespace NgoSen.Settings
         /// The input method's MAX_DICTIONARY_WORDS: it reads no more.
         public const int MaxDictionaryWords = 10000;
 
+        /// The input method's MAX_DICTIONARY_WORD_CHARS.
+        public const int MaxDictionaryWordChars = 10;
+
+        /// A word as the input method keeps it (dictionary_word): composed,
+        /// lowercase, a-z and Vietnamese letters only, not too long; else null.
+        public static string DictionaryWord(string raw)
+        {
+            var word = raw.Trim().Normalize(System.Text.NormalizationForm.FormC).ToLowerInvariant();
+            if (word.Length == 0 || word.Length > MaxDictionaryWordChars) return null;
+            return word.All(c => c >= 'a' && c <= 'z' || MacroFile.VietnameseLetters.IndexOf(c) >= 0) ? word : null;
+        }
+
         /// Words EnableDictionary adds, one per entry, in the main key: they
         /// are not secret, so Start search types with them too.
         public static string[] GetDictionaryWords() => Raw(KeyPath, DictionaryName) as string[] ?? new string[0];

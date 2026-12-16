@@ -23,10 +23,16 @@ fn built_in() -> &'static Lists {
 
 /// The lists, built now if no thread has finished building them yet.
 pub fn lists() -> Lists {
-    if let Some((lists, _, _)) = EDITED.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
-        return lists.clone();
+    snapshot().0
+}
+
+/// The lists and their `lists_generation`, read together: a word records
+/// the number of the lists it was built with.
+pub(crate) fn snapshot() -> (Lists, u64) {
+    if let Some((lists, _, g)) = EDITED.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+        return (lists.clone(), *g);
     }
-    built_in().clone()
+    (built_in().clone(), 0)
 }
 
 /// Changes each time `set_dictionary_words` is given other words: a word
@@ -39,15 +45,21 @@ pub fn lists_generation() -> u64 {
 /// The settings window refuses more.
 pub const MAX_DICTIONARY_WORDS: usize = 10_000;
 
+/// Longest word the dictionary takes; the longest syllable, "nghiêng", has 7.
+pub const MAX_DICTIONARY_WORD_CHARS: usize = 10;
+
 /// A word as the dictionary keeps it: trimmed, composed (a pasted `e` plus
-/// U+0301 is `é`) and lowercase; None unless it is letters only.
+/// U+0301 is `é`) and lowercase; None unless it is a-z and Vietnamese
+/// letters only, at most MAX_DICTIONARY_WORD_CHARS. The settings window
+/// checks the same way.
 pub fn dictionary_word(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
     let word = convert_text(raw, "Unicode tổ hợp", "Unicode", LetterCase::Lower, false).unwrap_or_else(|| raw.to_lowercase());
-    word.chars().all(char::is_alphabetic).then_some(word)
+    let letter = |c: char| c.is_ascii_lowercase() || crate::VIETNAMESE_LETTERS.contains(c);
+    (word.chars().count() <= MAX_DICTIONARY_WORD_CHARS && word.chars().all(letter)).then_some(word)
 }
 
 /// The stored words as the dictionary takes them: each through
@@ -85,11 +97,17 @@ pub fn set_dictionary_words_from(read: impl FnOnce() -> Vec<String>) {
     *edited = Some((lists, words.to_vec(), generation + 1));
 }
 
-/// Starts building the lists on a thread of their own.
-pub fn preload_lists() {
-    if BUILT_IN.get().is_none() {
-        let _ = std::thread::Builder::new().name("wingosen-lists".into()).spawn(|| {
-            built_in();
-        });
+/// Starts building the lists on a thread of their own, then the lists with
+/// the words `read` gives: a word typed before they are ready is built again
+/// at the next word.
+pub fn preload_lists(read: impl FnOnce() -> Vec<String> + Send + 'static) {
+    // Once per process: later changes come through the settings reload.
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
     }
+    let _ = std::thread::Builder::new().name("wingosen-lists".into()).spawn(|| {
+        built_in();
+        set_dictionary_words_from(read);
+    });
 }

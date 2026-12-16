@@ -4770,9 +4770,8 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     wingosen_typing::set_settings(config::typing_settings());
                     wingosen_typing::set_raw_after_slash(config::raw_after_slash());
                     config::load_macros();
-                    wingosen_typing::preload_lists();
-                    // Built here when there are words: about 45 ms, once.
-                    wingosen_typing::set_dictionary_words_from(config::dictionary_words);
+                    // The lists, then the user's words (about 45 ms), off this thread.
+                    wingosen_typing::preload_lists(config::dictionary_words);
                     preload_store_if_used(inner.guess);
                     inner.word.reload();
                 }

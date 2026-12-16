@@ -27,7 +27,7 @@ pub use convert::{
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
 pub use lists::{
-    MAX_DICTIONARY_WORDS, dictionary_word, dictionary_words, lists, lists_generation, preload_lists, set_dictionary_words,
+    MAX_DICTIONARY_WORD_CHARS, MAX_DICTIONARY_WORDS, dictionary_word, dictionary_words, lists, lists_generation, preload_lists, set_dictionary_words,
     set_dictionary_words_from,
 };
 pub use macros::{
@@ -344,10 +344,21 @@ impl Word {
     }
 
     fn typing(&mut self) -> &mut Typing {
+        // Between words, lists another thread published since are taken up
+        // for the new word. A word kept for giving back waits for its end.
+        if self.typing.is_some()
+            && self.back.is_none()
+            && self.shown.is_empty()
+            && self.committed.is_empty()
+            && self.lists_built != lists::lists_generation()
+        {
+            self.typing = None;
+        }
         if self.typing.is_none() {
             let settings = settings();
-            self.lists_built = lists::lists_generation();
-            self.typing = Some(Typing::new(&settings, &lists()));
+            let (lists, generation) = lists::snapshot();
+            self.lists_built = generation;
+            self.typing = Some(Typing::new(&settings, &lists));
             self.built_with = Some(settings);
             self.macros_given = None;
             self.options_given = None;
