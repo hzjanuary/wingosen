@@ -34,6 +34,7 @@ function Uninstall-UserPart {
     Remove-UserEntries
     Restore-WindowsCtrlShift
     Remove-DataFile $ModeFile
+    Remove-Logs
 }
 
 # Program files and registration. Returns the exit code; throws on failure.

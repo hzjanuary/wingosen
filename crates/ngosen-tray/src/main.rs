@@ -18,6 +18,8 @@ mod icons;
 #[cfg(windows)]
 mod profiles;
 #[cfg(windows)]
+mod savelog;
+#[cfg(windows)]
 mod sys;
 
 #[cfg(windows)]

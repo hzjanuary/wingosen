@@ -10,6 +10,7 @@ mod convert_key;
 mod edit;
 mod imm;
 mod langbar;
+mod logwin;
 mod in_place;
 mod notice;
 mod register;

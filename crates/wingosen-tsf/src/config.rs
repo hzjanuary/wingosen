@@ -1,7 +1,6 @@
 //! Per-user settings under HKCU\Software\NgoSen, read when the service
 //! activates and again when the settings window saves.
 
-use std::io::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -575,44 +574,62 @@ pub fn reload_log_level() -> u32 {
     level
 }
 
+/// Whether Log >= 2. Gates work done only for a log line: the in-memory
+/// ring (`detail`) takes lines whatever the setting, so anything costly or
+/// touching the app must stay behind this check.
 pub fn detail_on() -> bool {
     log_level() >= 2
 }
 
-/// Like `log`, but only when Log >= 2: one line per key decision. Never
-/// includes the typed text.
+/// One line per key decision: kept in the in-memory ring always, written to
+/// the file only when Log >= 2. Never includes the typed text.
 pub fn detail(msg: &str) {
+    let line = prefixed(msg);
     if detail_on() {
-        write_line(msg);
+        write_line(&line);
     }
+    wingosen_typing::typing_log::record(line);
 }
 
 /// Writes to the debugger and, when HKCU\Software\NgoSen\Log >= 1, to
 /// %LOCALAPPDATA%\NgoSen\ime.log (tsf.log until the first test builds,
 /// which wrote words into it; the installer deletes that one). Sandboxed apps cannot write there; the
 /// failure is ignored.
+/// Every line also goes to the in-memory ring that "Lưu nhật ký gõ" saves.
+/// ime.log is set aside as ime.old.log past 5 MB.
 pub fn log(msg: &str) {
+    let line = prefixed(msg);
     if log_level() >= 1 {
-        write_line(msg);
+        write_line(&line);
     }
+    wingosen_typing::typing_log::record(line);
 }
 
-fn write_line(msg: &str) {
-    let pid = std::process::id();
-    let exe = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_default();
-    let line = format!("[{exe}:{pid}] {msg}\n");
+/// "[exe:pid] msg"; the prefix is worked out once per process.
+fn prefixed(msg: &str) -> String {
+    static PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let prefix = PREFIX.get_or_init(|| {
+        let exe = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        format!("[{exe}:{}] ", std::process::id())
+    });
+    let mut line = String::with_capacity(prefix.len() + msg.len());
+    line.push_str(prefix);
+    line.push_str(msg);
+    line
+}
+
+static CAP_CHECK: Mutex<wingosen_typing::typing_log::CapCheck> = Mutex::new(wingosen_typing::typing_log::CapCheck::new());
+
+fn write_line(line: &str) {
+    let line = format!("{line}\n");
     unsafe { OutputDebugStringW(&HSTRING::from(line.as_str())) };
     if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
         let dir = std::path::Path::new(&dir).join("NgoSen");
-        let _ = std::fs::create_dir_all(&dir);
-        if let Ok(mut f) =
-            std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ime.log"))
-        {
-            let _ = f.write_all(line.as_bytes());
-        }
+        let mut check = CAP_CHECK.lock().unwrap_or_else(PoisonError::into_inner);
+        wingosen_typing::typing_log::append_line(&dir, &line, &mut check, wingosen_typing::typing_log::LOG_CAP_BYTES);
     }
 }
 

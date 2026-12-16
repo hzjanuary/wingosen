@@ -1,7 +1,5 @@
 //! Registry reads, the log and other small calls to Windows.
 
-use std::io::Write;
-
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
@@ -58,22 +56,41 @@ pub fn windows_10() -> bool {
         .is_some_and(|b| b < 22000)
 }
 
-/// Writes to the debugger and, when HKCU\Software\NgoSen\Log >= 1, to
-/// %LOCALAPPDATA%\NgoSen\ime.log beside the DLL's lines. Never holds typed
-/// text: this program sees none.
-pub fn log(msg: &str) {
-    if !matches!(dword(w!("Log")), Some(1..=2)) {
-        return;
+/// The Windows version for a saved typing log: "Windows 11 build
+/// 22631.4602 (23H2)". ProductName still says Windows 10 on 11.
+pub fn windows_version() -> String {
+    let key = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    let build = string_at(HKEY_LOCAL_MACHINE, key, w!("CurrentBuildNumber")).unwrap_or_default();
+    let major = if build.trim().parse::<u32>().is_ok_and(|b| b < 22000) { 10 } else { 11 };
+    let mut text = format!("Windows {major} build {}", build.trim());
+    if let Some(ubr) = dword_at(HKEY_LOCAL_MACHINE, key, w!("UBR")) {
+        text.push_str(&format!(".{ubr}"));
     }
-    let line = format!("[ngosen-tray.exe:{}] {msg}\n", std::process::id());
-    unsafe { OutputDebugStringW(&HSTRING::from(line.as_str())) };
-    if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
-        let dir = std::path::Path::new(&dir).join("NgoSen");
-        let _ = std::fs::create_dir_all(&dir);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ime.log")) {
-            let _ = f.write_all(line.as_bytes());
+    if let Some(name) = string_at(HKEY_LOCAL_MACHINE, key, w!("DisplayVersion")) {
+        text.push_str(&format!(" ({name})"));
+    }
+    text
+}
+
+static CAP_CHECK: std::sync::Mutex<wingosen_typing::typing_log::CapCheck> =
+    std::sync::Mutex::new(wingosen_typing::typing_log::CapCheck::new());
+
+/// Keeps the line in the in-memory ring that "Lưu nhật ký gõ" saves, and
+/// when HKCU\Software\NgoSen\Log >= 1 writes it to the debugger and to
+/// %LOCALAPPDATA%\NgoSen\ime.log beside the DLL's lines (set aside as
+/// ime.old.log past 5 MB). Never holds typed text: this program sees none.
+pub fn log(msg: &str) {
+    let line = format!("[ngosen-tray.exe:{}] {msg}", std::process::id());
+    if matches!(dword(w!("Log")), Some(1..=2)) {
+        let file_line = format!("{line}\n");
+        unsafe { OutputDebugStringW(&HSTRING::from(file_line.as_str())) };
+        if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+            let dir = std::path::Path::new(&dir).join("NgoSen");
+            let mut check = CAP_CHECK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            wingosen_typing::typing_log::append_line(&dir, &file_line, &mut check, wingosen_typing::typing_log::LOG_CAP_BYTES);
         }
     }
+    wingosen_typing::typing_log::record(line);
 }
 
 /// Gives back the memory pages not in use; they come back from the page

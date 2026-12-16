@@ -37,13 +37,19 @@ use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::icons::{Look, Pair};
 use crate::state::{self, Threads};
-use crate::{methods, profiles, rivals, sys};
+use crate::{methods, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
 /// From the DLL: wParam the thread id, lParam 1 on, 0 off. Must match
 /// wingosen-tsf's tray.rs.
 const MSG_STATE: u32 = WM_APP + 0x100;
+/// From the DLL's menu: save the typing log. Must match wingosen-tsf's
+/// tray.rs.
+const MSG_SAVE_LOG: u32 = WM_APP + 0x101;
+/// Saves asked for closer together than this are dropped: the message may
+/// come from any app, and each save writes a file.
+const SAVE_GAP: Duration = Duration::from_secs(3);
 /// From the notification-area icon.
 const MSG_ICON: u32 = WM_APP + 1;
 const ICON_ID: u32 = 1;
@@ -70,6 +76,7 @@ const MENU_SETTINGS: usize = 3;
 const MENU_MACROS: usize = 4;
 const MENU_CAP_SENTENCE: usize = 5;
 const MENU_CAP_LINE: usize = 6;
+const MENU_SAVE_LOG: usize = 7;
 const MENU_METHOD: usize = 100;
 
 struct App {
@@ -103,6 +110,22 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 pub fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--save-log") {
+        // For the settings window and the DLL: the running copy saves; with
+        // none running, this one saves and exits.
+        if let Ok(hwnd) = unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }
+            && !hwnd.0.is_null()
+        {
+            let _ = unsafe { PostMessageW(Some(hwnd), MSG_SAVE_LOG, WPARAM(0), LPARAM(0)) };
+            return;
+        }
+        unsafe {
+            sys::dpi_aware();
+            let _ = ImmDisableIME(u32::MAX);
+        }
+        save_log();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--quit") {
         // For the installer: the running copy closes its icon and exits.
         if let Ok(hwnd) = unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) } {
@@ -132,6 +155,7 @@ pub fn main() {
         // Apps run with lower rights (app containers, low integrity) may
         // post the DLL's message only when this window allows it.
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_STATE, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, MSG_SAVE_LOG, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
     }
     APP.with(|a| {
@@ -224,6 +248,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         MSG_STATE => {
             with(|app| app.reported(wparam.0 as u32, lparam.0 != 0));
+            LRESULT(0)
+        }
+        MSG_SAVE_LOG => {
+            save_log_soon();
             LRESULT(0)
         }
         MSG_ICON => {
@@ -612,6 +640,7 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt…"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG, w!("Lưu nhật ký gõ"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT, w!("Giới thiệu Ngó Sen"));
         // Without it the menu stays open after a click elsewhere.
         let _ = SetForegroundWindow(hwnd);
@@ -633,6 +662,7 @@ fn select(id: usize) {
             MB_ICONINFORMATION,
         ),
         MENU_SETTINGS => run_settings(&[]),
+        MENU_SAVE_LOG => save_log_soon(),
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
         MENU_CAP_SENTENCE => run_settings(&["--menu-toggle", "AutoCapitalizeAfterPunctuation"]),
@@ -643,6 +673,38 @@ fn select(id: usize) {
             }
         }
         _ => {}
+    }
+}
+
+/// A save asked for by the menu or a message, unless one was just made.
+fn save_log_soon() {
+    thread_local!(static LAST: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) });
+    if LAST.get().is_some_and(|t| t.elapsed() < SAVE_GAP) {
+        sys::log("tray: typing log save dropped, one was just made");
+        return;
+    }
+    LAST.set(Some(Instant::now()));
+    save_log();
+    // Counted from the end: a slow save does not let the next one in at once.
+    LAST.set(Some(Instant::now()));
+    sys::trim_memory();
+}
+
+/// Gathers the typing log and shows the file in Explorer.
+fn save_log() {
+    match savelog::save() {
+        savelog::Saved::File(file) => {
+            sys::log("tray: typing log saved");
+            savelog::show(&file);
+        }
+        savelog::Saved::Nothing => message(
+            "Chưa có nhật ký gõ nào để lưu. Hãy gõ vài chữ ở app bị lỗi rồi chọn Lưu nhật ký gõ lại.",
+            MB_ICONINFORMATION,
+        ),
+        savelog::Saved::Failed(e) => {
+            sys::log(&format!("tray: typing log not saved: {e}"));
+            message("Không lưu được nhật ký gõ.", MB_ICONWARNING);
+        }
     }
 }
 

@@ -29,6 +29,7 @@ const MENU_SETTINGS: u32 = 3;
 const MENU_MACROS: u32 = 4;
 const MENU_CAP_SENTENCE: u32 = 5;
 const MENU_CAP_LINE: u32 = 6;
+const MENU_SAVE_LOG: u32 = 7;
 /// "Kiểu gõ" items: this plus the input method's place in the list.
 const MENU_METHOD: u32 = 100;
 
@@ -109,6 +110,7 @@ impl ModeButton {
             MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
             MENU_CAP_SENTENCE => run_settings(&["--menu-toggle", "AutoCapitalizeAfterPunctuation"]),
             MENU_CAP_LINE => run_settings(&["--menu-toggle", "CapitalizeStartOfText"]),
+            MENU_SAVE_LOG => save_log(),
             id if id >= MENU_METHOD => {
                 if let Some(name) = wingosen_typing::offered_input_methods().nth((id - MENU_METHOD) as usize) {
                     run_settings(&["--menu-set", "InputMethod", name]);
@@ -183,6 +185,7 @@ impl ModeButton {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
                 let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS as usize, w!("Cài đặt…"));
             }
+            let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG as usize, w!("Lưu nhật ký gõ"));
             let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT as usize, w!("Giới thiệu Ngó Sen"));
             // Without it the menu stays open after a click elsewhere.
             let _ = SetForegroundWindow(owner);
@@ -295,6 +298,7 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                 add(0, TF_LBMENUF_SEPARATOR, "")?;
                 add(MENU_SETTINGS, 0, "Cài đặt…")?;
             }
+            add(MENU_SAVE_LOG, 0, "Lưu nhật ký gõ")?;
             add(MENU_ABOUT, 0, "Giới thiệu Ngó Sen")?;
             Ok(())
         })
@@ -480,6 +484,44 @@ fn program_files_64() -> Option<String> {
 /// copy, where they would hide later changes from that app, while the
 /// window, started from it, runs outside the package (measured 2026-12-12).
 fn run_settings(args: &[&str]) {
+    match start_program("NgoSen.Settings.exe", args) {
+        Ok(()) => {}
+        Err(None) => {
+            crate::config::log("settings window not found");
+            show_message_later("Không tìm thấy chương trình Cài đặt của Ngó Sen. Hãy cài lại Ngó Sen.");
+        }
+        Err(Some(e)) => {
+            config::log(&format!("menu: settings window did not start: {e:?}"));
+            // Some hosts forbid child processes (Office can).
+            show_message_later(if args.is_empty() {
+                "Không mở được cửa sổ Cài đặt của Ngó Sen từ ứng dụng này."
+            } else {
+                "Không lưu được từ ứng dụng này. Hãy đổi trong cửa sổ Cài đặt của Ngó Sen."
+            });
+        }
+    }
+}
+
+/// "Lưu nhật ký gõ": the background program gathers every app's log and
+/// shows the file. When it is not running, it is started for this save only.
+fn save_log() {
+    if crate::tray::ask_to_save_log() {
+        return;
+    }
+    // An app container may not find the program's window, nor start it.
+    if sandboxed() {
+        show_message_later("Không lưu được nhật ký gõ từ ứng dụng này. Hãy chọn Lưu nhật ký gõ ở biểu tượng Ngó Sen cạnh đồng hồ.");
+        return;
+    }
+    if let Err(e) = start_program("ngosen-tray.exe", &["--save-log"]) {
+        config::log(&format!("menu: typing log not saved, program did not start: {e:?}"));
+        show_message_later("Không lưu được nhật ký gõ: chương trình nền của Ngó Sen không chạy. Hãy cài lại Ngó Sen.");
+    }
+}
+
+/// Starts `name`, installed beside the 64-bit DLL, with `args`. Err(None)
+/// when it is not found.
+fn start_program(name: &str, args: &[&str]) -> std::result::Result<(), Option<windows_core::Error>> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
     use windows::Win32::System::Threading::{
@@ -488,22 +530,20 @@ fn run_settings(args: &[&str]) {
     let mut buf = [0u16; 1024];
     let n = unsafe { GetModuleFileNameW(Some(crate::module().into()), &mut buf) } as usize;
     let dll = String::from_utf16_lossy(&buf[..n]);
-    let Some(dir) = std::path::Path::new(&dll).parent() else { return };
-    let mut exe = dir.join("NgoSen.Settings.exe");
+    let Some(dir) = std::path::Path::new(&dll).parent() else { return Err(None) };
+    let mut exe = dir.join(name);
     if !exe.exists()
         && let Some(pf64) = program_files_64()
     {
-        exe = std::path::Path::new(&pf64).join("NgoSen").join("NgoSen.Settings.exe");
+        exe = std::path::Path::new(&pf64).join("NgoSen").join(name);
     }
     if !exe.exists() {
-        crate::config::log("settings window not found");
-        show_message_later("Không tìm thấy chương trình Cài đặt của Ngó Sen. Hãy cài lại Ngó Sen.");
-        return;
+        return Err(None);
     }
     let app: Vec<u16> = exe.as_os_str().to_string_lossy().encode_utf16().chain([0]).collect();
     let mut line = format!("\"{}\"", exe.display());
     for arg in args {
-        // Names and values are the settings table's: no quotes inside.
+        // Fixed names and values from this DLL: no quotes inside.
         line.push_str(&format!(" \"{arg}\""));
     }
     let mut cmd: Vec<u16> = line.encode_utf16().chain([0]).collect();
@@ -523,21 +563,12 @@ fn run_settings(args: &[&str]) {
             &mut pi,
         )
     };
-    match started {
-        Ok(()) => unsafe {
-            let _ = CloseHandle(pi.hProcess);
-            let _ = CloseHandle(pi.hThread);
-        },
-        Err(e) => {
-            config::log(&format!("menu: settings window did not start: {e:?}"));
-            // Some hosts forbid child processes (Office can).
-            show_message_later(if args.is_empty() {
-                "Không mở được cửa sổ Cài đặt của Ngó Sen từ ứng dụng này."
-            } else {
-                "Không lưu được từ ứng dụng này. Hãy đổi trong cửa sổ Cài đặt của Ngó Sen."
-            });
-        }
+    started.map_err(Some)?;
+    unsafe {
+        let _ = CloseHandle(pi.hProcess);
+        let _ = CloseHandle(pi.hThread);
     }
+    Ok(())
 }
 
 /// The click comes from the taskbar through a call that waits for it to

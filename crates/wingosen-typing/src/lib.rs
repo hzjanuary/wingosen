@@ -18,6 +18,7 @@ mod shorthand;
 mod slash;
 mod tap;
 mod terminal;
+pub mod typing_log;
 pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
     copied_without_selection, in_place_edits, letter_edits, not_in_source,

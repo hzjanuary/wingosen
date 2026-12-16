@@ -42,6 +42,8 @@ namespace NgoSen.Settings
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NgoSen");
         // Not tsf.log: the first test builds wrote words into that one.
         public static string LogFile => Path.Combine(LogFolder, "ime.log");
+        // ime.log set aside past 5 MB by the input method and the tray.
+        public static string OldLogFile => Path.Combine(LogFolder, "ime.old.log");
 
         internal static string RegisteredDll(RegistryView view)
         {
@@ -340,7 +342,7 @@ namespace NgoSen.Settings
         /// writes so a Store app joins it.
         public static void FreshLog()
         {
-            foreach (var file in PrivateLogs().Prepend(LogFile))
+            foreach (var file in PrivateLogs().Prepend(LogFile).Prepend(OldLogFile))
                 try { File.Delete(file); }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
             try
@@ -354,7 +356,8 @@ namespace NgoSen.Settings
         public static List<string> AppLines()
         {
             // A Store app that once made its own log keeps writing there.
-            var files = new List<string> { LogFile };
+            // The set-aside file first: its lines are older.
+            var files = new List<string> { OldLogFile, LogFile };
             files.AddRange(PrivateLogs());
             // Key decisions can fill megabytes between two focus events: the
             // whole log is read, keeping only focus lines.
@@ -380,7 +383,7 @@ namespace NgoSen.Settings
                             if (!m.Success) continue;
                             // A Store app's own log is told apart: its runs cannot be
                             // ordered against the shared log's.
-                            var exe = m.Groups["exe"].Value + (file == LogFile ? "" : " (own log)");
+                            var exe = m.Groups["exe"].Value + (file == LogFile || file == OldLogFile ? "" : " (own log)");
                             // One run is one process; the newest is the one first seen
                             // last, so an older one's late events do not take its place.
                             var run = exe + ":" + m.Groups["pid"].Value;

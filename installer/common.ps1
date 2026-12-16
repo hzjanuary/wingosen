@@ -750,6 +750,16 @@ function Remove-DataFile([string]$path) {
     if (Test-NoLinks $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
 }
 
+# The logs: ime.log, the copy set aside past 5 MB (ime.old.log) and the
+# typing logs saved from the menu (typing-*.log). None holds typed text.
+function Remove-Logs {
+    if (-not (Test-Path -LiteralPath $DataDir)) { return }
+    foreach ($pattern in 'ime.log', 'ime.old.log', 'typing-*.log') {
+        Get-ChildItem -LiteralPath $DataDir -Filter $pattern -Force -File -ErrorAction SilentlyContinue |
+            ForEach-Object { Remove-DataFile $_.FullName }
+    }
+}
+
 # What Doan dau learned and the chat abbreviations kept as typed, with the
 # files the core keeps beside them (.kept, .corrections, .put-back, .recent,
 # .lock, set-aside .broken copies) and its temporary ".<name>.tmp" files.
