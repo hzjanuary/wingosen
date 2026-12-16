@@ -152,11 +152,13 @@ def main():
     if a.cases in GATED or a.cases in GUESS_SUITES:
         # Values left by an earlier run would change the route as well.
         # The input method's defaults are the routes measured. Installs
-        # before 1.0.0 wrote them as values, which later installs keep (an
-        # old DLL reads them); any other value, per-app lists included, is a
-        # different route.
+        # before 1.0.0 wrote some of them as values, which later installs
+        # keep (an old DLL reads them); any other value, per-app lists
+        # included, is a different route. The kit installs the build it
+        # tests, so the defaults are those of 1.0.0 and later.
+        defaults = {'Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars'}
         left = sorted(ime.route_settings().split())
-        if left and left != ['Console=del', 'ConsoleProcs=alacritty.exe', 'Route=emulated', 'Transitory=messagechars']:
+        if not set(left) <= defaults:
             ap.error(f'--cases {a.cases} runs on the installed routes only; the VM has {left}')
     if a.cases in ('shorthand', 'enter') and ime.chat_shorthand() not in ('', '1'):
         # Their cases expand chat abbreviations: switched off, a working

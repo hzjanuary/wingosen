@@ -57,7 +57,16 @@ END
         "x86" => "i686",
         other => panic!("no resource compiler for {other}"),
     };
-    let status = std::process::Command::new(format!("{arch}-w64-mingw32-windres"))
+    let windres = format!("{arch}-w64-mingw32-windres");
+    println!("cargo:rerun-if-env-changed=WINGOSEN_VERSIONINFO");
+    // tools/build/build.sh requires the resource; a type check elsewhere
+    // (no link, maybe no llvm-mingw) goes on without it.
+    let required = std::env::var("WINGOSEN_VERSIONINFO").as_deref() == Ok("required");
+    if !required && std::process::Command::new(&windres).arg("--version").output().is_err() {
+        println!("cargo:warning=no VERSIONINFO: {windres} not found");
+        return;
+    }
+    let status = std::process::Command::new(&windres)
         // llvm-mingw ignores `#pragma code_page`: without this "Ngó" reads "NgÃ³".
         .arg("--codepage=65001")
         .arg("-i")
