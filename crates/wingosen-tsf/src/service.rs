@@ -4682,6 +4682,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
     fn Deactivate(&self) -> Result<()> {
         guard("Deactivate", || {
             crate::tray::tell(false);
+            crate::logwin::close();
             // Needs the thread manager, which is let go further down.
             self.remove_button();
             self.attach_edit_sink(None);
@@ -4792,6 +4793,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 // V beside VIE is what people see.
                 self.add_button(&tm);
                 crate::tray::tell(true);
+                crate::logwin::open();
                 let focus = unsafe { tm.GetFocus() }.ok();
                 self.focus_changed(focus.as_ref());
                 let (mode, transitory) = {
@@ -4804,6 +4806,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             if activated.is_err() {
                 // Deactivate does not follow a failed activation.
                 self.unwatch_settings();
+                crate::logwin::close();
                 let (tm, convert) = {
                     let mut inner = self.inner.borrow_mut();
                     (inner.thread_mgr.clone(), inner.convert_preserved.take())

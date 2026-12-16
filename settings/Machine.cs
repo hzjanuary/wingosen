@@ -42,6 +42,8 @@ namespace NgoSen.Settings
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NgoSen");
         // Not tsf.log: the first test builds wrote words into that one.
         public static string LogFile => Path.Combine(LogFolder, "ime.log");
+        // ime.log set aside past 5 MB by the input method and the tray.
+        public static string OldLogFile => Path.Combine(LogFolder, "ime.old.log");
 
         internal static string RegisteredDll(RegistryView view)
         {
@@ -321,6 +323,8 @@ namespace NgoSen.Settings
         /// no log to read.
         /// Logs that Store apps keep in their own folders: one that made the
         /// file before the shared one existed keeps writing there.
+        /// Each folder's set-aside ime.old.log comes before its ime.log: its
+        /// lines are older.
         public static List<string> PrivateLogs()
         {
             var files = new List<string>();
@@ -329,18 +333,23 @@ namespace NgoSen.Settings
                 var packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
                 if (Directory.Exists(packages))
                     foreach (var dir in Directory.GetDirectories(packages))
-                        foreach (var sub in new[] { @"LocalCache\Local\NgoSen\ime.log", @"LocalState\NgoSen\ime.log" })
-                            if (File.Exists(Path.Combine(dir, sub))) files.Add(Path.Combine(dir, sub));
+                        foreach (var sub in new[] { @"LocalCache\Local\NgoSen", @"LocalState\NgoSen" })
+                            foreach (var name in new[] { "ime.old.log", "ime.log" })
+                                if (File.Exists(Path.Combine(dir, sub, name))) files.Add(Path.Combine(dir, sub, name));
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
             return files;
         }
 
+        /// How many Store apps keep their own log: folders, not files.
+        public static int PrivateLogApps() =>
+            PrivateLogs().Select(Path.GetDirectoryName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+
         /// Starts logging from an empty shared file, made before an app
         /// writes so a Store app joins it.
         public static void FreshLog()
         {
-            foreach (var file in PrivateLogs().Prepend(LogFile))
+            foreach (var file in PrivateLogs().Prepend(LogFile).Prepend(OldLogFile))
                 try { File.Delete(file); }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
             try
@@ -354,7 +363,8 @@ namespace NgoSen.Settings
         public static List<string> AppLines()
         {
             // A Store app that once made its own log keeps writing there.
-            var files = new List<string> { LogFile };
+            // The set-aside file first: its lines are older.
+            var files = new List<string> { OldLogFile, LogFile };
             files.AddRange(PrivateLogs());
             // Key decisions can fill megabytes between two focus events: the
             // whole log is read, keeping only focus lines.
@@ -380,7 +390,7 @@ namespace NgoSen.Settings
                             if (!m.Success) continue;
                             // A Store app's own log is told apart: its runs cannot be
                             // ordered against the shared log's.
-                            var exe = m.Groups["exe"].Value + (file == LogFile ? "" : " (own log)");
+                            var exe = m.Groups["exe"].Value + (file == LogFile || file == OldLogFile ? "" : " (own log)");
                             // One run is one process; the newest is the one first seen
                             // last, so an older one's late events do not take its place.
                             var run = exe + ":" + m.Groups["pid"].Value;

@@ -37,7 +37,7 @@ namespace NgoSen.Settings
             // Log=1, set by hand, logs events only.
             LogHelp.Text = level == "1"
                 ? "Đang ghi sự kiện, chưa ghi từng phím. Tắt rồi bật lại để ghi cả từng phím."
-                : "Ghi lại việc bộ gõ làm ở từng phím để tìm lỗi, không ghi chữ đã gõ. Bật lên là bắt đầu nhật ký mới; gửi xong thì tắt.";
+                : "Ghi liên tục vào tệp việc bộ gõ làm ở từng phím, cho lỗi cần theo dõi lâu; thường chỉ cần Lưu nhật ký gõ ở trên. Không ghi chữ đã gõ. Bật lên là bắt đầu nhật ký mới; gửi xong thì tắt.";
             loading = false;
             ShowChecks();
             ShowFolder();
@@ -69,12 +69,12 @@ namespace NgoSen.Settings
         void ShowFolder()
         {
             var file = new FileInfo(Machine.LogFile);
-            var own = Machine.PrivateLogs();
+            var own = Machine.PrivateLogApps();
             OpenFolder.IsEnabled = Directory.Exists(Machine.LogFolder);
-            FolderHelp.Text = !file.Exists && own.Count == 0
-                ? "Chưa có nhật ký: bật Ghi nhật ký rồi gõ vài chữ ở app bị lỗi."
+            FolderHelp.Text = !file.Exists && own == 0
+                ? "Chưa có nhật ký liên tục. Nhật ký gõ đã lưu cũng nằm trong thư mục này."
                 : $@"%LOCALAPPDATA%\NgoSen · {Size(file.Exists ? file.Length : 0)}"
-                  + (own.Count == 0 ? "" : $" · {own.Count} app từ Store ghi riêng trong thư mục của app đó");
+                  + (own == 0 ? "" : $" · {own} app từ Store ghi riêng trong thư mục của app đó");
         }
 
         static string Size(long bytes) =>
@@ -98,6 +98,15 @@ namespace NgoSen.Settings
             if (on && Store.Get("Log") == "0") Machine.FreshLog();
             Pages.Save(this, "Log", on ? "2" : "0", "Ghi nhật ký");
             Reload();
+        }
+
+        /// The background program gathers every app's log and shows the
+        /// file; with none running, the copy started here does it and exits.
+        void OnSaveLog(object sender, RoutedEventArgs e)
+        {
+            var tray = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ngosen-tray.exe");
+            try { Process.Start(tray, "--save-log"); }
+            catch (System.ComponentModel.Win32Exception) { MainWindow.ShowError("Không lưu được nhật ký gõ: không chạy được chương trình nền của Ngó Sen. Hãy cài lại Ngó Sen."); }
         }
 
         void OnOpenFolder(object sender, RoutedEventArgs e)

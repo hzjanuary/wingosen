@@ -750,6 +750,31 @@ function Remove-DataFile([string]$path) {
     if (Test-NoLinks $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
 }
 
+# The logs: ime.log, the copy set aside past 5 MB (ime.old.log) and the
+# typing logs saved from the menu, by the names the tray gives them
+# (typing-YYYYMMDD-HHMMSS.log, maybe with -N); other files stay. Store
+# apps that made their own ime.log keep it in their package folders, as the
+# settings window finds them (Machine.PrivateLogs). None holds typed text.
+function Remove-Logs {
+    if (Test-Path -LiteralPath $DataDir) {
+        foreach ($name in 'ime.log', 'ime.old.log') { Remove-DataFile (Join-Path $DataDir $name) }
+        Get-ChildItem -LiteralPath $DataDir -Filter 'typing-*.log' -Force -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^typing-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.log$' } |
+            ForEach-Object { Remove-DataFile $_.FullName }
+    }
+    $packages = Join-Path $env:LOCALAPPDATA 'Packages'
+    if (-not (Test-Path -LiteralPath $packages)) { return }
+    foreach ($dir in Get-ChildItem -LiteralPath $packages -Directory -ErrorAction SilentlyContinue) {
+        foreach ($sub in 'LocalCache\Local\NgoSen', 'LocalState\NgoSen') {
+            $own = Join-Path $dir.FullName $sub
+            if (-not (Test-Path -LiteralPath $own) -or -not (Test-NoLinks $own)) { continue }
+            foreach ($name in 'ime.log', 'ime.old.log') { Remove-DataFile (Join-Path $own $name) }
+            # Only once empty: anything else there is not ours to delete.
+            try { [IO.Directory]::Delete($own) } catch {}
+        }
+    }
+}
+
 # What Doan dau learned and the chat abbreviations kept as typed, with the
 # files the core keeps beside them (.kept, .corrections, .put-back, .recent,
 # .lock, set-aside .broken copies) and its temporary ".<name>.tmp" files.
