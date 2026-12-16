@@ -1,0 +1,85 @@
+name: Báo lỗi
+description: Báo lỗi khi dùng Ngó Sen trên Windows.
+labels: ['lỗi']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cách nhanh nhất: mở cửa sổ cài đặt "Ngó Sen" → trang "Kiểm tra máy" → "Chép thông tin máy", rồi dán vào ô bên dưới.
+        Thông tin máy có tên các app nhưng không có chữ đã gõ; hãy đọc trước khi gửi.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bạn gặp lỗi gì?
+      description: Ghi đúng các phím đã gõ, kết quả thực tế và kết quả mong đợi. Nếu lỗi không liên quan đến gõ chữ, ghi cách làm xuất hiện lỗi.
+      placeholder: |
+        Phím đã gõ: tieengs vieetj
+        Kết quả thực tế:
+        Kết quả mong đợi: tiếng việt
+    validations:
+      required: true
+
+  - type: input
+    id: app
+    attributes:
+      label: App gặp lỗi
+      description: Ghi tên app và version. Nếu là trang web, ghi trình duyệt và trang web.
+    validations:
+      required: true
+
+  - type: input
+    id: input_type
+    attributes:
+      label: Kiểu gõ
+      placeholder: Telex, VNI, VIQR, ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: Lỗi xảy ra bao lâu một lần?
+      options:
+        - Lần nào cũng bị
+        - Thỉnh thoảng
+        - Mới bị một lần
+
+  - type: textarea
+    id: diagnose
+    attributes:
+      label: Thông tin máy
+      description: Từ cửa sổ cài đặt "Ngó Sen" → "Kiểm tra máy" → "Chép thông tin máy".
+      render: shell
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Nhật ký
+      description: |
+        Khi Ngó Sen treo, mất chữ hoặc làm app chậm: bật "Ghi nhật ký" ở trang "Kiểm tra máy", làm lại các bước gây lỗi, rồi bấm "Mở thư mục" và kéo file `ime.log` vào ô này.
+        Nhật ký chỉ ghi sự kiện và số đếm, không ghi chữ đã gõ hay nội dung gõ tắt.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version Ngó Sen
+      description: Xem trong "Thông tin máy", hoặc tên file cài đặt `NgoSen-Setup-<version>.exe`.
+      placeholder: 1.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Version Windows
+      description: Ghi Windows 10 hay 11 và số build (bấm Win+R, gõ `winver`).
+      placeholder: Windows 11 24H2 (build 26100)
+    validations:
+      required: true
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Thông tin thêm
+      description: Ảnh chụp màn hình, video, bộ gõ khác đang chạy (UniKey, EVKey...) hoặc version cũ từng dùng không gặp lỗi.
