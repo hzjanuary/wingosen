@@ -130,7 +130,11 @@ fn typed_full(options: GuessOptions, moves: bool, fails: usize, chat: bool, keys
     let mut w = Word::new();
     w.set_guess(Some(&s));
     w.set_guess_options(options);
-    w.set_wide_fixing(options.fixing == Fixing::Strong);
+    // Strong keeps Word's own default (wide fixing on), so the default is
+    // what these tests check; below Strong wide fixing is off, as before.
+    if options.fixing != Fixing::Strong {
+        w.set_wide_fixing(false);
+    }
     w.set_moves(moves, moves);
     let mut doc = String::new();
     type_in_place(&mut w, &mut doc, keys, fails);
