@@ -396,6 +396,17 @@ function Remove-MachinePartDone {
 }
 
 function Test-MachinePartCurrent([string]$from) {
+    # A file that cannot be read is not verified: the machine part runs.
+    try { Test-MachineFiles $from } catch { $false }
+}
+
+# Whether anything of the machine part is left to remove.
+function Test-MachinePartPresent {
+    (Get-RegisteredDll) -or (Get-RegisteredDll -X86) -or (Test-Path $MachineKey) -or
+        @($Dest, $Dest32, $OldDest, $OldDest32 | Where-Object { Test-Path $_ }).Count -gt 0
+}
+
+function Test-MachineFiles([string]$from) {
     $done = (Get-ItemProperty $MachineKey -ErrorAction SilentlyContinue).InstalledDll
     if (-not $done -or $done -ne (Get-RegisteredDll)) { return $false }
     # The profile itself, with the US layout under it: unregistering can
@@ -823,7 +834,8 @@ $SettingsFiles = @($SettingsExe, "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Ab
 # The user's own Start menu entry. Looked up when used: an account with no
 # Start menu (SYSTEM) still runs the machine part.
 function Get-ShortcutPath {
-    Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk"
+    $programs = [Environment]::GetFolderPath('Programs')
+    if ($programs) { Join-Path $programs "$AppName.lnk" }
 }
 # Apps in an app container (Start search) read the settings only when the key
 # lets ALL APPLICATION PACKAGES read it (measured 2026-12-09).
@@ -977,8 +989,13 @@ function Install-SettingsWindow([string]$from) {
 
 # The Start menu entry of the settings window, in the user's own menu.
 function New-SettingsShortcut {
+    $path = Get-ShortcutPath
+    if (-not $path) {
+        Write-Host 'No Start menu folder for this account: the settings window has no shortcut.' -ForegroundColor Yellow
+        return
+    }
     $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut((Get-ShortcutPath))
+    $link = $shell.CreateShortcut($path)
     $link.TargetPath = Join-Path $Dest $SettingsExe
     $link.WorkingDirectory = $Dest
     $link.Description = "$AppName - C$([char]0xE0)i $([char]0x111)$([char]0x1EB7)t"

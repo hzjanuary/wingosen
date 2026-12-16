@@ -85,6 +85,10 @@ try {
     }
     if ($elevated) {
         $code = Uninstall-MachinePart
+    } elseif (-not (Test-MachinePartPresent)) {
+        # Removed from the computer already: only this user's part was left.
+        Write-Host "$AppName removed."
+        $code = $ExitDone
     } else {
         $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'uninstall.ps1') $quiet
         if ($null -eq $machineCode) {
