@@ -64,6 +64,14 @@ fn modern_style_default_matches_the_core() {
     assert_eq!(k.default, if on { "1" } else { "0" });
 }
 
+#[test]
+fn restore_default_matches_the_core() {
+    let k = key("AutoNonVnRestore");
+    assert_eq!(k.values, ["1", "0"]);
+    let on = TypingSettings::default().restore_non_vietnamese;
+    assert_eq!(k.default, if on { "1" } else { "0" });
+}
+
 
 #[test]
 fn w_and_bracket_values_are_the_linux_names_with_the_cores_defaults() {

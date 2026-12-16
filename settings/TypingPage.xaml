@@ -84,6 +84,21 @@
                          AutomationProperties.LabeledBy="{Binding ElementName=SlashLabel}" />
       </ui:CardControl>
 
+      <!-- AutoNonVnRestore, the Linux option, on by default as there. -->
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,4,0,0">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="RestoreLabel" Text="Tự khôi phục từ gõ sai" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Chữ không phải tiếng Việt trả về đúng các phím đã gõ. Khi bật Đoán dấu, chữ tiếng Anh vẫn có thể được giữ theo câu dù tắt mục này." FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Text="windows → windows    rose → rose" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch x:Name="Restore" Checked="OnRestore" Unchecked="OnRestore"
+                         AutomationProperties.LabeledBy="{Binding ElementName=RestoreLabel}" />
+      </ui:CardControl>
+
       <!-- DoubleSpaceToPeriod and DoubleHyphenToEmDash, the Linux options, off by default as there. -->
       <ui:CardControl Focusable="False" Padding="16,12" Margin="0,4,0,4">
         <ui:CardControl.Header>

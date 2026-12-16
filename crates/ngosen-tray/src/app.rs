@@ -77,6 +77,7 @@ const MENU_MACROS: usize = 4;
 const MENU_CAPITALS: usize = 5;
 const MENU_CAP_MACROS: usize = 6;
 const MENU_SAVE_LOG: usize = 7;
+const MENU_RESTORE: usize = 8;
 const MENU_METHOD: usize = 100;
 
 struct App {
@@ -636,6 +637,9 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         )
         .any();
         let _ = AppendMenuW(menu, if capitals { MF_STRING | MF_CHECKED } else { MF_STRING }, MENU_CAPITALS, w!("Tự viết hoa"));
+        // Unset means on, as the DLL reads it.
+        let restore = if sys::dword(w!("AutoNonVnRestore")) != Some(0) { MF_STRING | MF_CHECKED } else { MF_STRING };
+        let _ = AppendMenuW(menu, restore, MENU_RESTORE, w!("Tự khôi phục từ gõ sai"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt…"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG, w!("Lưu nhật ký gõ"));
@@ -664,6 +668,7 @@ fn select(id: usize) {
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
         MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
+        MENU_RESTORE => run_settings(&["--menu-toggle", "AutoNonVnRestore"]),
         MENU_CAP_MACROS => run_settings(&["--menu-toggle", "CapitalizeMacros"]),
         id if id >= MENU_METHOD => {
             if let Some(name) = methods::offered().nth(id - MENU_METHOD) {

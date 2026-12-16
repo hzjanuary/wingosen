@@ -297,7 +297,8 @@ fn read_classic_console_remote() -> Option<Option<u32>> {
 /// "VIQR"...), Telex when unset. ModernStyle keeps the Linux option's name and
 /// default: 1 types "hoà", "thuý"; 0 types "hòa", "thúy". W2U and
 /// BracketTransform keep the Linux names and values too (disabled,
-/// non-start, everywhere).
+/// non-start, everywhere). AutoNonVnRestore, on unless 0 as on Linux, gives
+/// back the keys of a word that is not Vietnamese (`rose`, `windows`).
 pub fn typing_settings() -> wingosen_typing::TypingSettings {
     let mut settings = wingosen_typing::TypingSettings::default();
     // string_value lowercases; the core wants the name as it lists it.
@@ -308,6 +309,7 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
         }
     }
     settings.modern_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
+    settings.restore_non_vietnamese = dword_value(&w!("AutoNonVnRestore")) != Some(0);
     if let Some(value) = string_value(&w!("W2U")) {
         match wingosen_typing::w2u_mode(&value) {
             Some(mode) => settings.w2u = mode,
@@ -373,6 +375,11 @@ pub fn input_method() -> &'static str {
 /// Whether macros are on, as `macro_settings` reads it.
 pub fn macros_on() -> bool {
     wingosen_typing::macros_on(dword_value(&w!("Macros")))
+}
+
+/// AutoNonVnRestore, as typing_settings reads it, for the menus.
+pub fn restore_on() -> bool {
+    dword_value(&w!("AutoNonVnRestore")) != Some(0)
 }
 
 /// CapitalizeMacros: a macro typed with a capital comes out capitalized.

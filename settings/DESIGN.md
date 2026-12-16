@@ -59,6 +59,10 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
   is disabled while it is chosen, with a line that says so. Last a switch, "Gõ nguyên chữ bắt đầu bằng
   /" (RawWordAfterSlash, on as on Linux), with `/dd → /dd    ./dd → ./dd` at the typed size.
+  Then "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), with
+  `windows → windows    rose → rose`: off, a word that is not Vietnamese keeps the marks its keys made.
+  Đoán dấu still keeps an English word from its sentence: the core does not tie its guesses to this
+  switch, so the card says so.
   Then two more switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
   `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
@@ -158,6 +162,8 @@ empty log.
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
 has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", named as on the Gõ tắt
-page) and "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`.
+page), "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`, and
+"Tự khôi phục từ gõ sai" (AutoNonVnRestore). An app opened before an upgrade keeps the old DLL, which
+does not read AutoNonVnRestore: the switch reaches it once it is opened again.
 An input method from before the merge, still loaded in an app opened before an upgrade, sends the
 two setting names instead; each flips its own value as it did then.

@@ -40,6 +40,7 @@ namespace NgoSen.Settings
             Select(Brackets, Store.Get("BracketTransform"));
             ShowBracketsFor(Store.Get("InputMethod"));
             Slash.IsChecked = Store.Get("RawWordAfterSlash") == "1";
+            Restore.IsChecked = Store.Get("AutoNonVnRestore") == "1";
             Period.IsChecked = Store.Get("DoubleSpaceToPeriod") == "1";
             Dash.IsChecked = Store.Get("DoubleHyphenToEmDash") == "1";
             Sentence.IsChecked = Store.Get(Store.Capitals) == "1";
@@ -89,6 +90,9 @@ namespace NgoSen.Settings
 
         void OnSlash(object sender, RoutedEventArgs e) =>
             Save("RawWordAfterSlash", Slash.IsChecked == true ? "1" : "0", "Gõ nguyên chữ bắt đầu bằng /");
+
+        void OnRestore(object sender, RoutedEventArgs e) =>
+            Save("AutoNonVnRestore", Restore.IsChecked == true ? "1" : "0", "Tự khôi phục từ gõ sai");
 
         void OnPeriod(object sender, RoutedEventArgs e) =>
             Save("DoubleSpaceToPeriod", Period.IsChecked == true ? "1" : "0", "Hai dấu cách ra dấu chấm");
