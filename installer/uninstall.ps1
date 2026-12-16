@@ -1,6 +1,9 @@
 # Exits 0 when removed, 3010 when removed but files go at the next restart,
 # 2 when refused before anything changed, 1 when it failed (see common.ps1).
-param([switch]$Quiet)
+# Run as the user: it takes the user's own part away, then asks for
+# administrator rights for the machine part (-Machine). Run elevated by the
+# user themselves, it does both.
+param([switch]$Quiet, [switch]$Machine)
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
 # from: refused before it is loaded, without changing anything.
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -11,12 +14,15 @@ if (-not [Environment]::Is64BitOperatingSystem) {
 . (Join-Path $PSScriptRoot 'common.ps1')
 $quiet = Test-Quiet $Quiet
 $why = Get-UnsupportedReason
+if (-not $why -and $Machine -and -not (Test-Elevated)) { $why = 'Run this script as an administrator.' }
 if ($why) {
     Write-Host "Not removed: $why" -ForegroundColor Red
     Exit-Installer $ExitRefused $quiet
 }
-try {
-    Stop-SettingsWindow
+
+# What is the signed-in user's own. What was learned is removed after the
+# machine part, as the user: forget-learned.ps1.
+function Uninstall-UserPart {
     # Settings saved by a build from before the rename hold its saved hotkeys.
     Move-OldSettings
     # Before the mode file below is removed.
@@ -25,11 +31,17 @@ try {
     Remove-TipFromUser
     Remove-TestSettings
     Revoke-AppPackagesRead
-    $settingsLeft = Remove-SettingsWindow
-    $settingsLeft += Remove-DiacriticsFiles
+    Remove-UserEntries
     Restore-WindowsCtrlShift
     Remove-DataFile $ModeFile
-    # What was learned is removed after this, as the user: forget-learned.ps1.
+}
+
+# Program files and registration. Returns the exit code; throws on failure.
+function Uninstall-MachinePart {
+    # First: a removal that stops halfway is never taken as installed.
+    Remove-MachinePartDone
+    $settingsLeft = Remove-SettingsWindow
+    $settingsLeft += Remove-DiacriticsFiles
     Unregister-All
     $later = 0
     foreach ($dir in $Dest, $Dest32) {
@@ -45,8 +57,51 @@ try {
     if ($later -gt 0) {
         Write-Host "$later file(s) are still loaded by running apps; Windows deletes them at the next restart."
     }
-    Write-Host "$AppName removed."
-    $code = if ($later -gt 0) { $ExitRestart } else { $ExitDone }
+    Write-Host "$AppName removed from this computer."
+    if ($later -gt 0) { $ExitRestart } else { $ExitDone }
+}
+
+if ($Machine) {
+    $code = $ExitFailed
+    try {
+        $code = Uninstall-MachinePart
+    } catch {
+        Write-Host "Uninstall failed: $_" -ForegroundColor Red
+    }
+    Exit-Installer $code ($quiet -or $code -ne $ExitFailed)
+}
+
+$code = $ExitFailed
+try {
+    $elevated = Test-Elevated
+    if (-not $elevated -or -not (Test-OtherAccount)) {
+        # Best effort: a window this user cannot stop is stopped again by
+        # the machine part, which needs it closed.
+        try { Stop-SettingsWindow } catch { Write-Host "$_" -ForegroundColor Yellow }
+        Uninstall-UserPart
+    } else {
+        # Elevated with another account's password: that account's keyboards
+        # and settings are not the ones to change.
+        Write-Host "Your keyboards and settings stay: this window runs as $env:USERNAME, not as the user signed in." -ForegroundColor Yellow
+        Write-Host 'Run uninstall.cmd from your own account, without administrator rights, to take them away too.' -ForegroundColor Yellow
+    }
+    if ($elevated) {
+        $code = Uninstall-MachinePart
+    } elseif (-not (Test-MachinePartPresent)) {
+        # Removed from the computer already: only this user's part was left.
+        Write-Host "$AppName removed."
+        $code = $ExitDone
+    } else {
+        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'uninstall.ps1') $quiet
+        if ($null -eq $machineCode) {
+            Write-Host "Taken off your keyboards, but the program files stay: administrator rights are needed to remove them. Run uninstall.cmd again to finish." -ForegroundColor Red
+        } elseif ($machineCode -eq $ExitDone -or $machineCode -eq $ExitRestart) {
+            Write-Host "$AppName removed."
+            $code = $machineCode
+        } else {
+            Write-Host "Taken off your keyboards, but the program files stay (exit code $machineCode). Run uninstall.cmd again to finish." -ForegroundColor Red
+        }
+    }
 } catch {
     Write-Host "Uninstall failed: $_" -ForegroundColor Red
     $code = $ExitFailed
