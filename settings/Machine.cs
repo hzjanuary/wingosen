@@ -60,7 +60,7 @@ namespace NgoSen.Settings
         // A reinstall over a DLL still loaded names the new one "-2", "-3"...
         static readonly Regex DllName = new Regex(@"ngosen-tsf-(?<version>[0-9.]+)-(?<stamp>[0-9]{12})(-[0-9]+)?\.dll$", RegexOptions.IgnoreCase);
 
-        /// "0.1.0" and the build stamp (UTC yyyyMMddHHmm) from the registered
+        /// "1.0.0" and the build stamp (UTC yyyyMMddHHmm) from the registered
         /// DLL's name; the window's own version when none is registered.
         public static (string Version, string Stamp) Version()
         {

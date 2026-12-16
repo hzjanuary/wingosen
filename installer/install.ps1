@@ -55,7 +55,7 @@ function Install-MachinePart {
 function Install-UserPart {
     Move-OldSettings
     Move-OldData
-    Set-TestSettings
+    Remove-RetiredSettings
     Grant-AppPackagesRead
     Remove-DataFile $ModeFile
     New-ShorthandFile

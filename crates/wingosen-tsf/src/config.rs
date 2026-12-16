@@ -24,8 +24,9 @@ pub enum EditMode {
 }
 
 /// How a word is rewritten in apps that only speak IMM32 (TSF gives them a
-/// transitory context, which does not hold the document). Experimental: the
-/// variants exist to be measured against each other.
+/// transitory context, which does not hold the document). The value
+/// Transitory picks another variant, to measure them against each other;
+/// unset, it is MessageChars, the one measured best.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transitory {
     /// Treat the context like any other.
@@ -95,11 +96,13 @@ pub fn transitory() -> Transitory {
         Some("message") => Transitory::Message,
         Some("messagechars") => Transitory::MessageChars,
         Some("sendinput") => Transitory::SendInput,
-        _ => Transitory::Off,
+        Some("off") => Transitory::Off,
+        _ => Transitory::MessageChars,
     }
 }
 
-/// Which transitory contexts take the window path (experimental).
+/// Which transitory contexts take the window path. Unset, only those
+/// Windows builds for IMM32 apps; Route=transitory, any of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
     /// Any transitory context whose window answers a document feed.
@@ -110,8 +113,8 @@ pub enum Route {
 
 pub fn route() -> Route {
     match string_value(&w!("Route")).as_deref() {
-        Some("emulated") => Route::Emulated,
-        _ => Route::Transitory,
+        Some("transitory") => Route::Transitory,
+        _ => Route::Emulated,
     }
 }
 
@@ -137,10 +140,10 @@ pub fn ignore_after_caret() -> bool {
     listed(&w!("IgnoreAfterCaretProcs"), IGNORE_AFTER_CARET_PROCS)
 }
 
-/// Whether consoles type directly, rewriting words with DEL characters
-/// (experimental). Without it a console types raw letters.
+/// Whether consoles type directly, rewriting words with DEL characters.
+/// Console=off makes a console type raw letters.
 pub fn console_del() -> bool {
-    string_value(&w!("Console")).as_deref() == Some("del")
+    string_value(&w!("Console")).as_deref() != Some("off")
 }
 
 /// Apps listed in AsKeysProcs (default zalo.exe) get changed letters as
@@ -205,11 +208,11 @@ pub fn plain_composition() -> bool {
     dword_value(&w!("PlainComposition")) != Some(0)
 }
 
-/// Whether this process is listed in ConsoleProcs (experimental): a
-/// space-separated list of executable names to treat as consoles, for
+/// Whether this process is listed in ConsoleProcs (default alacritty.exe):
+/// a space-separated list of executable names to treat as consoles, for
 /// terminals such as Alacritty that drop committed text but do not say so.
 pub fn listed_console() -> bool {
-    listed(&w!("ConsoleProcs"), "")
+    listed(&w!("ConsoleProcs"), "alacritty.exe")
 }
 
 /// The classic console window is conhost.exe itself, and the input method

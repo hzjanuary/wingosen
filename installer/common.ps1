@@ -99,39 +99,30 @@ function Invoke-MachinePart([string]$script, [bool]$quiet) {
     $p.ExitCode
 }
 
-# The ways of typing that are still behind switches in the service, turned on
-# for test installs. Measured 6/6 in Notepad, Notepad++, VS Code, Edge,
-# Obsidian, MarkText, Electron, Windows Terminal and Alacritty.
 # The name users see. Built from a code point: these scripts must stay ASCII.
 $AppName = "Ng$([char]0xF3) Sen"
 $SettingsKey = 'HKCU:\Software\NgoSen'
 $OldSettingsKey = 'HKCU:\Software\wingosen'
-$TestSettings = [ordered]@{
+# Values earlier test installs wrote. The input method now has them as its
+# defaults; a value set to something else is kept, as someone chose it.
+$RetiredSettings = [ordered]@{
     Transitory       = 'messagechars'
     Route            = 'emulated'
     Console          = 'del'
     ConsoleProcs     = 'alacritty.exe'
+    IgnoreAfterCaret = $null
 }
 
-# Written by earlier test installs; removed at install and uninstall.
-$RetiredSettings = @('IgnoreAfterCaret')
-
-function Set-TestSettings {
-    # New-Item -Force on an existing key would wipe the user's other values.
-    if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey | Out-Null }
-    foreach ($name in $RetiredSettings) {
-        Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
-    }
-    foreach ($name in $TestSettings.Keys) {
-        $value = $TestSettings[$name]
-        $type = if ($value -is [int]) { 'DWord' } else { 'String' }
-        Set-ItemProperty $SettingsKey $name $value -Type $type
-    }
-}
-
-function Remove-TestSettings {
-    foreach ($name in @($TestSettings.Keys) + $RetiredSettings) {
-        Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
+function Remove-RetiredSettings {
+    if (-not (Test-Path $SettingsKey)) { return }
+    $key = Get-Item $SettingsKey
+    foreach ($name in $RetiredSettings.Keys) {
+        $value = $key.GetValue($name)
+        if ($null -eq $value) { continue }
+        $written = $RetiredSettings[$name]
+        if ($null -eq $written -or "$value" -eq $written) {
+            Remove-ItemProperty $SettingsKey $name -ErrorAction SilentlyContinue
+        }
     }
 }
 

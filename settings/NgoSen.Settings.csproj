@@ -13,7 +13,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Product>Ngó Sen</Product>
     <AssemblyTitle>Ngó Sen – Cài đặt</AssemblyTitle>
-    <Version>0.1.0</Version>
+    <!-- Version comes from Cargo.toml: tools/build/settings.sh passes it. -->
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <DebugType>none</DebugType>
   </PropertyGroup>
