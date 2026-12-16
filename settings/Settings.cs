@@ -70,6 +70,8 @@ namespace NgoSen.Settings
         /// The input method compares names without case, so this does too.
         public static string Get(string name)
         {
+            // Read as the input method reads it (wingosen_typing::capital_options).
+            if (name == Capitals && Raw(KeyPath, OldLineStart) is int old && old == 1) return "1";
             var spec = keys[name];
             object raw;
             using (var k = Registry.CurrentUser.OpenSubKey(KeyPath))
@@ -101,19 +103,9 @@ namespace NgoSen.Settings
         // input method reads it, until the one switch is saved.
         const string OldLineStart = "CapitalizeStartOfText";
 
-        public static bool CapitalsOn() => Get(Capitals) == "1" || Raw(KeyPath, OldLineStart) is int v && v == 1;
-
-        /// Removes the earlier start-of-line switch, so the one switch alone
-        /// decides. Whether there was one.
-        public static bool ForgetOldCapitals()
-        {
-            using (var k = Registry.CurrentUser.OpenSubKey(KeyPath, true))
-            {
-                if (k?.GetValue(OldLineStart) == null) return false;
-                k.DeleteValue(OldLineStart, false);
-                return true;
-            }
-        }
+        /// A setting name as a command may give it: an input method from
+        /// before the merge sends the earlier switch's name from its menu.
+        public static string Current(string name) => name == OldLineStart ? Capitals : name;
 
         /// Saves one of the setting's values and returns what Undo needs.
         public static Saved Set(string name, string value)
@@ -125,7 +117,16 @@ namespace NgoSen.Settings
             // Kept as written, not read back: another writer may follow at once.
             saved.After = spec.Dword ? int.Parse(value) : value;
             using (var k = Registry.CurrentUser.CreateSubKey(KeyPath))
+            {
                 k.SetValue(name, saved.After, spec.Dword ? RegistryValueKind.DWord : RegistryValueKind.String);
+                // The one switch alone decides from now on; Undo puts the
+                // earlier value back with it.
+                if (name == Capitals && Raw(KeyPath, OldLineStart) != null)
+                {
+                    saved.Also = new Saved { Path = KeyPath, Name = OldLineStart, Before = Raw(KeyPath, OldLineStart), Kind = Kind(KeyPath, OldLineStart) };
+                    k.DeleteValue(OldLineStart, false);
+                }
+            }
             saved.Applied = Tsf.NotifySettingsChanged();
             return saved;
         }

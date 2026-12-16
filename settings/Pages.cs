@@ -47,7 +47,10 @@ namespace NgoSen.Settings
                 {
                     if (Store.Get(name) == value) continue;
                     var saved = Store.Set(name, value);
-                    saved.Also = last;
+                    // Set may have chained a change of its own.
+                    var tail = saved;
+                    while (tail.Also != null) tail = tail.Also;
+                    tail.Also = last;
                     last = saved;
                 }
             }

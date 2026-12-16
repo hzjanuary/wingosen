@@ -90,6 +90,7 @@ namespace NgoSen.Settings
         /// here, so two quick clicks give two flips.
         static bool MenuSave(bool toggle, string name, string value)
         {
+            name = Store.Current(name);
             var label = menuLabels.TryGetValue(name, out var l) ? l : name;
             // Started from a packaged app, a copy that kept its package would
             // write to that package's private registry, where the value would
@@ -113,16 +114,8 @@ namespace NgoSen.Settings
                 {
                     try
                     {
-                        if (toggle && name == Store.Capitals) value = Store.CapitalsOn() ? "0" : "1";
-                        else if (toggle) value = Store.Get(name) == "0" ? "1" : "0";
-                        var forgot = name == Store.Capitals && Store.ForgetOldCapitals();
-                        if (Store.Get(name) == value && forgot)
-                        {
-                            // Only the old switch changed: tell the input method.
-                            Tsf.NotifySettingsChanged();
-                            TellOpenWindow();
-                        }
-                        else if (Store.Get(name) != value)
+                        if (toggle) value = Store.Get(name) == "0" ? "1" : "0";
+                        if (Store.Get(name) != value)
                         {
                             if (!Store.Set(name, value).Applied)
                             {
