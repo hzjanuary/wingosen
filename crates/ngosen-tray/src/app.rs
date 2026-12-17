@@ -109,6 +109,9 @@ struct App {
     /// Whether the Windows 10 fix-up was tried since the field last changed,
     /// so a window Ngo Sen cannot reach is not asked again and again.
     tried: bool,
+    /// Whether Ngo Sen was on when last seen off the plain Vietnamese entry:
+    /// that entry is left the way the user was going (see `fix_up`).
+    on_before_plain: bool,
     warned: Vec<&'static str>,
     last_warn: Option<Instant>,
     last_scan: Instant,
@@ -186,6 +189,7 @@ pub fn main() {
             last_app: HWND::default(),
             fg_pid: 0,
             tried: false,
+            on_before_plain: false,
             warned: Vec::new(),
             last_warn: None,
             last_scan: Instant::now(),
@@ -209,6 +213,10 @@ pub fn main() {
         let _ = unsafe { PostMessageW(Some(HWND(target as *mut _)), MSG_SETTINGS, WPARAM(0), LPARAM(0)) };
     });
     sys::log(&format!("tray: started, windows 10 {win10}, hook {}", !hook.is_invalid()));
+    if sys::plain_vietnamese_listed() {
+        let started = sys::remove_plain_vietnamese();
+        sys::log(&format!("tray: plain Vietnamese keyboard listed, removing it: {started}"));
+    }
     with(|app| {
         app.add_icon();
         app.foreground(unsafe { GetForegroundWindow() });
@@ -411,7 +419,19 @@ impl App {
     /// window (not the taskbar a click just brought forward), and its
     /// keyboard layout.
     fn field(&self) -> (u32, u32, u32) {
-        let fg = if unsafe { IsWindow(Some(self.last_app)) }.as_bool() { self.last_app } else { unsafe { GetForegroundWindow() } };
+        // The window in front, when it is the app's: the remembered one may be
+        // another window of it that was briefly in front (Windows 11 Notepad,
+        // whose focus then sits on another thread; seen on the VM).
+        let front = unsafe { GetForegroundWindow() };
+        let mut front_pid = 0u32;
+        unsafe { GetWindowThreadProcessId(front, Some(&mut front_pid)) };
+        let fg = if !front.0.is_null() && front_pid == self.fg_pid {
+            front
+        } else if unsafe { IsWindow(Some(self.last_app)) }.as_bool() {
+            self.last_app
+        } else {
+            front
+        };
         let mut pid = 0u32;
         let fg_tid = unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
@@ -441,7 +461,9 @@ impl App {
         let on = state::shows_on(report, hkl);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.set_icon(on);
-        if state::on_plain_vietnamese(self.win10, known, hkl) && !self.tried {
+        if !state::on_plain_vietnamese(known, hkl) {
+            self.on_before_plain = on;
+        } else if !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
         }
     }
@@ -513,7 +535,7 @@ impl App {
         }
     }
 
-    /// Windows 10's extra "Vietnamese - US keyboard" entry, still in use
+    /// The extra "Vietnamese - US keyboard" entry, still in use
     /// once the switch settled: back to Ngo Sen.
     fn fix_up(&mut self) {
         if self.tried {
@@ -521,12 +543,25 @@ impl App {
         }
         let (tid, pid, hkl) = self.field();
         let known = if pid == self.fg_pid { self.threads.lookup(tid, pid) } else { None };
-        if !state::on_plain_vietnamese(self.win10, known, hkl) {
+        if !state::on_plain_vietnamese(known, hkl) {
             return;
         }
         self.tried = true;
-        let done = profiles::activate_ngosen();
-        sys::log(&format!("tray: plain Vietnamese keyboard, back to Ngo Sen: {done:?}"));
+        // Win+Space and Ctrl+Shift pass the entry on their way round: from
+        // Ngo Sen it goes on to the other keyboard, or Ngo Sen could never be
+        // left when the entry follows it (Windows 11 lists it there).
+        if state::leave_plain_for_ngosen(self.on_before_plain) {
+            let done = profiles::activate_ngosen();
+            sys::log(&format!("tray: plain Vietnamese keyboard, back to Ngo Sen: {done:?}"));
+        } else {
+            let done = profiles::activate_other();
+            if let Ok(Some(hkl)) = done
+                && !hkl.is_invalid()
+            {
+                ask_field(self.last_app, hkl);
+            }
+            sys::log(&format!("tray: plain Vietnamese keyboard, on to the other keyboard: {done:?}"));
+        }
     }
 
     fn check_rivals(&mut self) {

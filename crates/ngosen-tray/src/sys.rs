@@ -87,6 +87,43 @@ pub fn show_icon_on_taskbar() -> Option<bool> {
     Some(found)
 }
 
+/// Whether the user's language list holds the plain "Vietnamese - US
+/// keyboard" (042A:00000409). Windows 11 can add it on its own after a
+/// restart (as keymanapp/keyman#15507 sees for other TSF input methods).
+pub fn plain_vietnamese_listed() -> bool {
+    use windows::Win32::System::Registry::RRF_RT_ANY;
+    let mut buf = [0u8; 8];
+    read(
+        HKEY_CURRENT_USER,
+        w!("Control Panel\\International\\User Profile\\vi"),
+        w!("042A:00000409"),
+        RRF_RT_ANY,
+        &mut buf,
+    )
+    .is_some()
+}
+
+/// Takes the plain Vietnamese keyboard out of the language list, the way
+/// the installer edits it (Set-WinUserLanguageList), and only while Ngo Sen
+/// stays in the list. Runs PowerShell hidden; does not wait for it.
+pub fn remove_plain_vietnamese() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const SCRIPT: &str = "$l = Get-WinUserLanguageList; \
+        $vi = $l | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1; \
+        $ngosen = '042A:{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'; \
+        if ($vi -and ($vi.InputMethodTips -icontains $ngosen) -and ($vi.InputMethodTips -icontains '042A:00000409')) { \
+        foreach ($t in @($vi.InputMethodTips | Where-Object { $_ -ieq '042A:00000409' })) { [void]$vi.InputMethodTips.Remove($t) }; \
+        Set-WinUserLanguageList $l -Force }";
+    let Ok(root) = std::env::var("SystemRoot") else { return false };
+    let exe = std::path::Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    std::process::Command::new(exe)
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .is_ok()
+}
+
 /// Explorer writes Program Files as its known-folder GUID in ExecutablePath.
 fn expand_known_folder(path: &str) -> String {
     const FOLDERS: [(&str, &str); 2] = [

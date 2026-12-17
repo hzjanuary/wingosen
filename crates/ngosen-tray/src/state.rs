@@ -86,11 +86,18 @@ pub fn shows_on(known: Option<Report>, hkl: u32) -> bool {
     }
 }
 
-/// Whether Windows 10 typed with its extra "Vietnamese - US keyboard" entry:
-/// a Vietnamese keyboard without Ngo Sen on. That entry types plain English
-/// letters under a VIE label, so it is moved back to Ngo Sen.
-pub fn on_plain_vietnamese(win10: bool, known: Option<bool>, hkl: u32) -> bool {
-    win10 && hkl == HKL_PLAIN && known != Some(true)
+/// Whether the extra "Vietnamese - US keyboard" entry is in use: a
+/// Vietnamese keyboard without Ngo Sen on. Windows 10 always lists it and
+/// Windows 11 sometimes; it types plain English letters under a VIE label,
+/// so it is moved back to Ngo Sen.
+pub fn on_plain_vietnamese(known: Option<bool>, hkl: u32) -> bool {
+    hkl == HKL_PLAIN && known != Some(true)
+}
+
+/// Where the plain Vietnamese entry is left for: Ngo Sen when the user came
+/// from another keyboard, the other keyboard when they came from Ngo Sen.
+pub fn leave_plain_for_ngosen(on_before: bool) -> bool {
+    !on_before
 }
 
 #[cfg(test)]
@@ -148,14 +155,19 @@ mod tests {
     }
 
     #[test]
-    fn fix_up_only_on_windows_10_vietnamese_without_ngo_sen() {
-        assert!(on_plain_vietnamese(true, Some(false), HKL_PLAIN));
-        assert!(on_plain_vietnamese(true, None, HKL_PLAIN));
-        assert!(!on_plain_vietnamese(true, Some(true), HKL_PLAIN));
+    fn plain_entry_left_the_way_the_user_went() {
+        assert!(leave_plain_for_ngosen(false));
+        assert!(!leave_plain_for_ngosen(true));
+    }
+
+    #[test]
+    fn fix_up_only_on_vietnamese_without_ngo_sen() {
+        assert!(on_plain_vietnamese(Some(false), HKL_PLAIN));
+        assert!(on_plain_vietnamese(None, HKL_PLAIN));
+        assert!(!on_plain_vietnamese(Some(true), HKL_PLAIN));
         // English (Ctrl+Shift) is left alone.
-        assert!(!on_plain_vietnamese(true, Some(false), 0x0409_0409));
+        assert!(!on_plain_vietnamese(Some(false), 0x0409_0409));
         // So is Windows' own Vietnamese keyboard, picked on purpose.
-        assert!(!on_plain_vietnamese(true, Some(false), 0x042A_042A));
-        assert!(!on_plain_vietnamese(false, Some(false), HKL_PLAIN));
+        assert!(!on_plain_vietnamese(Some(false), 0x042A_042A));
     }
 }
