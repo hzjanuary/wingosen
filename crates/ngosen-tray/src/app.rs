@@ -17,14 +17,14 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::Ime::ImmDisableIME;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
+    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
     GetGUIThreadInfo, GetMessageW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
@@ -61,6 +61,13 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const TIMER_FIX: usize = 1;
 const TIMER_RECHECK: usize = 2;
 const TIMER_RIVALS: usize = 3;
+const TIMER_PLACE: usize = 4;
+/// Explorer writes the icon's entry shortly after it is added: looked for
+/// every two seconds, at most a minute.
+const PLACE_EVERY_MS: u32 = 2000;
+const PLACE_TRIES: u32 = 30;
+/// Set once the icon was put on the taskbar: later the user's choice stands.
+const PLACED: PCWSTR = w!("TrayIconPlaced");
 /// After an "off" report: a thread that ended by then was closing, not
 /// switching, and its report no longer counts for the app.
 const RECHECK_MS: u32 = 500;
@@ -88,6 +95,8 @@ const MENU_CHARSET: usize = 200;
 struct App {
     hwnd: HWND,
     win10: bool,
+    /// Looks for the icon's entry so far (TIMER_PLACE).
+    place_tries: u32,
     threads: Threads,
     icons: Option<Pair>,
     /// What the icon shows: V when true, and the charset its tip names.
@@ -170,6 +179,7 @@ pub fn main() {
         *a.borrow_mut() = Some(App {
             hwnd,
             win10,
+            place_tries: 0,
             threads: Threads::default(),
             icons: None,
             shown: None,
@@ -296,6 +306,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         app.show(false);
                     });
                 }
+                TIMER_PLACE => {
+                    // Explorer may keep a new icon's entry in memory until it
+                    // saves (sign-out at the latest): then the next start
+                    // tries again, and only a found entry is marked done.
+                    let found = with(|app| {
+                        app.place_tries += 1;
+                        let found = sys::show_icon_on_taskbar();
+                        sys::log(&format!("tray: icon placed on the taskbar: {found:?}, try {}", app.place_tries));
+                        (found, app.place_tries >= PLACE_TRIES)
+                    });
+                    if let Some((found, last)) = found
+                        && (found != Some(false) || last)
+                    {
+                        unsafe {
+                            let _ = KillTimer(Some(hwnd), TIMER_PLACE);
+                        }
+                        if found == Some(true) {
+                            sys::set_dword(PLACED, 1);
+                        }
+                    }
+                }
                 TIMER_RIVALS => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_RIVALS);
@@ -362,6 +393,11 @@ impl App {
         }
         sys::log(&format!("tray: icon added {added}"));
         self.show(true);
+        // Windows 11 hides a new icon behind the overflow arrow, and Ngo Sen
+        // has no other icon there: shown once, then left to the user.
+        if added && !self.win10 && sys::dword(PLACED).is_none() {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_PLACE, PLACE_EVERY_MS, None) };
+        }
     }
 
     fn remove_icon(&mut self) {
@@ -400,9 +436,10 @@ impl App {
             }
         }
         let (tid, pid, hkl) = self.field();
-        let known = if pid == self.fg_pid { self.threads.lookup(tid, pid) } else { None };
-        let on = state::shows_on(known, hkl);
-        sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {known:?} -> {}", if on { 'V' } else { 'E' }));
+        let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
+        let known = report.map(|r| r.on);
+        let on = state::shows_on(report, hkl);
+        sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.set_icon(on);
         if state::on_plain_vietnamese(self.win10, known, hkl) && !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
@@ -604,13 +641,23 @@ fn running_rivals() -> Vec<&'static str> {
 /// typed in last, which then gets the focus back.
 fn toggle() {
     let Some((on, last)) = with(|app| (app.shown.is_some_and(|(v, _)| v), app.last_app)) else { return };
-    let switched = if on { profiles::activate_other() } else { profiles::activate_ngosen().map(|_| true) };
+    let switched = if on { profiles::activate_other() } else { profiles::activate_ngosen().map(|_| None) };
     sys::log(&format!("tray: click, Ngo Sen was on {on}, switched {switched:?}"));
     if !last.0.is_null() {
         unsafe {
             let _ = SetForegroundWindow(last);
         }
     }
+    // Off Ngo Sen, the session switch alone leaves an app that has Ngo Sen
+    // active on it (Windows 11, measured 2026-12-17): the field typed in is
+    // asked for the layout too, as a click on the language list does.
+    if let Ok(Some(hkl)) = switched
+        && !hkl.is_invalid()
+    {
+        let asked = ask_field(last, hkl);
+        sys::log(&format!("tray: asked the field for {:08x}: {asked}", hkl.0 as usize as u32));
+    }
+    let switched = switched.map(|hkl| !on || hkl.is_some());
     if matches!(switched, Ok(true)) {
         with(|app| {
             // The app confirms once it has the focus again.
@@ -619,6 +666,24 @@ fn toggle() {
         });
     }
     sys::trim_memory();
+}
+
+/// Posts WM_INPUTLANGCHANGEREQUEST to the focused window of `top`'s thread
+/// (the app's own window when nothing in it has the focus).
+fn ask_field(top: HWND, hkl: HKL) -> bool {
+    let top = if top.0.is_null() { unsafe { GetForegroundWindow() } } else { top };
+    let tid = unsafe { GetWindowThreadProcessId(top, None) };
+    // The window closed: thread 0 would read the foreground thread instead.
+    if tid == 0 {
+        return false;
+    }
+    let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    let target = if unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
+        info.hwndFocus
+    } else {
+        top
+    };
+    unsafe { PostMessageW(Some(target), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(hkl.0 as isize)) }.is_ok()
 }
 
 fn show_menu(hwnd: HWND, pt: POINT) {

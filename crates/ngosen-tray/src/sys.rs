@@ -28,6 +28,90 @@ fn string_at(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]))
 }
 
+/// Where Windows 11 keeps each notification-area icon's place: one subkey
+/// per program, ExecutablePath (Program Files written as its folder GUID)
+/// and IsPromoted, present once the user moved the icon either way.
+const ICON_SETTINGS: PCWSTR = w!("Control Panel\\NotifyIconSettings");
+
+/// Puts this program's icon on the taskbar instead of behind the overflow
+/// arrow, unless the user already placed it. Some(true) done or nothing to
+/// do, Some(false) the entry is not there yet (Explorer writes it after the
+/// icon is added), None it cannot be read.
+pub fn show_icon_on_taskbar() -> Option<bool> {
+    use windows::Win32::System::Registry::{
+        HKEY, KEY_READ, KEY_SET_VALUE, REG_DWORD, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegSetValueExW,
+    };
+    use windows_core::PWSTR;
+    let mut root = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, ICON_SETTINGS, None, KEY_READ, &mut root) }.is_err() {
+        return None;
+    }
+    let Some(own) = std::env::current_exe().ok().map(|p| p.to_string_lossy().to_lowercase()) else {
+        return None;
+    };
+    let mut found = false;
+    let mut index = 0u32;
+    loop {
+        let mut name = [0u16; 64];
+        let mut len = name.len() as u32;
+        let rc = unsafe {
+            RegEnumKeyExW(root, index, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None)
+        };
+        if rc.is_err() {
+            break;
+        }
+        index += 1;
+        let sub = format!("Control Panel\\NotifyIconSettings\\{}", String::from_utf16_lossy(&name[..len as usize]));
+        let sub_w = HSTRING::from(sub.as_str());
+        let path = string_at(HKEY_CURRENT_USER, PCWSTR(sub_w.as_ptr()), w!("ExecutablePath")).unwrap_or_default();
+        // Another copy's entry (a test build) must not stand for this one.
+        if expand_known_folder(&path).to_lowercase() != own {
+            continue;
+        }
+        if dword_at(HKEY_CURRENT_USER, PCWSTR(sub_w.as_ptr()), w!("IsPromoted")).is_some() {
+            found = true;
+            continue;
+        }
+        let mut key = HKEY::default();
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub_w.as_ptr()), None, KEY_SET_VALUE, &mut key) }.is_ok() {
+            let one = 1u32.to_ne_bytes();
+            found |= unsafe { RegSetValueExW(key, w!("IsPromoted"), None, REG_DWORD, Some(&one)) }.is_ok();
+            unsafe {
+                let _ = RegCloseKey(key);
+            }
+        }
+    }
+    unsafe {
+        let _ = RegCloseKey(root);
+    }
+    Some(found)
+}
+
+/// Explorer writes Program Files as its known-folder GUID in ExecutablePath.
+fn expand_known_folder(path: &str) -> String {
+    const FOLDERS: [(&str, &str); 2] = [
+        ("{6D809377-6AF0-444B-8957-A3773F02200E}", "ProgramFiles"),
+        ("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", "ProgramFiles(x86)"),
+    ];
+    for (guid, var) in FOLDERS {
+        if let Some(rest) = path.strip_prefix(guid)
+            && let Ok(dir) = std::env::var(var)
+        {
+            return format!("{dir}{rest}");
+        }
+    }
+    path.to_string()
+}
+
+/// Writes a DWORD under HKCU\Software\NgoSen.
+pub fn set_dword(name: PCWSTR, value: u32) {
+    use windows::Win32::System::Registry::{REG_DWORD, RegSetKeyValueW};
+    let bytes = value.to_ne_bytes();
+    let _ = unsafe {
+        RegSetKeyValueW(HKEY_CURRENT_USER, OURS, name, REG_DWORD.0, Some(bytes.as_ptr().cast()), bytes.len() as u32)
+    };
+}
+
 /// A DWORD from HKCU\Software\NgoSen, where the settings window saves.
 pub fn dword(name: PCWSTR) -> Option<u32> {
     dword_at(HKEY_CURRENT_USER, OURS, name)
