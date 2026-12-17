@@ -82,6 +82,50 @@ impl Retoned {
     }
 }
 
+/// Clicks as the host counts them, `(watch starts, presses)`: a pair that
+/// differs from an earlier one tells that a click may have moved the caret.
+pub type Clicks = (u32, u32);
+
+/// Clicks when the host cannot watch them: they match no other.
+pub const CLICKS_UNKNOWN: Clicks = (u32::MAX, u32::MAX);
+
+/// Whether the caret was put where it is, by a navigation key or a click,
+/// since text was last typed: a tone key inside a word retones it only
+/// then. Typed on at the same spot, the letter is meant (`li|t` and `s`
+/// for "list").
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CaretGate {
+    typed_at: Option<Clicks>,
+}
+
+impl CaretGate {
+    /// Text was typed, with `clicks` as they stand.
+    pub fn typed(&mut self, clicks: Clicks) {
+        self.typed_at = Some(clicks);
+    }
+
+    /// A key moved the caret.
+    pub fn moved(&mut self) {
+        self.typed_at = None;
+    }
+
+    /// Whether the caret was placed, with `now` the clicks as they stand.
+    pub fn placed(&self, now: Clicks) -> bool {
+        match self.typed_at {
+            None => true,
+            // A watch started again may have missed a click: unknown.
+            Some(at) => at != CLICKS_UNKNOWN && now != CLICKS_UNKNOWN && now.0 == at.0 && now.1 != at.1,
+        }
+    }
+}
+
+/// Whether the key with virtual-key code `vk` moves the caret, whatever the
+/// modifiers: Page Up/Down, End, Home and the arrows. Shortcuts such as
+/// Ctrl+C leave it where it is.
+pub fn moves_caret(vk: usize) -> bool {
+    (0x21..=0x28).contains(&vk)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +177,32 @@ mod tests {
     #[test]
     fn tones_are_read_off_each_vowel() {
         assert_eq!(without_tone("Nhánh Việt ĐƯỢC"), "Nhanh Viêt ĐƯƠC");
+    }
+
+    #[test]
+    fn a_caret_move_opens_the_gate() {
+        let mut g = CaretGate::default();
+        assert!(g.placed((1, 0)), "nothing typed yet");
+        g.typed((1, 0));
+        assert!(!g.placed((1, 0)), "typed on at the same spot");
+        assert!(g.placed((1, 1)), "a click since");
+        assert!(!g.placed((2, 1)), "the watch started again: a click may be missed");
+        assert!(!g.placed(CLICKS_UNKNOWN));
+        g.moved();
+        assert!(g.placed((1, 0)));
+        g.typed(CLICKS_UNKNOWN);
+        assert!(!g.placed((1, 1)), "clicks not watched when typed");
+    }
+
+    #[test]
+    fn only_navigation_keys_move_the_caret() {
+        for vk in [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28] {
+            assert!(moves_caret(vk), "{vk:#x}");
+        }
+        // C (Ctrl+C), Escape, Delete, Enter, Tab, F5.
+        for vk in [0x43, 0x1B, 0x2E, 0x0D, 0x09, 0x74] {
+            assert!(!moves_caret(vk), "{vk:#x}");
+        }
     }
 
     #[test]

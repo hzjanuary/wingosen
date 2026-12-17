@@ -34,7 +34,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun, 
-    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, ModifierTap, Retoned, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
+    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, CLICKS_UNKNOWN, CaretGate, Clicks, ModifierTap, Retoned, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
 
@@ -138,11 +138,9 @@ struct RetonePlan {
     retoned: Option<Retoned>,
 }
 
-/// The click watch's starts and presses: compared with an earlier pair, a
-/// change tells that a click may have moved the caret. Unknown when the
-/// watch cannot run, which no pair matches.
-fn clicks_now() -> (u32, u32) {
-    if clickwatch::start() { (clickwatch::starts(), clickwatch::presses()) } else { (u32::MAX, u32::MAX) }
+/// The click watch's starts and presses, see `Clicks`.
+fn clicks_now() -> Clicks {
+    if clickwatch::start() { (clickwatch::starts(), clickwatch::presses()) } else { CLICKS_UNKNOWN }
 }
 
 /// The run of letters `text` starts with, None when longer than the engine
@@ -344,17 +342,15 @@ struct Inner {
     /// The context and caret the lock key last left a word at in place: a
     /// further tap swaps that word only with the caret still there.
     lock_at: Option<(usize, ITfRange)>,
-    /// The clicks seen (`clicks_now`) when the last key typed text here; None
-    /// once a key or click may have moved the caret. A tone key inside a
-    /// word retones it only after a move: typed on at the same spot, the
-    /// letter is meant (`li|t` and `s` for "list").
-    typed_at: Option<(u32, u32)>,
+    /// Whether a navigation key or a click put the caret where it is since
+    /// text was last typed: a tone key inside a word retones it only then.
+    caret_gate: CaretGate,
     /// A tone key inside a word, planned: the context, the word before and
     /// after the caret, the word to write, and the caret in it then, in
     /// UTF-16 units. `retoned` is what it leaves for the same key again.
     retone_plan: Option<RetonePlan>,
     /// The word last retoned in place, its context and the clicks then.
-    retoned: Option<(usize, (u32, u32), Retoned)>,
+    retoned: Option<(usize, Clicks, Retoned)>,
     /// `plan` claimed this letter for `retone_plan`.
     retone_claimed: bool,
     /// The same for a window-route app: its window, the editor's document
@@ -507,7 +503,7 @@ impl TextService {
                 swallow: None,
                 back_at: None,
                 lock_at: None,
-                typed_at: None,
+                caret_gate: CaretGate::default(),
                 retone_plan: None,
                 retoned: None,
                 retone_claimed: false,
@@ -1785,7 +1781,14 @@ impl TextService_Impl {
             // The first letter in a new context is typed by us as a probe:
             // its read-back shows whether the app exposes its text at all.
             Some(ch) if !self.inner.borrow().verified.contains(&ctx_id(ctx)) => {
-                config::detail("letter: probe in a new context");
+                // A retone read back shows the field takes in-place edits,
+                // as the probe does.
+                if self.plan_retone(ctx, ch) {
+                    config::detail("letter: tone key inside a word, in a new context");
+                    self.inner.borrow_mut().retone_claimed = true;
+                } else {
+                    config::detail("letter: probe in a new context");
+                }
                 Plan::Letter(ch)
             }
             Some(ch) => {
@@ -2341,14 +2344,7 @@ impl TextService_Impl {
         let id = ctx_id(ctx);
         {
             let inner = self.inner.borrow();
-            let placed = match inner.typed_at {
-                None => true,
-                Some(at) => {
-                    let now = clicks_now();
-                    now.0 != u32::MAX && now.0 == at.0 && now.1 != at.1
-                }
-            };
-            if !placed || inner.ignore_after_caret || inner.slash.raw() || inner.hidden.contains(&id) {
+            if !inner.caret_gate.placed(clicks_now()) || inner.ignore_after_caret || inner.slash.raw() || inner.hidden.contains(&id) {
                 return false;
             }
         }
@@ -2358,6 +2354,10 @@ impl TextService_Impl {
         let this = self.to_object();
         let ctx2 = ctx.clone();
         let granted = self.edit(ctx, false, move |ec| {
+            // Other selections would be lost to the caret put back.
+            if edit::selection_count(&ctx2, ec)? != 1 {
+                return Ok(());
+            }
             let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
             if !edit::is_empty(&sel, ec)? {
                 return Ok(());
@@ -2384,7 +2384,7 @@ impl TextService_Impl {
                 inner
                     .retoned
                     .as_ref()
-                    .filter(|(at, clicks, _)| *at == id && *clicks == clicks_now())
+                    .filter(|(at, clicks, _)| *at == id && *clicks != CLICKS_UNKNOWN && *clicks == clicks_now())
                     .and_then(|(_, _, r)| r.again(ch, &word, caret))
             };
             let plan = match again {
@@ -2413,42 +2413,48 @@ impl TextService_Impl {
     }
 
     /// Writes a planned retone inside the edit session `ec`; false when the
-    /// word around the caret changed since, and the letter goes to the app.
+    /// word around the caret was left as it was, and the letter goes to the
+    /// app.
     fn write_retone(&self, ctx: &ITfContext, ec: u32, plan: RetonePlan) -> bool {
+        use crate::in_place::Rewrite;
         let written = crate::in_place::rewrite_word(ctx, ec, &plan.before, &plan.after, &plan.new, plan.caret);
         let mut inner = self.inner.borrow_mut();
+        inner.retoned = None;
+        let written = match written {
+            Ok(w) => w,
+            Err(e) => {
+                config::log(&format!("retone: not written: {e:?}"));
+                Rewrite::NotWritten
+            }
+        };
+        if matches!(written, Rewrite::NotWritten | Rewrite::Unchanged) {
+            config::detail(if written == Rewrite::Unchanged {
+                "retone: the field kept the word, letter left to the app"
+            } else {
+                "retone: the word changed, letter left to the app"
+            });
+            inner.caret_gate.typed(clicks_now());
+            return false;
+        }
         // The word before the caret is no longer the one the keys typed.
         inner.word.moved();
         inner.expect = None;
         inner.back_at = None;
         inner.seed_next = None;
-        inner.retoned = None;
-        match written {
-            Ok(Some(true)) => {
-                config::detail("retone: written");
-                match plan.retoned {
-                    Some(r) => inner.retoned = Some((plan.ctx, clicks_now(), r)),
-                    // The letter is typed: the next one is typed on.
-                    None => inner.typed_at = Some(clicks_now()),
-                }
-                true
+        if written == Rewrite::Done {
+            config::detail("retone: written");
+            // The field shows what it was given: it takes in-place edits.
+            inner.verified.insert(plan.ctx);
+            match plan.retoned {
+                Some(r) => inner.retoned = Some((plan.ctx, clicks_now(), r)),
+                // The letter is typed: the next one is typed on.
+                None => inner.caret_gate.typed(clicks_now()),
             }
-            Ok(Some(false)) => {
-                config::log("retone: written, the word reads back otherwise");
-                inner.typed_at = Some(clicks_now());
-                true
-            }
-            Ok(None) => {
-                config::detail("retone: the word changed, letter left to the app");
-                inner.typed_at = Some(clicks_now());
-                false
-            }
-            Err(e) => {
-                config::log(&format!("retone: not written: {e:?}"));
-                inner.typed_at = Some(clicks_now());
-                false
-            }
+        } else {
+            config::log("retone: written, the word or caret reads back otherwise");
+            inner.caret_gate.typed(clicks_now());
         }
+        true
     }
 
     /// IMM32 apps that do not report their text (Java: Swing, IntelliJ) keep
@@ -3119,7 +3125,7 @@ impl TextService_Impl {
         if self.has_queue(ctx) {
             if self.inner.borrow_mut().retone_plan.take().is_some() {
                 // Typed as a letter behind the queue.
-                self.inner.borrow_mut().typed_at = Some(clicks_now());
+                self.inner.borrow_mut().caret_gate.typed(clicks_now());
             }
             return self.queue_key(ctx, Queued::Letter(ch));
         }
@@ -3424,7 +3430,11 @@ impl TextService_Impl {
             // A key claimed for a retone: `write_retone` notes what it typed.
             if !std::mem::take(&mut inner.retone_claimed) && !still && !is_toggle_or_shift(vk) {
                 inner.retoned = None;
-                inner.typed_at = (types_text && !modifier_down()).then(clicks_now);
+                if wingosen_typing::moves_caret(vk) {
+                    inner.caret_gate.moved();
+                } else if types_text && !modifier_down() {
+                    inner.caret_gate.typed(clicks_now());
+                }
             }
         }
         // Enter that ends the word first needs it, and its lock boundary, as

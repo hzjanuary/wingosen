@@ -146,16 +146,32 @@ pub fn rewrite_before(ctx: &ITfContext, ec: u32, old: &str, new: &str) -> Result
     Ok(Some(back.ends_with(new)))
 }
 
+/// What `rewrite_word` did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rewrite {
+    /// Nothing written: the text around the caret is not the word, or the
+    /// field refused the first edit.
+    NotWritten,
+    /// Written, but the field shows the old word still.
+    Unchanged,
+    /// Written, read back, the caret put back.
+    Done,
+    /// Written, but the word or the caret could not be shown to be right.
+    Unverified,
+}
+
 /// Writes `new` over the word around the caret, `before` it and `after` it,
 /// inside the edit session `ec`, and puts the caret `caret` UTF-16 units into
 /// `new`: a tone key typed inside a word. Only the letters that change are
-/// written, so the caret and the text around stay where they are. None when
-/// nothing was written, the text around the caret not being exactly the
-/// word; else whether the word reads back as `new`.
-pub fn rewrite_word(ctx: &ITfContext, ec: u32, before: &str, after: &str, new: &str, caret: usize) -> Result<Option<bool>> {
-    let Some(sel) = edit::selection(ctx, ec)? else { return Ok(None) };
+/// written, so the caret and the text around stay where they are. Fails
+/// only before anything is written.
+pub fn rewrite_word(ctx: &ITfContext, ec: u32, before: &str, after: &str, new: &str, caret: usize) -> Result<Rewrite> {
+    if edit::selection_count(ctx, ec)? != 1 {
+        return Ok(Rewrite::NotWritten);
+    }
+    let Some(sel) = edit::selection(ctx, ec)? else { return Ok(Rewrite::NotWritten) };
     if !edit::is_empty(&sel, ec)? {
-        return Ok(None);
+        return Ok(Rewrite::NotWritten);
     }
     let old = format!("{before}{after}");
     let units: Vec<u16> = old.encode_utf16().collect();
@@ -165,43 +181,48 @@ pub fn rewrite_word(ctx: &ITfContext, ec: u32, before: &str, after: &str, new: &
     unsafe {
         whole.ShiftStart(ec, -back, &mut moved, std::ptr::null())?;
         if moved != -back {
-            return Ok(None);
+            return Ok(Rewrite::NotWritten);
         }
         whole.ShiftEnd(ec, ahead, &mut moved, std::ptr::null())?;
         if moved != ahead {
-            return Ok(None);
+            return Ok(Rewrite::NotWritten);
         }
     }
     if edit::read(&whole, ec, units.len() + 1)? != old {
-        return Ok(None);
+        return Ok(Rewrite::NotWritten);
     }
     let edits = wingosen_typing::letter_edits(&old, new);
-    let Some(ranges) = ranges_of(&whole, ec, &edits, &units)? else { return Ok(None) };
+    let Some(ranges) = ranges_of(&whole, ec, &edits, &units)? else { return Ok(Rewrite::NotWritten) };
     // `whole` grows over what is written at its ends, to stay over the word.
     unsafe { whole.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };
-    // From the end, so the ranges still to write do not move.
+    // From the end, so the ranges still to write do not move. From here
+    // on nothing fails: the text may have changed.
     for (i, (r, e)) in ranges.iter().zip(&edits).enumerate().rev() {
         let text: Vec<u16> = e.insert.encode_utf16().collect();
         if let Err(err) = unsafe { r.SetText(ec, TF_ST_CORRECTION, &text) } {
             config::log(&format!("retone in place: refused after {} of {} edits: {err:?}", edits.len() - 1 - i, edits.len()));
-            if i + 1 == edits.len() {
-                return Ok(None);
-            }
-            return Ok(Some(false));
+            return Ok(if i + 1 == edits.len() { Rewrite::NotWritten } else { Rewrite::Unverified });
         }
     }
-    let at = unsafe { whole.Clone()? };
-    unsafe {
-        at.Collapse(ec, TF_ANCHOR_START)?;
-        at.ShiftStart(ec, caret as i32, &mut moved, std::ptr::null())?;
-        at.Collapse(ec, TF_ANCHOR_START)?;
+    let shown = edit::read(&whole, ec, units.len().max(new.encode_utf16().count()) + 1).ok();
+    if shown.as_deref() == Some(old.as_str()) {
+        return Ok(Rewrite::Unchanged);
     }
-    if moved != caret as i32 || select(ctx, ec, &at).is_err() {
+    let placed = (|| -> Result<bool> {
+        let at = unsafe { whole.Clone()? };
+        let mut moved = 0i32;
+        unsafe {
+            at.Collapse(ec, TF_ANCHOR_START)?;
+            at.ShiftStart(ec, caret as i32, &mut moved, std::ptr::null())?;
+            at.Collapse(ec, TF_ANCHOR_START)?;
+        }
+        Ok(moved == caret as i32 && select(ctx, ec, &at).is_ok())
+    })();
+    if !matches!(placed, Ok(true)) {
         config::log("retone in place: caret not placed");
-        return Ok(Some(false));
+        return Ok(Rewrite::Unverified);
     }
-    let len = new.encode_utf16().count();
-    Ok(Some(edit::read(&whole, ec, len + 1)? == new))
+    Ok(if shown.as_deref() == Some(new) { Rewrite::Done } else { Rewrite::Unverified })
 }
 
 fn caret_after(ctx: &ITfContext, ec: u32, range: &ITfRange) -> Result<()> {
