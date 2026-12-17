@@ -38,14 +38,16 @@ pub fn string(name: PCWSTR) -> Option<String> {
     string_at(HKEY_CURRENT_USER, OURS, name)
 }
 
-/// Calls `changed` on a thread of its own each time a value under
-/// HKCU\Software\NgoSen is written: the settings window saves there and
-/// tells only the input method, not this program.
+/// Calls `changed` on a thread of its own once the watch is set and after
+/// each value written under HKCU\Software\NgoSen: the settings window saves
+/// there and tells only the input method, not this program.
 pub fn watch_settings(changed: impl Fn() + Send + 'static) {
     use windows::Win32::System::Registry::{
         KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, REG_OPTION_NON_VOLATILE, RegCloseKey, RegCreateKeyExW,
         RegNotifyChangeKeyValue,
     };
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
     std::thread::spawn(move || {
         let mut key = HKEY::default();
         let opened = unsafe {
@@ -55,10 +57,20 @@ pub fn watch_settings(changed: impl Fn() + Send + 'static) {
             log(&format!("tray: settings not watched: {opened:?}"));
             return;
         }
-        // Waits until a value changes; ends with the process.
-        while unsafe { RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_LAST_SET, None, false) }.is_ok() {
+        let Ok(event) = (unsafe { CreateEventW(None, false, false, PCWSTR::null()) }) else {
+            let _ = unsafe { RegCloseKey(key) };
+            return;
+        };
+        // The watch fires once: it is set again before each read, so a save
+        // between a change and the next watch is read too. Ends with the
+        // process.
+        while unsafe { RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_LAST_SET, Some(event), true) }.is_ok() {
             changed();
+            if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {
+                break;
+            }
         }
+        let _ = unsafe { CloseHandle(event) };
         let _ = unsafe { RegCloseKey(key) };
     });
 }
