@@ -104,9 +104,10 @@ pub fn plain_vietnamese_listed() -> bool {
 }
 
 /// Takes the plain Vietnamese keyboard out of the language list the way the
-/// installer does: only while Ngo Sen stays in the list and the entry is not
-/// the user's default, saved first in the list uninstall puts back. Runs
-/// PowerShell hidden; does not wait for it.
+/// installer does, only while Ngo Sen stays in the list and the entry is not
+/// the user's default. Not saved for uninstall to put back: Windows adds it
+/// on its own, and putting it back would keep the language Ngo Sen added.
+/// Runs PowerShell hidden; does not wait for it.
 pub fn remove_plain_vietnamese() -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -115,10 +116,6 @@ pub fn remove_plain_vietnamese() -> bool {
         $ngosen = '042A:{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'; \
         $default = [string](Get-ItemProperty 'HKCU:\\Control Panel\\International\\User Profile' -ErrorAction SilentlyContinue).InputMethodOverride; \
         if ($vi -and ($vi.InputMethodTips -icontains $ngosen) -and ($vi.InputMethodTips -icontains '042A:00000409') -and ($default -ine '042A:00000409')) { \
-        $key = 'HKCU:\\Software\\NgoSen\\WindowsInputMethods'; \
-        if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }; \
-        $saved = @((Get-ItemProperty $key -ErrorAction SilentlyContinue).Removed | Where-Object { $_ }); \
-        if ($saved -inotcontains '042A:00000409') { Set-ItemProperty $key 'Removed' ([string[]]($saved + '042A:00000409')) -Type MultiString }; \
         foreach ($t in @($vi.InputMethodTips | Where-Object { $_ -ieq '042A:00000409' })) { [void]$vi.InputMethodTips.Remove($t) }; \
         Set-WinUserLanguageList $l -Force }";
     let Ok(root) = std::env::var("SystemRoot") else { return false };
@@ -128,6 +125,12 @@ pub fn remove_plain_vietnamese() -> bool {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .is_ok()
+}
+
+/// Whether the user picked the plain Vietnamese keyboard as the default.
+pub fn plain_vietnamese_default() -> bool {
+    string_at(HKEY_CURRENT_USER, w!("Control Panel\\International\\User Profile"), w!("InputMethodOverride"))
+        .is_some_and(|d| d.eq_ignore_ascii_case("042A:00000409"))
 }
 
 /// Explorer writes Program Files as its known-folder GUID in ExecutablePath.

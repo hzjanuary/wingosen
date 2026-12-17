@@ -542,7 +542,8 @@ impl App {
     /// The extra "Vietnamese - US keyboard" entry, still in use
     /// once the switch settled: back to Ngo Sen.
     fn fix_up(&mut self) {
-        if self.tried {
+        // The user's own default is left alone.
+        if self.tried || sys::plain_vietnamese_default() {
             return;
         }
         let (tid, pid, hkl, window) = self.field();

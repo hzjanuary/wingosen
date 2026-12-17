@@ -96,11 +96,12 @@ pub fn on_plain_vietnamese(known: Option<bool>, hkl: u32) -> bool {
 }
 
 /// Where the plain Vietnamese entry is left for: the other keyboard only
-/// when the user came from Ngo Sen in this app and the focused thread itself
-/// reported Ngo Sen off (Ngo Sen runs over the same layout, so the layout
-/// alone does not tell the entry apart); Ngo Sen otherwise.
+/// when the user came from Ngo Sen in this app and the app reported Ngo Sen
+/// off (from any of its threads: Notepad reports from another one); Ngo Sen
+/// otherwise, which runs over the same layout, so a missing report never
+/// switches the user away.
 pub fn leave_plain_for_ngosen(on_before: bool, report: Option<Report>) -> bool {
-    !(on_before && report == Some(Report { on: false, own: true }))
+    !(on_before && report.is_some_and(|r| !r.on))
 }
 
 #[cfg(test)]
@@ -162,9 +163,9 @@ mod tests {
         let off_own = Some(Report { on: false, own: true });
         assert!(leave_plain_for_ngosen(false, off_own));
         assert!(!leave_plain_for_ngosen(true, off_own));
-        // No report yet, or another thread's: back to Ngo Sen, never away.
+        assert!(!leave_plain_for_ngosen(true, Some(Report { on: false, own: false })));
+        // No report yet: back to Ngo Sen, never away.
         assert!(leave_plain_for_ngosen(true, None));
-        assert!(leave_plain_for_ngosen(true, Some(Report { on: false, own: false })));
     }
 
     #[test]
