@@ -64,6 +64,14 @@ fn modern_style_default_matches_the_core() {
     assert_eq!(k.default, if on { "1" } else { "0" });
 }
 
+#[test]
+fn restore_default_matches_the_core() {
+    let k = key("AutoNonVnRestore");
+    assert_eq!(k.values, ["1", "0"]);
+    let on = TypingSettings::default().restore_non_vietnamese;
+    assert_eq!(k.default, if on { "1" } else { "0" });
+}
+
 
 #[test]
 fn w_and_bracket_values_are_the_linux_names_with_the_cores_defaults() {
@@ -131,6 +139,13 @@ fn the_macro_page_checks_the_input_methods_limits() {
     assert_eq!(constant("MaxKey"), wingosen_typing::MAX_WORD_CHARS);
     assert_eq!(constant("MaxText"), wingosen_typing::MAX_TEXT_CHARS);
     assert_eq!(constant("MaxEntries"), wingosen_typing::MAX_ENTRIES);
+    let store = include_str!("../../../settings/Settings.cs");
+    let mark = "public const int MaxDictionaryWords = ";
+    let at = store.find(mark).expect("MaxDictionaryWords missing") + mark.len();
+    assert_eq!(store[at..at + store[at..].find(';').unwrap()].parse::<usize>().unwrap(), wingosen_typing::MAX_DICTIONARY_WORDS);
+    let mark = "public const int MaxDictionaryWordChars = ";
+    let at = store.find(mark).expect("MaxDictionaryWordChars missing") + mark.len();
+    assert_eq!(store[at..at + store[at..].find(';').unwrap()].parse::<usize>().unwrap(), wingosen_typing::MAX_DICTIONARY_WORD_CHARS);
     let mark = "public const string VietnameseLetters = \"";
     let letters = code.find(mark).expect("VietnameseLetters missing") + mark.len();
     let letters = &code[letters..];
@@ -266,4 +281,16 @@ fn capital_switch_reads_as_one() {
     assert_eq!(capital_options(Some(0), Some(1)), both);
     // The window keeps the one switch only.
     assert!(keys().iter().all(|k| k.name != "CapitalizeStartOfText"));
+}
+
+#[test]
+fn output_charsets_are_ones_the_core_knows() {
+    let k = key("OutputCharset");
+    let offered: Vec<String> = wingosen_typing::OUTPUT_CHARSETS.iter().map(|c| c.to_string()).collect();
+    assert_eq!(k.values, offered);
+    assert_eq!(k.default, TypingSettings::default().output_charset);
+    let known = wingosen_typing::charsets();
+    for c in wingosen_typing::OUTPUT_CHARSETS {
+        assert!(known.iter().any(|k| k == c), "{c} is not a core charset name");
+    }
 }
