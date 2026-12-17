@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../settings/MacroFile.cs" Link="MacroFile.cs" />
+    <Compile Include="../../settings/UpdateInfo.cs" Link="UpdateInfo.cs" />
   </ItemGroup>
 </Project>

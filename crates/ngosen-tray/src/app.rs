@@ -19,8 +19,8 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -37,7 +37,8 @@ use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::icons::{Look, Pair};
 use crate::state::{self, Threads};
-use crate::{methods, profiles, rivals, savelog, sys};
+use crate::update::{self, Version};
+use crate::{fetch, methods, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
@@ -54,6 +55,9 @@ const SAVE_GAP: Duration = Duration::from_secs(3);
 const MSG_ICON: u32 = WM_APP + 1;
 /// From the settings watch: a setting was saved.
 const MSG_SETTINGS: u32 = WM_APP + 2;
+/// From the `--check-update` copy: wParam major << 16 | minor, lParam
+/// patch + 1; both 0 when the check failed.
+const MSG_UPDATE: u32 = WM_APP + 3;
 const ICON_ID: u32 = 1;
 /// NIN_SELECT with NINF_KEY: Space or Enter on the focused icon.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
@@ -62,6 +66,8 @@ const TIMER_FIX: usize = 1;
 const TIMER_RECHECK: usize = 2;
 const TIMER_RIVALS: usize = 3;
 const TIMER_PLACE: usize = 4;
+/// A notice held back behind a warning, shown once the warning's gap is over.
+const TIMER_NOTICE: usize = 5;
 /// Explorer writes the icon's entry shortly after it is added: looked for
 /// every two seconds, at most a minute.
 const PLACE_EVERY_MS: u32 = 2000;
@@ -79,6 +85,22 @@ const FIX_DELAY_MS: u32 = 400;
 const RIVALS_EVERY: Duration = Duration::from_secs(10);
 /// At most one warning in this time, should several start one by one.
 const WARN_GAP: Duration = Duration::from_secs(30);
+/// The first update check waits this long after start: the network is often
+/// not up yet at sign-in.
+const UPDATE_FIRST: Duration = Duration::from_secs(120);
+/// Whether a check is due is looked at, on a window change like the rival
+/// scan, at most this often; a failed check is tried again after it.
+const UPDATE_EVERY: Duration = Duration::from_secs(60 * 60);
+/// A check that has not answered by then is taken as failed.
+const UPDATE_WAIT: Duration = Duration::from_secs(120);
+/// 0 turns the update check off; under HKLM it does so for every user.
+const UPDATE_CHECK: PCWSTR = w!("UpdateCheck");
+/// When the last answer came, in seconds since 1970.
+const UPDATE_LAST_CHECK: PCWSTR = w!("UpdateLastCheck");
+/// The latest release the last answer named, for the menu and Settings.
+const UPDATE_LATEST: PCWSTR = w!("UpdateLatest");
+/// The newest release the notice was shown for.
+const UPDATE_ANNOUNCED: PCWSTR = w!("UpdateAnnounced");
 
 const MENU_ABOUT: usize = 2;
 const MENU_SETTINGS: usize = 3;
@@ -88,9 +110,18 @@ const MENU_CAP_MACROS: usize = 6;
 const MENU_SAVE_LOG: usize = 7;
 const MENU_RESTORE: usize = 8;
 const MENU_DICTIONARY: usize = 9;
+const MENU_UPDATE: usize = 10;
 const MENU_METHOD: usize = 100;
 /// After the input methods, which run from MENU_METHOD.
 const MENU_CHARSET: usize = 200;
+
+/// The last balloon shown, so a click on it does what it says.
+#[derive(Clone, Copy, PartialEq)]
+enum Balloon {
+    None,
+    Rival,
+    Update(Version),
+}
 
 struct App {
     hwnd: HWND,
@@ -116,6 +147,13 @@ struct App {
     last_warn: Option<Instant>,
     last_scan: Instant,
     taskbar_created: u32,
+    balloon: Balloon,
+    /// When the update check may next be looked at.
+    update_next: Instant,
+    /// When the `--check-update` copy was started, until it answers.
+    checking: Option<Instant>,
+    /// A notice held back while a warning about another input method shows.
+    notice_waiting: Option<Version>,
 }
 
 thread_local! {
@@ -144,6 +182,25 @@ pub fn main() {
             let _ = ImmDisableIME(u32::MAX);
         }
         save_log();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--check-update") {
+        // Started by the running copy: asks GitHub, tells it, and exits.
+        // Turned off since it was started: nothing is sent.
+        if !update_check_on() {
+            return;
+        }
+        let found = fetch::latest();
+        sys::log(&format!("tray: update check answered {found:?}"));
+        if let Ok(hwnd) = unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }
+            && !hwnd.0.is_null()
+        {
+            let (w, l) = match found {
+                Ok(v) => (((v.0 as usize) << 16) | v.1 as usize, v.2 as isize + 1),
+                Err(_) => (0, 0),
+            };
+            let _ = unsafe { PostMessageW(Some(hwnd), MSG_UPDATE, WPARAM(w), LPARAM(l)) };
+        }
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--quit") {
@@ -194,6 +251,10 @@ pub fn main() {
             last_warn: None,
             last_scan: Instant::now(),
             taskbar_created,
+            balloon: Balloon::None,
+            update_next: Instant::now() + UPDATE_FIRST,
+            checking: None,
+            notice_waiting: None,
         })
     });
     let hook: HWINEVENTHOOK = unsafe {
@@ -293,6 +354,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match event {
                 NIN_SELECT | NIN_KEYSELECT => toggle(),
                 WM_CONTEXTMENU => show_menu(hwnd, pt),
+                // Also from the notification centre after the balloon left
+                // the screen: the last one shown is the one clicked.
+                // Shown, not only handed over: Windows drops a balloon during
+                // quiet time (NIIF_RESPECT_QUIET_TIME), and it stays due then.
+                NIN_BALLOONSHOW => {
+                    if let Some(Balloon::Update(v)) = with(|app| app.balloon) {
+                        sys::set_string(UPDATE_ANNOUNCED, &v.to_string());
+                        sys::log(&format!("tray: notice for {v} shown"));
+                    }
+                }
+                NIN_BALLOONUSERCLICK => {
+                    if let Some(Balloon::Update(v)) = with(|app| std::mem::replace(&mut app.balloon, Balloon::None)) {
+                        open_release(v);
+                    }
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -335,6 +411,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         }
                     }
                 }
+                TIMER_NOTICE => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_NOTICE);
+                    }
+                    with(|app| {
+                        if let Some(v) = app.notice_waiting {
+                            app.announce(v);
+                        }
+                    });
+                }
                 TIMER_RIVALS => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_RIVALS);
@@ -347,6 +433,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         MSG_SETTINGS => {
             with(|app| app.show(true));
+            LRESULT(0)
+        }
+        MSG_UPDATE => {
+            let found = (lparam.0 != 0).then(|| {
+                Version((wparam.0 >> 16) as u16, (wparam.0 & 0xFFFF) as u16, (lparam.0 - 1) as u16)
+            });
+            with(|app| app.update_answered(found));
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DPICHANGED => {
@@ -512,6 +605,7 @@ impl App {
             self.threads.retain(thread_alive);
         }
         self.show(false);
+        self.check_update_soon();
         let since = self.last_scan.elapsed();
         if since >= RIVALS_EVERY {
             self.check_rivals();
@@ -598,8 +692,98 @@ impl App {
         if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
             self.warned.extend(new);
             self.last_warn = Some(Instant::now());
+            self.balloon = Balloon::Rival;
         }
     }
+
+    /// Starts the update check when it is on and due. Looked at on window
+    /// changes, at most hourly, so an idle machine is never woken for it.
+    fn check_update_soon(&mut self) {
+        if let Some(v) = self.notice_waiting {
+            self.announce(v);
+        }
+        let now = Instant::now();
+        if now < self.update_next || self.checking.is_some_and(|t| t.elapsed() < UPDATE_WAIT) {
+            return;
+        }
+        self.update_next = now + UPDATE_EVERY;
+        self.checking = None;
+        if !update_check_on() || !update::due(sys::unix_now(), sys::dword(UPDATE_LAST_CHECK)) {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else { return };
+        match std::process::Command::new(exe).arg("--check-update").spawn() {
+            Ok(_) => self.checking = Some(now),
+            Err(e) => sys::log(&format!("tray: update check did not start: {e}")),
+        }
+    }
+
+    /// The `--check-update` copy's answer; None when it failed, tried again
+    /// in an hour.
+    fn update_answered(&mut self, found: Option<Version>) {
+        self.checking = None;
+        sys::log(&format!("tray: latest release {found:?}, running {}", running()));
+        let Some(latest) = found else { return };
+        sys::set_dword(UPDATE_LAST_CHECK, sys::unix_now());
+        sys::set_string(UPDATE_LATEST, &latest.to_string());
+        let announced = sys::string(UPDATE_ANNOUNCED).as_deref().and_then(Version::parse);
+        if update_check_on() && update::announce(running(), latest, announced) {
+            self.announce(latest);
+        }
+    }
+
+    /// The notice for a newer release, after any warning still on screen.
+    fn announce(&mut self, v: Version) {
+        if let Some(gap) = self.last_warn.map(|t| t.elapsed()).filter(|&e| e < WARN_GAP)
+            && self.balloon == Balloon::Rival
+        {
+            self.notice_waiting = Some(v);
+            let wait = (WARN_GAP - gap).as_millis() as u32 + 1;
+            unsafe { SetTimer(Some(self.hwnd), TIMER_NOTICE, wait, None) };
+            return;
+        }
+        self.notice_waiting = None;
+        if !update_check_on() {
+            return;
+        }
+        let mut data = self.data();
+        data.uFlags = NIF_INFO;
+        // No picture: NIIF_USER would show the tray's current letter, an E
+        // while typing English. Held back during presentations and games.
+        data.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME;
+        sys::fill(&mut data.szInfoTitle, &format!("Đã có Ngó Sen {v}"));
+        sys::fill(&mut data.szInfo, "Bấm để xem có gì mới và tải về.");
+        let shown = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool();
+        sys::log(&format!("tray: told about {v}: {shown}"));
+        if shown {
+            // Marked told once Windows shows it (NIN_BALLOONSHOW); the menu
+            // keeps offering it should it go unseen.
+            self.balloon = Balloon::Update(v);
+        }
+    }
+}
+
+/// The version of this program.
+fn running() -> Version {
+    Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or(Version(0, 0, 0))
+}
+
+/// Unset means on; an administrator's 0 under HKLM wins.
+fn update_check_on() -> bool {
+    sys::machine_dword(UPDATE_CHECK) != Some(0) && sys::dword(UPDATE_CHECK) != Some(0)
+}
+
+/// A newer release the last check found, while the check is on.
+fn known_update() -> Option<Version> {
+    if !update_check_on() {
+        return None;
+    }
+    update::newer(running(), sys::string(UPDATE_LATEST).as_deref().and_then(Version::parse))
+}
+
+fn open_release(v: Version) {
+    let opened = sys::open_url(&v.release_page());
+    sys::log(&format!("tray: opened the page of {v}: {opened}"));
 }
 
 /// The taskbar and its overflow area: a click on the icon brings them to
@@ -729,7 +913,13 @@ fn ask_field(top: HWND, hkl: HKL) -> bool {
 
 fn show_menu(hwnd: HWND, pt: POINT) {
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+    let update = known_update();
     unsafe {
+        if let Some(v) = update {
+            // First, as the notice may have gone unseen.
+            let _ = AppendMenuW(menu, MF_STRING, MENU_UPDATE, &HSTRING::from(format!("Đã có bản {v}, tải về…")));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        }
         if let Ok(methods) = CreatePopupMenu() {
             let current = methods::current(sys::string(w!("InputMethod")).as_deref());
             let mut checked = None;
@@ -790,7 +980,13 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0, pt.x, pt.y, hwnd, None);
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
-        select(id.0 as usize);
+        if id.0 as usize == MENU_UPDATE {
+            if let Some(v) = update {
+                open_release(v);
+            }
+        } else {
+            select(id.0 as usize);
+        }
     }
     sys::trim_memory();
 }

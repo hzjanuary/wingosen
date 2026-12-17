@@ -1112,9 +1112,13 @@ function Start-Tray {
     if (Test-SignedInUser) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" }
 }
 
-# The user's own entries: the tray's start at sign-in and the shortcut.
+# The user's own entries: the tray's start at sign-in, the shortcut and what
+# the update check remembers. Settings, UpdateCheck among them, stay.
 function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
+    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced') {
+        Remove-ItemProperty 'HKCU:\Software\NgoSen' $name -ErrorAction SilentlyContinue
+    }
     $shortcut = Get-ShortcutPath
     if ($shortcut) { Remove-Item $shortcut -Force -ErrorAction SilentlyContinue }
 }
