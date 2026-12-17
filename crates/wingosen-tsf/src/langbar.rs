@@ -9,7 +9,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus};
 use windows::Win32::UI::TextServices::{
     GUID_LBI_INPUTMODE, ITfLangBarItem_Impl, ITfLangBarItemButton, ITfLangBarItemButton_Impl, ITfLangBarItemSink,
-    ITfMenu, ITfSource_Impl, TF_LANGBARITEMINFO, TF_LBI_CLK_LEFT, TF_LBI_CLK_RIGHT, TF_LBI_ICON,
+    ITfMenu, ITfSource_Impl, TF_LANGBARITEMINFO, TF_LBI_CLK_LEFT, TF_LBI_CLK_RIGHT, TF_LBI_ICON, TF_LBI_TOOLTIP,
     TF_LBI_STYLE_BTN_BUTTON, TF_LBI_STYLE_BTN_MENU, TF_LBI_STYLE_SHOWNINTRAY,
     TF_LBMENUF_CHECKED, TF_LBMENUF_RADIOCHECKED, TF_LBMENUF_SEPARATOR, TF_LBMENUF_SUBMENU, TfLBIClick,
 };
@@ -29,9 +29,13 @@ const MENU_SETTINGS: u32 = 3;
 const MENU_MACROS: u32 = 4;
 const MENU_CAPITALS: u32 = 5;
 const MENU_CAP_MACROS: u32 = 6;
+const MENU_RESTORE: u32 = 8;
+const MENU_DICTIONARY: u32 = 9;
 const MENU_SAVE_LOG: u32 = 7;
 /// "Kiểu gõ" items: this plus the input method's place in the list.
 const MENU_METHOD: u32 = 100;
+/// After the input methods, which run from MENU_METHOD.
+const MENU_CHARSET: u32 = 200;
 
 /// Cookie handed out for the one sink TSF advises.
 const SINK_COOKIE: u32 = 1;
@@ -68,6 +72,10 @@ static V_COLOUR: [&[u8]; 6] = icon_set!("v");
 // Plain letters (TrayIcon=letters), one colour as Windows draws its own.
 static V_WHITE: [&[u8]; 6] = icon_set!("v-white");
 static V_BLACK: [&[u8]; 6] = icon_set!("v-black");
+// With an orange dot while a legacy output charset is on.
+static V_COLOUR_LEGACY: [&[u8]; 6] = icon_set!("v-legacy");
+static V_WHITE_LEGACY: [&[u8]; 6] = icon_set!("v-white-legacy");
+static V_BLACK_LEGACY: [&[u8]; 6] = icon_set!("v-black-legacy");
 
 #[implement(ITfLangBarItemButton, windows::Win32::UI::TextServices::ITfSource, Agile = false)]
 pub struct ModeButton {
@@ -91,7 +99,7 @@ impl ModeButton {
     /// Asks the taskbar for the icon again, after TrayIcon changed.
     pub fn redraw_icon(&self) {
         let sink = self.state.borrow().sink.clone();
-        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON) });
+        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON | TF_LBI_TOOLTIP) });
         config::detail(&format!("button: icon redrawn, update {updated:?}"));
     }
 
@@ -110,7 +118,14 @@ impl ModeButton {
             MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
             MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
             MENU_CAP_MACROS => run_settings(&["--menu-toggle", "CapitalizeMacros"]),
+            MENU_RESTORE => run_settings(&["--menu-toggle", "AutoNonVnRestore"]),
+            MENU_DICTIONARY => run_settings(&["--menu-toggle", "EnableDictionary"]),
             MENU_SAVE_LOG => save_log(),
+            id if id >= MENU_CHARSET => {
+                if let Some(name) = wingosen_typing::OUTPUT_CHARSETS.get((id - MENU_CHARSET) as usize) {
+                    run_settings(&["--menu-set", "OutputCharset", name]);
+                }
+            }
             id if id >= MENU_METHOD => {
                 if let Some(name) = wingosen_typing::offered_input_methods().nth((id - MENU_METHOD) as usize) {
                     run_settings(&["--menu-set", "InputMethod", name]);
@@ -166,12 +181,31 @@ impl ModeButton {
                         let _ = DestroyMenu(methods);
                     }
                 }
+                if let Ok(charsets) = CreatePopupMenu() {
+                    let current = config::output_charset();
+                    for (i, name) in wingosen_typing::OUTPUT_CHARSETS.iter().enumerate() {
+                        let id = MENU_CHARSET + i as u32;
+                        let _ = AppendMenuW(charsets, MF_STRING, id as usize, &HSTRING::from(*name));
+                        if *name == current {
+                            let _ = CheckMenuRadioItem(charsets, MENU_CHARSET, id, id, MF_BYCOMMAND.0);
+                        }
+                    }
+                    // The menu says which charset is on, as it is easy to forget.
+                    let label = HSTRING::from(charset_label(current));
+                    if AppendMenuW(menu, MF_POPUP, charsets.0 as usize, &label).is_err() {
+                        let _ = DestroyMenu(charsets);
+                    }
+                }
                 let macros = if config::macros_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
                 let _ = AppendMenuW(menu, macros, MENU_MACROS as usize, w!("Gõ tắt"));
                 let cap_macros = if config::capitalize_macros_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
                 let _ = AppendMenuW(menu, cap_macros, MENU_CAP_MACROS as usize, w!("Viết hoa theo chữ tắt"));
                 let capitals = if config::capital_options().any() { MF_STRING | MF_CHECKED } else { MF_STRING };
                 let _ = AppendMenuW(menu, capitals, MENU_CAPITALS as usize, w!("Tự viết hoa"));
+                let restore = if config::restore_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
+                let _ = AppendMenuW(menu, restore, MENU_RESTORE as usize, w!("Tự khôi phục từ gõ sai"));
+                let dictionary = if config::dictionary_on() { MF_STRING | MF_CHECKED } else { MF_STRING };
+                let _ = AppendMenuW(menu, dictionary, MENU_DICTIONARY as usize, w!("Từ điển tuỳ chỉnh"));
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
                 let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS as usize, w!("Cài đặt…"));
             }
@@ -223,7 +257,14 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     }
 
     fn GetTooltipString(&self) -> Result<BSTR> {
-        guard("GetTooltipString", || Ok(BSTR::from("Ngó Sen")))
+        // Names a legacy charset too, for those who read the button's text.
+        guard("GetTooltipString", || {
+            Ok(match config::output_charset() {
+                "Unicode" => BSTR::from("Ngó Sen"),
+                legacy if config::console_host() => BSTR::from(format!("Ngó Sen, Unicode ở dòng lệnh ({legacy} ở app khác)")),
+                legacy => BSTR::from(format!("Ngó Sen, bảng mã {legacy}")),
+            })
+        })
     }
 }
 
@@ -268,9 +309,33 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                         };
                     }
                 }
+                let current = config::output_charset();
+                let name: Vec<u16> = charset_label(current).encode_utf16().collect();
+                let mut sub = None;
+                unsafe {
+                    menu.AddMenuItem(0, TF_LBMENUF_SUBMENU, HBITMAP::default(), HBITMAP::default(), &name, &mut sub)?
+                };
+                if let Some(sub) = sub {
+                    for (i, c) in wingosen_typing::OUTPUT_CHARSETS.iter().enumerate() {
+                        let flags = if *c == current { TF_LBMENUF_RADIOCHECKED } else { 0 };
+                        let text: Vec<u16> = c.encode_utf16().collect();
+                        unsafe {
+                            sub.AddMenuItem(
+                                MENU_CHARSET + i as u32,
+                                flags,
+                                HBITMAP::default(),
+                                HBITMAP::default(),
+                                &text,
+                                std::ptr::null_mut(),
+                            )?
+                        };
+                    }
+                }
                 add(MENU_MACROS, if config::macros_on() { TF_LBMENUF_CHECKED } else { 0 }, "Gõ tắt")?;
                 add(MENU_CAP_MACROS, if config::capitalize_macros_on() { TF_LBMENUF_CHECKED } else { 0 }, "Viết hoa theo chữ tắt")?;
                 add(MENU_CAPITALS, if config::capital_options().any() { TF_LBMENUF_CHECKED } else { 0 }, "Tự viết hoa")?;
+                add(MENU_RESTORE, if config::restore_on() { TF_LBMENUF_CHECKED } else { 0 }, "Tự khôi phục từ gõ sai")?;
+                add(MENU_DICTIONARY, if config::dictionary_on() { TF_LBMENUF_CHECKED } else { 0 }, "Từ điển tuỳ chỉnh")?;
                 add(0, TF_LBMENUF_SEPARATOR, "")?;
                 add(MENU_SETTINGS, 0, "Cài đặt…")?;
             }
@@ -289,10 +354,15 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
 
     fn GetIcon(&self) -> Result<HICON> {
         guard("GetIcon", || {
-            let set = match (config::tray_letters(), light_taskbar()) {
-                (false, _) => &V_COLOUR,
-                (true, false) => &V_WHITE,
-                (true, true) => &V_BLACK,
+            // The saved charset, as the tray shows it, even in a console.
+            let legacy = config::output_charset() != "Unicode";
+            let set = match (config::tray_letters(), light_taskbar(), legacy) {
+                (false, _, false) => &V_COLOUR,
+                (false, _, true) => &V_COLOUR_LEGACY,
+                (true, false, false) => &V_WHITE,
+                (true, false, true) => &V_WHITE_LEGACY,
+                (true, true, false) => &V_BLACK,
+                (true, true, true) => &V_BLACK_LEGACY,
             };
             let want = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
             let i = SIZES.iter().position(|&s| s >= want).unwrap_or(SIZES.len() - 1);
@@ -575,5 +645,15 @@ fn show_later(text: String, icon: MESSAGEBOX_STYLE) {
     PENDING.with(|p| *p.borrow_mut() = Some((text, icon)));
     unsafe {
         SetTimer(None, 0, 10, Some(fire));
+    }
+}
+
+/// The charset submenu's label: the charset this app types in. A console
+/// types Unicode whatever is saved; the check mark stays on the saved one.
+fn charset_label(saved: &str) -> String {
+    if config::console_host() && saved != "Unicode" {
+        format!("Bảng mã: Unicode ở dòng lệnh ({saved} ở app khác)")
+    } else {
+        format!("Bảng mã: {saved}")
     }
 }

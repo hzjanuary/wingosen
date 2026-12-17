@@ -297,7 +297,8 @@ fn read_classic_console_remote() -> Option<Option<u32>> {
 /// "VIQR"...), Telex when unset. ModernStyle keeps the Linux option's name and
 /// default: 1 types "hoà", "thuý"; 0 types "hòa", "thúy". W2U and
 /// BracketTransform keep the Linux names and values too (disabled,
-/// non-start, everywhere).
+/// non-start, everywhere). AutoNonVnRestore, on unless 0 as on Linux, gives
+/// back the keys of a word that is not Vietnamese (`rose`, `windows`).
 pub fn typing_settings() -> wingosen_typing::TypingSettings {
     let mut settings = wingosen_typing::TypingSettings::default();
     // string_value lowercases; the core wants the name as it lists it.
@@ -308,11 +309,17 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
         }
     }
     settings.modern_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
+    settings.restore_non_vietnamese = dword_value(&w!("AutoNonVnRestore")) != Some(0);
     if let Some(value) = string_value(&w!("W2U")) {
         match wingosen_typing::w2u_mode(&value) {
             Some(mode) => settings.w2u = mode,
             None => log("W2U not known, keeping the default"),
         }
+    }
+    // Consoles hand text to programs that read Unicode: legacy charsets
+    // would only garble them.
+    if !console_host() {
+        settings.output_charset = output_charset().to_string();
     }
     if let Some(value) = string_value(&w!("BracketTransform")) {
         match wingosen_typing::bracket_mode(&value) {
@@ -366,6 +373,23 @@ pub fn quick_options() -> wingosen_typing::QuickOptions {
 }
 
 /// The input method `typing_settings` types with, as the tray menu marks it.
+/// OutputCharset: Unicode unless it names one of OUTPUT_CHARSETS.
+pub fn output_charset() -> &'static str {
+    string_value(&w!("OutputCharset")).and_then(|name| wingosen_typing::output_charset(&name)).unwrap_or("Unicode")
+}
+
+/// Whether this process hosts consoles (conhost, OpenConsole, Windows
+/// Terminal, ConsoleProcs such as Alacritty), which always get Unicode. A
+/// terminal inside another app (VS Code's) shares that app's charset.
+pub fn console_host() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
+        .is_some_and(|n| matches!(n.as_str(), "conhost.exe" | "openconsole.exe" | "windowsterminal.exe"))
+        // Terminals the service types into as consoles (ConsoleProcs).
+        || listed_console()
+}
+
 pub fn input_method() -> &'static str {
     string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::offered_input_method(&name)).unwrap_or("Telex")
 }
@@ -373,6 +397,16 @@ pub fn input_method() -> &'static str {
 /// Whether macros are on, as `macro_settings` reads it.
 pub fn macros_on() -> bool {
     wingosen_typing::macros_on(dword_value(&w!("Macros")))
+}
+
+/// AutoNonVnRestore, as typing_settings reads it, for the menus.
+pub fn restore_on() -> bool {
+    dword_value(&w!("AutoNonVnRestore")) != Some(0)
+}
+
+/// EnableDictionary, for the menus: on only at 1, as on Linux.
+pub fn dictionary_on() -> bool {
+    dword_value(&w!("EnableDictionary")) == Some(1)
 }
 
 /// CapitalizeMacros: a macro typed with a capital comes out capitalized.
@@ -471,11 +505,30 @@ pub fn load_macros() {
 /// The table's lines; none when the subkey is missing, unreadable or too
 /// large. The text is never logged.
 fn macro_lines() -> Vec<String> {
+    multi_sz(w!("Software\\NgoSen\\Macros"), w!("Table"))
+}
+
+/// DictionaryWords: words counted as Vietnamese on top of the core's list
+/// while EnableDictionary is 1 (off unless 1, as on Linux). A REG_MULTI_SZ in
+/// the main key, which app containers such as Start search read too. The
+/// words are never logged.
+pub fn dictionary_words() -> Vec<String> {
+    if dword_value(&w!("EnableDictionary")) != Some(1) {
+        return Vec::new();
+    }
+    let words = wingosen_typing::dictionary_words(&multi_sz(w!("Software\\NgoSen"), w!("DictionaryWords")));
+    log(&format!("dictionary: {} words added", words.len()));
+    words
+}
+
+/// A REG_MULTI_SZ value of HKCU's `key`; none when missing, unreadable or
+/// too large.
+fn multi_sz(key: windows_core::PCWSTR, value: windows_core::PCWSTR) -> Vec<String> {
     let read = |buf: Option<&mut [u16]>, size: &mut u32| unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\NgoSen\\Macros"),
-            w!("Table"),
+            key,
+            value,
             RRF_RT_REG_MULTI_SZ,
             None,
             buf.map(|b| b.as_mut_ptr().cast()),
@@ -488,7 +541,7 @@ fn macro_lines() -> Vec<String> {
     }
     let units = size as usize / 2;
     if units > MAX_TABLE_UNITS {
-        log("macros: the table is too large, left out");
+        log("a multi-string value is too large, left out");
         return Vec::new();
     }
     // The value may grow between the two reads: room for some more.

@@ -4,7 +4,7 @@ use ngosen_bamboo::typing::{Key, Settings, Typing};
 
 fn main() {
     for (keys, more) in [("vieet", 'j'), ("isue", 'x'), ("tuans", 'x'), ("vieetj", 's')] {
-        let mut t = Typing::new(&Settings::default(), wingosen_typing::lists());
+        let mut t = Typing::new(&Settings::default(), &wingosen_typing::lists());
         for c in keys.chars() {
             t.key(Key::Char(c));
         }
@@ -16,7 +16,7 @@ fn main() {
         t.key(Key::Char(more));
         println!("{keys} -> {commit:?}; reopen -> {reopened:?}; +{more} -> {:?}", t.preedit());
         // The same word rebuilt from text instead.
-        let mut r = Typing::new(&Settings::default(), wingosen_typing::lists());
+        let mut r = Typing::new(&Settings::default(), &wingosen_typing::lists());
         r.rebuild(&word);
         r.key(Key::Char(more));
         println!("   rebuild {word:?} +{more} -> {:?}", r.preedit());

@@ -34,6 +34,11 @@ macro_rules! icon_set {
 static V_COLOUR: [&[u8]; 6] = icon_set!("v");
 static V_WHITE: [&[u8]; 6] = icon_set!("v-white");
 static V_BLACK: [&[u8]; 6] = icon_set!("v-black");
+// The same with an orange dot: a legacy output charset (TCVN3, VNI) is on,
+// which garbles every field but old-font documents if left on.
+static V_COLOUR_LEGACY: [&[u8]; 6] = icon_set!("v-legacy");
+static V_WHITE_LEGACY: [&[u8]; 6] = icon_set!("v-white-legacy");
+static V_BLACK_LEGACY: [&[u8]; 6] = icon_set!("v-black-legacy");
 static E_COLOUR: [&[u8]; 6] = icon_set!("e");
 static E_WHITE: [&[u8]; 6] = icon_set!("e-white");
 static E_BLACK: [&[u8]; 6] = icon_set!("e-black");
@@ -45,13 +50,18 @@ pub struct Look {
     pub letters: bool,
     pub light: bool,
     pub size: i32,
+    /// OutputCharset, read once for the icon and its tip.
+    pub charset: &'static str,
 }
 
 impl Look {
     pub fn now() -> Self {
         let letters = crate::sys::string(windows_core::w!("TrayIcon")).is_some_and(|v| v.eq_ignore_ascii_case("letters"));
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
-        Look { letters, light: letters && crate::sys::light_taskbar(), size }
+        let charset = crate::sys::string(windows_core::w!("OutputCharset"))
+            .and_then(|v| wingosen_typing::output_charset(&v))
+            .unwrap_or("Unicode");
+        Look { letters, light: letters && crate::sys::light_taskbar(), size, charset }
     }
 }
 
@@ -64,10 +74,13 @@ pub struct Pair {
 
 impl Pair {
     pub fn new(look: Look) -> Self {
-        let (v, e) = match (look.letters, look.light) {
-            (false, _) => (&V_COLOUR, &E_COLOUR),
-            (true, false) => (&V_WHITE, &E_WHITE),
-            (true, true) => (&V_BLACK, &E_BLACK),
+        let (v, e) = match (look.letters, look.light, look.charset != "Unicode") {
+            (false, _, false) => (&V_COLOUR, &E_COLOUR),
+            (false, _, true) => (&V_COLOUR_LEGACY, &E_COLOUR),
+            (true, false, false) => (&V_WHITE, &E_WHITE),
+            (true, false, true) => (&V_WHITE_LEGACY, &E_WHITE),
+            (true, true, false) => (&V_BLACK, &E_BLACK),
+            (true, true, true) => (&V_BLACK_LEGACY, &E_BLACK),
         };
         let i = SIZES.iter().position(|&s| s >= look.size).unwrap_or(SIZES.len() - 1);
         let make = |set: &[&[u8]; 6]| unsafe {

@@ -28,7 +28,7 @@ fn the_run_agrees_with_the_core_on_keys_typed_forward() {
     let settings = TypingSettings { raw_after_slash: true, ..TypingSettings::default() };
     let mut raw_seen = 0;
     for keys in strings(&['/', 'd', 'a', '.', '(', ',', '~', ' ', '\t'], 5) {
-        let mut core = Typing::new(&settings, lists());
+        let mut core = Typing::new(&settings, &lists());
         let mut run = SlashRun::default();
         run.read("", true);
         for c in keys.chars() {
