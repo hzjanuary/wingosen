@@ -194,7 +194,7 @@ def _lowriter_prep():
     # belongs to the same process and takes the Escape.
     # Windows 10's taskbar sits along the bottom, under the status bar: a
     # click at the very bottom would start the app pinned there.
-    _front('soffice.bin', (0.5, 0.935 if vm.DOMAIN == 'win10' else 0.99))
+    _front('soffice.bin', (0.5, 0.935 if vm.windows_build() < 22000 else 0.99))
     key('ESC')
     time.sleep(1)
 
