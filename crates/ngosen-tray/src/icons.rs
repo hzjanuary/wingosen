@@ -50,18 +50,18 @@ pub struct Look {
     pub letters: bool,
     pub light: bool,
     pub size: i32,
-    /// OutputCharset is not Unicode.
-    pub legacy: bool,
+    /// OutputCharset, read once for the icon and its tip.
+    pub charset: &'static str,
 }
 
 impl Look {
     pub fn now() -> Self {
         let letters = crate::sys::string(windows_core::w!("TrayIcon")).is_some_and(|v| v.eq_ignore_ascii_case("letters"));
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
-        let legacy = crate::sys::string(windows_core::w!("OutputCharset"))
+        let charset = crate::sys::string(windows_core::w!("OutputCharset"))
             .and_then(|v| wingosen_typing::output_charset(&v))
-            .is_some_and(|c| c != "Unicode");
-        Look { letters, light: letters && crate::sys::light_taskbar(), size, legacy }
+            .unwrap_or("Unicode");
+        Look { letters, light: letters && crate::sys::light_taskbar(), size, charset }
     }
 }
 
@@ -74,7 +74,7 @@ pub struct Pair {
 
 impl Pair {
     pub fn new(look: Look) -> Self {
-        let (v, e) = match (look.letters, look.light, look.legacy) {
+        let (v, e) = match (look.letters, look.light, look.charset != "Unicode") {
             (false, _, false) => (&V_COLOUR, &E_COLOUR),
             (false, _, true) => (&V_COLOUR_LEGACY, &E_COLOUR),
             (true, false, false) => (&V_WHITE, &E_WHITE),

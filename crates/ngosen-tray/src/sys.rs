@@ -48,7 +48,7 @@ pub fn watch_settings(changed: impl Fn() + Send + 'static) {
     };
     use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
-    std::thread::spawn(move || {
+    std::thread::spawn(move || loop {
         let mut key = HKEY::default();
         let opened = unsafe {
             RegCreateKeyExW(HKEY_CURRENT_USER, OURS, None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_NOTIFY, None, &mut key, None)
@@ -72,6 +72,8 @@ pub fn watch_settings(changed: impl Fn() + Send + 'static) {
         }
         let _ = unsafe { CloseHandle(event) };
         let _ = unsafe { RegCloseKey(key) };
+        // The key was deleted (settings reset by hand): watch the new one.
+        std::thread::sleep(std::time::Duration::from_secs(1));
     });
 }
 

@@ -261,6 +261,7 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
         guard("GetTooltipString", || {
             Ok(match config::output_charset() {
                 "Unicode" => BSTR::from("Ngó Sen"),
+                legacy if config::console_host() => BSTR::from(format!("Ngó Sen, Unicode ở dòng lệnh ({legacy} ở app khác)")),
                 legacy => BSTR::from(format!("Ngó Sen, bảng mã {legacy}")),
             })
         })

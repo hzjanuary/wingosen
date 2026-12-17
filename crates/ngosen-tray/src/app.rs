@@ -410,12 +410,13 @@ impl App {
     }
 
     fn set_icon(&mut self, on: bool) {
-        // The dot on the V says a legacy charset is on; the tip names it.
-        let charset = sys::string(w!("OutputCharset")).and_then(|v| wingosen_typing::output_charset(&v)).unwrap_or("Unicode");
+        let Some(pair) = &self.icons else { return };
+        // The dot on the V says a legacy charset is on; the tip names the
+        // same reading of it.
+        let charset = pair.look.charset;
         if self.shown == Some((on, charset)) {
             return;
         }
-        let Some(pair) = &self.icons else { return };
         let mut data = self.data();
         data.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.hIcon = if on { pair.v } else { pair.e };
