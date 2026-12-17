@@ -4,7 +4,7 @@ Delta on top of the workspace `AGENTS.md`.
 
 ## Commands
 
-- Tests (Linux): `cargo test -p wingosen-typing`
+- Tests (Linux): `cargo test -p wingosen-typing -p ngosen-tray`
 - Windows DLL: `tools/build/build.sh x64`; test package: `tools/package.sh`
 - `wingosen-tsf` only compiles for Windows targets; `cargo check` on Linux skips it.
 

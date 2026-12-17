@@ -133,8 +133,12 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   the installer again. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
   its size, and "Chép thông tin máy" (the one primary button on the page).
 - Giới thiệu: icon at 64px beside the wordmark, version with the build day, one line on what it
-  is; cards for the website and for reporting a problem (Messenger, with the same copy button);
-  credits; the licence line in secondary text.
+  is; while the tray's last check found a newer release (UpdateLatest above the running version),
+  a card "Đã có Ngó Sen <version>" with "Tải về" (the one primary button on the page, opening that
+  release's page, built from the numbers); cards for the website, for "Báo khi có bản mới"
+  (UpdateCheck, on by default; its line says what GitHub sees; disabled with a line saying so when
+  HKLM\SOFTWARE\NgoSen UpdateCheck is 0) and for reporting a problem (Messenger, with the same copy
+  button); credits; the licence line in secondary text.
 
 ## Keyboard
 
@@ -148,8 +152,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
   Xoá; Chuyển mã: Từ bảng mã, Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
   Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
-  tra lại, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Mở website, Chép thông tin
-  máy, Mở Messenger). Cards are not stops.
+  tra lại, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
+  Báo khi có bản mới, Chép thông tin máy, Mở Messenger). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
 - Phím chuyển Anh/Việt is a fixed list (Ctrl+Shift, Alt+Z, Ctrl+Space, none), not a key recorder;
   the line under it names the apps that lose the chosen key.
@@ -177,3 +181,10 @@ field, and picks one of the three (`--menu-set OutputCharset`). An app opened be
 does not read AutoNonVnRestore: the switch reaches it once it is opened again.
 An input method from before the merge, still loaded in an app opened before an upgrade, sends the
 two setting names instead; each flips its own value as it did then.
+
+The tray program asks GitHub for the latest release at most once a day (two minutes after start at
+the earliest, looked at on window changes, a failed check again after an hour), from a short-lived
+copy of itself so the copy that runs all day never loads WinHTTP. A newer release is told once, as
+a notification from the tray icon that opens its page; until the user installs it, the tray menu
+starts with "Đã có bản <version>, tải về…". The tray keeps UpdateLastCheck, UpdateLatest and
+UpdateAnnounced beside the settings (not in keys.tsv); uninstalling removes them.

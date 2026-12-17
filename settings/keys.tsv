@@ -35,3 +35,5 @@ ConvertCase	dword	0	0|1|2|3|4
 ConvertStripDiacritics	dword	0	1|0
 ConvertHotkey	string	off	off|ctrl+shift+f9|ctrl+alt+f9
 Log	dword	0	0|1|2
+# Read by the tray program, not the input method (crates/ngosen-tray/src/app.rs).
+UpdateCheck	dword	1	1|0
