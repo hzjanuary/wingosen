@@ -28,6 +28,136 @@ fn string_at(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]))
 }
 
+/// Where Windows 11 keeps each notification-area icon's place: one subkey
+/// per program, ExecutablePath (Program Files written as its folder GUID)
+/// and IsPromoted, present once the user moved the icon either way.
+const ICON_SETTINGS: PCWSTR = w!("Control Panel\\NotifyIconSettings");
+
+/// Puts this program's icon on the taskbar instead of behind the overflow
+/// arrow, unless the user already placed it. Some(true) done or nothing to
+/// do, Some(false) the entry is not there yet (Explorer writes it after the
+/// icon is added), None it cannot be read.
+pub fn show_icon_on_taskbar() -> Option<bool> {
+    use windows::Win32::System::Registry::{
+        HKEY, KEY_READ, KEY_SET_VALUE, REG_DWORD, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegSetValueExW,
+    };
+    use windows_core::PWSTR;
+    let mut root = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, ICON_SETTINGS, None, KEY_READ, &mut root) }.is_err() {
+        return None;
+    }
+    let Some(own) = std::env::current_exe().ok().map(|p| p.to_string_lossy().to_lowercase()) else {
+        return None;
+    };
+    let mut found = false;
+    let mut index = 0u32;
+    loop {
+        let mut name = [0u16; 64];
+        let mut len = name.len() as u32;
+        let rc = unsafe {
+            RegEnumKeyExW(root, index, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None)
+        };
+        if rc.is_err() {
+            break;
+        }
+        index += 1;
+        let sub = format!("Control Panel\\NotifyIconSettings\\{}", String::from_utf16_lossy(&name[..len as usize]));
+        let sub_w = HSTRING::from(sub.as_str());
+        let path = string_at(HKEY_CURRENT_USER, PCWSTR(sub_w.as_ptr()), w!("ExecutablePath")).unwrap_or_default();
+        // Another copy's entry (a test build) must not stand for this one.
+        if expand_known_folder(&path).to_lowercase() != own {
+            continue;
+        }
+        if dword_at(HKEY_CURRENT_USER, PCWSTR(sub_w.as_ptr()), w!("IsPromoted")).is_some() {
+            found = true;
+            continue;
+        }
+        let mut key = HKEY::default();
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub_w.as_ptr()), None, KEY_SET_VALUE, &mut key) }.is_ok() {
+            let one = 1u32.to_ne_bytes();
+            found |= unsafe { RegSetValueExW(key, w!("IsPromoted"), None, REG_DWORD, Some(&one)) }.is_ok();
+            unsafe {
+                let _ = RegCloseKey(key);
+            }
+        }
+    }
+    unsafe {
+        let _ = RegCloseKey(root);
+    }
+    Some(found)
+}
+
+/// Whether the user's language list holds the plain "Vietnamese - US
+/// keyboard" (042A:00000409). Windows 11 can add it on its own after a
+/// restart (as keymanapp/keyman#15507 sees for other TSF input methods).
+pub fn plain_vietnamese_listed() -> bool {
+    use windows::Win32::System::Registry::RRF_RT_ANY;
+    let mut buf = [0u8; 8];
+    read(
+        HKEY_CURRENT_USER,
+        w!("Control Panel\\International\\User Profile\\vi"),
+        w!("042A:00000409"),
+        RRF_RT_ANY,
+        &mut buf,
+    )
+    .is_some()
+}
+
+/// Takes the plain Vietnamese keyboard out of the language list the way the
+/// installer does, only while Ngo Sen stays in the list and the entry is not
+/// the user's default. Not saved for uninstall to put back: Windows adds it
+/// on its own, and putting it back would keep the language Ngo Sen added.
+/// Runs PowerShell hidden; does not wait for it.
+pub fn remove_plain_vietnamese() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const SCRIPT: &str = "$l = Get-WinUserLanguageList; \
+        $vi = $l | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1; \
+        $ngosen = '042A:{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'; \
+        $default = [string](Get-ItemProperty 'HKCU:\\Control Panel\\International\\User Profile' -ErrorAction SilentlyContinue).InputMethodOverride; \
+        if ($vi -and ($vi.InputMethodTips -icontains $ngosen) -and ($vi.InputMethodTips -icontains '042A:00000409') -and ($default -ine '042A:00000409')) { \
+        foreach ($t in @($vi.InputMethodTips | Where-Object { $_ -ieq '042A:00000409' })) { [void]$vi.InputMethodTips.Remove($t) }; \
+        Set-WinUserLanguageList $l -Force }";
+    let Ok(root) = std::env::var("SystemRoot") else { return false };
+    let exe = std::path::Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    std::process::Command::new(exe)
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .is_ok()
+}
+
+/// Whether the user picked the plain Vietnamese keyboard as the default.
+pub fn plain_vietnamese_default() -> bool {
+    string_at(HKEY_CURRENT_USER, w!("Control Panel\\International\\User Profile"), w!("InputMethodOverride"))
+        .is_some_and(|d| d.eq_ignore_ascii_case("042A:00000409"))
+}
+
+/// Explorer writes Program Files as its known-folder GUID in ExecutablePath.
+fn expand_known_folder(path: &str) -> String {
+    const FOLDERS: [(&str, &str); 2] = [
+        ("{6D809377-6AF0-444B-8957-A3773F02200E}", "ProgramFiles"),
+        ("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", "ProgramFiles(x86)"),
+    ];
+    for (guid, var) in FOLDERS {
+        if let Some(rest) = path.strip_prefix(guid)
+            && let Ok(dir) = std::env::var(var)
+        {
+            return format!("{dir}{rest}");
+        }
+    }
+    path.to_string()
+}
+
+/// Writes a DWORD under HKCU\Software\NgoSen.
+pub fn set_dword(name: PCWSTR, value: u32) {
+    use windows::Win32::System::Registry::{REG_DWORD, RegSetKeyValueW};
+    let bytes = value.to_ne_bytes();
+    let _ = unsafe {
+        RegSetKeyValueW(HKEY_CURRENT_USER, OURS, name, REG_DWORD.0, Some(bytes.as_ptr().cast()), bytes.len() as u32)
+    };
+}
+
 /// A DWORD from HKCU\Software\NgoSen, where the settings window saves.
 pub fn dword(name: PCWSTR) -> Option<u32> {
     dword_at(HKEY_CURRENT_USER, OURS, name)

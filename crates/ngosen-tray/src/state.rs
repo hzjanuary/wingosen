@@ -13,6 +13,13 @@ pub const HKL_PLAIN: u32 = 0x0409_042A;
 /// Past this many threads, the ones that ended are let go.
 pub const PRUNE_AT: usize = 256;
 
+/// A thread's report, and whether it came from the thread asked about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Report {
+    pub on: bool,
+    pub own: bool,
+}
+
 #[derive(Default)]
 pub struct Threads {
     map: HashMap<u32, Entry>,
@@ -36,11 +43,21 @@ impl Threads {
     /// Notepad runs Ngo Sen on several threads and the one that reports a
     /// switch is not the focused one, whose own last report is stale (seen on
     /// the VM). The thread's own report only when the process is unknown.
+    #[cfg(test)]
     pub fn lookup(&self, tid: u32, pid: u32) -> Option<bool> {
+        self.latest(tid, pid).map(|r| r.on)
+    }
+
+    /// As `lookup`, with whether the report came from `tid` itself.
+    pub fn latest(&self, tid: u32, pid: u32) -> Option<Report> {
         if pid == 0 {
-            return self.map.get(&tid).map(|e| e.on);
+            return self.map.get(&tid).map(|e| Report { on: e.on, own: true });
         }
-        self.map.values().filter(|e| e.pid == pid).max_by_key(|e| e.seq).map(|e| e.on)
+        self.map
+            .iter()
+            .filter(|(_, e)| e.pid == pid)
+            .max_by_key(|(_, e)| e.seq)
+            .map(|(&t, e)| Report { on: e.on, own: t == tid })
     }
 
     pub fn len(&self) -> usize {
@@ -56,16 +73,35 @@ impl Threads {
 
 /// Whether the icon shows V: what the DLL reported, else whether the
 /// keyboard is the layout Ngo Sen runs over (Windows' own Vietnamese
-/// keyboard, 042A042A, is not Ngo Sen).
-pub fn shows_on(known: Option<bool>, hkl: u32) -> bool {
-    known.unwrap_or(hkl == HKL_PLAIN)
+/// keyboard, 042A042A, is not Ngo Sen). Never on a keyboard of another
+/// language when the report is the focused thread's own: the DLL does not
+/// always report off when the keyboard is switched away, and its last "on"
+/// would keep the icon at V in English. Another thread's report is kept: in
+/// Windows 11 Notepad the thread Ngo Sen starts on reports while the focused
+/// one still has the English layout (seen on the VM).
+pub fn shows_on(known: Option<Report>, hkl: u32) -> bool {
+    match known {
+        Some(Report { on, own: true }) => on && (hkl & 0xFFFF) as u16 == LANG_VI,
+        Some(Report { on, own: false }) => on,
+        None => hkl == HKL_PLAIN,
+    }
 }
 
-/// Whether Windows 10 typed with its extra "Vietnamese - US keyboard" entry:
-/// a Vietnamese keyboard without Ngo Sen on. That entry types plain English
-/// letters under a VIE label, so it is moved back to Ngo Sen.
-pub fn on_plain_vietnamese(win10: bool, known: Option<bool>, hkl: u32) -> bool {
-    win10 && hkl == HKL_PLAIN && known != Some(true)
+/// Whether the extra "Vietnamese - US keyboard" entry is in use: a
+/// Vietnamese keyboard without Ngo Sen on. Windows 10 always lists it and
+/// Windows 11 sometimes; it types plain English letters under a VIE label,
+/// so it is moved back to Ngo Sen.
+pub fn on_plain_vietnamese(known: Option<bool>, hkl: u32) -> bool {
+    hkl == HKL_PLAIN && known != Some(true)
+}
+
+/// Where the plain Vietnamese entry is left for: the other keyboard only
+/// when the user came from Ngo Sen in this app and the app reported Ngo Sen
+/// off (from any of its threads: Notepad reports from another one); Ngo Sen
+/// otherwise, which runs over the same layout, so a missing report never
+/// switches the user away.
+pub fn leave_plain_for_ngosen(on_before: bool, report: Option<Report>) -> bool {
+    !(on_before && report.is_some_and(|r| !r.on))
 }
 
 #[cfg(test)]
@@ -98,23 +134,48 @@ mod tests {
     }
 
     #[test]
+    fn latest_says_whose_report() {
+        let mut t = Threads::default();
+        t.set(10, 1, true);
+        assert_eq!(t.latest(10, 1), Some(Report { on: true, own: true }));
+        assert_eq!(t.latest(11, 1), Some(Report { on: true, own: false }));
+        assert_eq!(t.latest(10, 0), Some(Report { on: true, own: true }));
+    }
+
+    #[test]
     fn icon() {
-        assert!(shows_on(Some(true), 0x0409_0409));
-        assert!(!shows_on(Some(false), HKL_PLAIN));
+        let own = |on| Some(Report { on, own: true });
+        let other = |on| Some(Report { on, own: false });
+        assert!(shows_on(own(true), HKL_PLAIN));
+        // The focused thread's report left from before a switch to English.
+        assert!(!shows_on(own(true), 0x0409_0409));
+        // Another thread's fresh report, the focused thread not switched yet.
+        assert!(shows_on(other(true), 0x0409_0409));
+        assert!(!shows_on(own(false), HKL_PLAIN));
+        assert!(!shows_on(other(false), HKL_PLAIN));
         assert!(shows_on(None, HKL_PLAIN));
         assert!(!shows_on(None, 0x0409_0409));
         assert!(!shows_on(None, 0x042A_042A));
     }
 
     #[test]
-    fn fix_up_only_on_windows_10_vietnamese_without_ngo_sen() {
-        assert!(on_plain_vietnamese(true, Some(false), HKL_PLAIN));
-        assert!(on_plain_vietnamese(true, None, HKL_PLAIN));
-        assert!(!on_plain_vietnamese(true, Some(true), HKL_PLAIN));
+    fn plain_entry_left_the_way_the_user_went() {
+        let off_own = Some(Report { on: false, own: true });
+        assert!(leave_plain_for_ngosen(false, off_own));
+        assert!(!leave_plain_for_ngosen(true, off_own));
+        assert!(!leave_plain_for_ngosen(true, Some(Report { on: false, own: false })));
+        // No report yet: back to Ngo Sen, never away.
+        assert!(leave_plain_for_ngosen(true, None));
+    }
+
+    #[test]
+    fn fix_up_only_on_vietnamese_without_ngo_sen() {
+        assert!(on_plain_vietnamese(Some(false), HKL_PLAIN));
+        assert!(on_plain_vietnamese(None, HKL_PLAIN));
+        assert!(!on_plain_vietnamese(Some(true), HKL_PLAIN));
         // English (Ctrl+Shift) is left alone.
-        assert!(!on_plain_vietnamese(true, Some(false), 0x0409_0409));
+        assert!(!on_plain_vietnamese(Some(false), 0x0409_0409));
         // So is Windows' own Vietnamese keyboard, picked on purpose.
-        assert!(!on_plain_vietnamese(true, Some(false), 0x042A_042A));
-        assert!(!on_plain_vietnamese(false, Some(false), HKL_PLAIN));
+        assert!(!on_plain_vietnamese(Some(false), 0x042A_042A));
     }
 }

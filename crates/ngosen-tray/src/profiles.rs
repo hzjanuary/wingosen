@@ -37,8 +37,9 @@ pub fn activate_ngosen() -> Result<()> {
 }
 
 /// Switches to the user's first keyboard in another language, US English
-/// first: the one Ctrl+Shift would reach. None when there is none.
-pub fn activate_other() -> Result<bool> {
+/// first: the one Ctrl+Shift would reach. Gives its layout, for the caller
+/// to ask the app as well; None when there is none.
+pub fn activate_other() -> Result<Option<HKL>> {
     let mgr = manager()?;
     let profiles = unsafe { mgr.EnumProfiles(0)? };
     let mut best: Option<TF_INPUTPROCESSORPROFILE> = None;
@@ -60,7 +61,7 @@ pub fn activate_other() -> Result<bool> {
             best = Some(p);
         }
     }
-    let Some(p) = best else { return Ok(false) };
+    let Some(p) = best else { return Ok(None) };
     unsafe { mgr.ActivateProfile(p.dwProfileType, p.langid, &p.clsid, &p.guidProfile, p.hkl, FLAGS)? };
-    Ok(true)
+    Ok(Some(p.hkl))
 }
