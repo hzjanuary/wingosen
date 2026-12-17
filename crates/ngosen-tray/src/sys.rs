@@ -103,16 +103,22 @@ pub fn plain_vietnamese_listed() -> bool {
     .is_some()
 }
 
-/// Takes the plain Vietnamese keyboard out of the language list, the way
-/// the installer edits it (Set-WinUserLanguageList), and only while Ngo Sen
-/// stays in the list. Runs PowerShell hidden; does not wait for it.
+/// Takes the plain Vietnamese keyboard out of the language list the way the
+/// installer does: only while Ngo Sen stays in the list and the entry is not
+/// the user's default, saved first in the list uninstall puts back. Runs
+/// PowerShell hidden; does not wait for it.
 pub fn remove_plain_vietnamese() -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const SCRIPT: &str = "$l = Get-WinUserLanguageList; \
         $vi = $l | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1; \
         $ngosen = '042A:{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'; \
-        if ($vi -and ($vi.InputMethodTips -icontains $ngosen) -and ($vi.InputMethodTips -icontains '042A:00000409')) { \
+        $default = [string](Get-ItemProperty 'HKCU:\\Control Panel\\International\\User Profile' -ErrorAction SilentlyContinue).InputMethodOverride; \
+        if ($vi -and ($vi.InputMethodTips -icontains $ngosen) -and ($vi.InputMethodTips -icontains '042A:00000409') -and ($default -ine '042A:00000409')) { \
+        $key = 'HKCU:\\Software\\NgoSen\\WindowsInputMethods'; \
+        if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }; \
+        $saved = @((Get-ItemProperty $key -ErrorAction SilentlyContinue).Removed | Where-Object { $_ }); \
+        if ($saved -inotcontains '042A:00000409') { Set-ItemProperty $key 'Removed' ([string[]]($saved + '042A:00000409')) -Type MultiString }; \
         foreach ($t in @($vi.InputMethodTips | Where-Object { $_ -ieq '042A:00000409' })) { [void]$vi.InputMethodTips.Remove($t) }; \
         Set-WinUserLanguageList $l -Force }";
     let Ok(root) = std::env::var("SystemRoot") else { return false };

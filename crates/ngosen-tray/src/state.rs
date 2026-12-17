@@ -43,6 +43,7 @@ impl Threads {
     /// Notepad runs Ngo Sen on several threads and the one that reports a
     /// switch is not the focused one, whose own last report is stale (seen on
     /// the VM). The thread's own report only when the process is unknown.
+    #[cfg(test)]
     pub fn lookup(&self, tid: u32, pid: u32) -> Option<bool> {
         self.latest(tid, pid).map(|r| r.on)
     }
@@ -94,10 +95,12 @@ pub fn on_plain_vietnamese(known: Option<bool>, hkl: u32) -> bool {
     hkl == HKL_PLAIN && known != Some(true)
 }
 
-/// Where the plain Vietnamese entry is left for: Ngo Sen when the user came
-/// from another keyboard, the other keyboard when they came from Ngo Sen.
-pub fn leave_plain_for_ngosen(on_before: bool) -> bool {
-    !on_before
+/// Where the plain Vietnamese entry is left for: the other keyboard only
+/// when the user came from Ngo Sen in this app and the focused thread itself
+/// reported Ngo Sen off (Ngo Sen runs over the same layout, so the layout
+/// alone does not tell the entry apart); Ngo Sen otherwise.
+pub fn leave_plain_for_ngosen(on_before: bool, report: Option<Report>) -> bool {
+    !(on_before && report == Some(Report { on: false, own: true }))
 }
 
 #[cfg(test)]
@@ -156,8 +159,12 @@ mod tests {
 
     #[test]
     fn plain_entry_left_the_way_the_user_went() {
-        assert!(leave_plain_for_ngosen(false));
-        assert!(!leave_plain_for_ngosen(true));
+        let off_own = Some(Report { on: false, own: true });
+        assert!(leave_plain_for_ngosen(false, off_own));
+        assert!(!leave_plain_for_ngosen(true, off_own));
+        // No report yet, or another thread's: back to Ngo Sen, never away.
+        assert!(leave_plain_for_ngosen(true, None));
+        assert!(leave_plain_for_ngosen(true, Some(Report { on: false, own: false })));
     }
 
     #[test]

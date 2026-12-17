@@ -418,14 +418,14 @@ impl App {
     /// The field typed in: the focused window's thread in the last app
     /// window (not the taskbar a click just brought forward), and its
     /// keyboard layout.
-    fn field(&self) -> (u32, u32, u32) {
+    fn field(&self) -> (u32, u32, u32, HWND) {
         // The window in front, when it is the app's: the remembered one may be
         // another window of it that was briefly in front (Windows 11 Notepad,
         // whose focus then sits on another thread; seen on the VM).
         let front = unsafe { GetForegroundWindow() };
         let mut front_pid = 0u32;
         unsafe { GetWindowThreadProcessId(front, Some(&mut front_pid)) };
-        let fg = if !front.0.is_null() && front_pid == self.fg_pid {
+        let fg = if !front.0.is_null() && front_pid == self.fg_pid && !shell_window(front) {
             front
         } else if unsafe { IsWindow(Some(self.last_app)) }.as_bool() {
             self.last_app
@@ -440,7 +440,7 @@ impl App {
             tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
         }
         let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
-        (tid, pid, hkl)
+        (tid, pid, hkl, fg)
     }
 
     /// Shows the field's state; `relook` redraws the icons first.
@@ -455,7 +455,7 @@ impl App {
                 self.shown = None;
             }
         }
-        let (tid, pid, hkl) = self.field();
+        let (tid, pid, hkl, _) = self.field();
         let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
         let known = report.map(|r| r.on);
         let on = state::shows_on(report, hkl);
@@ -502,6 +502,10 @@ impl App {
             return;
         }
         self.last_app = hwnd;
+        if pid != self.fg_pid {
+            // Where the user came from counts only within one app.
+            self.on_before_plain = false;
+        }
         self.fg_pid = pid;
         self.tried = false;
         if self.threads.len() > state::PRUNE_AT {
@@ -541,8 +545,9 @@ impl App {
         if self.tried {
             return;
         }
-        let (tid, pid, hkl) = self.field();
-        let known = if pid == self.fg_pid { self.threads.lookup(tid, pid) } else { None };
+        let (tid, pid, hkl, window) = self.field();
+        let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
+        let known = report.map(|r| r.on);
         if !state::on_plain_vietnamese(known, hkl) {
             return;
         }
@@ -550,7 +555,7 @@ impl App {
         // Win+Space and Ctrl+Shift pass the entry on their way round: from
         // Ngo Sen it goes on to the other keyboard, or Ngo Sen could never be
         // left when the entry follows it (Windows 11 lists it there).
-        if state::leave_plain_for_ngosen(self.on_before_plain) {
+        if state::leave_plain_for_ngosen(self.on_before_plain, report) {
             let done = profiles::activate_ngosen();
             sys::log(&format!("tray: plain Vietnamese keyboard, back to Ngo Sen: {done:?}"));
         } else {
@@ -558,7 +563,7 @@ impl App {
             if let Ok(Some(hkl)) = done
                 && !hkl.is_invalid()
             {
-                ask_field(self.last_app, hkl);
+                ask_field(window, hkl);
             }
             sys::log(&format!("tray: plain Vietnamese keyboard, on to the other keyboard: {done:?}"));
         }
