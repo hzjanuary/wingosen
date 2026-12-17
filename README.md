@@ -34,8 +34,6 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 - **Tiện cho việc hằng ngày:** gõ tắt, tự bung chữ viết tắt khi chat (`ko` → `không`, `dc` → `được`) và chuyển mã (`TCVN3`, `VNI Windows`… → `Unicode`).
 - **Dễ cấu hình:** thay đổi được lưu và áp dụng ngay, có ô gõ thử và trang **Kiểm tra máy** để phát hiện xung đột với bộ gõ khác.
 
-> *Lưu ý: đây là các bản thử nghiệm (test) cho Windows 10 và 11 (64-bit).*
-
 ## Mục lục
 
 - [✨ Tính năng nổi bật](#tinh-nang)
@@ -169,7 +167,7 @@ tools/package.sh                # cả hai DLL, cửa sổ cài đặt và scrip
 - `crates/wingosen-tsf`: DLL TSF (chỉ cho Windows).
 - `crates/ngosen-tray`: chương trình nền nhỏ giữ biểu tượng `V` / `E`, đưa Windows 10 về Ngó Sen và cảnh báo bộ gõ khác đang chạy.
 - `settings/`: cửa sổ cài đặt (WPF, .NET Framework 4.8).
-- `installer/`: các script cài đặt/gỡ cài đặt cho bản test.
+- `installer/`: các script cài đặt/gỡ cài đặt.
 - `tools/build/`: các container biên dịch chéo DLL bằng llvm-mingw và build cửa sổ cài đặt bằng .NET SDK.
 - `tools/vmtest/`, `crates/vmtest-probe`: bộ đo kiểm cho máy ảo Windows.
 
