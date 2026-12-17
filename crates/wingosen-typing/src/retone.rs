@@ -1,0 +1,149 @@
+//! A tone key typed with the caret inside a word (`nh|anh` and `s`): the
+//! whole word takes the tone, as Ngó Sen on Linux does after a click into a
+//! word. Only a change of tone mark counts: a key that would change a letter
+//! (`aa`, `w`, `dd`) or leave the word unread is inserted as typed.
+
+use ngosen_bamboo::typing::{Key, Typing};
+
+use crate::{MAX_WORD_CHARS, lists, settings};
+
+/// The vowels with their five tone marks, the base vowel first.
+const TONED: [&str; 24] = [
+    "aàáảãạ", "ăằắẳẵặ", "âầấẩẫậ", "eèéẻẽẹ", "êềếểễệ", "iìíỉĩị", "oòóỏõọ", "ôồốổỗộ", "ơờớởỡợ", "uùúủũụ",
+    "ưừứửữự", "yỳýỷỹỵ", "AÀÁẢÃẠ", "ĂẰẮẲẴẶ", "ÂẦẤẨẪẬ", "EÈÉẺẼẸ", "ÊỀẾỂỄỆ", "IÌÍỈĨỊ", "OÒÓỎÕỌ", "ÔỒỐỔỖỘ",
+    "ƠỜỚỞỠỢ", "UÙÚỦŨỤ", "ƯỪỨỬỮỰ", "YỲÝỶỸỴ",
+];
+
+fn toneless(c: char) -> char {
+    TONED.iter().find(|row| row.contains(c)).and_then(|row| row.chars().next()).unwrap_or(c)
+}
+
+/// `word` without its tone mark, letters otherwise as they are.
+fn without_tone(word: &str) -> String {
+    word.chars().map(toneless).collect()
+}
+
+/// The word `key` gives typed onto `word`, when that changes only its tone
+/// mark: `nhanh` and `s` give `nhánh`, `nhánh` and `z` give `nhanh`. None
+/// for a key the word takes as a letter, a word the engine does not read as
+/// written, and output in a legacy charset, whose letters are not one
+/// character each. The word is typed in an engine of its own, with no
+/// abbreviations or learning, and ended with Space, so a word that Space
+/// restores to its keys is not taken either.
+pub fn retone_in_word(word: &str, key: char) -> Option<String> {
+    if word.is_empty() || word.chars().count() > MAX_WORD_CHARS || !key.is_ascii_alphabetic() {
+        return None;
+    }
+    let settings = settings();
+    if settings.output_charset != "Unicode" {
+        return None;
+    }
+    let mut t = Typing::new(&settings, &lists::lists());
+    t.rebuild(word);
+    if t.preedit() != word {
+        return None;
+    }
+    t.key(Key::Char(key));
+    t.key(Key::Char(' '));
+    let mut out = t.take_commit();
+    if out.ends_with(' ') {
+        out.pop();
+    } else {
+        // Space was left to the field: the word is what the engine shows.
+        out = t.preedit().to_owned();
+    }
+    (out != word && out.chars().count() == word.chars().count() && without_tone(&out) == without_tone(word)).then_some(out)
+}
+
+/// A word retoned in place, kept so that the same key again takes it back
+/// and types the letter, as Ngó Sen on Linux does: `nh|anh` and `s` give
+/// `nh|ánh`, `s` again gives `nhs|anh`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retoned {
+    pub key: char,
+    /// The word before the key.
+    pub old: String,
+    /// The word as the key left it.
+    pub new: String,
+    /// Characters of the word before the caret.
+    pub caret: usize,
+}
+
+impl Retoned {
+    /// What `key` does to `word`, with `caret` characters before the caret,
+    /// right after this retone: the old word with the key's letter at the
+    /// caret, or None when that is not this word or key.
+    pub fn again(&self, key: char, word: &str, caret: usize) -> Option<String> {
+        if !key.eq_ignore_ascii_case(&self.key) || word != self.new || caret != self.caret {
+            return None;
+        }
+        let at = self.old.char_indices().nth(caret).map_or(self.old.len(), |(i, _)| i);
+        Some(format!("{}{key}{}", &self.old[..at], &self.old[at..]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tone_key_retones_the_word() {
+        assert_eq!(retone_in_word("nhanh", 's').as_deref(), Some("nhánh"));
+        assert_eq!(retone_in_word("tôi", 'j').as_deref(), Some("tội"));
+        assert_eq!(retone_in_word("lam", 'f').as_deref(), Some("làm"));
+        // Space ends the word, and a word that is not one goes back to its keys.
+        assert_eq!(retone_in_word("toi", 'j'), None);
+        assert_eq!(retone_in_word("viêt", 'j').as_deref(), Some("việt"));
+        assert_eq!(retone_in_word("NHANH", 'S').as_deref(), Some("NHÁNH"));
+        assert_eq!(retone_in_word("Nhanh", 's').as_deref(), Some("Nhánh"));
+        assert_eq!(retone_in_word("đang", 'f').as_deref(), Some("đàng"));
+    }
+
+    #[test]
+    fn another_tone_replaces_the_one_there() {
+        assert_eq!(retone_in_word("nhánh", 'f').as_deref(), Some("nhành"));
+        assert_eq!(retone_in_word("nhánh", 'z').as_deref(), Some("nhanh"));
+    }
+
+    #[test]
+    fn keys_that_change_letters_are_letters() {
+        for (word, key) in [("nhanh", 'a'), ("nhanh", 'w'), ("dang", 'd'), ("tieng", 'e'), ("nhanh", 'z'), ("nhanh", 'k')] {
+            assert_eq!(retone_in_word(word, key), None, "{word} + {key}");
+        }
+    }
+
+    #[test]
+    fn the_same_tone_again_is_a_letter() {
+        assert_eq!(retone_in_word("nhánh", 's'), None);
+    }
+
+    #[test]
+    fn words_that_are_not_vietnamese_stay() {
+        for word in ["test", "nhsanh", "abc", "string"] {
+            assert_eq!(retone_in_word(word, 's'), None, "{word}");
+        }
+    }
+
+    #[test]
+    fn non_letters_never_retone() {
+        assert_eq!(retone_in_word("nhanh", '1'), None);
+        assert_eq!(retone_in_word("", 's'), None);
+    }
+
+    #[test]
+    fn tones_are_read_off_each_vowel() {
+        assert_eq!(without_tone("Nhánh Việt ĐƯỢC"), "Nhanh Viêt ĐƯƠC");
+    }
+
+    #[test]
+    fn the_same_key_again_takes_the_tone_back() {
+        let r = Retoned { key: 's', old: "nhanh".into(), new: "nhánh".into(), caret: 2 };
+        assert_eq!(r.again('s', "nhánh", 2).as_deref(), Some("nhsanh"));
+        assert_eq!(r.again('S', "nhánh", 2).as_deref(), Some("nhSanh"));
+        assert_eq!(r.again('f', "nhánh", 2), None);
+        assert_eq!(r.again('s', "nhánh", 3), None);
+        assert_eq!(r.again('s', "nhành", 2), None);
+        let end = Retoned { key: 'j', old: "toi".into(), new: "tọi".into(), caret: 3 };
+        assert_eq!(end.again('j', "tọi", 3).as_deref(), Some("toij"));
+    }
+}

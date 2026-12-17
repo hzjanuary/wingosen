@@ -1,8 +1,8 @@
 //! The conversion key in Word: the letters that change are replaced where
 //! they stand, through TSF, so each keeps its own style; Word undoes them in
 //! one step. A paste through the clipboard gives the whole text the first
-//! letter's style.
-use windows::Win32::UI::TextServices::{ITfContext, ITfRange, TF_ANCHOR_END, TF_ANCHOR_START, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD};
+//! letter's style. A tone key typed inside a word rewrites it here too.
+use windows::Win32::UI::TextServices::{ITfContext, ITfRange, TF_ANCHOR_END, TF_ANCHOR_START, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD, TF_ST_CORRECTION};
 use windows_core::Result;
 use wingosen_typing::{ConvertMiss, ConvertSettings, Edit};
 
@@ -144,6 +144,64 @@ pub fn rewrite_before(ctx: &ITfContext, ec: u32, old: &str, new: &str) -> Result
         _ => String::new(),
     };
     Ok(Some(back.ends_with(new)))
+}
+
+/// Writes `new` over the word around the caret, `before` it and `after` it,
+/// inside the edit session `ec`, and puts the caret `caret` UTF-16 units into
+/// `new`: a tone key typed inside a word. Only the letters that change are
+/// written, so the caret and the text around stay where they are. None when
+/// nothing was written, the text around the caret not being exactly the
+/// word; else whether the word reads back as `new`.
+pub fn rewrite_word(ctx: &ITfContext, ec: u32, before: &str, after: &str, new: &str, caret: usize) -> Result<Option<bool>> {
+    let Some(sel) = edit::selection(ctx, ec)? else { return Ok(None) };
+    if !edit::is_empty(&sel, ec)? {
+        return Ok(None);
+    }
+    let old = format!("{before}{after}");
+    let units: Vec<u16> = old.encode_utf16().collect();
+    let (back, ahead) = (before.encode_utf16().count() as i32, after.encode_utf16().count() as i32);
+    let whole = unsafe { sel.Clone()? };
+    let mut moved = 0i32;
+    unsafe {
+        whole.ShiftStart(ec, -back, &mut moved, std::ptr::null())?;
+        if moved != -back {
+            return Ok(None);
+        }
+        whole.ShiftEnd(ec, ahead, &mut moved, std::ptr::null())?;
+        if moved != ahead {
+            return Ok(None);
+        }
+    }
+    if edit::read(&whole, ec, units.len() + 1)? != old {
+        return Ok(None);
+    }
+    let edits = wingosen_typing::letter_edits(&old, new);
+    let Some(ranges) = ranges_of(&whole, ec, &edits, &units)? else { return Ok(None) };
+    // `whole` grows over what is written at its ends, to stay over the word.
+    unsafe { whole.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };
+    // From the end, so the ranges still to write do not move.
+    for (i, (r, e)) in ranges.iter().zip(&edits).enumerate().rev() {
+        let text: Vec<u16> = e.insert.encode_utf16().collect();
+        if let Err(err) = unsafe { r.SetText(ec, TF_ST_CORRECTION, &text) } {
+            config::log(&format!("retone in place: refused after {} of {} edits: {err:?}", edits.len() - 1 - i, edits.len()));
+            if i + 1 == edits.len() {
+                return Ok(None);
+            }
+            return Ok(Some(false));
+        }
+    }
+    let at = unsafe { whole.Clone()? };
+    unsafe {
+        at.Collapse(ec, TF_ANCHOR_START)?;
+        at.ShiftStart(ec, caret as i32, &mut moved, std::ptr::null())?;
+        at.Collapse(ec, TF_ANCHOR_START)?;
+    }
+    if moved != caret as i32 || select(ctx, ec, &at).is_err() {
+        config::log("retone in place: caret not placed");
+        return Ok(Some(false));
+    }
+    let len = new.encode_utf16().count();
+    Ok(Some(edit::read(&whole, ec, len + 1)? == new))
 }
 
 fn caret_after(ctx: &ITfContext, ec: u32, range: &ITfRange) -> Result<()> {

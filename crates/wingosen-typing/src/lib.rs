@@ -14,6 +14,7 @@ mod lists;
 mod macros;
 mod capital;
 mod quick;
+mod retone;
 mod shorthand;
 mod slash;
 mod symbol_run;
@@ -37,6 +38,7 @@ pub use macros::{
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use capital::{CapitalKey, CapitalOptions, Capitalizer, capital_options, start_of_line};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
+pub use retone::{Retoned, retone_in_word};
 pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
