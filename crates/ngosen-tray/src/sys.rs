@@ -38,6 +38,31 @@ pub fn string(name: PCWSTR) -> Option<String> {
     string_at(HKEY_CURRENT_USER, OURS, name)
 }
 
+/// Calls `changed` on a thread of its own each time a value under
+/// HKCU\Software\NgoSen is written: the settings window saves there and
+/// tells only the input method, not this program.
+pub fn watch_settings(changed: impl Fn() + Send + 'static) {
+    use windows::Win32::System::Registry::{
+        KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, REG_OPTION_NON_VOLATILE, RegCloseKey, RegCreateKeyExW,
+        RegNotifyChangeKeyValue,
+    };
+    std::thread::spawn(move || {
+        let mut key = HKEY::default();
+        let opened = unsafe {
+            RegCreateKeyExW(HKEY_CURRENT_USER, OURS, None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_NOTIFY, None, &mut key, None)
+        };
+        if opened.is_err() {
+            log(&format!("tray: settings not watched: {opened:?}"));
+            return;
+        }
+        // Waits until a value changes; ends with the process.
+        while unsafe { RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_LAST_SET, None, false) }.is_ok() {
+            changed();
+        }
+        let _ = unsafe { RegCloseKey(key) };
+    });
+}
+
 /// Whether the taskbar is light, so plain letters are drawn black. Unset on
 /// Windows 10 before 1903, whose taskbar is dark.
 pub fn light_taskbar() -> bool {
