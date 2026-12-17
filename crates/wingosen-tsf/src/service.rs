@@ -4687,6 +4687,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             self.remove_button();
             self.attach_edit_sink(None);
             repost::close();
+            clickwatch::on_press(None);
             clickwatch::stop();
             crate::convert_key::cancel();
             crate::convert_key::settle_kept();
@@ -4817,6 +4818,11 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 {
                     unpreserve_convert(&km, key);
                 }
+            }
+            if activated.is_ok() {
+                // Only now: Deactivate, which drops it, follows success alone.
+                let this = self.to_object();
+                clickwatch::on_press(Some(std::rc::Rc::new(move || this.press_in_field())));
             }
             activated
         })
@@ -5600,6 +5606,24 @@ impl TextService_Impl {
     /// Commits an open composition as it stands. When the app is busy the
     /// edit is queued; when it cannot run at all the composition is let go,
     /// so the next word never builds on it.
+    /// A button pressed in the focused field, before the app moves its caret:
+    /// an open composition ends where it stands. Chromium and Word end it
+    /// themselves; Qt (Telegram) would move it to the click instead, so the
+    /// word being edited landed there.
+    fn press_in_field(&self) {
+        // Busy (the hook ran inside the service's own code): left alone.
+        let open = self.inner.try_borrow_mut().is_ok_and(|inner| inner.composition.is_some());
+        if open {
+            config::log("click: composition ended in place");
+            // Ended, or let go when the edit is refused or queued: either
+            // way no key writes into it again.
+            self.end_any_composition(None);
+            // As when the app ends it (OnCompositionTerminated): the caret
+            // is about to move, so the word's keys are not the text's.
+            self.inner.borrow_mut().word.reset();
+        }
+    }
+
     fn end_any_composition(&self, ctx: Option<&ITfContext>) {
         let Some(comp) = self.inner.borrow().composition.clone() else { return };
         let ctx = match ctx {
