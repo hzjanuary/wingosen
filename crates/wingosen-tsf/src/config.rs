@@ -597,6 +597,34 @@ pub fn forget_learned() -> Result<(), String> {
     wingosen_typing::forget_all(&dir.join("learned-diacritics"))
 }
 
+/// Whether the background program has put its icon on the taskbar (its
+/// TrayIconPlaced value); read at each activation.
+pub fn tray_icon_placed() -> bool {
+    dword_value(&w!("TrayIconPlaced")) == Some(1)
+}
+
+/// Whether this is Windows 10 (build below 22000), read once.
+pub fn windows_10() -> bool {
+    static WIN10: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WIN10.get_or_init(|| {
+        let mut buf = [0u16; 16];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        let rc = unsafe {
+            RegGetValueW(
+                windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+                w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+                w!("CurrentBuildNumber"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        rc.is_ok() && String::from_utf16_lossy(&buf[..len]).trim().parse::<u32>().is_ok_and(|b| b < 22000)
+    })
+}
+
 fn dword_value(name: &windows_core::PCWSTR) -> Option<u32> {
     let mut value = 0u32;
     let mut size = 4u32;
