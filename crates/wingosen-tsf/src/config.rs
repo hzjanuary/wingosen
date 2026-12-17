@@ -597,6 +597,12 @@ pub fn forget_learned() -> Result<(), String> {
     wingosen_typing::forget_all(&dir.join("learned-diacritics"))
 }
 
+/// Whether the background program has put its icon on the taskbar (its
+/// TrayIconPlaced value); read at each activation.
+pub fn tray_icon_placed() -> bool {
+    dword_value(&w!("TrayIconPlaced")) == Some(1)
+}
+
 /// Whether this is Windows 10 (build below 22000), read once.
 pub fn windows_10() -> bool {
     static WIN10: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

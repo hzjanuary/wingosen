@@ -46,6 +46,9 @@ pub fn show_icon_on_taskbar() -> Option<bool> {
     if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, ICON_SETTINGS, None, KEY_READ, &mut root) }.is_err() {
         return None;
     }
+    let Some(own) = std::env::current_exe().ok().map(|p| p.to_string_lossy().to_lowercase()) else {
+        return None;
+    };
     let mut found = false;
     let mut index = 0u32;
     loop {
@@ -61,17 +64,18 @@ pub fn show_icon_on_taskbar() -> Option<bool> {
         let sub = format!("Control Panel\\NotifyIconSettings\\{}", String::from_utf16_lossy(&name[..len as usize]));
         let sub_w = HSTRING::from(sub.as_str());
         let path = string_at(HKEY_CURRENT_USER, PCWSTR(sub_w.as_ptr()), w!("ExecutablePath")).unwrap_or_default();
-        if !path.to_ascii_lowercase().ends_with("\\ngosen-tray.exe") {
+        // Another copy's entry (a test build) must not stand for this one.
+        if expand_known_folder(&path).to_lowercase() != own {
             continue;
         }
-        found = true;
         if dword_at(HKEY_CURRENT_USER, PCWSTR(sub_w.as_ptr()), w!("IsPromoted")).is_some() {
+            found = true;
             continue;
         }
         let mut key = HKEY::default();
         if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub_w.as_ptr()), None, KEY_SET_VALUE, &mut key) }.is_ok() {
             let one = 1u32.to_ne_bytes();
-            let _ = unsafe { RegSetValueExW(key, w!("IsPromoted"), None, REG_DWORD, Some(&one)) };
+            found |= unsafe { RegSetValueExW(key, w!("IsPromoted"), None, REG_DWORD, Some(&one)) }.is_ok();
             unsafe {
                 let _ = RegCloseKey(key);
             }
@@ -81,6 +85,22 @@ pub fn show_icon_on_taskbar() -> Option<bool> {
         let _ = RegCloseKey(root);
     }
     Some(found)
+}
+
+/// Explorer writes Program Files as its known-folder GUID in ExecutablePath.
+fn expand_known_folder(path: &str) -> String {
+    const FOLDERS: [(&str, &str); 2] = [
+        ("{6D809377-6AF0-444B-8957-A3773F02200E}", "ProgramFiles"),
+        ("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", "ProgramFiles(x86)"),
+    ];
+    for (guid, var) in FOLDERS {
+        if let Some(rest) = path.strip_prefix(guid)
+            && let Ok(dir) = std::env::var(var)
+        {
+            return format!("{dir}{rest}");
+        }
+    }
+    path.to_string()
 }
 
 /// Writes a DWORD under HKCU\Software\NgoSen.

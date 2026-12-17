@@ -436,9 +436,10 @@ impl App {
             }
         }
         let (tid, pid, hkl) = self.field();
-        let known = if pid == self.fg_pid { self.threads.lookup(tid, pid) } else { None };
-        let on = state::shows_on(known, hkl);
-        sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {known:?} -> {}", if on { 'V' } else { 'E' }));
+        let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
+        let known = report.map(|r| r.on);
+        let on = state::shows_on(report, hkl);
+        sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.set_icon(on);
         if state::on_plain_vietnamese(self.win10, known, hkl) && !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };

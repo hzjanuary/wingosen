@@ -13,6 +13,13 @@ pub const HKL_PLAIN: u32 = 0x0409_042A;
 /// Past this many threads, the ones that ended are let go.
 pub const PRUNE_AT: usize = 256;
 
+/// A thread's report, and whether it came from the thread asked about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Report {
+    pub on: bool,
+    pub own: bool,
+}
+
 #[derive(Default)]
 pub struct Threads {
     map: HashMap<u32, Entry>,
@@ -37,10 +44,19 @@ impl Threads {
     /// switch is not the focused one, whose own last report is stale (seen on
     /// the VM). The thread's own report only when the process is unknown.
     pub fn lookup(&self, tid: u32, pid: u32) -> Option<bool> {
+        self.latest(tid, pid).map(|r| r.on)
+    }
+
+    /// As `lookup`, with whether the report came from `tid` itself.
+    pub fn latest(&self, tid: u32, pid: u32) -> Option<Report> {
         if pid == 0 {
-            return self.map.get(&tid).map(|e| e.on);
+            return self.map.get(&tid).map(|e| Report { on: e.on, own: true });
         }
-        self.map.values().filter(|e| e.pid == pid).max_by_key(|e| e.seq).map(|e| e.on)
+        self.map
+            .iter()
+            .filter(|(_, e)| e.pid == pid)
+            .max_by_key(|(_, e)| e.seq)
+            .map(|(&t, e)| Report { on: e.on, own: t == tid })
     }
 
     pub fn len(&self) -> usize {
@@ -57,10 +73,17 @@ impl Threads {
 /// Whether the icon shows V: what the DLL reported, else whether the
 /// keyboard is the layout Ngo Sen runs over (Windows' own Vietnamese
 /// keyboard, 042A042A, is not Ngo Sen). Never on a keyboard of another
-/// language: the DLL does not always report off when the tray or Win+Space
-/// switches away, and its last "on" would keep the icon at V in English.
-pub fn shows_on(known: Option<bool>, hkl: u32) -> bool {
-    (hkl & 0xFFFF) as u16 == LANG_VI && known.unwrap_or(hkl == HKL_PLAIN)
+/// language when the report is the focused thread's own: the DLL does not
+/// always report off when the keyboard is switched away, and its last "on"
+/// would keep the icon at V in English. Another thread's report is kept: in
+/// Windows 11 Notepad the thread Ngo Sen starts on reports while the focused
+/// one still has the English layout (seen on the VM).
+pub fn shows_on(known: Option<Report>, hkl: u32) -> bool {
+    match known {
+        Some(Report { on, own: true }) => on && (hkl & 0xFFFF) as u16 == LANG_VI,
+        Some(Report { on, own: false }) => on,
+        None => hkl == HKL_PLAIN,
+    }
 }
 
 /// Whether Windows 10 typed with its extra "Vietnamese - US keyboard" entry:
@@ -100,11 +123,25 @@ mod tests {
     }
 
     #[test]
+    fn latest_says_whose_report() {
+        let mut t = Threads::default();
+        t.set(10, 1, true);
+        assert_eq!(t.latest(10, 1), Some(Report { on: true, own: true }));
+        assert_eq!(t.latest(11, 1), Some(Report { on: true, own: false }));
+        assert_eq!(t.latest(10, 0), Some(Report { on: true, own: true }));
+    }
+
+    #[test]
     fn icon() {
-        assert!(shows_on(Some(true), HKL_PLAIN));
-        // A report left from before a switch to English: English shows E.
-        assert!(!shows_on(Some(true), 0x0409_0409));
-        assert!(!shows_on(Some(false), HKL_PLAIN));
+        let own = |on| Some(Report { on, own: true });
+        let other = |on| Some(Report { on, own: false });
+        assert!(shows_on(own(true), HKL_PLAIN));
+        // The focused thread's report left from before a switch to English.
+        assert!(!shows_on(own(true), 0x0409_0409));
+        // Another thread's fresh report, the focused thread not switched yet.
+        assert!(shows_on(other(true), 0x0409_0409));
+        assert!(!shows_on(own(false), HKL_PLAIN));
+        assert!(!shows_on(other(false), HKL_PLAIN));
         assert!(shows_on(None, HKL_PLAIN));
         assert!(!shows_on(None, 0x0409_0409));
         assert!(!shows_on(None, 0x042A_042A));
