@@ -673,6 +673,10 @@ fn toggle() {
 fn ask_field(top: HWND, hkl: HKL) -> bool {
     let top = if top.0.is_null() { unsafe { GetForegroundWindow() } } else { top };
     let tid = unsafe { GetWindowThreadProcessId(top, None) };
+    // The window closed: thread 0 would read the foreground thread instead.
+    if tid == 0 {
+        return false;
+    }
     let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
     let target = if unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
         info.hwndFocus
