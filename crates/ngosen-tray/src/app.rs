@@ -52,6 +52,8 @@ const MSG_SAVE_LOG: u32 = WM_APP + 0x101;
 const SAVE_GAP: Duration = Duration::from_secs(3);
 /// From the notification-area icon.
 const MSG_ICON: u32 = WM_APP + 1;
+/// From the settings watch: a setting was saved.
+const MSG_SETTINGS: u32 = WM_APP + 2;
 const ICON_ID: u32 = 1;
 /// NIN_SELECT with NINF_KEY: Space or Enter on the focused icon.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
@@ -88,8 +90,9 @@ struct App {
     win10: bool,
     threads: Threads,
     icons: Option<Pair>,
-    /// What the icon shows: V when true. None until it is added.
-    shown: Option<bool>,
+    /// What the icon shows: V when true, and the charset its tip names.
+    /// None until it is added.
+    shown: Option<(bool, &'static str)>,
     /// The last window typed in, outside the taskbar and this program: a
     /// click on the icon makes the taskbar the foreground window.
     last_app: HWND,
@@ -190,6 +193,11 @@ pub fn main() {
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
         )
     };
+    // The icon follows TrayIcon and OutputCharset as soon as they are saved.
+    let target = hwnd.0 as usize;
+    sys::watch_settings(move || {
+        let _ = unsafe { PostMessageW(Some(HWND(target as *mut _)), MSG_SETTINGS, WPARAM(0), LPARAM(0)) };
+    });
     sys::log(&format!("tray: started, windows 10 {win10}, hook {}", !hook.is_invalid()));
     with(|app| {
         app.add_icon();
@@ -298,6 +306,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             LRESULT(0)
         }
+        MSG_SETTINGS => {
+            with(|app| app.show(true));
+            LRESULT(0)
+        }
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DPICHANGED => {
             // A lighter taskbar, another scale, or TrayIcon changed.
             with(|app| app.show(true));
@@ -398,23 +410,25 @@ impl App {
     }
 
     fn set_icon(&mut self, on: bool) {
-        if self.shown == Some(on) {
+        let Some(pair) = &self.icons else { return };
+        // The dot on the V says a legacy charset is on; the tip names the
+        // same reading of it.
+        let charset = pair.look.charset;
+        if self.shown == Some((on, charset)) {
             return;
         }
-        let Some(pair) = &self.icons else { return };
         let mut data = self.data();
         data.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.hIcon = if on { pair.v } else { pair.e };
-        sys::fill(
-            &mut data.szTip,
-            if on {
-                "Ngó Sen: gõ tiếng Việt\nBấm để chuyển sang tiếng Anh"
-            } else {
-                "Ngó Sen: đang gõ tiếng Anh\nBấm để chuyển sang tiếng Việt"
-            },
-        );
+        let tip = match (on, charset) {
+            (true, "Unicode") => "Ngó Sen: gõ tiếng Việt\nBấm để chuyển sang tiếng Anh".to_string(),
+            // The saved choice; consoles type Unicode whatever it is.
+            (true, legacy) => format!("Ngó Sen: gõ tiếng Việt, bảng mã {legacy} (cửa sổ dòng lệnh vẫn Unicode)\nBấm để chuyển sang tiếng Anh"),
+            (false, _) => "Ngó Sen: đang gõ tiếng Anh\nBấm để chuyển sang tiếng Việt".to_string(),
+        };
+        sys::fill(&mut data.szTip, &tip);
         if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
-            self.shown = Some(on);
+            self.shown = Some((on, charset));
         }
     }
 
@@ -589,7 +603,7 @@ fn running_rivals() -> Vec<&'static str> {
 /// A click on the icon: Ngo Sen off when on, on when off, for the app
 /// typed in last, which then gets the focus back.
 fn toggle() {
-    let Some((on, last)) = with(|app| (app.shown.unwrap_or(false), app.last_app)) else { return };
+    let Some((on, last)) = with(|app| (app.shown.is_some_and(|(v, _)| v), app.last_app)) else { return };
     let switched = if on { profiles::activate_other() } else { profiles::activate_ngosen().map(|_| true) };
     sys::log(&format!("tray: click, Ngo Sen was on {on}, switched {switched:?}"));
     if !last.0.is_null() {

@@ -56,7 +56,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   the right). Gõ thử sits apart below the settings.
 - Gõ chữ: Kiểu gõ, Bảng mã (OutputCharset: Unicode, TCVN3 (ABC), VNI Windows; Unicode by default,
   the help line says legacy charsets are for documents in old fonts and that consoles always get
-  Unicode), Cách bỏ dấu, then "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
+  Unicode; while one is on, the V icon in the tray and language bar carries an orange dot and the
+  tray tip names the charset, as on Linux), Cách bỏ dấu, then "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
   BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
   and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
   is disabled while it is chosen, with a line that says so. Last a switch, "Gõ nguyên chữ bắt đầu bằng

@@ -9,7 +9,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus};
 use windows::Win32::UI::TextServices::{
     GUID_LBI_INPUTMODE, ITfLangBarItem_Impl, ITfLangBarItemButton, ITfLangBarItemButton_Impl, ITfLangBarItemSink,
-    ITfMenu, ITfSource_Impl, TF_LANGBARITEMINFO, TF_LBI_CLK_LEFT, TF_LBI_CLK_RIGHT, TF_LBI_ICON,
+    ITfMenu, ITfSource_Impl, TF_LANGBARITEMINFO, TF_LBI_CLK_LEFT, TF_LBI_CLK_RIGHT, TF_LBI_ICON, TF_LBI_TOOLTIP,
     TF_LBI_STYLE_BTN_BUTTON, TF_LBI_STYLE_BTN_MENU, TF_LBI_STYLE_SHOWNINTRAY,
     TF_LBMENUF_CHECKED, TF_LBMENUF_RADIOCHECKED, TF_LBMENUF_SEPARATOR, TF_LBMENUF_SUBMENU, TfLBIClick,
 };
@@ -72,6 +72,10 @@ static V_COLOUR: [&[u8]; 6] = icon_set!("v");
 // Plain letters (TrayIcon=letters), one colour as Windows draws its own.
 static V_WHITE: [&[u8]; 6] = icon_set!("v-white");
 static V_BLACK: [&[u8]; 6] = icon_set!("v-black");
+// With an orange dot while a legacy output charset is on.
+static V_COLOUR_LEGACY: [&[u8]; 6] = icon_set!("v-legacy");
+static V_WHITE_LEGACY: [&[u8]; 6] = icon_set!("v-white-legacy");
+static V_BLACK_LEGACY: [&[u8]; 6] = icon_set!("v-black-legacy");
 
 #[implement(ITfLangBarItemButton, windows::Win32::UI::TextServices::ITfSource, Agile = false)]
 pub struct ModeButton {
@@ -95,7 +99,7 @@ impl ModeButton {
     /// Asks the taskbar for the icon again, after TrayIcon changed.
     pub fn redraw_icon(&self) {
         let sink = self.state.borrow().sink.clone();
-        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON) });
+        let updated = sink.map(|sink| unsafe { sink.OnUpdate(TF_LBI_ICON | TF_LBI_TOOLTIP) });
         config::detail(&format!("button: icon redrawn, update {updated:?}"));
     }
 
@@ -253,7 +257,14 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     }
 
     fn GetTooltipString(&self) -> Result<BSTR> {
-        guard("GetTooltipString", || Ok(BSTR::from("Ngó Sen")))
+        // Names a legacy charset too, for those who read the button's text.
+        guard("GetTooltipString", || {
+            Ok(match config::output_charset() {
+                "Unicode" => BSTR::from("Ngó Sen"),
+                legacy if config::console_host() => BSTR::from(format!("Ngó Sen, Unicode ở dòng lệnh ({legacy} ở app khác)")),
+                legacy => BSTR::from(format!("Ngó Sen, bảng mã {legacy}")),
+            })
+        })
     }
 }
 
@@ -343,10 +354,15 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
 
     fn GetIcon(&self) -> Result<HICON> {
         guard("GetIcon", || {
-            let set = match (config::tray_letters(), light_taskbar()) {
-                (false, _) => &V_COLOUR,
-                (true, false) => &V_WHITE,
-                (true, true) => &V_BLACK,
+            // The saved charset, as the tray shows it, even in a console.
+            let legacy = config::output_charset() != "Unicode";
+            let set = match (config::tray_letters(), light_taskbar(), legacy) {
+                (false, _, false) => &V_COLOUR,
+                (false, _, true) => &V_COLOUR_LEGACY,
+                (true, false, false) => &V_WHITE,
+                (true, false, true) => &V_WHITE_LEGACY,
+                (true, true, false) => &V_BLACK,
+                (true, true, true) => &V_BLACK_LEGACY,
             };
             let want = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
             let i = SIZES.iter().position(|&s| s >= want).unwrap_or(SIZES.len() - 1);
