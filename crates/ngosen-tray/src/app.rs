@@ -19,7 +19,7 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIIF_WARNING, NIM_ADD,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -748,8 +748,9 @@ impl App {
         }
         let mut data = self.data();
         data.uFlags = NIF_INFO;
-        // The icon's own picture; held back during presentations and games.
-        data.dwInfoFlags = NIIF_USER | NIIF_RESPECT_QUIET_TIME;
+        // No picture: NIIF_USER would show the tray's current letter, an E
+        // while typing English. Held back during presentations and games.
+        data.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME;
         sys::fill(&mut data.szInfoTitle, &format!("Đã có Ngó Sen {v}"));
         sys::fill(&mut data.szInfo, "Bấm để xem có gì mới và tải về.");
         let shown = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool();
