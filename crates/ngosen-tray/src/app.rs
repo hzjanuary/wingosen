@@ -422,7 +422,8 @@ impl App {
         data.hIcon = if on { pair.v } else { pair.e };
         let tip = match (on, charset) {
             (true, "Unicode") => "Ngó Sen: gõ tiếng Việt\nBấm để chuyển sang tiếng Anh".to_string(),
-            (true, legacy) => format!("Ngó Sen: gõ tiếng Việt, bảng mã {legacy}\nBấm để chuyển sang tiếng Anh"),
+            // The saved choice; consoles type Unicode whatever it is.
+            (true, legacy) => format!("Ngó Sen: gõ tiếng Việt, bảng mã {legacy} (dòng lệnh vẫn Unicode)\nBấm để chuyển sang tiếng Anh"),
             (false, _) => "Ngó Sen: đang gõ tiếng Anh\nBấm để chuyển sang tiếng Việt".to_string(),
         };
         sys::fill(&mut data.szTip, &tip);
