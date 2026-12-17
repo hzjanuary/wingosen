@@ -29,9 +29,17 @@ namespace NgoSen.Settings
             var offForMachine = UpdateOffForMachine();
             Check.IsChecked = !offForMachine && Store.Get("UpdateCheck") == "1";
             Check.IsEnabled = !offForMachine;
-            if (offForMachine) CheckHelp.Text = "Quản trị viên đã tắt việc này cho máy này.";
+            CheckHelp.Text = offForMachine ? "Quản trị viên đã tắt việc này cho máy này." : CheckText;
             loading = false;
-            update = Check.IsChecked == true ? UpdateInfo.Newer(LatestRelease(), version) : null;
+            ShowUpdate();
+        }
+
+        const string CheckText = "Mỗi ngày Ngó Sen hỏi GitHub một lần xem có bản mới không. GitHub chỉ thấy địa chỉ IP, như khi bạn mở trang đó bằng trình duyệt. Không gửi chữ bạn gõ.";
+
+        /// The card for a newer release, while the check is on.
+        void ShowUpdate()
+        {
+            update = Check.IsChecked == true ? UpdateInfo.Newer(LatestRelease(), Machine.Version().Version) : null;
             UpdateCard.Visibility = update == null ? Visibility.Collapsed : Visibility.Visible;
             if (update != null) UpdateTitle.Text = $"Đã có Ngó Sen {update.Major}.{update.Minor}.{update.Build}";
         }
@@ -63,7 +71,9 @@ namespace NgoSen.Settings
 
         void OnCheck(object sender, RoutedEventArgs e)
         {
-            if (!loading) Pages.Save(this, "UpdateCheck", Check.IsChecked == true ? "1" : "0", "Báo khi có bản mới");
+            if (loading) return;
+            Pages.Save(this, "UpdateCheck", Check.IsChecked == true ? "1" : "0", "Báo khi có bản mới");
+            ShowUpdate();
         }
 
         void OnMessenger(object sender, RoutedEventArgs e) => Open(Messenger);

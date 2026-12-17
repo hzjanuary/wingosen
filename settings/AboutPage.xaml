@@ -53,8 +53,7 @@
           <StackPanel>
             <TextBlock x:Name="CheckLabel" Text="Báo khi có bản mới" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock x:Name="CheckHelp" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="Mỗi ngày Ngó Sen hỏi GitHub một lần xem có bản mới không. GitHub chỉ thấy địa chỉ IP, như khi bạn mở trang đó bằng trình duyệt. Không gửi chữ bạn gõ." />
+            <TextBlock x:Name="CheckHelp" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           </StackPanel>
         </ui:CardControl.Header>
         <ui:ToggleSwitch x:Name="Check" Checked="OnCheck" Unchecked="OnCheck"

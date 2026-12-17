@@ -20,7 +20,7 @@ use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIIF_WARNING, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -66,6 +66,8 @@ const TIMER_FIX: usize = 1;
 const TIMER_RECHECK: usize = 2;
 const TIMER_RIVALS: usize = 3;
 const TIMER_PLACE: usize = 4;
+/// A notice held back behind a warning, shown once the warning's gap is over.
+const TIMER_NOTICE: usize = 5;
 /// Explorer writes the icon's entry shortly after it is added: looked for
 /// every two seconds, at most a minute.
 const PLACE_EVERY_MS: u32 = 2000;
@@ -184,6 +186,10 @@ pub fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some("--check-update") {
         // Started by the running copy: asks GitHub, tells it, and exits.
+        // Turned off since it was started: nothing is sent.
+        if !update_check_on() {
+            return;
+        }
         let found = fetch::latest();
         sys::log(&format!("tray: update check answered {found:?}"));
         if let Ok(hwnd) = unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }
@@ -350,6 +356,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 WM_CONTEXTMENU => show_menu(hwnd, pt),
                 // Also from the notification centre after the balloon left
                 // the screen: the last one shown is the one clicked.
+                // Shown, not only handed over: Windows drops a balloon during
+                // quiet time (NIIF_RESPECT_QUIET_TIME), and it stays due then.
+                NIN_BALLOONSHOW => {
+                    if let Some(Balloon::Update(v)) = with(|app| app.balloon) {
+                        sys::set_string(UPDATE_ANNOUNCED, &v.to_string());
+                        sys::log(&format!("tray: notice for {v} shown"));
+                    }
+                }
                 NIN_BALLOONUSERCLICK => {
                     if let Some(Balloon::Update(v)) = with(|app| std::mem::replace(&mut app.balloon, Balloon::None)) {
                         open_release(v);
@@ -396,6 +410,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             sys::set_dword(PLACED, 1);
                         }
                     }
+                }
+                TIMER_NOTICE => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_NOTICE);
+                    }
+                    with(|app| {
+                        if let Some(v) = app.notice_waiting {
+                            app.announce(v);
+                        }
+                    });
                 }
                 TIMER_RIVALS => {
                     unsafe {
@@ -703,18 +727,25 @@ impl App {
         sys::set_dword(UPDATE_LAST_CHECK, sys::unix_now());
         sys::set_string(UPDATE_LATEST, &latest.to_string());
         let announced = sys::string(UPDATE_ANNOUNCED).as_deref().and_then(Version::parse);
-        if update::announce(running(), latest, announced) {
+        if update_check_on() && update::announce(running(), latest, announced) {
             self.announce(latest);
         }
     }
 
     /// The notice for a newer release, after any warning still on screen.
     fn announce(&mut self, v: Version) {
-        if self.balloon == Balloon::Rival && self.last_warn.is_some_and(|t| t.elapsed() < WARN_GAP) {
+        if let Some(gap) = self.last_warn.map(|t| t.elapsed()).filter(|&e| e < WARN_GAP)
+            && self.balloon == Balloon::Rival
+        {
             self.notice_waiting = Some(v);
+            let wait = (WARN_GAP - gap).as_millis() as u32 + 1;
+            unsafe { SetTimer(Some(self.hwnd), TIMER_NOTICE, wait, None) };
             return;
         }
         self.notice_waiting = None;
+        if !update_check_on() {
+            return;
+        }
         let mut data = self.data();
         data.uFlags = NIF_INFO;
         // The icon's own picture; held back during presentations and games.
@@ -724,8 +755,8 @@ impl App {
         let shown = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool();
         sys::log(&format!("tray: told about {v}: {shown}"));
         if shown {
-            // Once only: the menu keeps offering it should this go unseen.
-            sys::set_string(UPDATE_ANNOUNCED, &v.to_string());
+            // Marked told once Windows shows it (NIN_BALLOONSHOW); the menu
+            // keeps offering it should it go unseen.
             self.balloon = Balloon::Update(v);
         }
     }
