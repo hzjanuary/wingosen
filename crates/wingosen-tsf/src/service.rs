@@ -4790,10 +4790,12 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
                 self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
-                // Kept with the background program running too: Windows hides
-                // its notification-area icon behind the overflow arrow, so this
-                // V beside VIE is what people see.
-                self.add_button(&tm);
+                // Windows 10 only: on 11 the background program's icon is the
+                // one icon (it puts itself on the taskbar), and a second V
+                // beside VIE showed the same thing twice.
+                if config::windows_10() {
+                    self.add_button(&tm);
+                }
                 crate::tray::tell(true);
                 crate::logwin::open();
                 let focus = unsafe { tm.GetFocus() }.ok();

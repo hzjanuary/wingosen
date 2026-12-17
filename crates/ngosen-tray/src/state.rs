@@ -56,9 +56,11 @@ impl Threads {
 
 /// Whether the icon shows V: what the DLL reported, else whether the
 /// keyboard is the layout Ngo Sen runs over (Windows' own Vietnamese
-/// keyboard, 042A042A, is not Ngo Sen).
+/// keyboard, 042A042A, is not Ngo Sen). Never on a keyboard of another
+/// language: the DLL does not always report off when the tray or Win+Space
+/// switches away, and its last "on" would keep the icon at V in English.
 pub fn shows_on(known: Option<bool>, hkl: u32) -> bool {
-    known.unwrap_or(hkl == HKL_PLAIN)
+    (hkl & 0xFFFF) as u16 == LANG_VI && known.unwrap_or(hkl == HKL_PLAIN)
 }
 
 /// Whether Windows 10 typed with its extra "Vietnamese - US keyboard" entry:
@@ -99,7 +101,9 @@ mod tests {
 
     #[test]
     fn icon() {
-        assert!(shows_on(Some(true), 0x0409_0409));
+        assert!(shows_on(Some(true), HKL_PLAIN));
+        // A report left from before a switch to English: English shows E.
+        assert!(!shows_on(Some(true), 0x0409_0409));
         assert!(!shows_on(Some(false), HKL_PLAIN));
         assert!(shows_on(None, HKL_PLAIN));
         assert!(!shows_on(None, 0x0409_0409));
