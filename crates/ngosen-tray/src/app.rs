@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetGUIThreadInfo, GetMessageW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetForegroundWindow, SetTimer, GetShellWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+    RemovePropW, SetForegroundWindow, SetPropW, SetTimer, GetShellWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
     TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
     WM_DESTROY, WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP,
     ChangeWindowMessageFilterEx, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
@@ -42,6 +42,9 @@ use crate::{fetch, methods, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
+/// Property of that window while the icon is there. Must match wingosen-tsf's
+/// tray.rs.
+const ICON_SHOWN: PCWSTR = w!("NgoSenIconShown");
 /// From the DLL: wParam the thread id, lParam 1 on, 0 off. Must match
 /// wingosen-tsf's tray.rs.
 const MSG_STATE: u32 = WM_APP + 0x100;
@@ -665,6 +668,13 @@ impl App {
             let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
         }
         sys::log(&format!("tray: icon added {added}"));
+        unsafe {
+            if added {
+                let _ = SetPropW(self.hwnd, ICON_SHOWN, Some(HANDLE(1 as *mut _)));
+            } else {
+                let _ = RemovePropW(self.hwnd, ICON_SHOWN);
+            }
+        }
         self.show(true);
         // Windows 11 hides a new icon behind the overflow arrow, and Ngo Sen
         // has no other icon there: shown once, then left to the user.
@@ -1184,8 +1194,10 @@ fn toggle() {
         // A second click puts back what was there, not what the icon said; and
         // while an earlier double-click still waits, what was there before it.
         let now = Before { app: app.last_app, on: app.typing_on(), layout: app.field().2, lock: app.lock };
-        app.clicks.switched(app.back.take().and_then(|(before, _)| before).unwrap_or(now));
-        (app.last_app, app.shown.is_some_and(|(v, _)| v))
+        let waiting = app.back.take().and_then(|(before, _)| before);
+        app.clicks.switched(waiting.unwrap_or(now));
+        // The icon still shows what that one is about to undo.
+        (app.last_app, waiting.map_or(app.shown.is_some_and(|(v, _)| v), |b| b.on))
     }) else {
         return;
     };
@@ -1202,13 +1214,19 @@ fn keep_front(before: Option<Before>) {
     let front = unsafe { SetForegroundWindow(hwnd) }.as_bool();
     let allowed = unsafe { AllowSetForegroundWindow(ASFW_ANY) }.is_ok();
     sys::log(&format!("tray: double-click, switched before {}, front held {front}, window may come to the front {allowed}", before.is_some()));
-    // Not started: nothing to wait for.
-    let since = if run_settings(&[]) { Some(Instant::now()) } else { Instant::now().checked_sub(BACK_WAIT) };
     with(|app| {
         // An earlier one still waits: it knows the keyboard before both.
         let before = before.or_else(|| app.back.take().and_then(|(b, _)| b));
-        app.back = Some((before, since.unwrap_or_else(Instant::now)));
+        app.back = Some((before, Instant::now()));
     });
+    if !run_settings(&[]) {
+        // Nothing to wait for, unless the user did something else meanwhile.
+        with(|app| {
+            if let (Some((_, since)), Some(over)) = (&mut app.back, Instant::now().checked_sub(BACK_WAIT)) {
+                *since = over;
+            }
+        });
+    }
     unsafe { SetTimer(Some(hwnd), TIMER_BACK, BACK_EVERY_MS, None) };
 }
 
@@ -1228,7 +1246,7 @@ fn put_back(hwnd: HWND) {
     with(|app| app.back = None);
     sys::log(&format!("tray: settings window in front {there} after {} ms", since.elapsed().as_millis()));
     // Without that window: the one the user went to, or the app as before.
-    let held = front == hwnd || front.0.is_null();
+    let held = front == hwnd || front.0.is_null() || shell_window(front);
     match before {
         Some(b) => put_keyboard_back(if held { b.app } else { front }, &b),
         None if held => {
