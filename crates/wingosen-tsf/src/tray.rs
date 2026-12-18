@@ -14,12 +14,16 @@ use windows_core::{PCWSTR, w};
 
 /// The program's hidden window. Must match ngosen-tray's `WINDOW_CLASS`.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
-/// wParam: the thread id; lParam: 1 on, 0 off, 2 the thread ended with
-/// Ngo Sen still chosen. Must match ngosen-tray's `MSG_STATE`.
+/// wParam: the thread id; lParam: 1 on, 0 off. Must match ngosen-tray's
+/// `MSG_STATE`.
 const MSG_STATE: u32 = WM_APP + 0x100;
 /// Asks the program to save the typing log ("Lưu nhật ký gõ"). Must match
 /// ngosen-tray's `MSG_SAVE_LOG`.
 const MSG_SAVE_LOG: u32 = WM_APP + 0x101;
+/// wParam: a thread that ended with Ngo Sen still chosen. A message of its
+/// own, which an older program left running by an update ignores. Must match
+/// ngosen-tray's `MSG_ENDED`.
+const MSG_ENDED: u32 = WM_APP + 0x102;
 
 fn window() -> Option<HWND> {
     unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())
@@ -44,19 +48,19 @@ pub fn still_chosen() -> bool {
 }
 
 pub fn tell(on: bool) {
-    post_state(on as isize);
+    post(MSG_STATE, on as isize);
 }
 
 /// Tells that this thread ends, which is no switch.
 pub fn tell_ended() {
-    post_state(2);
+    post(MSG_ENDED, 0);
 }
 
-/// Posts this thread's state; nothing happens when the program is not
+/// Posts a message about this thread; nothing happens when the program is not
 /// running or the message is refused (an app container may not find it).
-fn post_state(state: isize) {
+fn post(msg: u32, state: isize) {
     if let Some(hwnd) = window() {
         let tid = unsafe { GetCurrentThreadId() };
-        let _ = unsafe { PostMessageW(Some(hwnd), MSG_STATE, WPARAM(tid as usize), LPARAM(state)) };
+        let _ = unsafe { PostMessageW(Some(hwnd), msg, WPARAM(tid as usize), LPARAM(state)) };
     }
 }

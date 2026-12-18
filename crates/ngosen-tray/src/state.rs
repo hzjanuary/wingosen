@@ -132,6 +132,11 @@ impl Lock {
         self.locked
     }
 
+    /// Whether Windows' own switch is still waited for.
+    pub fn owed(&self) -> bool {
+        self.owed
+    }
+
     pub fn lock(&mut self, on: bool) {
         if !self.locked {
             self.was_on = on;

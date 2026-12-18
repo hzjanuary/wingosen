@@ -11,7 +11,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, ProcessIdToSessionId, WTSRegisterSessionNotification};
+use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, ProcessIdToSessionId, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetExitCodeThread, GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
 };
@@ -41,14 +41,15 @@ use crate::{methods, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
-/// From the DLL: wParam the thread id, lParam 1 on, 0 off, 2 the
-/// thread ended with Ngo Sen still chosen. Must match
+/// From the DLL: wParam the thread id, lParam 1 on, 0 off. Must match
 /// wingosen-tsf's tray.rs.
 const MSG_STATE: u32 = WM_APP + 0x100;
-const ENDED: isize = 2;
 /// From the DLL's menu: save the typing log. Must match wingosen-tsf's
 /// tray.rs.
 const MSG_SAVE_LOG: u32 = WM_APP + 0x101;
+/// From the DLL: wParam a thread that ended with Ngo Sen still chosen. Must
+/// match wingosen-tsf's tray.rs.
+const MSG_ENDED: u32 = WM_APP + 0x102;
 /// Saves asked for closer together than this are dropped: the message may
 /// come from any app, and each save writes a file.
 const SAVE_GAP: Duration = Duration::from_secs(3);
@@ -121,6 +122,8 @@ struct App {
     /// Whether Ngo Sen was on when last seen off the plain Vietnamese entry:
     /// that entry is left the way the user was going (see `fix_up`).
     on_before_plain: bool,
+    /// Ngo Sen's state as last read, also when the icon could not show it.
+    on: bool,
     lock: Lock,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
@@ -189,6 +192,7 @@ pub fn main() {
         // post the DLL's message only when this window allows it.
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_STATE, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_SAVE_LOG, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, MSG_ENDED, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
     }
     APP.with(|a| {
@@ -203,6 +207,7 @@ pub fn main() {
             fg_pid: 0,
             tried: false,
             on_before_plain: false,
+            on: false,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
             watch_tries: 0,
@@ -295,10 +300,11 @@ unsafe extern "system" fn on_foreground_event(
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         MSG_STATE => {
-            with(|app| match lparam.0 {
-                ENDED => app.ended(wparam.0 as u32),
-                on => app.reported(wparam.0 as u32, on != 0),
-            });
+            with(|app| app.reported(wparam.0 as u32, lparam.0 != 0));
+            LRESULT(0)
+        }
+        MSG_ENDED => {
+            with(|app| app.ended(wparam.0 as u32));
             LRESULT(0)
         }
         WM_WTSSESSION_CHANGE => {
@@ -353,7 +359,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         app.show(false);
                         // Windows may also have gone to its own Vietnamese
                         // keyboard, which the layout alone does not tell.
-                        if app.lock.settled() && app.shown.is_some_and(|(v, _)| !v) {
+                        if app.lock.settled() && !app.on {
                             let done = profiles::activate_ngosen();
                             sys::log(&format!("tray: unlock settled without Ngo Sen, back to it: {done:?}"));
                         }
@@ -401,6 +407,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_CLOSE => {
             unsafe {
+                let _ = WTSUnRegisterSessionNotification(hwnd);
                 let _ = DestroyWindow(hwnd);
             }
             LRESULT(0)
@@ -509,6 +516,7 @@ impl App {
         let known = report.map(|r| r.on);
         let on = state::shows_on(report, hkl);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
+        self.on = on;
         self.set_icon(on);
         if hkl != 0 && self.lock.give_back(on, hkl) {
             let done = profiles::activate_ngosen();
@@ -632,7 +640,7 @@ impl App {
     fn locked(&mut self) {
         // Read again: a switch to English is not always reported.
         self.show(false);
-        let on = self.shown.is_some_and(|(v, _)| v);
+        let on = self.on;
         self.lock.lock(on);
         sys::log(&format!("tray: locked, Ngo Sen on {on}"));
         unsafe {
@@ -671,7 +679,8 @@ impl App {
         // Win+Space and Ctrl+Shift pass the entry on their way round: from
         // Ngo Sen it goes on to the other keyboard, or Ngo Sen could never be
         // left when the entry follows it (Windows 11 lists it there).
-        if state::leave_plain_for_ngosen(self.on_before_plain, report) {
+        // After an unlock it was Windows that moved, not the user.
+        if self.lock.owed() || state::leave_plain_for_ngosen(self.on_before_plain, report) {
             let done = profiles::activate_ngosen();
             sys::log(&format!("tray: plain Vietnamese keyboard, back to Ngo Sen: {done:?}"));
         } else {
@@ -824,6 +833,7 @@ fn toggle() {
         with(|app| {
             // The app confirms once it has the focus again.
             app.tried = true;
+            app.on = !on;
             app.set_icon(!on);
         });
     }
