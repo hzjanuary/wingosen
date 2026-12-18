@@ -138,8 +138,9 @@ struct RetonePlan {
     new: String,
     caret: usize,
     retoned: Option<Retoned>,
-    /// Planned from the word just written with keys, not from the text.
-    unread: bool,
+    /// The word, where the page still reports it as `before` and `after`
+    /// though keys sent to it have changed it.
+    late: Option<String>,
 }
 
 /// A word just retoned, see `Inner::retoned`.
@@ -157,8 +158,8 @@ enum Left {
     Keys(std::time::Instant),
 }
 
-/// How long a page may take to show keys sent to it. Until then the word is
-/// the one they wrote, whatever the page reports.
+/// How long a page may take to show keys sent to it. Until then it may still
+/// report the word as it was.
 const KEYS_SHOWN: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// The click watch's starts and presses, see `Clicks`.
@@ -2423,22 +2424,24 @@ impl TextService_Impl {
             if !edit::is_empty(&sel, ec)? {
                 return Ok(());
             }
-            let unread = {
+            let Some((read, caret)) = read_word_around(&sel, ec)? else { return Ok(()) };
+            let mut word = read.clone();
+            {
                 let inner = this.inner.borrow();
-                inner
+                let sent = inner
                     .retoned
                     .as_ref()
                     .filter(|l| l.ctx == id && l.clicks != CLICKS_UNKNOWN && l.clicks == clicks_now())
-                    .filter(|l| matches!(l.left, Left::Keys(sent) if sent.elapsed() < KEYS_SHOWN))
-                    .map(|l| (l.word.new.clone(), l.word.caret))
-            };
-            let (word, caret) = match &unread {
-                Some(written) => written.clone(),
-                None => {
-                    let Some(around) = read_word_around(&sel, ec)? else { return Ok(()) };
-                    around
+                    .filter(|l| matches!(l.left, Left::Keys(sent) if sent.elapsed() < KEYS_SHOWN));
+                if let Some(l) = sent {
+                    if !l.word.shown_as(&word, caret) {
+                        config::detail("retone: the page shows another word or caret, letter typed");
+                        return Ok(());
+                    }
+                    word.clone_from(&l.word.new);
                 }
-            };
+            }
+            let late = (word != read).then(|| word.clone());
             let units = |w: &str, chars: usize| w.chars().take(chars).map(char::len_utf16).sum::<usize>();
             let again = {
                 let inner = this.inner.borrow();
@@ -2458,7 +2461,7 @@ impl TextService_Impl {
             };
             let at = unsafe { sel.Clone()? };
             unsafe { at.Collapse(ec, TF_ANCHOR_START)? };
-            let (before, after) = (word.chars().take(caret).collect(), word.chars().skip(caret).collect());
+            let (before, after) = (read.chars().take(caret).collect(), read.chars().skip(caret).collect());
             let (new, caret, retoned) = match again {
                 Some(old) => {
                     let caret = units(&old, caret + 1);
@@ -2471,7 +2474,7 @@ impl TextService_Impl {
                     (new, caret, Some(retoned))
                 }
             };
-            let plan = RetonePlan { ctx: id, at, before, after, new, caret, retoned, unread: unread.is_some() };
+            let plan = RetonePlan { ctx: id, at, before, after, new, caret, retoned, late };
             // Counts only, never the text.
             config::detail(&format!(
                 "retone: planned, {} chars before the caret, {} after, {}",
@@ -2546,7 +2549,7 @@ impl TextService_Impl {
     /// with keys sent to the window, as `type_in_composition` rewrites text
     /// before a composition.
     fn retone_with_keys(&self, ctx: &ITfContext, plan: RetonePlan) -> bool {
-        let old = format!("{}{}", plan.before, plan.after);
+        let old = plan.late.unwrap_or_else(|| format!("{}{}", plan.before, plan.after));
         let from = plan.before.chars().count();
         // A tone taken back types its key after the word is as it was: a
         // field that is full refuses only that letter.
@@ -2563,13 +2566,11 @@ impl TextService_Impl {
         let same = Rc::new(Cell::new(false));
         let same2 = same.clone();
         let (at, before, after) = (plan.at, plan.before, plan.after);
-        if !plan.unread {
-            self.edit(ctx, false, move |ec| {
-                same2.set(caret_is_at(&ctx2, ec, &at) && crate::in_place::word_around(&ctx2, ec, &before, &after)?.is_some());
-                Ok(())
-            });
-        }
-        if !plan.unread && !same.get() {
+        self.edit(ctx, false, move |ec| {
+            same2.set(caret_is_at(&ctx2, ec, &at) && crate::in_place::word_around(&ctx2, ec, &before, &after)?.is_some());
+            Ok(())
+        });
+        if !same.get() {
             config::detail("retone: the word or caret changed, letter typed");
             return false;
         }

@@ -82,6 +82,13 @@ impl Retoned {
         let at = self.old.char_indices().nth(caret).map_or(self.old.len(), |(i, _)| i);
         Some(format!("{}{key}{}", &self.old[..at], &self.old[at..]))
     }
+
+    /// Whether a field that shows this retone a little after it was sent
+    /// may show `word` with `caret` characters before the caret: the word as
+    /// it was or as it is now, the caret in the same place.
+    pub fn shown_as(&self, word: &str, caret: usize) -> bool {
+        caret == self.caret && (word == self.old || word == self.new)
+    }
 }
 
 /// Keys that rewrite a word around the caret where the field takes no edit
@@ -276,6 +283,13 @@ mod tests {
         assert_eq!(press("hòa", 1, "hoá", 1), "h|oá");
         assert_eq!(key_edit("nhanh", 2, "nhanh", 2), None);
         assert_eq!(key_edit("a\u{301}n", 1, "an", 1), None);
+    }
+
+    #[test]
+    fn a_late_field_shows_the_old_or_the_new_word() {
+        let r = Retoned { key: 's', old: "nhanh".into(), new: "nhánh".into(), caret: 2 };
+        assert!(r.shown_as("nhanh", 2) && r.shown_as("nhánh", 2));
+        assert!(!r.shown_as("nhanh", 3) && !r.shown_as("nhnh", 2) && !r.shown_as("thanh", 2));
     }
 
     #[test]
