@@ -131,6 +131,8 @@ enum Plan {
 /// A tone key planned for the word around the caret, see `Inner::retone_plan`.
 struct RetonePlan {
     ctx: usize,
+    /// The caret when planned: the word is written only with it there still.
+    at: ITfRange,
     before: String,
     after: String,
     new: String,
@@ -2400,16 +2402,18 @@ impl TextService_Impl {
                     })
                     .and_then(|(_, _, r, _)| r.again(ch, &word, caret))
             };
+            let at = unsafe { sel.Clone()? };
+            unsafe { at.Collapse(ec, TF_ANCHOR_START)? };
             let plan = match again {
                 Some(old) => {
                     let caret = units(&old, caret + 1);
-                    RetonePlan { ctx: id, before: before.to_owned(), after: after.to_owned(), new: old, caret, retoned: None }
+                    RetonePlan { ctx: id, at: at.clone(), before: before.to_owned(), after: after.to_owned(), new: old, caret, retoned: None }
                 }
                 None => {
                     let Some(new) = wingosen_typing::retone_in_word(&word, ch) else { return Ok(()) };
                     let retoned = Retoned { key: ch, old: word, new: new.clone(), caret };
                     let caret = units(&new, caret);
-                    RetonePlan { ctx: id, before: before.to_owned(), after: after.to_owned(), new, caret, retoned: Some(retoned) }
+                    RetonePlan { ctx: id, at: at.clone(), before: before.to_owned(), after: after.to_owned(), new, caret, retoned: Some(retoned) }
                 }
             };
             // Counts only, never the text.
@@ -3162,7 +3166,14 @@ impl TextService_Impl {
             };
             let retone = this.inner.borrow_mut().retone_plan.take();
             if let Some(plan) = retone.filter(|p| p.ctx == ctx_id(&ctx2)) {
-                eaten2.set(this.write_retone(&ctx2, ec, plan));
+                let same = unsafe { sel.IsEqualStart(ec, &plan.at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
+                    && edit::is_empty(&sel, ec)?;
+                if same {
+                    eaten2.set(this.write_retone(&ctx2, ec, plan));
+                } else {
+                    config::detail("retone: the caret moved since planned, letter left to the app");
+                    this.inner.borrow_mut().caret_gate.typed(clicks_now());
+                }
                 return Ok(());
             }
             if !edit::is_empty(&sel, ec)? && this.inner.borrow_mut().word.is_word_end(ch) {
