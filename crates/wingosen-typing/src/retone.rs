@@ -82,6 +82,43 @@ impl Retoned {
         let at = self.old.char_indices().nth(caret).map_or(self.old.len(), |(i, _)| i);
         Some(format!("{}{key}{}", &self.old[..at], &self.old[at..]))
     }
+
+    /// Whether a field that shows this retone a little after it was sent
+    /// may show `word` with `caret` characters before the caret: the word as
+    /// it was or as it is now, the caret in the same place.
+    pub fn shown_as(&self, word: &str, caret: usize) -> bool {
+        caret == self.caret && (word == self.old || word == self.new)
+    }
+}
+
+/// Keys that rewrite a word around the caret where the field takes no edit
+/// after it (web content): Backspaces and Deletes, the text typed, then
+/// steps left to where the caret was. The steps come last: a page that takes
+/// the arrow keys for itself is left with the right text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyEdit {
+    pub backspaces: usize,
+    pub deletes: usize,
+    pub insert: String,
+    pub left: usize,
+}
+
+/// The keys that turn `old` into `new`, of the same length, the caret staying
+/// `caret` characters into it. None when nothing changes, or for text whose
+/// characters are not one caret step and one unit each.
+pub fn key_edit(old: &str, new: &str, caret: usize) -> Option<KeyEdit> {
+    let plain = |s: &str| s.chars().all(|c| c.len_utf16() == 1 && !('\u{300}'..='\u{36F}').contains(&c));
+    if !plain(old) || !plain(new) || old.chars().count() != new.chars().count() {
+        return None;
+    }
+    let e = crate::one_edit(old, new)?;
+    let (start, end) = (e.start.min(caret), (e.start + e.len).max(caret));
+    Some(KeyEdit {
+        backspaces: caret - start,
+        deletes: end - caret,
+        insert: new.chars().skip(start).take(end - start).collect(),
+        left: end - caret,
+    })
 }
 
 /// Clicks as the host counts them, `(watch starts, presses)`: a pair that
@@ -219,6 +256,38 @@ mod tests {
         for vk in [0x43, 0x1B, 0x2E, 0x0D, 0x09, 0x74] {
             assert!(!moves_caret(vk), "{vk:#x}");
         }
+    }
+
+    /// What a field shows after `key_edit`'s keys, the caret as `|`.
+    fn press(old: &str, new: &str, caret: usize) -> String {
+        let e = key_edit(old, new, caret).unwrap();
+        let mut text: Vec<char> = old.chars().collect();
+        text.splice(caret - e.backspaces..caret + e.deletes, e.insert.chars());
+        text.insert(caret - e.backspaces + e.insert.chars().count() - e.left, '|');
+        text.into_iter().collect()
+    }
+
+    #[test]
+    fn keys_rewrite_the_word_and_put_the_caret_back() {
+        assert_eq!(press("nhanh", "nhánh", 1), "n|hánh");
+        assert_eq!(press("nhanh", "nhánh", 2), "nh|ánh");
+        assert_eq!(press("nhanh", "nhánh", 3), "nhá|nh");
+        assert_eq!(press("nhánh", "nhanh", 4), "nhan|h");
+        // The mark moves to the other vowel, the caret between them too.
+        assert_eq!(press("hòa", "hoá", 1), "h|oá");
+        assert_eq!(press("hòa", "hoá", 2), "ho|á");
+        // No arrow key with the letter before the caret.
+        assert_eq!(key_edit("nhanh", "nhánh", 4).map(|e| (e.backspaces, e.deletes, e.left)), Some((2, 0, 0)));
+        assert_eq!(key_edit("nhanh", "nhanh", 2), None);
+        assert_eq!(key_edit("nhanh", "nhsanh", 2), None);
+        assert_eq!(key_edit("a\u{301}n", "ann", 1), None);
+    }
+
+    #[test]
+    fn a_late_field_shows_the_old_or_the_new_word() {
+        let r = Retoned { key: 's', old: "nhanh".into(), new: "nhánh".into(), caret: 2 };
+        assert!(r.shown_as("nhanh", 2) && r.shown_as("nhánh", 2));
+        assert!(!r.shown_as("nhanh", 3) && !r.shown_as("nhnh", 2) && !r.shown_as("thanh", 2));
     }
 
     #[test]
