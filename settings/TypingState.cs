@@ -99,7 +99,7 @@ namespace NgoSen.Settings
             retry.Interval = Later;
             unanswered = 0;
             on = wParam != IntPtr.Zero;
-            if (lParam != IntPtr.Zero) failed = (Failure)(int)lParam;
+            failed = (Failure)(int)lParam;
             settle.Stop();
             settle.Start();
             return IntPtr.Zero;

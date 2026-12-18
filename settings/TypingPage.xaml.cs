@@ -75,7 +75,7 @@ namespace NgoSen.Settings
                 MainWindow.ShowNote("Chưa chuyển được bàn phím. Hãy bấm lại công tắc.");
             else if (failed == TypingState.Failure.Refused)
                 MainWindow.ShowNote(on == true
-                    ? "Không tắt được: Windows không có bàn phím nào khác để chuyển sang. Hãy thêm tiếng Anh trong Cài đặt Windows, mục Thời gian & ngôn ngữ."
+                    ? "Chưa tắt được: không chuyển được sang tiếng Anh. Nếu chưa có tiếng Anh, thêm trong Cài đặt Windows, mục Thời gian & ngôn ngữ."
                     : "Không bật được: Windows không cho chuyển sang Ngó Sen. Xem trang Kiểm tra máy.");
         }
 

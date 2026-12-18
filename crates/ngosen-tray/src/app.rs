@@ -196,7 +196,7 @@ struct App {
     settings: HWND,
     told: Option<bool>,
     /// What it asked for, until checked.
-    asked: Option<bool>,
+    asked: Option<(HWND, bool)>,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -444,7 +444,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 app.told = None;
                 app.tell_settings(!done as isize);
                 // Read again once the window has had time to follow.
-                app.asked = done.then_some(on);
+                app.asked = done.then_some((front, on));
                 unsafe { SetTimer(Some(app.hwnd), TIMER_RECHECK, RECHECK_MS, None) };
             });
             LRESULT(0)
@@ -515,7 +515,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     with(|app| {
                         app.threads.retain(thread_alive);
                         app.show(false);
-                        if app.asked.take().is_some_and(|on| on != app.on) {
+                        if app.asked.take().is_some_and(|(window, on)| on != app.typing_on_in(window)) {
                             app.told = None;
                             app.tell_settings(2);
                         }
