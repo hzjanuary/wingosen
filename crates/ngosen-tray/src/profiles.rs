@@ -40,7 +40,8 @@ pub fn activate_ngosen() -> Result<()> {
 /// Switches to the user's first keyboard in another language, US English
 /// first: the one Ctrl+Shift would reach. Gives its layout, for the caller
 /// to ask the app as well; None when there is none. `layout` is taken before
-/// those when it is in the list, Windows' own Vietnamese keyboard included.
+/// those when it is in the list, Windows' own Vietnamese keyboard included,
+/// then an input method of its language: those have no layout of their own.
 pub fn activate_other(layout: Option<u32>) -> Result<Option<HKL>> {
     let mgr = manager()?;
     let profiles = unsafe { mgr.EnumProfiles(0)? };
@@ -58,7 +59,9 @@ pub fn activate_other(layout: Option<u32>) -> Result<Option<HKL>> {
         if p.dwFlags & TF_IPP_FLAG_ENABLED == 0 || (p.langid == LANG_VI && !wanted(&p)) {
             continue;
         }
-        let rank = |p: &TF_INPUTPROCESSORPROFILE| (wanted(p), p.langid == LANG_EN_US);
+        let rank = |p: &TF_INPUTPROCESSORPROFILE| {
+            (wanted(p), layout.is_some_and(|l| l as u16 == p.langid), p.langid == LANG_EN_US)
+        };
         if best.as_ref().is_none_or(|b| rank(&p) > rank(b)) {
             best = Some(p);
         }

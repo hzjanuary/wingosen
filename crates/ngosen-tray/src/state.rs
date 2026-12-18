@@ -196,41 +196,44 @@ impl Lock {
     }
 }
 
+/// What a selection of the icon is.
+#[derive(Debug, PartialEq)]
+pub enum Selected<B> {
+    Click,
+    /// The second of two, with what the first switched away from.
+    Double(Option<B>),
+}
+
 /// The clicks on the icon: one switches at once, and a second one within the
-/// double-click time takes that back. `B` is what is put back.
+/// double-click time takes that back. Each is told twice, when the button
+/// goes down and, as a selection, when it comes up. `B` is what is put back.
 pub struct Clicks<B> {
     before: Option<B>,
-    /// A double-click was handled and the button not pressed since: Windows 11
-    /// sends one more selection when the button comes up, however late.
-    trailing: bool,
+    second: bool,
 }
 
 impl<B> Default for Clicks<B> {
     fn default() -> Self {
-        Self { before: None, trailing: false }
+        Self { before: None, second: false }
     }
 }
 
 impl<B> Clicks<B> {
-    /// The button went down for a click that is not the second of two.
-    pub fn pressed(&mut self) {
-        self.trailing = false;
+    /// The button went down; `second` when Windows calls it a double-click.
+    pub fn pressed(&mut self, second: bool) {
+        self.second = second;
+        if !second {
+            self.before = None;
+        }
     }
 
-    /// Whether this selection is a click of its own.
-    pub fn select(&mut self) -> bool {
-        self.before = None;
-        !std::mem::take(&mut self.trailing)
+    pub fn select(&mut self) -> Selected<B> {
+        let before = self.before.take();
+        if std::mem::take(&mut self.second) { Selected::Double(before) } else { Selected::Click }
     }
 
     pub fn switched(&mut self, before: B) {
         self.before = Some(before);
-    }
-
-    /// What the first click switched away from.
-    pub fn double(&mut self) -> Option<B> {
-        self.trailing = true;
-        self.before.take()
     }
 }
 
@@ -401,33 +404,24 @@ mod tests {
     #[test]
     fn a_double_click_gives_back_what_the_first_click_changed() {
         let mut c = Clicks::default();
-        c.pressed();
-        assert!(c.select());
+        c.pressed(false);
+        assert_eq!(c.select(), Selected::Click);
         c.switched("V");
-        assert_eq!(c.double(), Some("V"));
-        // The button coming up selects once more.
-        assert!(!c.select());
-        c.pressed();
-        assert!(c.select());
-    }
-
-    #[test]
-    fn a_click_after_a_double_click_without_a_second_selection_counts() {
-        let mut c = Clicks::default();
-        c.pressed();
-        assert!(c.select());
-        c.switched("E");
-        assert_eq!(c.double(), Some("E"));
-        c.pressed();
-        assert!(c.select());
+        c.pressed(true);
+        assert_eq!(c.select(), Selected::Double(Some("V")));
+        c.pressed(false);
+        assert_eq!(c.select(), Selected::Click);
     }
 
     #[test]
     fn a_double_click_puts_back_only_its_own_click() {
         let mut c = Clicks::default();
-        assert!(c.select());
+        c.pressed(false);
+        assert_eq!(c.select(), Selected::Click);
         c.switched("V");
-        assert_eq!(c.double(), Some("V"));
-        assert_eq!(c.double(), None);
+        // The first press of these two was not followed by a selection.
+        c.pressed(false);
+        c.pressed(true);
+        assert_eq!(c.select(), Selected::Double(None));
     }
 }

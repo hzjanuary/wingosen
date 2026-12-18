@@ -36,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::icons::{Look, Pair};
-use crate::state::{self, Clicks, Lock, Threads};
+use crate::state::{self, Clicks, Lock, Selected, Threads};
 use crate::update::{self, Version};
 use crate::{fetch, methods, profiles, rivals, savelog, sys};
 
@@ -396,16 +396,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let event = (lparam.0 as u32) & 0xFFFF;
             let pt = POINT { x: (wparam.0 & 0xFFFF) as i16 as i32, y: ((wparam.0 >> 16) & 0xFFFF) as i16 as i32 };
             match event {
-                NIN_SELECT => {
-                    if with(|app| app.clicks.select()).unwrap_or(false) {
-                        toggle();
-                    }
-                }
+                NIN_SELECT => match with(|app| app.clicks.select()) {
+                    Some(Selected::Double(before)) => double_click(before),
+                    _ => toggle(),
+                },
                 NIN_KEYSELECT => toggle(),
                 WM_LBUTTONDOWN => {
-                    with(|app| app.clicks.pressed());
+                    with(|app| app.clicks.pressed(false));
                 }
-                WM_LBUTTONDBLCLK => double_click(),
+                // Not on Windows 10, see `double_click`.
+                WM_LBUTTONDBLCLK => {
+                    with(|app| app.clicks.pressed(!app.win10));
+                }
                 WM_CONTEXTMENU => show_menu(hwnd, pt),
                 // Also from the notification centre after the balloon left
                 // the screen: the last one shown is the one clicked.
@@ -1036,10 +1038,7 @@ fn toggle() {
 /// Windows 11 only. On Windows 10's taskbar the icon moves by its own width
 /// when V/E changes and the second click misses it, and behind the arrow the
 /// settings window was refused the front about one time in eight.
-fn double_click() {
-    let Some((false, before)) = with(|app| (app.win10, if app.win10 { None } else { app.clicks.double() })) else {
-        return;
-    };
+fn double_click(before: Option<Before>) {
     // Allowed while the click still lets this program do so; the app gets the
     // focus back first, and the window would open behind it.
     let allowed = unsafe { AllowSetForegroundWindow(ASFW_ANY) }.is_ok();
