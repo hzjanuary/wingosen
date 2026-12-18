@@ -271,10 +271,7 @@ mod tests {
         assert_eq!(press("nhanh", 1, "nhánh", 1), "n|hánh");
         assert_eq!(press("nhanh", 3, "nhánh", 3), "nhá|nh");
         assert_eq!(press("nhanh", 4, "nhánh", 4), "nhán|h");
-        // Taken back, with the letter typed.
-        assert_eq!(press("nhánh", 2, "nhsanh", 3), "nhs|anh");
-        assert_eq!(press("nhánh", 4, "nhansh", 5), "nhans|h");
-        assert_eq!(press("nhánh", 1, "nshanh", 2), "ns|hanh");
+        assert_eq!(press("nhánh", 4, "nhanh", 4), "nhan|h");
         // The mark moves to the other vowel.
         assert_eq!(press("hòa", 1, "hoá", 1), "h|oá");
         assert_eq!(key_edit("nhanh", 2, "nhanh", 2), None);

@@ -104,34 +104,19 @@ pub fn rewrite_before(ctx: &ITfContext, ec: u32, old: &str, new: &str) -> Result
     let Some(ranges) = ranges_of(&whole, ec, &edits, &units)? else { return Ok(None) };
     // `whole` grows over what is written at its end, to end at the caret.
     unsafe { whole.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };
-    // From the start: each new letter is then written before an old one,
-    // as the conversion key does. From the end, a replaced letter next to
-    // one just written took the new one's style in Word ("uo" gave "ườ"
-    // both in o's colour). A range still to write keeps text written at its
-    // start out of it.
-    for r in &ranges {
-        unsafe { r.SetGravity(ec, TF_GRAVITY_FORWARD, TF_GRAVITY_BACKWARD)? };
-    }
-    let mut written = Vec::with_capacity(edits.len());
-    for (r, e) in ranges.iter().zip(&edits) {
-        match replace(ctx, r, ec, &e.insert) {
-            Ok(new) => written.push((new, &units[e.start..e.start + e.len])),
-            Err(err) => {
-                config::log(&format!("rewrite in place: refused after {} of {} edits: {err:?}", written.len(), edits.len()));
-                if written.is_empty() {
-                    // Nothing written: the caret back where it was, at the
-                    // end of `whole`, after `replace` moved it.
-                    let _ = caret_after(ctx, ec, &whole);
-                    return Ok(None);
-                }
-                // The edits made are taken back. Still written: the app may
-                // have copied them, and the word is read afresh.
-                for (new, old) in &written {
-                    let _ = replace(ctx, new, ec, &String::from_utf16_lossy(old));
-                }
-                let _ = caret_after(ctx, ec, &whole);
-                return Ok(Some(false));
-            }
+    match replace_letters(ctx, ec, &ranges, &edits, &units)? {
+        Letters::Written => {}
+        Letters::Refused => {
+            // Nothing written: the caret back where it was, at the end of
+            // `whole`, after `replace` moved it.
+            let _ = caret_after(ctx, ec, &whole);
+            return Ok(None);
+        }
+        Letters::TakenBack => {
+            // Still written: the app may have copied the edits, and the word
+            // is read afresh.
+            let _ = caret_after(ctx, ec, &whole);
+            return Ok(Some(false));
         }
     }
     // Written: a caret not placed only fails the check.
@@ -146,18 +131,60 @@ pub fn rewrite_before(ctx: &ITfContext, ec: u32, old: &str, new: &str) -> Result
     Ok(Some(back.ends_with(new)))
 }
 
+/// What `replace_letters` did.
+enum Letters {
+    Written,
+    /// The first edit was refused.
+    Refused,
+    /// A later one was, and those made were taken back.
+    TakenBack,
+}
+
+/// Makes each of `edits` in its range with `replace`. Fails only before
+/// anything is written.
+fn replace_letters(ctx: &ITfContext, ec: u32, ranges: &[ITfRange], edits: &[Edit], units: &[u16]) -> Result<Letters> {
+    // From the start: each new letter is then written before an old one,
+    // as the conversion key does. From the end, a replaced letter next to
+    // one just written took the new one's style in Word ("uo" gave "ườ"
+    // both in o's colour). A range still to write keeps text written at its
+    // start out of it.
+    for r in ranges {
+        unsafe { r.SetGravity(ec, TF_GRAVITY_FORWARD, TF_GRAVITY_BACKWARD)? };
+    }
+    let mut written = Vec::with_capacity(edits.len());
+    for (r, e) in ranges.iter().zip(edits) {
+        match replace(ctx, r, ec, &e.insert) {
+            Ok(new) => written.push((new, &units[e.start..e.start + e.len])),
+            Err(err) => {
+                config::log(&format!("rewrite in place: refused after {} of {} edits: {err:?}", written.len(), edits.len()));
+                for (new, old) in &written {
+                    let _ = replace(ctx, new, ec, &String::from_utf16_lossy(old));
+                }
+                return Ok(if written.is_empty() { Letters::Refused } else { Letters::TakenBack });
+            }
+        }
+    }
+    Ok(Letters::Written)
+}
+
 /// What `rewrite_word` did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rewrite {
-    /// Nothing written: the text around the caret is not the word, or the
-    /// field refused the first edit.
+    /// Nothing tried: the text around the caret is not the word.
     NotWritten,
-    /// Written, but the field shows the old word still.
+    /// Tried, but the field shows the old word still, the caret where it was.
     Unchanged,
     /// Written, read back, the caret put back.
     Done,
     /// Written, but the word or the caret could not be shown to be right.
     Unverified,
+}
+
+impl Rewrite {
+    /// Whether the key is spent: the text may have changed.
+    pub fn written(self) -> bool {
+        matches!(self, Rewrite::Done | Rewrite::Unverified)
+    }
 }
 
 /// How `rewrite_word` writes.
@@ -179,31 +206,35 @@ pub fn rewrite_word(ctx: &ITfContext, ec: u32, how: How, before: &str, after: &s
     let Some(whole) = word_around(ctx, ec, before, after)? else { return Ok(Rewrite::NotWritten) };
     let old = format!("{before}{after}");
     let units: Vec<u16> = old.encode_utf16().collect();
-    // One edit over all the letters that change: a field that refuses a
-    // second edit would leave half a change.
-    let Some(one) = wingosen_typing::one_edit(&old, new) else { return Ok(Rewrite::NotWritten) };
-    let Some(ranges) = ranges_of(&whole, ec, std::slice::from_ref(&one), &units)? else { return Ok(Rewrite::NotWritten) };
-    let Some(range) = ranges.first() else { return Ok(Rewrite::NotWritten) };
-    // `whole` grows over what is written at its ends, to stay over the word.
-    unsafe { whole.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };
-    let written = match how {
-        How::InPlace => {
-            let text: Vec<u16> = one.insert.encode_utf16().collect();
-            unsafe { range.SetText(ec, TF_ST_CORRECTION, &text) }
-        }
-        How::Styled => replace(ctx, range, ec, &one.insert).map(drop),
+    let edits = match how {
+        // One edit over all the letters that change: a field that refuses a
+        // second edit would leave half a change.
+        How::InPlace => wingosen_typing::one_edit(&old, new).into_iter().collect(),
+        How::Styled => wingosen_typing::letter_edits(&old, new),
     };
-    // From here on nothing fails: the text may have changed.
-    if let Err(err) = written {
-        config::log(&format!("retone: refused: {err:?}"));
-        // `replace` moves the caret before it writes.
-        let _ = put_caret(ctx, ec, &whole, before.encode_utf16().count());
+    if edits.is_empty() {
         return Ok(Rewrite::NotWritten);
     }
+    let Some(ranges) = ranges_of(&whole, ec, &edits, &units)? else { return Ok(Rewrite::NotWritten) };
+    // `whole` grows over what is written at its ends, to stay over the word.
+    unsafe { whole.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };
+    match how {
+        How::InPlace => {
+            for (r, e) in ranges.iter().zip(&edits) {
+                let text: Vec<u16> = e.insert.encode_utf16().collect();
+                if let Err(err) = unsafe { r.SetText(ec, TF_ST_CORRECTION, &text) } {
+                    config::log(&format!("retone: refused: {err:?}"));
+                }
+            }
+        }
+        How::Styled => drop(replace_letters(ctx, ec, &ranges, &edits, &units)?),
+    }
+    // From here on nothing fails: the text may have changed, also by an edit
+    // refused and not wholly taken back.
     let shown = edit::read(&whole, ec, units.len().max(new.encode_utf16().count()) + 1).ok();
     if shown.as_deref() == Some(old.as_str()) {
-        let _ = put_caret(ctx, ec, &whole, before.encode_utf16().count());
-        return Ok(Rewrite::Unchanged);
+        let back = put_caret(ctx, ec, &whole, before.encode_utf16().count());
+        return Ok(if matches!(back, Ok(true)) { Rewrite::Unchanged } else { Rewrite::Unverified });
     }
     if !matches!(put_caret(ctx, ec, &whole, caret), Ok(true)) {
         config::log("retone: caret not placed");

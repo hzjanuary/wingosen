@@ -138,7 +138,28 @@ struct RetonePlan {
     new: String,
     caret: usize,
     retoned: Option<Retoned>,
+    /// Planned from the word just written with keys, not from the text.
+    unread: bool,
 }
+
+/// A word just retoned, see `Inner::retoned`.
+struct LastRetone {
+    ctx: usize,
+    clicks: Clicks,
+    word: Retoned,
+    left: Left,
+}
+
+/// Where a retone left the caret.
+enum Left {
+    At(ITfRange),
+    /// Written with keys, which the page shows a little later.
+    Keys(std::time::Instant),
+}
+
+/// How long a page may take to show keys sent to it. Until then the word is
+/// the one they wrote, whatever the page reports.
+const KEYS_SHOWN: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// The click watch's starts and presses, see `Clicks`.
 fn clicks_now() -> Clicks {
@@ -150,6 +171,24 @@ fn caret_is_at(ctx: &ITfContext, ec: u32, at: &ITfRange) -> bool {
     edit::selection(ctx, ec).ok().flatten().is_some_and(|sel| {
         edit::is_empty(&sel, ec).unwrap_or(false) && unsafe { sel.IsEqualStart(ec, at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
     })
+}
+
+/// The word the caret `sel` is inside and the characters of it before the
+/// caret; None at either end of a word.
+fn read_word_around(sel: &ITfRange, ec: u32) -> Result<Option<(String, usize)>> {
+    let read = (MAX_WORD_CHARS + 1) * 2;
+    let after_text = edit::text_after(sel, ec, read)?;
+    let Some(after) = leading_word(&after_text).filter(|w| !w.is_empty()) else { return Ok(None) };
+    let before_text = edit::text_before(sel, ec, read)?;
+    let Some(before) = trailing_word(&before_text).filter(|w| !w.is_empty()) else { return Ok(None) };
+    // A combining mark next to the word belongs to its letters, which are
+    // then not one character each.
+    let joins = |c: Option<char>| c.is_some_and(wingosen_typing::joins_word);
+    if joins(before_text[..before_text.len() - before.len()].chars().next_back()) || joins(after_text[after.len()..].chars().next()) {
+        return Ok(None);
+    }
+    let word = format!("{before}{after}");
+    Ok((word.chars().count() <= MAX_WORD_CHARS).then(|| (word, before.chars().count())))
 }
 
 /// The run of letters `text` starts with, None when longer than the engine
@@ -358,9 +397,8 @@ struct Inner {
     /// after the caret, the word to write, and the caret in it then, in
     /// UTF-16 units. `retoned` is what it leaves for the same key again.
     retone_plan: Option<RetonePlan>,
-    /// The word last retoned in place, its context, the clicks then and the
-    /// caret it left, where the field could give it.
-    retoned: Option<(usize, Clicks, Retoned, Option<ITfRange>)>,
+    /// The word last retoned, for the same key again.
+    retoned: Option<LastRetone>,
     /// `plan` claimed this letter for `retone_plan`.
     retone_claimed: bool,
     /// The same for a window-route app: its window, the editor's document
@@ -2385,50 +2423,55 @@ impl TextService_Impl {
             if !edit::is_empty(&sel, ec)? {
                 return Ok(());
             }
-            let read = (MAX_WORD_CHARS + 1) * 2;
-            let after_text = edit::text_after(&sel, ec, read)?;
-            let Some(after) = leading_word(&after_text).filter(|w| !w.is_empty()) else { return Ok(()) };
-            let before_text = edit::text_before(&sel, ec, read)?;
-            let Some(before) = trailing_word(&before_text).filter(|w| !w.is_empty()) else { return Ok(()) };
-            // A combining mark next to the word belongs to its letters, which
-            // are then not one character each.
-            let joins = |c: Option<char>| c.is_some_and(wingosen_typing::joins_word);
-            if joins(before_text[..before_text.len() - before.len()].chars().next_back()) || joins(after_text[after.len()..].chars().next()) {
-                return Ok(());
-            }
-            let word = format!("{before}{after}");
-            let caret = before.chars().count();
-            if word.chars().count() > MAX_WORD_CHARS {
-                return Ok(());
-            }
+            let unread = {
+                let inner = this.inner.borrow();
+                inner
+                    .retoned
+                    .as_ref()
+                    .filter(|l| l.ctx == id && l.clicks != CLICKS_UNKNOWN && l.clicks == clicks_now())
+                    .filter(|l| matches!(l.left, Left::Keys(sent) if sent.elapsed() < KEYS_SHOWN))
+                    .map(|l| (l.word.new.clone(), l.word.caret))
+            };
+            let (word, caret) = match &unread {
+                Some(written) => written.clone(),
+                None => {
+                    let Some(around) = read_word_around(&sel, ec)? else { return Ok(()) };
+                    around
+                }
+            };
             let units = |w: &str, chars: usize| w.chars().take(chars).map(char::len_utf16).sum::<usize>();
             let again = {
                 let inner = this.inner.borrow();
                 inner
                     .retoned
                     .as_ref()
-                    .filter(|(at, clicks, _, left)| {
-                        *at == id
-                            && *clicks != CLICKS_UNKNOWN
-                            && *clicks == clicks_now()
-                            && left.as_ref().is_none_or(|l| unsafe { sel.IsEqualStart(ec, l, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool()))
+                    .filter(|l| {
+                        l.ctx == id
+                            && l.clicks != CLICKS_UNKNOWN
+                            && l.clicks == clicks_now()
+                            && match &l.left {
+                                Left::At(at) => unsafe { sel.IsEqualStart(ec, at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool()),
+                                Left::Keys(_) => true,
+                            }
                     })
-                    .and_then(|(_, _, r, _)| r.again(ch, &word, caret))
+                    .and_then(|l| l.word.again(ch, &word, caret))
             };
             let at = unsafe { sel.Clone()? };
             unsafe { at.Collapse(ec, TF_ANCHOR_START)? };
-            let plan = match again {
+            let (before, after) = (word.chars().take(caret).collect(), word.chars().skip(caret).collect());
+            let (new, caret, retoned) = match again {
                 Some(old) => {
                     let caret = units(&old, caret + 1);
-                    RetonePlan { ctx: id, at: at.clone(), before: before.to_owned(), after: after.to_owned(), new: old, caret, retoned: None }
+                    (old, caret, None)
                 }
                 None => {
                     let Some(new) = wingosen_typing::retone_in_word(&word, ch) else { return Ok(()) };
                     let retoned = Retoned { key: ch, old: word, new: new.clone(), caret };
                     let caret = units(&new, caret);
-                    RetonePlan { ctx: id, at: at.clone(), before: before.to_owned(), after: after.to_owned(), new, caret, retoned: Some(retoned) }
+                    (new, caret, Some(retoned))
                 }
             };
+            let plan = RetonePlan { ctx: id, at, before, after, new, caret, retoned, unread: unread.is_some() };
             // Counts only, never the text.
             config::detail(&format!(
                 "retone: planned, {} chars before the caret, {} after, {}",
@@ -2481,18 +2524,21 @@ impl TextService_Impl {
         };
         let this = self.to_object();
         let ctx2 = ctx.clone();
-        let done = Rc::new(Cell::new(false));
-        let done2 = done.clone();
+        let did = Rc::new(Cell::new(Rewrite::NotWritten));
+        let did2 = did.clone();
         self.edit(ctx, true, move |ec| {
             if caret_is_at(&ctx2, ec, &plan.at) {
-                done2.set(this.write_retone(&ctx2, ec, How::Styled, plan));
+                did2.set(this.write_retone(&ctx2, ec, How::Styled, plan));
             }
             Ok(())
         });
-        if done.get() {
-            crate::convert_key::after_edit(kept);
+        // Word may copy text it then refuses to edit.
+        if did.get() == Rewrite::NotWritten {
+            crate::convert_key::drop_kept();
+        } else {
+            crate::convert_key::after_typing_edit(kept);
         }
-        done.get()
+        did.get().written()
     }
 
     /// `retone_composed` in a browser's page, which takes no edit after the
@@ -2501,17 +2547,29 @@ impl TextService_Impl {
     /// before a composition.
     fn retone_with_keys(&self, ctx: &ITfContext, plan: RetonePlan) -> bool {
         let old = format!("{}{}", plan.before, plan.after);
-        let Some(keys) = wingosen_typing::key_edit(&old, plan.before.chars().count(), &plan.new, plan.caret) else { return false };
+        let from = plan.before.chars().count();
+        // A tone taken back types its key after the word is as it was: a
+        // field that is full refuses only that letter.
+        let (new, typed) = match &plan.retoned {
+            Some(_) => (plan.new, None),
+            None => {
+                let typed = plan.new.chars().nth(from);
+                (plan.new.chars().take(from).chain(plan.new.chars().skip(from + 1)).collect(), typed)
+            }
+        };
+        let Some(keys) = wingosen_typing::key_edit(&old, from, &new, from) else { return false };
         let Some(hwnd) = imm::focus() else { return false };
         let ctx2 = ctx.clone();
         let same = Rc::new(Cell::new(false));
         let same2 = same.clone();
         let (at, before, after) = (plan.at, plan.before, plan.after);
-        self.edit(ctx, false, move |ec| {
-            same2.set(caret_is_at(&ctx2, ec, &at) && crate::in_place::word_around(&ctx2, ec, &before, &after)?.is_some());
-            Ok(())
-        });
-        if !same.get() {
+        if !plan.unread {
+            self.edit(ctx, false, move |ec| {
+                same2.set(caret_is_at(&ctx2, ec, &at) && crate::in_place::word_around(&ctx2, ec, &before, &after)?.is_some());
+                Ok(())
+            });
+        }
+        if !plan.unread && !same.get() {
             config::detail("retone: the word or caret changed, letter typed");
             return false;
         }
@@ -2519,6 +2577,9 @@ impl TextService_Impl {
         imm::send_backspaces(hwnd, keys.deletes);
         imm::send_chars(hwnd, &keys.insert);
         imm::send_arrows(hwnd, keys.steps_back > 0, keys.steps_back.unsigned_abs());
+        if let Some(c) = typed {
+            imm::send_chars(hwnd, c.encode_utf8(&mut [0; 4]));
+        }
         config::detail(&format!(
             "retone: keys sent, {} steps, {} deleted, {} typed, {} steps back",
             keys.steps,
@@ -2529,19 +2590,17 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         inner.word.moved();
         inner.recall = None;
-        // The page shows the keys a little later: the caret cannot be kept.
-        inner.retoned = None;
-        match plan.retoned {
-            Some(r) => inner.retoned = Some((plan.ctx, clicks_now(), r, None)),
-            None => inner.caret_gate.typed(clicks_now()),
+        let left = Left::Keys(std::time::Instant::now());
+        inner.retoned = plan.retoned.map(|word| LastRetone { ctx: plan.ctx, clicks: clicks_now(), word, left });
+        if inner.retoned.is_none() {
+            inner.caret_gate.typed(clicks_now());
         }
         true
     }
 
-    /// Writes a planned retone inside the edit session `ec`; false when the
-    /// word around the caret was left as it was, and the letter goes to the
-    /// app.
-    fn write_retone(&self, ctx: &ITfContext, ec: u32, how: How, plan: RetonePlan) -> bool {
+    /// Writes a planned retone inside the edit session `ec`. When the word
+    /// around the caret was left as it was, the letter goes to the app.
+    fn write_retone(&self, ctx: &ITfContext, ec: u32, how: How, plan: RetonePlan) -> Rewrite {
         let written = crate::in_place::rewrite_word(ctx, ec, how, &plan.before, &plan.after, &plan.new, plan.caret);
         let mut inner = self.inner.borrow_mut();
         inner.retoned = None;
@@ -2552,14 +2611,14 @@ impl TextService_Impl {
                 Rewrite::NotWritten
             }
         };
-        if matches!(written, Rewrite::NotWritten | Rewrite::Unchanged) {
+        if !written.written() {
             config::detail(if written == Rewrite::Unchanged {
                 "retone: the field kept the word, letter left to the app"
             } else {
                 "retone: the word changed, letter left to the app"
             });
             inner.caret_gate.typed(clicks_now());
-            return false;
+            return written;
         }
         // The word before the caret is no longer the one the keys typed.
         inner.word.moved();
@@ -2578,7 +2637,9 @@ impl TextService_Impl {
                 Some(c)
             });
             match (plan.retoned, caret) {
-                (Some(r), Some(caret)) => inner.retoned = Some((plan.ctx, clicks_now(), r, Some(caret))),
+                (Some(word), Some(caret)) => {
+                    inner.retoned = Some(LastRetone { ctx: plan.ctx, clicks: clicks_now(), word, left: Left::At(caret) });
+                }
                 (Some(_), None) => {}
                 // The letter is typed: the next one is typed on.
                 (None, _) => inner.caret_gate.typed(clicks_now()),
@@ -2587,7 +2648,7 @@ impl TextService_Impl {
             config::log("retone: written, the word or caret reads back otherwise");
             inner.caret_gate.typed(clicks_now());
         }
-        true
+        written
     }
 
     /// IMM32 apps that do not report their text (Java: Swing, IntelliJ) keep
@@ -3277,7 +3338,7 @@ impl TextService_Impl {
             let retone = this.inner.borrow_mut().retone_plan.take();
             if let Some(plan) = retone.filter(|p| p.ctx == ctx_id(&ctx2)) {
                 if caret_is_at(&ctx2, ec, &plan.at) {
-                    eaten2.set(this.write_retone(&ctx2, ec, How::InPlace, plan));
+                    eaten2.set(this.write_retone(&ctx2, ec, How::InPlace, plan).written());
                 } else {
                     config::detail("retone: the caret moved since planned, letter left to the app");
                     this.inner.borrow_mut().caret_gate.typed(clicks_now());
