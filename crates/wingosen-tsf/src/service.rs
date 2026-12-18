@@ -5210,8 +5210,9 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 // On Windows 11 the background program's icon is the one
                 // icon once it is on the taskbar (a second V beside VIE showed
                 // the same thing twice); until then Explorer hides it behind
-                // the overflow arrow and this button stands in.
-                if config::windows_10() || !config::tray_icon_placed() {
+                // the overflow arrow and this button stands in. So it does
+                // when the user closed the icon and then chose Ngo Sen again.
+                if config::windows_10() || !config::tray_icon_placed() || config::tray_exited() {
                     self.add_button(&tm);
                 }
                 crate::tray::tell(true);

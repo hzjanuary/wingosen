@@ -84,6 +84,10 @@ const PLACE_EVERY_MS: u32 = 2000;
 const PLACE_TRIES: u32 = 30;
 /// Set once the icon was put on the taskbar: later the user's choice stands.
 const PLACED: PCWSTR = w!("TrayIconPlaced");
+/// 1 from "Thoát Ngó Sen" until the program starts again: the DLL then shows
+/// its own button, as there is no icon. Must match wingosen-tsf's config.rs
+/// and settings/Machine.cs.
+const EXITED: PCWSTR = w!("TrayExited");
 /// After an "off" report: a thread that ended by then was closing, not
 /// switching, and its report no longer counts for the app.
 const RECHECK_MS: u32 = 500;
@@ -121,6 +125,7 @@ const MENU_SAVE_LOG: usize = 7;
 const MENU_RESTORE: usize = 8;
 const MENU_DICTIONARY: usize = 9;
 const MENU_UPDATE: usize = 10;
+const MENU_EXIT: usize = 11;
 const MENU_METHOD: usize = 100;
 /// After the input methods, which run from MENU_METHOD.
 const MENU_CHARSET: usize = 200;
@@ -253,6 +258,9 @@ pub fn main() {
         sys::log("tray: no window");
         return;
     };
+    if sys::dword(EXITED) == Some(1) {
+        sys::set_dword(EXITED, 0);
+    }
     let win10 = sys::windows_10();
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     unsafe {
@@ -1073,8 +1081,9 @@ fn double_click(before: Option<Before>) {
 }
 
 /// Switches `last` and the session to Ngo Sen, or away from it to `layout`
-/// (the usual other keyboard when None).
-fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) {
+/// (the usual other keyboard when None). False when there was nothing to
+/// switch to or Windows refused.
+fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
     let on = !to_ngosen;
     // The user's own switch: an unlock no longer takes it back.
     with(|app| app.lock.settled());
@@ -1096,8 +1105,8 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) {
         let asked = ask_field(last, hkl);
         sys::log(&format!("tray: asked the field for {:08x}: {asked}", hkl.0 as usize as u32));
     }
-    let switched = switched.map(|hkl| !on || hkl.is_some());
-    if matches!(switched, Ok(true)) {
+    let switched = switched.is_ok_and(|hkl| !on || hkl.is_some());
+    if switched {
         with(|app| {
             // The app confirms once it has the focus again.
             app.tried = true;
@@ -1106,6 +1115,27 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) {
         });
     }
     sys::trim_memory();
+    switched
+}
+
+/// "Thoát Ngó Sen": English, then the icon goes. The keyboard stays in
+/// Windows' list; the settings window or the next sign-in starts the program
+/// again.
+fn exit() {
+    let Some((hwnd, on, last)) = with(|app| (app.hwnd, app.shown.is_some_and(|(v, _)| v), app.last_app)) else {
+        return;
+    };
+    if on && !switch_to(last, false, None) {
+        // Gone now, it would go on typing Vietnamese with no icon.
+        message(
+            "Chưa thoát được: Windows không có bàn phím nào khác để chuyển sang.\n\nThêm tiếng Anh trong Cài đặt Windows, mục Thời gian & ngôn ngữ, rồi thoát lại.",
+            MB_ICONWARNING,
+        );
+        return;
+    }
+    sys::log("tray: exit chosen");
+    sys::set_dword(EXITED, 1);
+    let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
 /// Brings the app back to the front and waits until it is there, which took 3
@@ -1207,6 +1237,8 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt…"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG, w!("Lưu nhật ký gõ"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT, w!("Giới thiệu Ngó Sen"));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("Thoát Ngó Sen"));
         // Without it the menu stays open after a click elsewhere.
         let _ = SetForegroundWindow(hwnd);
         let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0, pt.x, pt.y, hwnd, None);
@@ -1234,6 +1266,7 @@ fn select(id: usize) {
         ),
         MENU_SETTINGS => run_settings(&[]),
         MENU_SAVE_LOG => save_log_soon(),
+        MENU_EXIT => exit(),
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
         MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),

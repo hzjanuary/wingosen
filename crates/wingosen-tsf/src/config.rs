@@ -612,6 +612,12 @@ pub fn tray_icon_placed() -> bool {
     dword_value(&w!("TrayIconPlaced")) == Some(1)
 }
 
+/// Whether the user chose "Thoát Ngó Sen" and the background program has not
+/// started since (its TrayExited value); read at each activation.
+pub fn tray_exited() -> bool {
+    dword_value(&w!("TrayExited")) == Some(1)
+}
+
 /// Whether this is Windows 10 (build below 22000), read once.
 pub fn windows_10() -> bool {
     static WIN10: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

@@ -174,6 +174,10 @@ empty log.
 On Windows 11 a double-click on the tray icon opens the window and leaves the keyboard as it was; a
 single click still switches at once. Windows 10 has only the menu: its icon moves when V/E changes.
 
+"Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
+window starts it again, as does the next sign-in. Ngó Sen stays in Windows' keyboard list; chosen from
+there meanwhile, it shows the input method's own V button.
+
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
 has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", named as on the Gõ tắt
