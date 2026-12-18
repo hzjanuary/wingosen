@@ -171,6 +171,9 @@ log only each app's last focus line, matched to a fixed shape; it shows the log 
 the installer deletes (Store apps' own copies included). Turning the Log switch on starts an
 empty log.
 
+On Windows 11 a double-click on the tray icon opens the window and leaves the keyboard as it was; a
+single click still switches at once. Windows 10 has only the menu: its icon moves when V/E changes.
+
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
 has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", named as on the Gõ tắt

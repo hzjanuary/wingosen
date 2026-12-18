@@ -118,7 +118,7 @@ pub fn leave_plain_for_ngosen(on_before: bool, report: Option<Report>) -> bool {
 /// Ngo Sen across a locked screen: Windows goes to English on unlock, with or
 /// without this program and also with Vietnamese first in the list (measured
 /// on Windows 11, 2026-12-18), so Ngo Sen is switched on again when it was on.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Lock {
     locked: bool,
     was_on: bool,
@@ -193,6 +193,47 @@ impl Lock {
     /// Ngo Sen was still owed.
     pub fn settled(&mut self) -> bool {
         std::mem::take(&mut self.owed)
+    }
+}
+
+/// What a selection of the icon is.
+#[derive(Debug, PartialEq)]
+pub enum Selected<B> {
+    Click,
+    /// The second of two, with what the first switched away from.
+    Double(Option<B>),
+}
+
+/// The clicks on the icon: one switches at once, and a second one within the
+/// double-click time takes that back. Each is told twice, when the button
+/// goes down and, as a selection, when it comes up. `B` is what is put back.
+pub struct Clicks<B> {
+    before: Option<B>,
+    second: bool,
+}
+
+impl<B> Default for Clicks<B> {
+    fn default() -> Self {
+        Self { before: None, second: false }
+    }
+}
+
+impl<B> Clicks<B> {
+    /// The button went down; `second` when Windows calls it a double-click.
+    pub fn pressed(&mut self, second: bool) {
+        self.second = second;
+        if !second {
+            self.before = None;
+        }
+    }
+
+    pub fn select(&mut self) -> Selected<B> {
+        let before = self.before.take();
+        if std::mem::take(&mut self.second) { Selected::Double(before) } else { Selected::Click }
+    }
+
+    pub fn switched(&mut self, before: B) {
+        self.before = Some(before);
     }
 }
 
@@ -358,5 +399,29 @@ mod tests {
         assert!(!on_plain_vietnamese(Some(false), 0x0409_0409));
         // So is Windows' own Vietnamese keyboard, picked on purpose.
         assert!(!on_plain_vietnamese(Some(false), 0x042A_042A));
+    }
+
+    #[test]
+    fn a_double_click_gives_back_what_the_first_click_changed() {
+        let mut c = Clicks::default();
+        c.pressed(false);
+        assert_eq!(c.select(), Selected::Click);
+        c.switched("V");
+        c.pressed(true);
+        assert_eq!(c.select(), Selected::Double(Some("V")));
+        c.pressed(false);
+        assert_eq!(c.select(), Selected::Click);
+    }
+
+    #[test]
+    fn a_double_click_puts_back_only_its_own_click() {
+        let mut c = Clicks::default();
+        c.pressed(false);
+        assert_eq!(c.select(), Selected::Click);
+        c.switched("V");
+        // The first press of these two was not followed by a selection.
+        c.pressed(false);
+        c.pressed(true);
+        assert_eq!(c.select(), Selected::Double(None));
     }
 }
