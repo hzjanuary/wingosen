@@ -360,3 +360,22 @@ pub fn dpi_aware() {
         let _ = unsafe { f(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     }
 }
+
+/// The file name of a process's program; None when it may not be asked.
+pub fn process_name(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let read = unsafe {
+        QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows_core::PWSTR(buf.as_mut_ptr()), &mut len)
+    };
+    unsafe {
+        let _ = CloseHandle(process);
+    }
+    read.ok()?;
+    String::from_utf16_lossy(&buf[..len as usize]).rsplit('\\').next().map(str::to_string)
+}
