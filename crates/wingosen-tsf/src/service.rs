@@ -2490,7 +2490,7 @@ impl TextService_Impl {
 
     /// Whether a word around the caret can be rewritten on the composition
     /// route: in Word through TSF, in a browser's pages with keys. Not while
-    /// Shift is held there, which the arrows sent would select with.
+    /// Shift is held there, which would make the keys sent select and cut.
     fn retones_composed(&self, ctx: &ITfContext) -> bool {
         self.rewrites_committed(ctx)
             || (config::browser_process() && self.inner.borrow().chromium_composes && !is_imm_emulated(ctx) && !key_down(VK_SHIFT.0))
@@ -2545,10 +2545,11 @@ impl TextService_Impl {
     }
 
     /// `retone_composed` in a browser's page, which takes no edit after the
-    /// caret: the caret is moved to the letter, rewritten and moved back
-    /// with keys sent to the window, as `type_in_composition` rewrites text
-    /// before a composition.
+    /// caret: the letters from the caret to the one that changes are written
+    /// again with keys sent to the window, as `type_in_composition` rewrites
+    /// text before a composition.
     fn retone_with_keys(&self, ctx: &ITfContext, plan: RetonePlan) -> bool {
+        let late = plan.late.is_some();
         let old = plan.late.unwrap_or_else(|| format!("{}{}", plan.before, plan.after));
         let from = plan.before.chars().count();
         // A tone taken back types its key after the word is as it was: a
@@ -2560,33 +2561,38 @@ impl TextService_Impl {
                 (plan.new.chars().take(from).chain(plan.new.chars().skip(from + 1)).collect(), typed)
             }
         };
-        let Some(keys) = wingosen_typing::key_edit(&old, from, &new, from) else { return false };
+        let Some(keys) = wingosen_typing::key_edit(&old, &new, from) else { return false };
         let Some(hwnd) = imm::focus() else { return false };
         let ctx2 = ctx.clone();
         let same = Rc::new(Cell::new(false));
         let same2 = same.clone();
         let (at, before, after) = (plan.at, plan.before, plan.after);
+        // A late page may have caught up since the plan.
+        let caught_up = late.then(|| (old.chars().take(from).collect::<String>(), old.chars().skip(from).collect::<String>()));
         self.edit(ctx, false, move |ec| {
-            same2.set(caret_is_at(&ctx2, ec, &at) && crate::in_place::word_around(&ctx2, ec, &before, &after)?.is_some());
+            let shows = |before: &str, after: &str| crate::in_place::word_around(&ctx2, ec, before, after).map(|w| w.is_some());
+            let shown = shows(&before, &after)?
+                || match &caught_up {
+                    Some((before, after)) => shows(before, after)?,
+                    None => false,
+                };
+            same2.set(shown && caret_is_at(&ctx2, ec, &at));
             Ok(())
         });
         if !same.get() {
             config::detail("retone: the word or caret changed, letter typed");
             return false;
         }
-        imm::send_arrows(hwnd, keys.steps > 0, keys.steps.unsigned_abs());
-        imm::send_backspaces(hwnd, keys.deletes);
+        imm::send_backspaces(hwnd, keys.backspaces);
+        imm::send_deletes(hwnd, keys.deletes);
         imm::send_chars(hwnd, &keys.insert);
-        imm::send_arrows(hwnd, keys.steps_back > 0, keys.steps_back.unsigned_abs());
+        imm::send_arrows(hwnd, false, keys.left);
         if let Some(c) = typed {
             imm::send_chars(hwnd, c.encode_utf8(&mut [0; 4]));
         }
         config::detail(&format!(
-            "retone: keys sent, {} steps, {} deleted, {} typed, {} steps back",
-            keys.steps,
-            keys.deletes,
-            keys.insert.chars().count(),
-            keys.steps_back
+            "retone: keys sent, {} before and {} after the caret",
+            keys.backspaces, keys.deletes
         ));
         let mut inner = self.inner.borrow_mut();
         inner.word.moved();

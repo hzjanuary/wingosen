@@ -233,8 +233,10 @@ pub fn rewrite_word(ctx: &ITfContext, ec: u32, how: How, before: &str, after: &s
     // refused and not wholly taken back.
     let shown = edit::read(&whole, ec, units.len().max(new.encode_utf16().count()) + 1).ok();
     if shown.as_deref() == Some(old.as_str()) {
-        let back = put_caret(ctx, ec, &whole, before.encode_utf16().count());
-        return Ok(if matches!(back, Ok(true)) { Rewrite::Unchanged } else { Rewrite::Unverified });
+        // A field may refuse the caret too, which may not have moved.
+        let units = before.encode_utf16().count();
+        let back = matches!(put_caret(ctx, ec, &whole, units), Ok(true)) || matches!(caret_in(ctx, ec, &whole, units), Ok(true));
+        return Ok(if back { Rewrite::Unchanged } else { Rewrite::Unverified });
     }
     if !matches!(put_caret(ctx, ec, &whole, caret), Ok(true)) {
         config::log("retone: caret not placed");
@@ -277,8 +279,8 @@ pub fn word_around(ctx: &ITfContext, ec: u32, before: &str, after: &str) -> Resu
     Ok(Some(whole))
 }
 
-/// Puts the caret `units` into `word`; false when it has fewer.
-fn put_caret(ctx: &ITfContext, ec: u32, word: &ITfRange, units: usize) -> Result<bool> {
+/// The place `units` into `word`; None when it has fewer.
+fn place_in(ec: u32, word: &ITfRange, units: usize) -> Result<Option<ITfRange>> {
     let at = unsafe { word.Clone()? };
     let mut moved = 0i32;
     unsafe {
@@ -286,7 +288,18 @@ fn put_caret(ctx: &ITfContext, ec: u32, word: &ITfRange, units: usize) -> Result
         at.ShiftStart(ec, units as i32, &mut moved, std::ptr::null())?;
         at.Collapse(ec, TF_ANCHOR_START)?;
     }
-    Ok(moved == units as i32 && select(ctx, ec, &at).is_ok())
+    Ok((moved == units as i32).then_some(at))
+}
+
+/// Puts the caret `units` into `word`; false when it has fewer.
+fn put_caret(ctx: &ITfContext, ec: u32, word: &ITfRange, units: usize) -> Result<bool> {
+    Ok(place_in(ec, word, units)?.is_some_and(|at| select(ctx, ec, &at).is_ok()))
+}
+
+/// Whether the caret is `units` into `word`, nothing selected.
+fn caret_in(ctx: &ITfContext, ec: u32, word: &ITfRange, units: usize) -> Result<bool> {
+    let (Some(at), Some(sel)) = (place_in(ec, word, units)?, edit::selection(ctx, ec)?) else { return Ok(false) };
+    Ok(edit::is_empty(&sel, ec)? && unsafe { sel.IsEqualStart(ec, &at, TF_ANCHOR_START)? }.as_bool())
 }
 
 fn caret_after(ctx: &ITfContext, ec: u32, range: &ITfRange) -> Result<()> {
