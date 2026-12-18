@@ -170,6 +170,14 @@ impl Lock {
         true
     }
 
+    /// The app in front just reported Ngo Sen on: an early switch arrived,
+    /// also when the field's layout still lags behind.
+    pub fn reported_on(&mut self) {
+        if self.early {
+            self.owed = false;
+        }
+    }
+
     /// Ngo Sen could not be switched on: the next look tries again.
     pub fn not_given(&mut self) {
         self.owed = true;
@@ -259,6 +267,18 @@ mod tests {
         assert!(l.unlock());
         assert!(l.give_back(true, 0x0409_0409));
         assert!(!l.give_back(true, HKL_PLAIN));
+        assert!(!l.give_back(false, 0x0409_0409));
+    }
+
+    #[test]
+    fn lock_settles_on_a_fresh_report() {
+        let mut l = Lock::default();
+        l.lock(true);
+        assert!(l.unlock());
+        // No switch was made yet: the report says nothing about one.
+        l.reported_on();
+        assert!(l.give_back(true, 0x0409_0409));
+        l.reported_on();
         assert!(!l.give_back(false, 0x0409_0409));
     }
 

@@ -118,6 +118,7 @@ struct App {
     /// that entry is left the way the user was going (see `fix_up`).
     on_before_plain: bool,
     lock: Lock,
+    unlocked_at: Instant,
     warned: Vec<&'static str>,
     last_warn: Option<Instant>,
     last_scan: Instant,
@@ -197,6 +198,7 @@ pub fn main() {
             tried: false,
             on_before_plain: false,
             lock: Lock::default(),
+            unlocked_at: Instant::now(),
             warned: Vec::new(),
             last_warn: None,
             last_scan: Instant::now(),
@@ -500,7 +502,7 @@ impl App {
             if done.is_err() {
                 self.lock.not_given();
             }
-            sys::log(&format!("tray: unlocked into another keyboard, back to Ngo Sen: {done:?}"));
+            sys::log(&format!("tray: unlocked into another keyboard, back to Ngo Sen after {} ms: {done:?}", self.unlocked_at.elapsed().as_millis()));
             return;
         }
         if !state::on_plain_vietnamese(known, hkl) {
@@ -575,6 +577,9 @@ impl App {
         sys::log(&format!("tray: thread {tid} of {pid} {}, front {}", if on { "on" } else { "off" }, self.fg_pid));
         if pid == self.fg_pid {
             self.tried = false;
+            if on {
+                self.lock.reported_on();
+            }
             self.show(false);
         }
         if !on {
@@ -603,6 +608,7 @@ impl App {
 
     fn unlocked(&mut self) {
         let mut owed = self.lock.unlock();
+        self.unlocked_at = Instant::now();
         if owed && sys::vietnamese_first() {
             // Windows goes back to Vietnamese itself: a switch is the user's.
             self.lock.settled();
