@@ -1183,7 +1183,11 @@ fn double_click(before: Option<Before>) {
 fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
     let on = !to_ngosen;
     // The user's own switch: an unlock no longer takes it back.
-    with(|app| app.lock.settled());
+    with(|app| {
+        app.lock.settled();
+        // An earlier one from the settings window no longer counts.
+        app.asked = None;
+    });
     // The app first, the keyboard after: switched while the taskbar is still in
     // front, Windows brought another window up in place of the app's (Edge and
     // a folder window, 2026-12-18).

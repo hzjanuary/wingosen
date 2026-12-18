@@ -23,7 +23,7 @@ namespace NgoSen.Settings
         readonly DispatcherTimer settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         HwndSource source;
         int unanswered;
-        bool on;
+        bool on, wanted;
         Failure failed;
 
         /// `changed` gets the state, null while the tray program is not there,
@@ -68,6 +68,7 @@ namespace NgoSen.Settings
             // Not what was told before this.
             settle.Stop();
             failed = Failure.None;
+            wanted = to;
             if (source == null) return;
             var window = TrayProgram.Window;
             if (window != IntPtr.Zero) PostMessage(window, Set, (IntPtr)(to ? 1 : 0), source.Handle);
@@ -99,7 +100,9 @@ namespace NgoSen.Settings
             retry.Interval = Later;
             unanswered = 0;
             on = wParam != IntPtr.Zero;
-            failed = (Failure)(int)lParam;
+            // Kept through plain answers until shown, unless it took after all.
+            if (lParam != IntPtr.Zero) failed = (Failure)(int)lParam;
+            else if (on == wanted) failed = Failure.None;
             settle.Stop();
             settle.Start();
             return IntPtr.Zero;
