@@ -3167,7 +3167,7 @@ impl TextService_Impl {
             let retone = this.inner.borrow_mut().retone_plan.take();
             if let Some(plan) = retone.filter(|p| p.ctx == ctx_id(&ctx2)) {
                 let same = unsafe { sel.IsEqualStart(ec, &plan.at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
-                    && edit::is_empty(&sel, ec)?;
+                    && edit::is_empty(&sel, ec).unwrap_or(false);
                 if same {
                     eaten2.set(this.write_retone(&ctx2, ec, plan));
                 } else {
