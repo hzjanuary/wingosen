@@ -60,6 +60,12 @@ impl Threads {
             .map(|(&t, e)| Report { on: e.on, own: t == tid })
     }
 
+    /// Lets go of a thread that ended with Ngo Sen still chosen, which is no
+    /// switch. Returns its process.
+    pub fn forget(&mut self, tid: u32) -> Option<u32> {
+        self.map.remove(&tid).map(|e| e.pid)
+    }
+
     pub fn len(&self) -> usize {
         self.map.len()
     }
@@ -104,6 +110,50 @@ pub fn leave_plain_for_ngosen(on_before: bool, report: Option<Report>) -> bool {
     !(on_before && report.is_some_and(|r| !r.on))
 }
 
+/// Ngo Sen across a locked screen: Windows goes back to the first keyboard of
+/// the list on unlock, with or without this program (measured on Windows 11,
+/// 2026-12-18), so Ngo Sen is switched on again when it was on.
+#[derive(Default)]
+pub struct Lock {
+    locked: bool,
+    was_on: bool,
+    owed: bool,
+}
+
+impl Lock {
+    pub fn locked(&self) -> bool {
+        self.locked
+    }
+
+    pub fn lock(&mut self, on: bool) {
+        if !self.locked {
+            self.was_on = on;
+        }
+        self.locked = true;
+        self.owed = false;
+    }
+
+    /// Whether Ngo Sen is to be switched on again should Windows turn it off.
+    pub fn unlock(&mut self) -> bool {
+        self.owed = self.locked && self.was_on;
+        self.locked = false;
+        self.owed
+    }
+
+    /// Told the keyboard of the field after the unlock: whether to switch
+    /// Ngo Sen on, once, so that a switch the user makes next stands. The
+    /// layout decides and not the reports: another thread's last "on" says
+    /// nothing about the field (Windows 11 Notepad, seen on the VM).
+    pub fn give_back(&mut self, hkl: u32) -> bool {
+        (hkl & 0xFFFF) as u16 != LANG_VI && std::mem::take(&mut self.owed)
+    }
+
+    /// The unlock has settled: switches from here on are the user's.
+    pub fn settled(&mut self) {
+        self.owed = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +181,43 @@ mod tests {
         t.retain(|tid| tid == 2);
         assert_eq!(t.len(), 1);
         assert_eq!(t.lookup(1, 0), None);
+    }
+
+    #[test]
+    fn ended_thread_is_no_switch() {
+        let mut t = Threads::default();
+        t.set(10, 1, true);
+        t.set(11, 1, true);
+        assert_eq!(t.forget(11), Some(1));
+        assert_eq!(t.latest(10, 1), Some(Report { on: true, own: true }));
+        assert_eq!(t.forget(11), None);
+    }
+
+    #[test]
+    fn lock_gives_ngosen_back_once() {
+        let mut l = Lock::default();
+        l.lock(true);
+        assert!(l.locked());
+        assert!(l.unlock());
+        // Seen before Windows changes the keyboard, then after.
+        assert!(!l.give_back(HKL_PLAIN));
+        assert!(l.give_back(0x0409_0409));
+        assert!(!l.give_back(0x0409_0409));
+    }
+
+    #[test]
+    fn lock_leaves_english_and_later_switches_alone() {
+        let mut l = Lock::default();
+        l.lock(false);
+        assert!(!l.unlock());
+        assert!(!l.give_back(0x0409_0409));
+        l.lock(true);
+        // A second notice while locked: the first one's state stands.
+        l.lock(false);
+        assert!(l.unlock());
+        l.settled();
+        assert!(!l.give_back(0x0409_0409));
+        assert!(!l.unlock());
     }
 
     #[test]

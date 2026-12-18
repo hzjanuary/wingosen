@@ -11,7 +11,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, ProcessIdToSessionId, WTSRegisterSessionNotification};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetExitCodeThread, GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
 };
@@ -30,20 +30,22 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SetForegroundWindow, SetTimer, GetShellWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
     TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-    WM_DESTROY, WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_POPUP,
-    ChangeWindowMessageFilterEx,
+    WM_DESTROY, WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP,
+    ChangeWindowMessageFilterEx, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::icons::{Look, Pair};
-use crate::state::{self, Threads};
+use crate::state::{self, Lock, Threads};
 use crate::{methods, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
-/// From the DLL: wParam the thread id, lParam 1 on, 0 off. Must match
+/// From the DLL: wParam the thread id, lParam 1 on, 0 off, 2 the
+/// thread ended with Ngo Sen still chosen. Must match
 /// wingosen-tsf's tray.rs.
 const MSG_STATE: u32 = WM_APP + 0x100;
+const ENDED: isize = 2;
 /// From the DLL's menu: save the typing log. Must match wingosen-tsf's
 /// tray.rs.
 const MSG_SAVE_LOG: u32 = WM_APP + 0x101;
@@ -62,6 +64,9 @@ const TIMER_FIX: usize = 1;
 const TIMER_RECHECK: usize = 2;
 const TIMER_RIVALS: usize = 3;
 const TIMER_PLACE: usize = 4;
+const TIMER_UNLOCK: usize = 6;
+/// How long after an unlock a switch to English is taken for Windows' own.
+const UNLOCK_MS: u32 = 3000;
 /// Explorer writes the icon's entry shortly after it is added: looked for
 /// every two seconds, at most a minute.
 const PLACE_EVERY_MS: u32 = 2000;
@@ -112,6 +117,7 @@ struct App {
     /// Whether Ngo Sen was on when last seen off the plain Vietnamese entry:
     /// that entry is left the way the user was going (see `fix_up`).
     on_before_plain: bool,
+    lock: Lock,
     warned: Vec<&'static str>,
     last_warn: Option<Instant>,
     last_scan: Instant,
@@ -190,6 +196,7 @@ pub fn main() {
             fg_pid: 0,
             tried: false,
             on_before_plain: false,
+            lock: Lock::default(),
             warned: Vec::new(),
             last_warn: None,
             last_scan: Instant::now(),
@@ -212,6 +219,9 @@ pub fn main() {
     sys::watch_settings(move || {
         let _ = unsafe { PostMessageW(Some(HWND(target as *mut _)), MSG_SETTINGS, WPARAM(0), LPARAM(0)) };
     });
+    if let Err(e) = unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } {
+        sys::log(&format!("tray: not told of locking: {e}"));
+    }
     sys::log(&format!("tray: started, windows 10 {win10}, hook {}", !hook.is_invalid()));
     if sys::plain_vietnamese_listed() {
         let started = sys::remove_plain_vietnamese();
@@ -278,7 +288,18 @@ unsafe extern "system" fn on_foreground_event(
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         MSG_STATE => {
-            with(|app| app.reported(wparam.0 as u32, lparam.0 != 0));
+            with(|app| match lparam.0 {
+                ENDED => app.ended(wparam.0 as u32),
+                on => app.reported(wparam.0 as u32, on != 0),
+            });
+            LRESULT(0)
+        }
+        WM_WTSSESSION_CHANGE => {
+            with(|app| match wparam.0 as u32 {
+                WTS_SESSION_LOCK => app.locked(),
+                WTS_SESSION_UNLOCK => app.unlocked(),
+                _ => {}
+            });
             LRESULT(0)
         }
         MSG_SAVE_LOG => {
@@ -312,6 +333,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     with(|app| {
                         app.threads.retain(thread_alive);
                         app.show(false);
+                    });
+                }
+                TIMER_UNLOCK => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_UNLOCK);
+                    }
+                    with(|app| {
+                        app.show(false);
+                        app.lock.settled();
                     });
                 }
                 TIMER_PLACE => {
@@ -445,6 +475,10 @@ impl App {
 
     /// Shows the field's state; `relook` redraws the icons first.
     fn show(&mut self, relook: bool) {
+        if self.lock.locked() {
+            // The lock screen's keyboard is not the user's.
+            return;
+        }
         // The look is reread every time: Settings changes TrayIcon without a
         // message this window gets. Icons are only rebuilt when it changed.
         let _ = relook;
@@ -461,6 +495,11 @@ impl App {
         let on = state::shows_on(report, hkl);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.set_icon(on);
+        if hkl != 0 && self.lock.give_back(hkl) {
+            let done = profiles::activate_ngosen();
+            sys::log(&format!("tray: unlocked into another keyboard, back to Ngo Sen: {done:?}"));
+            return;
+        }
         if !state::on_plain_vietnamese(known, hkl) {
             self.on_before_plain = on;
         } else if !self.tried {
@@ -498,7 +537,8 @@ impl App {
         }
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        if pid == std::process::id() {
+        // The lock screen comes to the front before the lock is told.
+        if pid == std::process::id() || self.lock.locked() || sys::process_name(pid).is_some_and(|n| n.eq_ignore_ascii_case("LockApp.exe")) {
             return;
         }
         self.last_app = hwnd;
@@ -537,6 +577,33 @@ impl App {
         if !on {
             unsafe { SetTimer(Some(self.hwnd), TIMER_RECHECK, RECHECK_MS, None) };
         }
+    }
+
+    /// The thread's window closed with Ngo Sen on.
+    fn ended(&mut self, tid: u32) {
+        let pid = self.threads.forget(tid);
+        sys::log(&format!("tray: thread {tid} of {pid:?} ended, front {}", self.fg_pid));
+        if pid == Some(self.fg_pid) {
+            self.show(false);
+        }
+    }
+
+    fn locked(&mut self) {
+        let on = self.shown.is_some_and(|(v, _)| v);
+        self.lock.lock(on);
+        sys::log(&format!("tray: locked, Ngo Sen on {on}"));
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_FIX);
+            let _ = KillTimer(Some(self.hwnd), TIMER_UNLOCK);
+        }
+    }
+
+    fn unlocked(&mut self) {
+        let owed = self.lock.unlock();
+        sys::log(&format!("tray: unlocked, Ngo Sen was on {owed}"));
+        self.foreground(unsafe { GetForegroundWindow() });
+        // Also with nothing owed: the app in front may have changed unseen.
+        unsafe { SetTimer(Some(self.hwnd), TIMER_UNLOCK, UNLOCK_MS, None) };
     }
 
     /// The extra "Vietnamese - US keyboard" entry, still in use

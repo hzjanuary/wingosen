@@ -4681,7 +4681,14 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 
     fn Deactivate(&self) -> Result<()> {
         guard("Deactivate", || {
-            crate::tray::tell(false);
+            // A thread that ends with Ngo Sen still chosen (a window closing,
+            // also one behind) is no switch: taken for one, the program moved
+            // the whole session to English.
+            if crate::tray::still_chosen() {
+                crate::tray::tell_ended();
+            } else {
+                crate::tray::tell(false);
+            }
             crate::logwin::close();
             // Needs the thread manager, which is let go further down.
             self.remove_button();
