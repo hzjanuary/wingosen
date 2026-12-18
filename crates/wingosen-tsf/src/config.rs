@@ -613,6 +613,12 @@ pub fn tray_icon_placed() -> bool {
     dword_value(&w!("TrayIconPlaced")) == Some(1)
 }
 
+/// Whether the background program's icon is on Windows 10's taskbar, not
+/// behind the arrow (its TrayIconOnTaskbar value).
+pub fn tray_icon_on_taskbar() -> bool {
+    dword_value(&w!("TrayIconOnTaskbar")) == Some(1)
+}
+
 /// Whether this is Windows 10 (build below 22000), read once.
 pub fn windows_10() -> bool {
     static WIN10: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

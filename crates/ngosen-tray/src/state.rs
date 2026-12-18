@@ -202,6 +202,8 @@ pub enum Selected<B> {
     Click,
     /// The second of two, with what the first switched away from.
     Double(Option<B>),
+    /// Already told by `released`.
+    Told,
 }
 
 /// The clicks on the icon: one switches at once, and a second one within the
@@ -210,11 +212,12 @@ pub enum Selected<B> {
 pub struct Clicks<B> {
     before: Option<B>,
     second: bool,
+    told: bool,
 }
 
 impl<B> Default for Clicks<B> {
     fn default() -> Self {
-        Self { before: None, second: false }
+        Self { before: None, second: false, told: false }
     }
 }
 
@@ -222,12 +225,26 @@ impl<B> Clicks<B> {
     /// The button went down; `second` when Windows calls it a double-click.
     pub fn pressed(&mut self, second: bool) {
         self.second = second;
+        self.told = false;
         if !second {
             self.before = None;
         }
     }
 
+    /// The button came up, on a system that may not send the second selection:
+    /// what `select` would tell for a double-click.
+    pub fn released(&mut self) -> Option<Option<B>> {
+        if !std::mem::take(&mut self.second) {
+            return None;
+        }
+        self.told = true;
+        Some(self.before.take())
+    }
+
     pub fn select(&mut self) -> Selected<B> {
+        if std::mem::take(&mut self.told) {
+            return Selected::Told;
+        }
         let before = self.before.take();
         if std::mem::take(&mut self.second) { Selected::Double(before) } else { Selected::Click }
     }
@@ -410,6 +427,22 @@ mod tests {
         c.pressed(true);
         assert_eq!(c.select(), Selected::Double(Some("V")));
         c.pressed(false);
+        assert_eq!(c.select(), Selected::Click);
+    }
+
+    #[test]
+    fn a_double_click_told_on_release_is_not_told_again() {
+        let mut c = Clicks::default();
+        c.pressed(false);
+        assert_eq!(c.released(), None);
+        assert_eq!(c.select(), Selected::Click);
+        c.switched("V");
+        c.pressed(true);
+        assert_eq!(c.released(), Some(Some("V")));
+        // Windows 10 sends this one only sometimes.
+        assert_eq!(c.select(), Selected::Told);
+        c.pressed(false);
+        assert_eq!(c.released(), None);
         assert_eq!(c.select(), Selected::Click);
     }
 

@@ -20,11 +20,11 @@ use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
+    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
     GetGUIThreadInfo, GetMessageW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
@@ -83,6 +83,10 @@ const TIMER_UNLOCK: usize = 6;
 const TIMER_WATCH_LOCK: usize = 7;
 /// "Thoát Ngó Sen" waits for the app to leave Ngo Sen.
 const TIMER_EXIT: usize = 8;
+/// A double-click on Windows 10 waits for the settings window (`keep_front`).
+const TIMER_BACK: usize = 9;
+const BACK_EVERY_MS: u32 = 30;
+const BACK_WAIT: Duration = Duration::from_secs(8);
 const EXIT_EVERY_MS: u32 = 50;
 const EXIT_WAIT: Duration = Duration::from_secs(2);
 /// Off for this long, past the recheck of a report (RECHECK_MS) and the news
@@ -102,6 +106,10 @@ const PLACED: PCWSTR = w!("TrayIconPlaced");
 /// PLACED from "Thoát Ngó Sen" until the program starts again: not 1, so the
 /// DLL shows its own button, one loaded before an upgrade included.
 const PLACED_BUT_EXITED: u32 = 2;
+/// Windows 10: 1 while the icon is on the taskbar, not behind the arrow. The
+/// DLL then leaves out its own V, which would push the icon aside each time it
+/// comes and goes. Must match wingosen-tsf's config.rs.
+const ON_TASKBAR: PCWSTR = w!("TrayIconOnTaskbar");
 /// 1 for that same time. Must match settings/Machine.cs.
 const EXITED: PCWSTR = w!("TrayExited");
 /// After an "off" report: a thread that ended by then was closing, not
@@ -188,6 +196,8 @@ struct App {
     on: bool,
     lock: Lock,
     clicks: Clicks<Before>,
+    /// What to put back once the settings window is in front, and since when.
+    back: Option<(Option<Before>, Instant)>,
     /// The app "Thoát Ngó Sen" switched to English, and when.
     exiting: Option<(HWND, Instant)>,
     /// Since when the field has been off Ngo Sen during that.
@@ -314,6 +324,7 @@ pub fn main() {
             on_before_plain: false,
             on: false,
             clicks: Clicks::default(),
+            back: None,
             exiting: None,
             off_since: None,
             settings: HWND::default(),
@@ -471,15 +482,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match event {
                 NIN_SELECT => match with(|app| app.clicks.select()) {
                     Some(Selected::Double(before)) => double_click(before),
+                    Some(Selected::Told) => {}
                     _ => toggle(),
                 },
                 NIN_KEYSELECT => toggle(),
                 WM_LBUTTONDOWN => {
                     with(|app| app.clicks.pressed(false));
                 }
-                // Not on Windows 10, see `double_click`.
                 WM_LBUTTONDBLCLK => {
-                    with(|app| app.clicks.pressed(!app.win10));
+                    with(|app| app.clicks.pressed(true));
+                }
+                // Windows 10 does not always tell the second click as a
+                // selection too.
+                WM_LBUTTONUP => {
+                    if let Some(Some(before)) = with(|app| if app.win10 { app.clicks.released() } else { None }) {
+                        double_click(before);
+                    }
                 }
                 WM_CONTEXTMENU => show_menu(hwnd, pt),
                 // Also from the notification centre after the balloon left
@@ -504,6 +522,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_TIMER => {
             match wparam.0 {
                 TIMER_EXIT => exit_when_off(hwnd),
+                TIMER_BACK => put_back(hwnd),
                 TIMER_FIX => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_FIX);
@@ -658,6 +677,26 @@ impl App {
         }
     }
 
+    /// Windows 10 tells nobody when the user moves the icon to or from the
+    /// arrow: looked at whenever the state is shown.
+    fn note_place(&self) {
+        if !self.win10 {
+            return;
+        }
+        let id = NOTIFYICONIDENTIFIER {
+            cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
+            hWnd: self.hwnd,
+            uID: ICON_ID,
+            ..Default::default()
+        };
+        let Ok(icon) = (unsafe { Shell_NotifyIconGetRect(&id) }) else { return };
+        let shown = sys::on_taskbar(&icon) as u32;
+        if sys::dword(ON_TASKBAR).unwrap_or(0) != shown {
+            sys::set_dword(ON_TASKBAR, shown);
+            sys::log(&format!("tray: icon on the taskbar {shown}, at {icon:?}"));
+        }
+    }
+
     fn remove_icon(&mut self) {
         let data = self.data();
         unsafe {
@@ -755,6 +794,7 @@ impl App {
             self.asked = None;
         }
         self.set_icon(on);
+        self.note_place();
         self.tell_settings(0);
         if hkl != 0 && self.lock.give_back(on, hkl) {
             // Windows moved, not the user on the way out (see `fix_up`).
@@ -1174,26 +1214,70 @@ fn toggle() {
     switch_to(last, !on, None);
 }
 
+/// `double_click` on Windows 10, where the app takes the front again while the
+/// settings window starts, and Windows then refuses it to that window: this
+/// program holds the front until the window has it. Only then is the keyboard
+/// put back, for the whole session: the app follows when the user returns.
+fn keep_front(before: Option<Before>) {
+    let Some(hwnd) = with(|app| app.hwnd) else { return };
+    let front = unsafe { SetForegroundWindow(hwnd) }.as_bool();
+    let allowed = unsafe { AllowSetForegroundWindow(ASFW_ANY) }.is_ok();
+    sys::log(&format!("tray: double-click, switched before {}, front held {front}, window may come to the front {allowed}", before.is_some()));
+    run_settings(&[]);
+    with(|app| app.back = Some((before, Instant::now())));
+    unsafe { SetTimer(Some(hwnd), TIMER_BACK, BACK_EVERY_MS, None) };
+}
+
+fn put_back(hwnd: HWND) {
+    let Some(Some((before, since))) = with(|app| app.back) else {
+        let _ = unsafe { KillTimer(Some(hwnd), TIMER_BACK) };
+        return;
+    };
+    let front = unsafe { GetForegroundWindow() };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
+    let there = sys::process_name(pid).is_some_and(|n| n.eq_ignore_ascii_case("NgoSen.Settings.exe"));
+    if !there && since.elapsed() < BACK_WAIT {
+        return;
+    }
+    let _ = unsafe { KillTimer(Some(hwnd), TIMER_BACK) };
+    with(|app| app.back = None);
+    sys::log(&format!("tray: settings window in front {there} after {} ms", since.elapsed().as_millis()));
+    // Without that window: the one the user went to, or the app as before.
+    let held = front == hwnd || front.0.is_null();
+    match before {
+        Some(b) => put_keyboard_back(if held { b.app } else { front }, &b),
+        None if held => {
+            give_focus(with(|app| app.last_app).unwrap_or_default());
+        }
+        None => {}
+    }
+}
+
+fn put_keyboard_back(window: HWND, b: &Before) {
+    switch_to(window, b.on, (!b.on).then_some(b.layout));
+    with(|app| {
+        // Past this time nothing would settle it again (TIMER_UNLOCK).
+        if app.unlocked_at.elapsed() < Duration::from_millis(UNLOCK_MS as u64) {
+            app.lock = b.lock;
+        }
+    });
+}
+
 /// The first click of a double-click has switched already, so that a single
 /// click does not wait: put back here, then the settings window opens.
 /// A keyboard of Windows' own for Vietnamese is not put back, nor is the right
 /// one of two input methods for one language: English or the other comes.
-/// Windows 11 only. On Windows 10's taskbar the icon moves by its own width
-/// when V/E changes and the second click misses it, and behind the arrow the
-/// settings window was refused the front about one time in eight.
 fn double_click(before: Option<Before>) {
+    if with(|app| app.win10) == Some(true) {
+        return keep_front(before);
+    }
     // Allowed while the click still lets this program do so; the app gets the
     // focus back first, and the window would open behind it.
     let allowed = unsafe { AllowSetForegroundWindow(ASFW_ANY) }.is_ok();
     sys::log(&format!("tray: double-click, switched before {}, window may come to the front {allowed}", before.is_some()));
     if let Some(b) = before {
-        switch_to(b.app, b.on, (!b.on).then_some(b.layout));
-        with(|app| {
-            // Past this time nothing would settle it again (TIMER_UNLOCK).
-            if app.unlocked_at.elapsed() < Duration::from_millis(UNLOCK_MS as u64) {
-                app.lock = b.lock;
-            }
-        });
+        put_keyboard_back(b.app, &b);
     }
     run_settings(&[]);
 }
@@ -1208,6 +1292,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
         app.lock.settled();
         // An earlier one from the settings window no longer counts.
         app.asked = None;
+        app.back = None;
     });
     // The app first, the keyboard after: switched while the taskbar is still in
     // front, Windows brought another window up in place of the app's (Edge and
@@ -1276,6 +1361,9 @@ fn close_for_good(hwnd: HWND) {
     sys::set_dword(EXITED, 1);
     if sys::dword(PLACED) == Some(1) {
         sys::set_dword(PLACED, PLACED_BUT_EXITED);
+    }
+    if sys::dword(ON_TASKBAR) == Some(1) {
+        sys::set_dword(ON_TASKBAR, 0);
     }
     if sys::dword(EXITED) != Some(1) || sys::dword(PLACED) == Some(1) {
         // The input method would not know to show its own button.

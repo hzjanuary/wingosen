@@ -175,8 +175,9 @@ log only each app's last focus line, matched to a fixed shape; it shows the log 
 the installer deletes (Store apps' own copies included). Turning the Log switch on starts an
 empty log.
 
-On Windows 11 a double-click on the tray icon opens the window and leaves the keyboard as it was; a
-single click still switches at once. Windows 10 has only the menu: its icon moves when V/E changes.
+A double-click on the tray icon opens the window and leaves the keyboard as it was; a single click
+still switches at once. On Windows 10 the input method's own V button is left out while the icon is on
+the taskbar: coming and going with V/E, it pushed the icon from under the second click.
 
 "Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
 window starts it again, as does the next sign-in. Ngó Sen stays in Windows' keyboard list; chosen from
