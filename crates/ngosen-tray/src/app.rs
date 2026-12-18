@@ -51,6 +51,13 @@ const MSG_SAVE_LOG: u32 = WM_APP + 0x101;
 /// From the DLL: wParam a thread that ended with Ngo Sen still chosen. Must
 /// match wingosen-tsf's tray.rs.
 const MSG_ENDED: u32 = WM_APP + 0x102;
+/// The settings window's "Gõ tiếng Việt" switch. It asks with its window in
+/// wParam, and is then told each state: wParam 1 on, 0 off, lParam 1 when a
+/// switch it asked for failed. To switch: wParam 1 on, 0 off, lParam its
+/// window. Must match settings/TypingState.cs.
+const MSG_ASK_TYPING: u32 = WM_APP + 0x103;
+const MSG_TYPING: u32 = WM_APP + 0x104;
+const MSG_SET_TYPING: u32 = WM_APP + 0x105;
 /// Saves asked for closer together than this are dropped: the message may
 /// come from any app, and each save writes a file.
 const SAVE_GAP: Duration = Duration::from_secs(3);
@@ -184,6 +191,9 @@ struct App {
     exiting: Option<(HWND, Instant)>,
     /// Since when the field has been off Ngo Sen during that.
     off_since: Option<Instant>,
+    /// The settings window to tell of changes, and what it was told last.
+    settings: HWND,
+    told: Option<bool>,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -302,6 +312,8 @@ pub fn main() {
             clicks: Clicks::default(),
             exiting: None,
             off_since: None,
+            settings: HWND::default(),
+            told: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
             watch_tries: 0,
@@ -403,6 +415,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         MSG_ENDED => {
             with(|app| app.ended(wparam.0 as u32));
+            LRESULT(0)
+        }
+        MSG_ASK_TYPING => {
+            with(|app| {
+                app.settings = HWND(wparam.0 as *mut _);
+                app.told = None;
+                app.tell_settings(false);
+            });
+            LRESULT(0)
+        }
+        MSG_SET_TYPING => {
+            // That window is in front and stays there; the switch is for the
+            // whole session, so the app gone back to follows.
+            let window = HWND(lparam.0 as *mut _);
+            let done = switch_to(window, wparam.0 != 0, None);
+            with(|app| {
+                app.settings = window;
+                app.told = None;
+                app.tell_settings(!done);
+            });
             LRESULT(0)
         }
         WM_WTSSESSION_CHANGE => {
@@ -686,6 +718,7 @@ impl App {
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.on = on;
         self.set_icon(on);
+        self.tell_settings(false);
         if hkl != 0 && self.lock.give_back(on, hkl) {
             // Windows moved, not the user on the way out (see `fix_up`).
             self.on_before_plain = false;
@@ -700,6 +733,20 @@ impl App {
             self.on_before_plain = on;
         } else if !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
+        }
+    }
+
+    /// Keeps the settings window's switch on the state the icon shows.
+    fn tell_settings(&mut self, failed: bool) {
+        if self.settings.0.is_null() || self.told == Some(self.on) {
+            return;
+        }
+        let (on, failed) = (WPARAM(self.on as usize), LPARAM(failed as isize));
+        if unsafe { PostMessageW(Some(self.settings), MSG_TYPING, on, failed) }.is_ok() {
+            self.told = Some(self.on);
+        } else {
+            // The window closed.
+            self.settings = HWND::default();
         }
     }
 
@@ -1146,6 +1193,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
             app.tried = true;
             app.on = !on;
             app.set_icon(!on);
+            app.tell_settings(false);
         });
     }
     sys::trim_memory();
