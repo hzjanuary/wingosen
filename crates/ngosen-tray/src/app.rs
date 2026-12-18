@@ -357,9 +357,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     }
                     with(|app| {
                         app.show(false);
-                        // Windows may also have gone to its own Vietnamese
-                        // keyboard, which the layout alone does not tell.
-                        if app.lock.settled() && !app.on {
+                        // Off by the reports: Windows may have gone to its own
+                        // Vietnamese keyboard, which the layout does not tell.
+                        // By the layout: the reports may be out of date.
+                        let hkl = app.field().2;
+                        let off = !app.on || (hkl != 0 && (hkl & 0xFFFF) as u16 != state::LANG_VI);
+                        if app.lock.settled() && off {
                             let done = profiles::activate_ngosen();
                             sys::log(&format!("tray: unlock settled without Ngo Sen, back to it: {done:?}"));
                         }
@@ -519,6 +522,8 @@ impl App {
         self.on = on;
         self.set_icon(on);
         if hkl != 0 && self.lock.give_back(on, hkl) {
+            // Windows moved, not the user on the way out (see `fix_up`).
+            self.on_before_plain = false;
             let done = profiles::activate_ngosen();
             if done.is_err() {
                 self.lock.not_given();
