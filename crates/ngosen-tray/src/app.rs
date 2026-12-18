@@ -495,7 +495,7 @@ impl App {
         let on = state::shows_on(report, hkl);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.set_icon(on);
-        if hkl != 0 && self.lock.give_back(hkl) {
+        if hkl != 0 && self.lock.give_back(on, hkl) {
             let done = profiles::activate_ngosen();
             sys::log(&format!("tray: unlocked into another keyboard, back to Ngo Sen: {done:?}"));
             return;
@@ -748,7 +748,13 @@ fn running_rivals() -> Vec<&'static str> {
 /// A click on the icon: Ngo Sen off when on, on when off, for the app
 /// typed in last, which then gets the focus back.
 fn toggle() {
-    let Some((on, last)) = with(|app| (app.shown.is_some_and(|(v, _)| v), app.last_app)) else { return };
+    let Some((on, last)) = with(|app| {
+        // The user's own switch: an unlock no longer takes it back.
+        app.lock.settled();
+        (app.shown.is_some_and(|(v, _)| v), app.last_app)
+    }) else {
+        return;
+    };
     let switched = if on { profiles::activate_other() } else { profiles::activate_ngosen().map(|_| None) };
     sys::log(&format!("tray: click, Ngo Sen was on {on}, switched {switched:?}"));
     if !last.0.is_null() {

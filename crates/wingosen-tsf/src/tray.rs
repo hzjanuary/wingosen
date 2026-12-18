@@ -6,7 +6,6 @@
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr, TF_INPUTPROCESSORPROFILE,
 };
@@ -35,16 +34,13 @@ pub fn ask_to_save_log() -> bool {
 /// Whether Ngo Sen is still the keyboard chosen in this thread. Asked when the
 /// service is taken off it: another one is chosen by then when the user
 /// switched, Ngo Sen still when the thread is ending (measured 2026-12-18).
+/// False when it cannot be read: the layout is no help, as Windows' extra
+/// "Vietnamese - US keyboard" has the same one.
 pub fn still_chosen() -> bool {
-    /// The layout Ngo Sen runs over, for when the profile cannot be read.
-    const HKL_NGOSEN: u32 = 0x0409_042A;
     let mut profile = TF_INPUTPROCESSORPROFILE::default();
     let read = unsafe { CoCreateInstance::<_, ITfInputProcessorProfileMgr>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) }
         .and_then(|mgr| unsafe { mgr.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut profile) });
-    match read {
-        Ok(()) => profile.clsid == crate::CLSID_WINGOSEN,
-        Err(_) => unsafe { GetKeyboardLayout(0) }.0 as usize as u32 == HKL_NGOSEN,
-    }
+    read.is_ok() && profile.clsid == crate::CLSID_WINGOSEN
 }
 
 pub fn tell(on: bool) {

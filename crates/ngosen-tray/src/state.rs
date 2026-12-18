@@ -61,9 +61,14 @@ impl Threads {
     }
 
     /// Lets go of a thread that ended with Ngo Sen still chosen, which is no
-    /// switch. Returns its process.
+    /// switch. Returns its process. When its report was the process's latest,
+    /// the older "off" ones it had outdated go with it.
     pub fn forget(&mut self, tid: u32) -> Option<u32> {
-        self.map.remove(&tid).map(|e| e.pid)
+        let ended = self.map.remove(&tid)?;
+        if ended.on {
+            self.map.retain(|_, e| e.pid != ended.pid || e.on || e.seq > ended.seq);
+        }
+        Some(ended.pid)
     }
 
     pub fn len(&self) -> usize {
@@ -118,6 +123,8 @@ pub struct Lock {
     locked: bool,
     was_on: bool,
     owed: bool,
+    /// Switched on once while the reports still said on.
+    early: bool,
 }
 
 impl Lock {
@@ -131,6 +138,7 @@ impl Lock {
         }
         self.locked = true;
         self.owed = false;
+        self.early = false;
     }
 
     /// Whether Ngo Sen is to be switched on again should Windows turn it off.
@@ -140,12 +148,20 @@ impl Lock {
         self.owed
     }
 
-    /// Told the keyboard of the field after the unlock: whether to switch
-    /// Ngo Sen on, once, so that a switch the user makes next stands. The
-    /// layout decides and not the reports: another thread's last "on" says
-    /// nothing about the field (Windows 11 Notepad, seen on the VM).
-    pub fn give_back(&mut self, hkl: u32) -> bool {
-        (hkl & 0xFFFF) as u16 != LANG_VI && std::mem::take(&mut self.owed)
+    /// Told the field's state after the unlock: whether to switch Ngo Sen on.
+    /// Once it was reported off, so that a switch the user makes next stands.
+    /// Another thread's last "on" may be out of date, or the field's layout
+    /// behind it (both seen in Windows 11 Notepad): then it is switched on
+    /// too, and still owed should Windows change the keyboard only later.
+    pub fn give_back(&mut self, on: bool, hkl: u32) -> bool {
+        if !self.owed || (hkl & 0xFFFF) as u16 == LANG_VI {
+            return false;
+        }
+        if on {
+            return !std::mem::replace(&mut self.early, true);
+        }
+        self.owed = false;
+        true
     }
 
     /// The unlock has settled: switches from here on are the user's.
@@ -191,6 +207,18 @@ mod tests {
         assert_eq!(t.forget(11), Some(1));
         assert_eq!(t.latest(10, 1), Some(Report { on: true, own: true }));
         assert_eq!(t.forget(11), None);
+        // An older "off" does not come back with the newer "on" gone.
+        t.set(10, 1, false);
+        t.set(20, 2, false);
+        t.set(12, 1, true);
+        t.forget(12);
+        assert_eq!(t.latest(10, 1), None);
+        assert_eq!(t.lookup(20, 2), Some(false));
+        // A newer one stands.
+        t.set(12, 1, true);
+        t.set(10, 1, false);
+        t.forget(12);
+        assert_eq!(t.lookup(10, 1), Some(false));
     }
 
     #[test]
@@ -200,9 +228,20 @@ mod tests {
         assert!(l.locked());
         assert!(l.unlock());
         // Seen before Windows changes the keyboard, then after.
-        assert!(!l.give_back(HKL_PLAIN));
-        assert!(l.give_back(0x0409_0409));
-        assert!(!l.give_back(0x0409_0409));
+        assert!(!l.give_back(true, HKL_PLAIN));
+        assert!(l.give_back(false, 0x0409_0409));
+        assert!(!l.give_back(false, 0x0409_0409));
+    }
+
+    #[test]
+    fn lock_still_owes_after_an_early_switch() {
+        let mut l = Lock::default();
+        l.lock(true);
+        assert!(l.unlock());
+        assert!(l.give_back(true, 0x0409_0409));
+        assert!(!l.give_back(true, 0x0409_0409));
+        assert!(l.give_back(false, 0x0409_0409));
+        assert!(!l.give_back(false, 0x0409_0409));
     }
 
     #[test]
@@ -210,13 +249,13 @@ mod tests {
         let mut l = Lock::default();
         l.lock(false);
         assert!(!l.unlock());
-        assert!(!l.give_back(0x0409_0409));
+        assert!(!l.give_back(false, 0x0409_0409));
         l.lock(true);
         // A second notice while locked: the first one's state stands.
         l.lock(false);
         assert!(l.unlock());
         l.settled();
-        assert!(!l.give_back(0x0409_0409));
+        assert!(!l.give_back(false, 0x0409_0409));
         assert!(!l.unlock());
     }
 
