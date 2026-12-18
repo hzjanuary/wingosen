@@ -18,7 +18,6 @@ namespace NgoSen.Settings
         readonly DispatcherTimer retry = new DispatcherTimer { Interval = Soon };
         readonly DispatcherTimer settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         HwndSource source;
-        IntPtr tray;
         int unanswered;
         bool on, failed;
 
@@ -27,8 +26,7 @@ namespace NgoSen.Settings
         public TypingState(Action<bool?, bool> changed)
         {
             this.changed = changed;
-            // Once answered, only whether it is still the same program.
-            retry.Tick += (_, _) => { if (tray == IntPtr.Zero || TrayProgram.Window != tray) Send(); };
+            retry.Tick += (_, _) => Send();
             // An app still switching reports its old keyboard for a moment.
             settle.Tick += (_, _) => { settle.Stop(); this.changed(on, failed); failed = false; };
         }
@@ -82,7 +80,6 @@ namespace NgoSen.Settings
 
         void Wait()
         {
-            tray = IntPtr.Zero;
             retry.Stop();
             retry.Interval = Soon;
             retry.Start();
@@ -92,7 +89,7 @@ namespace NgoSen.Settings
         {
             if (msg != State) return IntPtr.Zero;
             handled = true;
-            tray = TrayProgram.Window;
+            // Still now and then: the program may be closed while this shows.
             retry.Interval = Later;
             unanswered = 0;
             on = wParam != IntPtr.Zero;

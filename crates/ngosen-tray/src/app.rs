@@ -426,14 +426,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         MSG_SET_TYPING => {
-            // That window is in front and stays there; the switch is for the
-            // whole session, so the app gone back to follows.
-            let window = HWND(lparam.0 as *mut _);
-            let done = switch_to(window, wparam.0 != 0, None);
+            // For the window in front: that one, unless the user left it at
+            // once. The switch is for the whole session, so the app gone
+            // back to follows.
+            let front = with(|app| app.last_app).unwrap_or_default();
+            let done = switch_to(front, wparam.0 != 0, None);
             with(|app| {
-                app.settings = window;
+                app.settings = HWND(lparam.0 as *mut _);
                 app.told = None;
                 app.tell_settings(!done);
+                // Read again once the window has had time to follow.
+                unsafe { SetTimer(Some(app.hwnd), TIMER_RECHECK, RECHECK_MS, None) };
             });
             LRESULT(0)
         }
