@@ -5207,14 +5207,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
                 self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
-                // On Windows 11 the background program's icon is the one
-                // icon once it is on the taskbar (a second V beside VIE showed
-                // the same thing twice); until then Explorer hides it behind
-                // the overflow arrow and this button stands in. So it does
-                // when the user closed the icon and then chose Ngo Sen again.
-                if config::windows_10() || !config::tray_icon_placed() || config::tray_exited() {
-                    self.add_button(&tm);
-                }
+                self.fit_button();
                 crate::tray::tell(true);
                 crate::logwin::open();
                 let focus = unsafe { tm.GetFocus() }.ok();
@@ -5268,6 +5261,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.retone_plan = None;
             }
             if foreground.as_bool() {
+                // The icon may have come or gone while another app was in front.
+                self.fit_button();
                 let mut inner = self.inner.borrow_mut();
                 inner.word.reset();
                 inner.tail.reset();
@@ -5741,6 +5736,23 @@ impl TextService_Impl {
             button.redraw_icon();
         }
         config::log("settings: read again");
+    }
+
+    /// On Windows 11 the background program's icon is the one icon once it is
+    /// on the taskbar (a second V beside VIE showed the same thing twice).
+    /// Until then Explorer hides it behind the overflow arrow and this button
+    /// stands in, as it does after the user closed the icon.
+    fn fit_button(&self) {
+        let wanted = config::windows_10() || !config::tray_icon_placed() || config::tray_exited();
+        let (shown, tm) = {
+            let inner = self.inner.borrow();
+            (inner.button.is_some(), inner.thread_mgr.clone())
+        };
+        match tm {
+            Some(tm) if wanted && !shown => self.add_button(&tm),
+            _ if !wanted && shown => self.remove_button(),
+            _ => {}
+        }
     }
 
     /// Puts the V button in the taskbar's input indicator.

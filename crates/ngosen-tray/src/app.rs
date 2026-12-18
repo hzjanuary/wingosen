@@ -73,6 +73,10 @@ const TIMER_PLACE: usize = 4;
 const TIMER_NOTICE: usize = 5;
 const TIMER_UNLOCK: usize = 6;
 const TIMER_WATCH_LOCK: usize = 7;
+/// "Thoát Ngó Sen" waits for the app to leave Ngo Sen.
+const TIMER_EXIT: usize = 8;
+const EXIT_EVERY_MS: u32 = 50;
+const EXIT_WAIT: Duration = Duration::from_secs(2);
 const WATCH_LOCK_EVERY_MS: u32 = 5000;
 const WATCH_LOCK_TRIES: u32 = 24;
 /// How long after an unlock a switch to English is taken for Windows' own,
@@ -172,6 +176,7 @@ struct App {
     on: bool,
     lock: Lock,
     clicks: Clicks<Before>,
+    exit_since: Option<Instant>,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -285,6 +290,7 @@ pub fn main() {
             on_before_plain: false,
             on: false,
             clicks: Clicks::default(),
+            exit_since: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
             watch_tries: 0,
@@ -440,6 +446,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER => {
             match wparam.0 {
+                TIMER_EXIT => exit_when_off(hwnd),
                 TIMER_FIX => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_FIX);
@@ -1122,20 +1129,48 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
 /// Windows' list; the settings window or the next sign-in starts the program
 /// again.
 fn exit() {
-    let Some((hwnd, on, last)) = with(|app| (app.hwnd, app.shown.is_some_and(|(v, _)| v), app.last_app)) else {
+    let Some((hwnd, on, last)) = with(|app| (app.hwnd, app.typing_on(), app.last_app)) else {
         return;
     };
-    if on && !switch_to(last, false, None) {
-        // Gone now, it would go on typing Vietnamese with no icon.
+    if !on {
+        // The menu took the front; it would fall to any window.
+        give_focus(last);
+        close_for_good(hwnd);
+    } else if switch_to(last, false, None) {
+        // Not before the app has followed (TIMER_EXIT).
+        with(|app| app.exit_since = Some(Instant::now()));
+        unsafe { SetTimer(Some(hwnd), TIMER_EXIT, EXIT_EVERY_MS, None) };
+    } else {
         message(
             "Chưa thoát được: Windows không có bàn phím nào khác để chuyển sang.\n\nThêm tiếng Anh trong Cài đặt Windows, mục Thời gian & ngôn ngữ, rồi thoát lại.",
             MB_ICONWARNING,
         );
-        return;
     }
+}
+
+fn close_for_good(hwnd: HWND) {
     sys::log("tray: exit chosen");
     sys::set_dword(EXITED, 1);
     let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
+
+/// Closes once the app types English: gone earlier, it could go on typing
+/// Vietnamese with no icon to turn that off.
+fn exit_when_off(hwnd: HWND) {
+    let Some((on, late)) = with(|app| (app.typing_on(), app.exit_since.is_none_or(|t| t.elapsed() >= EXIT_WAIT))) else {
+        return;
+    };
+    if on && !late {
+        return;
+    }
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_EXIT);
+    }
+    if on {
+        message("Chưa thoát được: ứng dụng đang mở vẫn gõ tiếng Việt.\n\nBấm vào ô đang gõ, chuyển sang tiếng Anh (E) rồi thoát lại.", MB_ICONWARNING);
+    } else {
+        close_for_good(hwnd);
+    }
 }
 
 /// Brings the app back to the front and waits until it is there, which took 3

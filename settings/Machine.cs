@@ -239,8 +239,7 @@ namespace NgoSen.Settings
         /// about other input methods, and on Windows 10 the move back to Ngo Sen.
         static Check TrayRunning()
         {
-            var session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
-            var running = System.Diagnostics.Process.GetProcessesByName("ngosen-tray").Any(p => p.SessionId == session);
+            var running = TrayProgram.Window != IntPtr.Zero;
             var exited = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\NgoSen", "TrayExited", 0) is int v && v == 1;
             return new Check
             {
@@ -251,6 +250,7 @@ namespace NgoSen.Settings
                     : exited
                     ? "Bạn đã thoát Ngó Sen từ biểu tượng trên khay. Mở lại Ngó Sen từ menu Start để chạy tiếp."
                     : "Chương trình nền chưa chạy. Đăng xuất rồi đăng nhập lại, hoặc cài lại Ngó Sen.",
+                InstallerFixes = !exited,
                 Report = running ? "tray running" : exited ? "tray exited by the user" : "tray not running",
             };
         }

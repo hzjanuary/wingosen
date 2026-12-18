@@ -613,7 +613,7 @@ pub fn tray_icon_placed() -> bool {
 }
 
 /// Whether the user chose "Thoát Ngó Sen" and the background program has not
-/// started since (its TrayExited value); read at each activation.
+/// started since (its TrayExited value); read at each activation and focus.
 pub fn tray_exited() -> bool {
     dword_value(&w!("TrayExited")) == Some(1)
 }

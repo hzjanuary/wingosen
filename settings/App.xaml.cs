@@ -55,7 +55,7 @@ namespace NgoSen.Settings
                 return;
             }
 
-            StartTray();
+            TrayProgram.Start();
             single = new Mutex(true, @"Local\NgoSen.Settings-" + Store.User, out var first);
             if (!first)
             {
@@ -195,17 +195,6 @@ namespace NgoSen.Settings
                     using (changed) changed.Set();
             }
             catch (Exception) { }
-        }
-
-        /// Opening Ngó Sen from the Start menu brings its icon back after
-        /// "Thoát Ngó Sen". A running copy makes a second one end at once.
-        static void StartTray()
-        {
-            var exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ngosen-tray.exe");
-            if (!File.Exists(exe)) return;
-            // The window works without the icon: opening it must not fail.
-            try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false })?.Dispose(); }
-            catch (System.ComponentModel.Win32Exception) { }
         }
 
         static void BringOtherToFront()
