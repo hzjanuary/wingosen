@@ -21,7 +21,7 @@ namespace NgoSen.Settings
         static readonly TimeSpan Soon = TimeSpan.FromMilliseconds(500), Later = TimeSpan.FromSeconds(2);
         readonly DispatcherTimer retry = new DispatcherTimer { Interval = Soon };
         readonly DispatcherTimer settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-        readonly DispatcherTimer leave = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        readonly DispatcherTimer leave = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         HwndSource source;
         int unanswered;
         bool on;

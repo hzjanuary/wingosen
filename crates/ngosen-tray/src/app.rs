@@ -721,13 +721,11 @@ impl App {
         Some((tid, pid, hkl))
     }
 
-    /// Whether a window took a switch. Off goes by the layout: a closing
+    /// Whether a window took a switch. Off needs the layout too: a closing
     /// thread may report off while the app stays on Ngo Sen.
     fn followed(&self, window: HWND, on: bool) -> bool {
-        if on {
-            return self.typing_on_in(window);
-        }
-        self.keyboard_in(window).is_some_and(|(_, _, hkl)| hkl != 0 && (hkl & 0xFFFF) as u16 != state::LANG_VI)
+        let vietnamese = |hkl: u32| hkl == 0 || (hkl & 0xFFFF) as u16 == state::LANG_VI;
+        self.typing_on_in(window) == on && (on || self.keyboard_in(window).is_some_and(|(_, _, hkl)| !vietnamese(hkl)))
     }
 
     /// Shows the field's state; `relook` redraws the icons first.
