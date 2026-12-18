@@ -65,8 +65,9 @@ const TIMER_RECHECK: usize = 2;
 const TIMER_RIVALS: usize = 3;
 const TIMER_PLACE: usize = 4;
 const TIMER_UNLOCK: usize = 6;
-/// How long after an unlock a switch to English is taken for Windows' own.
-const UNLOCK_MS: u32 = 3000;
+/// How long after an unlock a switch to English is taken for Windows' own,
+/// which came 55 to 112 ms after it (Windows 11 VM, 2026-12-18).
+const UNLOCK_MS: u32 = 1000;
 /// Explorer writes the icon's entry shortly after it is added: looked for
 /// every two seconds, at most a minute.
 const PLACE_EVERY_MS: u32 = 2000;
@@ -607,13 +608,8 @@ impl App {
     }
 
     fn unlocked(&mut self) {
-        let mut owed = self.lock.unlock();
+        let owed = self.lock.unlock();
         self.unlocked_at = Instant::now();
-        if owed && sys::vietnamese_first() {
-            // Windows goes back to Vietnamese itself: a switch is the user's.
-            self.lock.settled();
-            owed = false;
-        }
         // Whatever keyboard comes now is Windows' choice: not on the way out
         // of Ngo Sen (see `fix_up`).
         self.on_before_plain = false;
