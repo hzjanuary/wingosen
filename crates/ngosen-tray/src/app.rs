@@ -20,7 +20,7 @@ use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -69,8 +69,6 @@ const MSG_SETTINGS: u32 = WM_APP + 2;
 /// From the `--check-update` copy: wParam major << 16 | minor, lParam
 /// patch + 1; both 0 when the check failed.
 const MSG_UPDATE: u32 = WM_APP + 3;
-/// To itself: the icon moved to or from Windows 10's taskbar.
-const MSG_PLACED: u32 = WM_APP + 4;
 const ICON_ID: u32 = 1;
 /// NIN_SELECT with NINF_KEY: Space or Enter on the focused icon.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
@@ -108,10 +106,6 @@ const PLACED: PCWSTR = w!("TrayIconPlaced");
 /// PLACED from "Thoát Ngó Sen" until the program starts again: not 1, so the
 /// DLL shows its own button, one loaded before an upgrade included.
 const PLACED_BUT_EXITED: u32 = 2;
-/// Windows 10: 1 while the icon is on the taskbar, not behind the arrow. The
-/// DLL then leaves out its own V, which would push the icon aside each time it
-/// comes and goes. Must match wingosen-tsf's config.rs.
-const ON_TASKBAR: PCWSTR = w!("TrayIconOnTaskbar");
 /// 1 for that same time. Must match settings/Machine.cs.
 const EXITED: PCWSTR = w!("TrayExited");
 /// After an "off" report: a thread that ended by then was closing, not
@@ -431,10 +425,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with(|app| app.reported(wparam.0 as u32, lparam.0 != 0));
             LRESULT(0)
         }
-        MSG_PLACED => {
-            sys::log(&format!("tray: apps told of the icon's place {:?}", profiles::tell_apps()));
-            LRESULT(0)
-        }
         MSG_ENDED => {
             with(|app| app.ended(wparam.0 as u32));
             LRESULT(0)
@@ -683,29 +673,6 @@ impl App {
         }
     }
 
-    /// Windows 10 tells nobody when the user moves the icon to or from the
-    /// arrow: looked at whenever the state is shown.
-    fn note_place(&self) {
-        if !self.win10 {
-            return;
-        }
-        let id = NOTIFYICONIDENTIFIER {
-            cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
-            hWnd: self.hwnd,
-            uID: ICON_ID,
-            ..Default::default()
-        };
-        let Ok(icon) = (unsafe { Shell_NotifyIconGetRect(&id) }) else { return };
-        let shown = sys::on_taskbar(&icon) as u32;
-        if sys::dword(ON_TASKBAR).unwrap_or(0) != shown {
-            sys::set_dword(ON_TASKBAR, shown);
-            sys::log(&format!("tray: icon on the taskbar {shown}, at {icon:?}"));
-            // An app that had the focus first read the old value. Told later:
-            // it may call back into this program.
-            let _ = unsafe { PostMessageW(Some(self.hwnd), MSG_PLACED, WPARAM(0), LPARAM(0)) };
-        }
-    }
-
     fn remove_icon(&mut self) {
         let data = self.data();
         unsafe {
@@ -803,7 +770,6 @@ impl App {
             self.asked = None;
         }
         self.set_icon(on);
-        self.note_place();
         self.tell_settings(0);
         if hkl != 0 && self.lock.give_back(on, hkl) {
             // Windows moved, not the user on the way out (see `fix_up`).
@@ -947,7 +913,8 @@ impl App {
         if unsafe { IsWindow(Some(self.last_app)) }.as_bool() {
             self.show(false);
         }
-        let on = self.on;
+        // A double-click still waiting: the keyboard before it is the user's.
+        let on = self.back.take().and_then(|(before, _)| before).map_or(self.on, |b| b.on);
         self.lock.lock(on);
         sys::log(&format!("tray: locked, Ngo Sen on {on}"));
         unsafe {
@@ -1237,7 +1204,11 @@ fn keep_front(before: Option<Before>) {
     sys::log(&format!("tray: double-click, switched before {}, front held {front}, window may come to the front {allowed}", before.is_some()));
     // Not started: nothing to wait for.
     let since = if run_settings(&[]) { Some(Instant::now()) } else { Instant::now().checked_sub(BACK_WAIT) };
-    with(|app| app.back = Some((before, since.unwrap_or_else(Instant::now))));
+    with(|app| {
+        // An earlier one still waits: it knows the keyboard before both.
+        let before = before.or_else(|| app.back.take().and_then(|(b, _)| b));
+        app.back = Some((before, since.unwrap_or_else(Instant::now)));
+    });
     unsafe { SetTimer(Some(hwnd), TIMER_BACK, BACK_EVERY_MS, None) };
 }
 
@@ -1344,8 +1315,10 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
 /// again.
 fn exit() {
     let Some((hwnd, on, last)) = with(|app| {
-        // Leaving is the user's own switch: an unlock no longer takes it back.
+        // Leaving is the user's own switch: an unlock no longer takes it back,
+        // nor does a double-click still waiting for the settings window.
         app.lock.settled();
+        app.back = None;
         (app.hwnd, app.typing_on(), app.last_app)
     }) else {
         return;
@@ -1374,9 +1347,6 @@ fn close_for_good(hwnd: HWND) {
     sys::set_dword(EXITED, 1);
     if sys::dword(PLACED) == Some(1) {
         sys::set_dword(PLACED, PLACED_BUT_EXITED);
-    }
-    if sys::dword(ON_TASKBAR) == Some(1) {
-        sys::set_dword(ON_TASKBAR, 0);
     }
     if sys::dword(EXITED) != Some(1) || sys::dword(PLACED) == Some(1) {
         // The input method would not know to show its own button.

@@ -5735,17 +5735,17 @@ impl TextService_Impl {
         if let Some(button) = button {
             button.redraw_icon();
         }
-        self.fit_button();
         config::log("settings: read again");
     }
 
     /// On Windows 11 the background program's icon is the one icon once it is
     /// on the taskbar (a second V beside VIE showed the same thing twice).
     /// Until then Explorer hides it behind the overflow arrow and this button
-    /// stands in, as it does after the user closed the icon. On Windows 10 the
-    /// user puts it on the taskbar, where this button would move it sideways.
+    /// stands in, as it does after the user closed the icon. On Windows 10
+    /// it is left out wherever the icon is: coming and going with V/E, it moved
+    /// the icon, and the window behind the arrow, from under a second click.
     fn fit_button(&self) {
-        let wanted = if config::windows_10() { !(config::tray_icon_on_taskbar() && crate::tray::running()) } else { !config::tray_icon_placed() };
+        let wanted = if config::windows_10() { !crate::tray::running() } else { !config::tray_icon_placed() };
         let (shown, tm) = {
             // Called back while a key holds the state: left to the next focus change.
             let Ok(inner) = self.inner.try_borrow_mut() else { return };

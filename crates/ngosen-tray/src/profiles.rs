@@ -3,10 +3,9 @@
 //! rare, and keeping it would keep the text framework's code in memory.
 
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
 use windows::Win32::UI::TextServices::{
-    CLSID_TF_InputProcessorProfiles, CLSID_TF_ThreadMgr, ITfInputProcessorProfileMgr, ITfThreadMgr, TF_INPUTPROCESSORPROFILE,
+    CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr, TF_INPUTPROCESSORPROFILE,
     TF_IPP_FLAG_ENABLED, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, TF_IPPMF_FORSESSION, TF_PROFILETYPE_INPUTPROCESSOR,
     TF_PROFILETYPE_KEYBOARDLAYOUT,
 };
@@ -21,26 +20,6 @@ const FLAGS: u32 = TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
 
 fn manager() -> Result<ITfInputProcessorProfileMgr> {
     unsafe { CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) }
-}
-
-/// Rung for the apps to read their settings again. Must match wingosen-tsf's
-/// SETTINGS_COMPARTMENT and settings/Tsf.cs.
-const SETTINGS_COMPARTMENT: GUID = GUID::from_u128(0xE4C81F5D_FCD7_439D_B220_AE29997EAE1E);
-
-/// Has every app using Ngo Sen read its settings again, as the settings window
-/// does after a save.
-pub fn tell_apps() -> Result<()> {
-    unsafe {
-        let tm: ITfThreadMgr = CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)?;
-        let client = tm.Activate()?;
-        let rung = (|| {
-            let bell = tm.GetGlobalCompartment()?.GetCompartment(&SETTINGS_COMPARTMENT)?;
-            let last = bell.GetValue().ok().and_then(|v| i32::try_from(&v).ok()).unwrap_or(0);
-            bell.SetValue(client, &VARIANT::from(last.wrapping_add(1)))
-        })();
-        tm.Deactivate()?;
-        rung
-    }
 }
 
 /// Switches to Ngo Sen (measured to work from a background process on

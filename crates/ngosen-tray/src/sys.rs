@@ -379,23 +379,3 @@ pub fn process_name(pid: u32) -> Option<String> {
     read.ok()?;
     String::from_utf16_lossy(&buf[..len as usize]).rsplit('\\').next().map(str::to_string)
 }
-
-/// Windows 10: whether an icon is among those always shown on the taskbar.
-/// One behind the arrow is given the arrow's place, or one in its window.
-pub fn on_taskbar(icon: &windows::Win32::Foundation::RECT) -> bool {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetWindowRect};
-    let mut window = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.unwrap_or_default();
-    for class in [w!("TrayNotifyWnd"), w!("SysPager"), w!("ToolbarWindow32")] {
-        if window.0.is_null() {
-            return false;
-        }
-        window = unsafe { FindWindowExW(Some(window), None, class, None) }.unwrap_or_default();
-    }
-    let mut bar = RECT::default();
-    if window.0.is_null() || unsafe { GetWindowRect(window, &mut bar) }.is_err() {
-        return false;
-    }
-    let (x, y) = ((icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2);
-    (bar.left..bar.right).contains(&x) && (bar.top..bar.bottom).contains(&y)
-}

@@ -176,8 +176,9 @@ the installer deletes (Store apps' own copies included). Turning the Log switch 
 empty log.
 
 A double-click on the tray icon opens the window and leaves the keyboard as it was; a single click
-still switches at once. On Windows 10 the input method's own V button is left out while the icon is on
-the taskbar: coming and going with V/E, it pushed the icon from under the second click.
+still switches at once. On Windows 10 the input method's own V button is left out while the tray
+program runs: coming and going with V/E, it moved the icon, and the window behind the arrow, from
+under the second click.
 
 "Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
 window starts it again, as does the next sign-in. Ngó Sen stays in Windows' keyboard list; chosen from
