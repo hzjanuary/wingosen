@@ -1157,12 +1157,12 @@ fn exit() {
     }) else {
         return;
     };
+    // The menu took the front; left there, it would fall to any window.
     if !on {
-        // The menu took the front; it would fall to any window.
         give_focus(last);
-        close_for_good(hwnd);
-    } else if switch_to(last, false, None) {
-        // Not before the app has followed (TIMER_EXIT).
+    }
+    if !on || switch_to(last, false, None) {
+        // Not before the app in front types English (TIMER_EXIT).
         with(|app| app.exiting = Some((last, Instant::now())));
         unsafe { SetTimer(Some(hwnd), TIMER_EXIT, EXIT_EVERY_MS, None) };
     } else {

@@ -5101,7 +5101,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             }
             crate::logwin::close();
             // Needs the thread manager, which is let go further down.
-            self.remove_button();
+            self.remove_button(true);
             self.attach_edit_sink(None);
             repost::close();
             clickwatch::on_press(None);
@@ -5751,7 +5751,7 @@ impl TextService_Impl {
         };
         match tm {
             Some(tm) if wanted && !shown => self.add_button(&tm),
-            _ if !wanted && shown => self.remove_button(),
+            _ if !wanted && shown => self.remove_button(false),
             _ => {}
         }
     }
@@ -5780,9 +5780,13 @@ impl TextService_Impl {
         }
     }
 
-    fn remove_button(&self) {
+    /// `ending`: the input method goes away with it. Otherwise a button Windows
+    /// did not let go stays, to be tried again at the next focus change.
+    fn remove_button(&self, ending: bool) {
         let Some(button) = self.inner.borrow_mut().button.take() else { return };
-        button.detach();
+        if ending {
+            button.detach();
+        }
         let tm = self.inner.borrow().thread_mgr.clone();
         let item: ITfLangBarItemButton = button.to_interface();
         let removed = tm
@@ -5791,6 +5795,11 @@ impl TextService_Impl {
             .and_then(|mgr| unsafe { mgr.RemoveItem(&item) });
         if let Err(e) = removed {
             config::log(&format!("mode button not removed: {e:?}"));
+            if !ending {
+                self.inner.borrow_mut().button = Some(button);
+            }
+        } else if !ending {
+            button.detach();
         }
     }
 
