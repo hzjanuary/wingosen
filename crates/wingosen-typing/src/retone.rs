@@ -95,37 +95,62 @@ pub const CLICKS_UNKNOWN: Clicks = (u32::MAX, u32::MAX);
 /// since text was last typed: a tone key inside a word retones it only
 /// then. Typed on at the same spot, the letter is meant (`li|t` and `s`
 /// for "list").
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct CaretGate {
     typed_at: Option<Clicks>,
+    /// The word before the caret once that text was typed, when known: a
+    /// click that leaves it there (a scroll bar, a title bar) moved nothing.
+    typed_word: Option<String>,
 }
 
 impl CaretGate {
-    /// Text was typed, with `clicks` as they stand.
-    pub fn typed(&mut self, clicks: Clicks) {
+    /// Text was typed, with `clicks` as they stand and `word` the word it
+    /// leaves before the caret, if known.
+    pub fn typed(&mut self, clicks: Clicks, word: Option<String>) {
         self.typed_at = Some(clicks);
+        self.typed_word = word;
+    }
+
+    /// The word typing left before the caret, learned after `typed`.
+    pub fn typed_word_is(&mut self, word: &str) {
+        if self.typed_at.is_some() {
+            self.typed_word = Some(word.to_owned());
+        }
     }
 
     /// A key moved the caret.
     pub fn moved(&mut self) {
         self.typed_at = None;
+        self.typed_word = None;
     }
 
-    /// Whether the caret was placed, with `now` the clicks as they stand.
-    pub fn placed(&self, now: Clicks) -> bool {
+    /// Whether the caret may have been placed, before the text is read: a
+    /// key moved it, or a click came since text was typed.
+    pub fn may_be_placed(&self, now: Clicks) -> bool {
         match self.typed_at {
             None => true,
             // A watch started again may have missed a click: unknown.
             Some(at) => at != CLICKS_UNKNOWN && now != CLICKS_UNKNOWN && now.0 == at.0 && now.1 != at.1,
         }
     }
+
+    /// Whether the caret was placed, with `now` the clicks as they stand and
+    /// `before` the word before the caret now.
+    pub fn placed(&self, now: Clicks, before: &str) -> bool {
+        self.may_be_placed(now) && (self.typed_at.is_none() || self.typed_word.as_deref() != Some(before))
+    }
 }
 
-/// Whether the shortcut with virtual-key code `vk`, Ctrl or Shift held,
-/// changes the text at the caret: Ctrl+V, X, Y, Z and Shift+Insert. Text
-/// written there is typed, as by a letter.
-pub fn shortcut_edits(vk: usize) -> bool {
-    matches!(vk, 0x56 | 0x58 | 0x59 | 0x5A | 0x2D)
+/// Whether the key with virtual-key code `vk`, with Ctrl and Shift as held,
+/// changes the text at the caret without typing it: Ctrl+V, X, Y, Z,
+/// Shift+Insert and Delete. Text written there is typed, as by a letter.
+pub fn shortcut_edits(vk: usize, ctrl: bool, shift: bool) -> bool {
+    match vk {
+        0x56 | 0x58 | 0x59 | 0x5A => ctrl,
+        0x2D => shift && !ctrl,
+        0x2E => true,
+        _ => false,
+    }
 }
 
 /// Whether the key with virtual-key code `vk` moves the caret, whatever the
@@ -191,16 +216,30 @@ mod tests {
     #[test]
     fn a_caret_move_opens_the_gate() {
         let mut g = CaretGate::default();
-        assert!(g.placed((1, 0)), "nothing typed yet");
-        g.typed((1, 0));
-        assert!(!g.placed((1, 0)), "typed on at the same spot");
-        assert!(g.placed((1, 1)), "a click since");
-        assert!(!g.placed((2, 1)), "the watch started again: a click may be missed");
-        assert!(!g.placed(CLICKS_UNKNOWN));
+        assert!(g.placed((1, 0), "li"), "nothing typed yet");
+        g.typed((1, 0), None);
+        assert!(!g.placed((1, 0), "li"), "typed on at the same spot");
+        assert!(g.placed((1, 1), "li"), "a click since");
+        assert!(!g.placed((2, 1), "li"), "the watch started again: a click may be missed");
+        assert!(!g.placed(CLICKS_UNKNOWN, "li"));
         g.moved();
-        assert!(g.placed((1, 0)));
-        g.typed(CLICKS_UNKNOWN);
-        assert!(!g.placed((1, 1)), "clicks not watched when typed");
+        assert!(g.placed((1, 0), "li"));
+        g.typed(CLICKS_UNKNOWN, None);
+        assert!(!g.placed((1, 1), "li"), "clicks not watched when typed");
+    }
+
+    #[test]
+    fn a_click_that_leaves_the_word_moved_nothing() {
+        let mut g = CaretGate::default();
+        g.typed((1, 0), Some("nha".into()));
+        assert!(!g.placed((1, 1), "nha"), "a scroll bar click");
+        assert!(g.placed((1, 1), "nh"), "a click one letter back");
+        g.typed((1, 1), None);
+        g.typed_word_is("li");
+        assert!(!g.placed((1, 2), "li"));
+        g.moved();
+        g.typed_word_is("li");
+        assert!(g.placed((1, 2), "li"), "a key move is a move");
     }
 
     #[test]
@@ -216,12 +255,16 @@ mod tests {
 
     #[test]
     fn editing_shortcuts_type() {
-        for vk in [0x56, 0x58, 0x59, 0x5A, 0x2D] {
-            assert!(shortcut_edits(vk), "{vk:#x}");
+        for vk in [0x56, 0x58, 0x59, 0x5A] {
+            assert!(shortcut_edits(vk, true, false), "Ctrl+{vk:#x}");
+            assert!(!shortcut_edits(vk, false, true), "Shift+{vk:#x} types a capital");
         }
+        assert!(shortcut_edits(0x2D, false, true), "Shift+Insert");
+        assert!(!shortcut_edits(0x2D, true, false), "Ctrl+Insert copies");
+        assert!(shortcut_edits(0x2E, false, false), "Delete");
         // C (Ctrl+C), A (Ctrl+A), F (Ctrl+F).
         for vk in [0x43, 0x41, 0x46] {
-            assert!(!shortcut_edits(vk), "{vk:#x}");
+            assert!(!shortcut_edits(vk, true, false), "{vk:#x}");
         }
     }
 

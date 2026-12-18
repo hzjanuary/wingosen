@@ -2345,15 +2345,16 @@ impl TextService_Impl {
         let id = ctx_id(ctx);
         {
             let inner = self.inner.borrow();
-            if !inner.caret_gate.placed(clicks_now()) || inner.ignore_after_caret || inner.slash.raw() || inner.hidden.contains(&id) {
+            if !inner.caret_gate.may_be_placed(clicks_now()) || inner.ignore_after_caret || inner.slash.raw() || inner.hidden.contains(&id) {
                 return false;
             }
         }
         if is_imm_emulated(ctx) || config::code_editor() || self.web_terminal_here() || self.private_here(ctx) {
             return false;
         }
-        // A URL is no word to retone (Chromium's address bar edits in place).
-        if self.field_has_scope(ctx, &URL_SCOPE) != Some(false) {
+        // Addresses, numbers and passwords hold no words to retone
+        // (Chromium's address bar edits in place).
+        if self.field_has_scope(ctx, &NO_RETYPE_SCOPES) != Some(false) {
             return false;
         }
         let this = self.to_object();
@@ -2372,6 +2373,10 @@ impl TextService_Impl {
             let Some(after) = leading_word(&after_text).filter(|w| !w.is_empty()) else { return Ok(()) };
             let before_text = edit::text_before(&sel, ec, read)?;
             let Some(before) = trailing_word(&before_text).filter(|w| !w.is_empty()) else { return Ok(()) };
+            // A click that left the word typed before the caret moved nothing.
+            if !this.inner.borrow().caret_gate.placed(clicks_now(), before) {
+                return Ok(());
+            }
             // A combining mark next to the word belongs to its letters, which
             // are then not one character each.
             let joins = |c: Option<char>| c.is_some_and(wingosen_typing::joins_word);
@@ -2443,7 +2448,7 @@ impl TextService_Impl {
             } else {
                 "retone: the word changed, letter left to the app"
             });
-            inner.caret_gate.typed(clicks_now());
+            inner.caret_gate.typed(clicks_now(), None);
             return false;
         }
         // The word before the caret is no longer the one the keys typed.
@@ -2464,11 +2469,11 @@ impl TextService_Impl {
                 (Some(r), Some(caret)) => inner.retoned = Some((plan.ctx, clicks_now(), r, caret)),
                 (Some(_), None) => {}
                 // The letter is typed: the next one is typed on.
-                (None, _) => inner.caret_gate.typed(clicks_now()),
+                (None, _) => inner.caret_gate.typed(clicks_now(), None),
             }
         } else {
             config::log("retone: written, the word or caret reads back otherwise");
-            inner.caret_gate.typed(clicks_now());
+            inner.caret_gate.typed(clicks_now(), None);
         }
         true
     }
@@ -3141,7 +3146,7 @@ impl TextService_Impl {
         if self.has_queue(ctx) {
             if self.inner.borrow_mut().retone_plan.take().is_some() {
                 // Typed as a letter behind the queue.
-                self.inner.borrow_mut().caret_gate.typed(clicks_now());
+                self.inner.borrow_mut().caret_gate.typed(clicks_now(), None);
             }
             return self.queue_key(ctx, Queued::Letter(ch));
         }
@@ -3281,6 +3286,7 @@ impl TextService_Impl {
                     this.inner.borrow_mut().back_at = Some((ctx_id(&ctx2), left, caret));
                 }
                 this.inner.borrow_mut().expect = Some(new.clone());
+                this.inner.borrow_mut().caret_gate.typed_word_is(&new);
                 this.inner.borrow_mut().verified.insert(ctx_id(&ctx2));
             } else {
                 config::log(&format!(
@@ -3299,7 +3305,7 @@ impl TextService_Impl {
         }
         if self.inner.borrow_mut().retone_plan.take().is_some() {
             // Not written: the letter is typed some other way.
-            self.inner.borrow_mut().caret_gate.typed(clicks_now());
+            self.inner.borrow_mut().caret_gate.typed(clicks_now(), None);
         }
         match granted {
             Granted::Ran => eaten.get(),
@@ -3452,9 +3458,12 @@ impl TextService_Impl {
                 inner.retoned = None;
                 if wingosen_typing::moves_caret(vk) {
                     inner.caret_gate.moved();
-                } else if (types_text && !modifier_down()) || (modifier_down() && wingosen_typing::shortcut_edits(vk)) || vk == 0x2E {
-                    // Delete edits at the caret too.
-                    inner.caret_gate.typed(clicks_now());
+                } else if (types_text && !modifier_down())
+                    || wingosen_typing::shortcut_edits(vk, key_down(VK_CONTROL.0), key_down(VK_SHIFT.0))
+                {
+                    // A letter left to the app leaves `expect` before the caret.
+                    let word = if plan == Plan::Pass { inner.expect.clone() } else { None };
+                    inner.caret_gate.typed(clicks_now(), word);
                 }
             }
         }
@@ -5327,6 +5336,9 @@ const SETTINGS_COMPARTMENT: GUID = GUID::from_u128(0xe4c81f5d_fcd7_439d_b220_ae2
 /// caret's place, which were typed for the old settings.
 fn forget_kept_words(inner: &mut Inner) {
     inner.word.moved();
+    // A tone taken back with the old settings' keys.
+    inner.retoned = None;
+    inner.retone_plan = None;
     inner.tail.reset();
     inner.recall = None;
     inner.replay = None;
