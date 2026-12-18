@@ -133,6 +133,12 @@ pub fn plain_vietnamese_default() -> bool {
         .is_some_and(|d| d.eq_ignore_ascii_case("042A:00000409"))
 }
 
+/// Whether Vietnamese is the first keyboard of the user's list.
+pub fn vietnamese_first() -> bool {
+    string_at(HKEY_CURRENT_USER, w!("Keyboard Layout\\Preload"), w!("1"))
+        .is_some_and(|id| id.to_ascii_lowercase().ends_with("042a"))
+}
+
 /// Explorer writes Program Files as its known-folder GUID in ExecutablePath.
 fn expand_known_folder(path: &str) -> String {
     const FOLDERS: [(&str, &str); 2] = [

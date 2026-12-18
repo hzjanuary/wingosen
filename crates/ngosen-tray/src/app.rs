@@ -496,8 +496,6 @@ impl App {
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.set_icon(on);
         if hkl != 0 && self.lock.give_back(on, hkl) {
-            // Back from English: not on the way out of Ngo Sen (see `fix_up`).
-            self.on_before_plain = false;
             let done = profiles::activate_ngosen();
             if done.is_err() {
                 self.lock.not_given();
@@ -604,8 +602,16 @@ impl App {
     }
 
     fn unlocked(&mut self) {
-        let owed = self.lock.unlock();
-        sys::log(&format!("tray: unlocked, Ngo Sen was on {owed}"));
+        let mut owed = self.lock.unlock();
+        if owed && sys::vietnamese_first() {
+            // Windows goes back to Vietnamese itself: a switch is the user's.
+            self.lock.settled();
+            owed = false;
+        }
+        // Whatever keyboard comes now is Windows' choice: not on the way out
+        // of Ngo Sen (see `fix_up`).
+        self.on_before_plain = false;
+        sys::log(&format!("tray: unlocked, Ngo Sen to give back {owed}"));
         self.foreground(unsafe { GetForegroundWindow() });
         // Also with nothing owed: the app in front may have changed unseen.
         unsafe { SetTimer(Some(self.hwnd), TIMER_UNLOCK, UNLOCK_MS, None) };
@@ -614,8 +620,9 @@ impl App {
     /// The extra "Vietnamese - US keyboard" entry, still in use
     /// once the switch settled: back to Ngo Sen.
     fn fix_up(&mut self) {
-        // The user's own default is left alone.
-        if self.tried || sys::plain_vietnamese_default() {
+        // The user's own default is left alone; locked, a timer set before may
+        // still arrive.
+        if self.tried || self.lock.locked() || sys::plain_vietnamese_default() {
             return;
         }
         let (tid, pid, hkl, window) = self.field();
