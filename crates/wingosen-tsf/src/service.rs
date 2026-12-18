@@ -5262,8 +5262,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             if foreground.as_bool() {
                 // The icon may have come or gone while another app was in front.
-                self.fit_button();
-                crate::tray::tell_new();
+                self.meet_tray();
                 let mut inner = self.inner.borrow_mut();
                 inner.word.reset();
                 inner.tail.reset();
@@ -5746,7 +5745,8 @@ impl TextService_Impl {
     fn fit_button(&self) {
         let wanted = config::windows_10() || !config::tray_icon_placed() || config::tray_exited();
         let (shown, tm) = {
-            let inner = self.inner.borrow();
+            // Called back while a key holds the state: left to the next focus change.
+            let Ok(inner) = self.inner.try_borrow() else { return };
             (inner.button.is_some(), inner.thread_mgr.clone())
         };
         match tm {
@@ -5754,6 +5754,13 @@ impl TextService_Impl {
             _ if !wanted && shown => self.remove_button(),
             _ => {}
         }
+    }
+
+    /// The background program may have been closed or started since: it shows
+    /// the icon, and a new one does not know this thread is on.
+    fn meet_tray(&self) {
+        self.fit_button();
+        crate::tray::tell_new();
     }
 
     /// Puts the V button in the taskbar's input indicator.
@@ -6166,6 +6173,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 
     fn OnSetFocus(&self, focus: Ref<ITfDocumentMgr>, _prev: Ref<ITfDocumentMgr>) -> Result<()> {
         guard("ThreadMgr OnSetFocus", || {
+            self.meet_tray();
             config::console_may_change();
             self.focus_changed(focus.as_ref());
             Ok(())

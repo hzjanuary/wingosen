@@ -48,13 +48,12 @@ pub fn still_chosen() -> bool {
 }
 
 thread_local! {
-    /// The program's window when this thread last told its state.
+    /// The program's window this thread last told its state.
     static TOLD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
 pub fn tell(on: bool) {
-    TOLD.set(window().map_or(0, |h| h.0 as isize));
-    post(MSG_STATE, on as isize);
+    TOLD.set(post(MSG_STATE, on as isize).map_or(0, |h| h.0 as isize));
 }
 
 /// Tells a program started since, which knows nothing of this thread, that
@@ -72,9 +71,9 @@ pub fn tell_ended() {
 
 /// Posts a message about this thread; nothing happens when the program is not
 /// running or the message is refused (an app container may not find it).
-fn post(msg: u32, state: isize) {
-    if let Some(hwnd) = window() {
-        let tid = unsafe { GetCurrentThreadId() };
-        let _ = unsafe { PostMessageW(Some(hwnd), msg, WPARAM(tid as usize), LPARAM(state)) };
-    }
+/// Gives the window it went to.
+fn post(msg: u32, state: isize) -> Option<HWND> {
+    let hwnd = window()?;
+    let tid = unsafe { GetCurrentThreadId() };
+    unsafe { PostMessageW(Some(hwnd), msg, WPARAM(tid as usize), LPARAM(state)) }.ok().map(|()| hwnd)
 }

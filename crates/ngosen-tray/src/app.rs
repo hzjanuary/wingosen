@@ -1180,8 +1180,8 @@ fn close_for_good(hwnd: HWND) {
 /// Vietnamese with no icon to turn that off.
 fn exit_when_off(hwnd: HWND) {
     let Some(Some((on, late))) = with(|app| {
-        // That app, also when the user has gone to another meanwhile.
-        app.exiting.map(|(window, since)| (app.typing_on_in(window), since.elapsed() >= EXIT_WAIT))
+        // That app, and the one the user may have gone to meanwhile.
+        app.exiting.map(|(window, since)| (app.typing_on_in(window) || app.typing_on(), since.elapsed() >= EXIT_WAIT))
     }) else {
         return;
     };
