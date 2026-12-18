@@ -195,8 +195,9 @@ struct App {
     /// The settings window to tell of changes, and what it was told last.
     settings: HWND,
     told: Option<bool>,
-    /// What it asked for, until checked.
-    asked: Option<(HWND, bool)>,
+    /// A switch to check: the window it was for, the state, and the settings
+    /// window to tell, as another may ask meanwhile.
+    asked: Option<(HWND, bool, HWND)>,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -439,12 +440,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 front = with(|app| app.last_app).unwrap_or_default();
             }
             let done = switch_to(front, on, None);
+            let from = HWND(lparam.0 as *mut _);
             with(|app| {
-                app.settings = HWND(lparam.0 as *mut _);
+                app.settings = from;
                 app.told = None;
                 app.tell_settings(!done as isize);
                 // Read again once the window has had time to follow.
-                app.asked = done.then_some((front, on));
+                app.asked = done.then_some((front, on, from));
                 unsafe { SetTimer(Some(app.hwnd), TIMER_RECHECK, RECHECK_MS, None) };
             });
             LRESULT(0)
@@ -515,7 +517,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     with(|app| {
                         app.threads.retain(thread_alive);
                         app.show(false);
-                        if app.asked.take().is_some_and(|(window, on)| on != app.typing_on_in(window)) {
+                        if let Some((window, on, from)) = app.asked.take()
+                            && on != app.typing_on_in(window)
+                        {
+                            app.settings = from;
                             app.told = None;
                             app.tell_settings(2);
                         }
@@ -733,8 +738,9 @@ impl App {
         let on = state::shows_on(report, hkl);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.on = on;
-        if self.asked.is_some_and(|(window, want)| want == self.typing_on_in(window)) {
-            // It followed: what comes after is another switch.
+        if self.asked.is_some_and(|(window, want, _)| want && self.typing_on_in(window)) {
+            // It followed: what comes after is another switch. Not for off,
+            // which a closing thread may report for a moment.
             self.asked = None;
         }
         self.set_icon(on);

@@ -23,8 +23,7 @@ namespace NgoSen.Settings
         readonly DispatcherTimer settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         HwndSource source;
         int unanswered;
-        bool on, wanted;
-        Failure failed;
+        bool on;
 
         /// `changed` gets the state, null while the tray program is not there,
         /// and why a switch asked for here failed.
@@ -33,7 +32,7 @@ namespace NgoSen.Settings
             this.changed = changed;
             retry.Tick += (_, _) => Send();
             // An app still switching reports its old keyboard for a moment.
-            settle.Tick += (_, _) => { settle.Stop(); var why = failed; failed = Failure.None; this.changed(on, why); };
+            settle.Tick += (_, _) => { settle.Stop(); this.changed(on, Failure.None); };
         }
 
         public void Start(Window window)
@@ -67,8 +66,6 @@ namespace NgoSen.Settings
         {
             // Not what was told before this.
             settle.Stop();
-            failed = Failure.None;
-            wanted = to;
             if (source == null) return;
             var window = TrayProgram.Window;
             if (window != IntPtr.Zero) PostMessage(window, Set, (IntPtr)(to ? 1 : 0), source.Handle);
@@ -100,11 +97,10 @@ namespace NgoSen.Settings
             retry.Interval = Later;
             unanswered = 0;
             on = wParam != IntPtr.Zero;
-            // Kept through plain answers until shown, unless it took after all.
-            if (lParam != IntPtr.Zero) failed = (Failure)(int)lParam;
-            else if (on == wanted) failed = Failure.None;
             settle.Stop();
-            settle.Start();
+            // A failure is final: the tray program has waited already.
+            if (lParam != IntPtr.Zero) changed(on, (Failure)(int)lParam);
+            else settle.Start();
             return IntPtr.Zero;
         }
 
