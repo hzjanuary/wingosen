@@ -73,6 +73,13 @@ const TIMER_PLACE: usize = 4;
 const TIMER_NOTICE: usize = 5;
 const TIMER_UNLOCK: usize = 6;
 const TIMER_WATCH_LOCK: usize = 7;
+/// "Thoát Ngó Sen" waits for the app to leave Ngo Sen.
+const TIMER_EXIT: usize = 8;
+const EXIT_EVERY_MS: u32 = 50;
+const EXIT_WAIT: Duration = Duration::from_secs(2);
+/// Off for this long, past the recheck of a report (RECHECK_MS) and the news
+/// of another window in front.
+const EXIT_STEADY: Duration = Duration::from_millis(600);
 const WATCH_LOCK_EVERY_MS: u32 = 5000;
 const WATCH_LOCK_TRIES: u32 = 24;
 /// How long after an unlock a switch to English is taken for Windows' own,
@@ -84,6 +91,11 @@ const PLACE_EVERY_MS: u32 = 2000;
 const PLACE_TRIES: u32 = 30;
 /// Set once the icon was put on the taskbar: later the user's choice stands.
 const PLACED: PCWSTR = w!("TrayIconPlaced");
+/// PLACED from "Thoát Ngó Sen" until the program starts again: not 1, so the
+/// DLL shows its own button, one loaded before an upgrade included.
+const PLACED_BUT_EXITED: u32 = 2;
+/// 1 for that same time. Must match settings/Machine.cs.
+const EXITED: PCWSTR = w!("TrayExited");
 /// After an "off" report: a thread that ended by then was closing, not
 /// switching, and its report no longer counts for the app.
 const RECHECK_MS: u32 = 500;
@@ -121,6 +133,7 @@ const MENU_SAVE_LOG: usize = 7;
 const MENU_RESTORE: usize = 8;
 const MENU_DICTIONARY: usize = 9;
 const MENU_UPDATE: usize = 10;
+const MENU_EXIT: usize = 11;
 const MENU_METHOD: usize = 100;
 /// After the input methods, which run from MENU_METHOD.
 const MENU_CHARSET: usize = 200;
@@ -167,6 +180,10 @@ struct App {
     on: bool,
     lock: Lock,
     clicks: Clicks<Before>,
+    /// The app "Thoát Ngó Sen" switched to English, and when.
+    exiting: Option<(HWND, Instant)>,
+    /// Since when the field has been off Ngo Sen during that.
+    off_since: Option<Instant>,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -253,6 +270,12 @@ pub fn main() {
         sys::log("tray: no window");
         return;
     };
+    if sys::dword(EXITED) == Some(1) {
+        sys::set_dword(EXITED, 0);
+    }
+    if sys::dword(PLACED) == Some(PLACED_BUT_EXITED) {
+        sys::set_dword(PLACED, 1);
+    }
     let win10 = sys::windows_10();
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     unsafe {
@@ -277,6 +300,8 @@ pub fn main() {
             on_before_plain: false,
             on: false,
             clicks: Clicks::default(),
+            exiting: None,
+            off_since: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
             watch_tries: 0,
@@ -432,6 +457,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER => {
             match wparam.0 {
+                TIMER_EXIT => exit_when_off(hwnd),
                 TIMER_FIX => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_FIX);
@@ -619,6 +645,22 @@ impl App {
         let (tid, pid, hkl, _) = self.field();
         let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
         types_ngosen(report, hkl)
+    }
+
+    /// As `typing_on`, for a window that may no longer be in front. A window
+    /// that closed types nothing.
+    fn typing_on_in(&self, window: HWND) -> bool {
+        let mut pid = 0u32;
+        let mut tid = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+        if tid == 0 {
+            return false;
+        }
+        let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        if unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
+            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
+        }
+        let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
+        types_ngosen(self.threads.latest(tid, pid), hkl)
     }
 
     /// Shows the field's state; `relook` redraws the icons first.
@@ -1073,8 +1115,9 @@ fn double_click(before: Option<Before>) {
 }
 
 /// Switches `last` and the session to Ngo Sen, or away from it to `layout`
-/// (the usual other keyboard when None).
-fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) {
+/// (the usual other keyboard when None). False when there was nothing to
+/// switch to or Windows refused.
+fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
     let on = !to_ngosen;
     // The user's own switch: an unlock no longer takes it back.
     with(|app| app.lock.settled());
@@ -1096,8 +1139,8 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) {
         let asked = ask_field(last, hkl);
         sys::log(&format!("tray: asked the field for {:08x}: {asked}", hkl.0 as usize as u32));
     }
-    let switched = switched.map(|hkl| !on || hkl.is_some());
-    if matches!(switched, Ok(true)) {
+    let switched = switched.is_ok_and(|hkl| !on || hkl.is_some());
+    if switched {
         with(|app| {
             // The app confirms once it has the focus again.
             app.tried = true;
@@ -1106,6 +1149,78 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) {
         });
     }
     sys::trim_memory();
+    switched
+}
+
+/// "Thoát Ngó Sen": English, then the icon goes. The keyboard stays in
+/// Windows' list; the settings window or the next sign-in starts the program
+/// again.
+fn exit() {
+    let Some((hwnd, on, last)) = with(|app| {
+        // Leaving is the user's own switch: an unlock no longer takes it back.
+        app.lock.settled();
+        (app.hwnd, app.typing_on(), app.last_app)
+    }) else {
+        return;
+    };
+    // The menu took the front; left there, it would fall to any window.
+    if !on {
+        give_focus(last);
+    }
+    if !on || switch_to(last, false, None) {
+        // Not before the app in front types English (TIMER_EXIT).
+        with(|app| {
+            app.exiting = Some((last, Instant::now()));
+            app.off_since = None;
+        });
+        unsafe { SetTimer(Some(hwnd), TIMER_EXIT, EXIT_EVERY_MS, None) };
+    } else {
+        message(
+            "Chưa thoát được: không chuyển được sang tiếng Anh.\n\nHãy chuyển sang tiếng Anh bằng Win+Space rồi thoát lại. Nếu chưa có tiếng Anh, thêm trong Cài đặt Windows, mục Thời gian & ngôn ngữ.",
+            MB_ICONWARNING,
+        );
+    }
+}
+
+fn close_for_good(hwnd: HWND) {
+    sys::log("tray: exit chosen");
+    sys::set_dword(EXITED, 1);
+    if sys::dword(PLACED) == Some(1) {
+        sys::set_dword(PLACED, PLACED_BUT_EXITED);
+    }
+    if sys::dword(EXITED) != Some(1) || sys::dword(PLACED) == Some(1) {
+        // The input method would not know to show its own button.
+        message("Chưa thoát được: Windows không cho ghi cài đặt.", MB_ICONWARNING);
+        return;
+    }
+    let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
+
+/// Closes once the app types English: gone earlier, it could go on typing
+/// Vietnamese with no icon to turn that off.
+fn exit_when_off(hwnd: HWND) {
+    let Some(Some((on, late, steady))) = with(|app| {
+        let (window, since) = app.exiting?;
+        // That app, and the one the user may have gone to meanwhile.
+        let on = app.typing_on_in(window) || app.typing_on();
+        app.off_since = if on { None } else { app.off_since.or(Some(Instant::now())) };
+        let steady = app.off_since.is_some_and(|t| t.elapsed() >= EXIT_STEADY);
+        Some((on, since.elapsed() >= EXIT_WAIT, steady))
+    }) else {
+        return;
+    };
+    let wait = if on { !late } else { !steady };
+    if wait {
+        return;
+    }
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_EXIT);
+    }
+    if on {
+        message("Chưa thoát được: ứng dụng đang mở vẫn gõ tiếng Việt.\n\nBấm vào ô đang gõ, chuyển sang tiếng Anh (E) rồi thoát lại.", MB_ICONWARNING);
+    } else {
+        close_for_good(hwnd);
+    }
 }
 
 /// Brings the app back to the front and waits until it is there, which took 3
@@ -1207,6 +1322,8 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt…"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG, w!("Lưu nhật ký gõ"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT, w!("Giới thiệu Ngó Sen"));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("Thoát Ngó Sen"));
         // Without it the menu stays open after a click elsewhere.
         let _ = SetForegroundWindow(hwnd);
         let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0, pt.x, pt.y, hwnd, None);
@@ -1234,6 +1351,7 @@ fn select(id: usize) {
         ),
         MENU_SETTINGS => run_settings(&[]),
         MENU_SAVE_LOG => save_log_soon(),
+        MENU_EXIT => exit(),
         // The settings app flips it: two quick clicks give two flips.
         MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
         MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),

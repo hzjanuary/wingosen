@@ -5101,7 +5101,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             }
             crate::logwin::close();
             // Needs the thread manager, which is let go further down.
-            self.remove_button();
+            self.remove_button(true);
             self.attach_edit_sink(None);
             repost::close();
             clickwatch::on_press(None);
@@ -5207,13 +5207,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
                 self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
-                // On Windows 11 the background program's icon is the one
-                // icon once it is on the taskbar (a second V beside VIE showed
-                // the same thing twice); until then Explorer hides it behind
-                // the overflow arrow and this button stands in.
-                if config::windows_10() || !config::tray_icon_placed() {
-                    self.add_button(&tm);
-                }
+                self.fit_button();
                 crate::tray::tell(true);
                 crate::logwin::open();
                 let focus = unsafe { tm.GetFocus() }.ok();
@@ -5267,6 +5261,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.retone_plan = None;
             }
             if foreground.as_bool() {
+                // The icon may have come or gone while another app was in front.
+                self.meet_tray();
                 let mut inner = self.inner.borrow_mut();
                 inner.word.reset();
                 inner.tail.reset();
@@ -5742,6 +5738,31 @@ impl TextService_Impl {
         config::log("settings: read again");
     }
 
+    /// On Windows 11 the background program's icon is the one icon once it is
+    /// on the taskbar (a second V beside VIE showed the same thing twice).
+    /// Until then Explorer hides it behind the overflow arrow and this button
+    /// stands in, as it does after the user closed the icon.
+    fn fit_button(&self) {
+        let wanted = config::windows_10() || !config::tray_icon_placed();
+        let (shown, tm) = {
+            // Called back while a key holds the state: left to the next focus change.
+            let Ok(inner) = self.inner.try_borrow_mut() else { return };
+            (inner.button.is_some(), inner.thread_mgr.clone())
+        };
+        match tm {
+            Some(tm) if wanted && !shown => self.add_button(&tm),
+            _ if !wanted && shown => self.remove_button(false),
+            _ => {}
+        }
+    }
+
+    /// The background program may have been closed or started since: it shows
+    /// the icon, and a new one does not know this thread is on.
+    fn meet_tray(&self) {
+        self.fit_button();
+        crate::tray::tell_new();
+    }
+
     /// Puts the V button in the taskbar's input indicator.
     fn add_button(&self, tm: &ITfThreadMgr) {
         let tm2 = tm.clone();
@@ -5759,9 +5780,13 @@ impl TextService_Impl {
         }
     }
 
-    fn remove_button(&self) {
+    /// `ending`: the input method goes away with it. Otherwise a button Windows
+    /// did not let go stays, to be tried again at the next focus change.
+    fn remove_button(&self, ending: bool) {
         let Some(button) = self.inner.borrow_mut().button.take() else { return };
-        button.detach();
+        if ending {
+            button.detach();
+        }
         let tm = self.inner.borrow().thread_mgr.clone();
         let item: ITfLangBarItemButton = button.to_interface();
         let removed = tm
@@ -5770,6 +5795,11 @@ impl TextService_Impl {
             .and_then(|mgr| unsafe { mgr.RemoveItem(&item) });
         if let Err(e) = removed {
             config::log(&format!("mode button not removed: {e:?}"));
+            if !ending {
+                self.inner.borrow_mut().button = Some(button);
+            }
+        } else if !ending {
+            button.detach();
         }
     }
 
@@ -6152,6 +6182,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 
     fn OnSetFocus(&self, focus: Ref<ITfDocumentMgr>, _prev: Ref<ITfDocumentMgr>) -> Result<()> {
         guard("ThreadMgr OnSetFocus", || {
+            self.meet_tray();
             config::console_may_change();
             self.focus_changed(focus.as_ref());
             Ok(())
