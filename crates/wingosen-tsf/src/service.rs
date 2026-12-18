@@ -5743,7 +5743,7 @@ impl TextService_Impl {
     /// Until then Explorer hides it behind the overflow arrow and this button
     /// stands in, as it does after the user closed the icon.
     fn fit_button(&self) {
-        let wanted = config::windows_10() || !config::tray_icon_placed() || config::tray_exited();
+        let wanted = config::windows_10() || !config::tray_icon_placed();
         let (shown, tm) = {
             // Called back while a key holds the state: left to the next focus change.
             let Ok(inner) = self.inner.try_borrow_mut() else { return };

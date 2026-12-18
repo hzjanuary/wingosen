@@ -88,9 +88,10 @@ const PLACE_EVERY_MS: u32 = 2000;
 const PLACE_TRIES: u32 = 30;
 /// Set once the icon was put on the taskbar: later the user's choice stands.
 const PLACED: PCWSTR = w!("TrayIconPlaced");
-/// 1 from "Thoát Ngó Sen" until the program starts again: the DLL then shows
-/// its own button, as there is no icon. Must match wingosen-tsf's config.rs
-/// and settings/Machine.cs.
+/// PLACED from "Thoát Ngó Sen" until the program starts again: not 1, so the
+/// DLL shows its own button, one loaded before an upgrade included.
+const PLACED_BUT_EXITED: u32 = 2;
+/// 1 for that same time. Must match settings/Machine.cs.
 const EXITED: PCWSTR = w!("TrayExited");
 /// After an "off" report: a thread that ended by then was closing, not
 /// switching, and its report no longer counts for the app.
@@ -266,6 +267,9 @@ pub fn main() {
     };
     if sys::dword(EXITED) == Some(1) {
         sys::set_dword(EXITED, 0);
+    }
+    if sys::dword(PLACED) == Some(PLACED_BUT_EXITED) {
+        sys::set_dword(PLACED, 1);
     }
     let win10 = sys::windows_10();
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
@@ -1146,7 +1150,11 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
 /// Windows' list; the settings window or the next sign-in starts the program
 /// again.
 fn exit() {
-    let Some((hwnd, on, last)) = with(|app| (app.hwnd, app.typing_on(), app.last_app)) else {
+    let Some((hwnd, on, last)) = with(|app| {
+        // Leaving is the user's own switch: an unlock no longer takes it back.
+        app.lock.settled();
+        (app.hwnd, app.typing_on(), app.last_app)
+    }) else {
         return;
     };
     if !on {
@@ -1159,7 +1167,7 @@ fn exit() {
         unsafe { SetTimer(Some(hwnd), TIMER_EXIT, EXIT_EVERY_MS, None) };
     } else {
         message(
-            "Chưa thoát được: Windows không có bàn phím nào khác để chuyển sang.\n\nThêm tiếng Anh trong Cài đặt Windows, mục Thời gian & ngôn ngữ, rồi thoát lại.",
+            "Chưa thoát được: không chuyển được sang tiếng Anh.\n\nHãy chuyển sang tiếng Anh bằng Win+Space rồi thoát lại. Nếu chưa có tiếng Anh, thêm trong Cài đặt Windows, mục Thời gian & ngôn ngữ.",
             MB_ICONWARNING,
         );
     }
@@ -1168,7 +1176,10 @@ fn exit() {
 fn close_for_good(hwnd: HWND) {
     sys::log("tray: exit chosen");
     sys::set_dword(EXITED, 1);
-    if sys::dword(EXITED) != Some(1) {
+    if sys::dword(PLACED) == Some(1) {
+        sys::set_dword(PLACED, PLACED_BUT_EXITED);
+    }
+    if sys::dword(EXITED) != Some(1) || sys::dword(PLACED) == Some(1) {
         // The input method would not know to show its own button.
         message("Chưa thoát được: Windows không cho ghi cài đặt.", MB_ICONWARNING);
         return;
