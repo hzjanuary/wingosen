@@ -135,6 +135,15 @@ pub fn convert_in_place() -> bool {
     listed(&w!("ConvertInPlaceProcs"), CONVERT_IN_PLACE_PROCS)
 }
 
+/// Apps listed in RepostKeyProcs (default winword.exe) lose some keys that
+/// end a composition when they are claimed and handed back: the first arrow
+/// after a word did not move the caret.
+const REPOST_KEY_PROCS: &str = "winword.exe";
+
+pub fn drops_returned_key() -> bool {
+    listed(&w!("RepostKeyProcs"), REPOST_KEY_PROCS)
+}
+
 pub fn ignore_after_caret() -> bool {
     listed(&w!("IgnoreAfterCaretProcs"), IGNORE_AFTER_CARET_PROCS)
 }
