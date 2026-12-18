@@ -703,17 +703,31 @@ impl App {
     /// As `typing_on`, for a window that may no longer be in front. A window
     /// that closed types nothing.
     fn typing_on_in(&self, window: HWND) -> bool {
+        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| types_ngosen(self.threads.latest(tid, pid), hkl))
+    }
+
+    /// The thread, process and layout of a window's field.
+    fn keyboard_in(&self, window: HWND) -> Option<(u32, u32, u32)> {
         let mut pid = 0u32;
         let mut tid = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
         if tid == 0 {
-            return false;
+            return None;
         }
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         if unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
             tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
         }
         let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
-        types_ngosen(self.threads.latest(tid, pid), hkl)
+        Some((tid, pid, hkl))
+    }
+
+    /// Whether a window took a switch. Off goes by the layout: a closing
+    /// thread may report off while the app stays on Ngo Sen.
+    fn followed(&self, window: HWND, on: bool) -> bool {
+        if on {
+            return self.typing_on_in(window);
+        }
+        self.keyboard_in(window).is_some_and(|(_, _, hkl)| hkl != 0 && (hkl & 0xFFFF) as u16 != state::LANG_VI)
     }
 
     /// Shows the field's state; `relook` redraws the icons first.
@@ -738,9 +752,8 @@ impl App {
         let on = state::shows_on(report, hkl);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.on = on;
-        if self.asked.is_some_and(|(window, want, _)| want && self.typing_on_in(window)) {
-            // It followed: what comes after is another switch. Not for off,
-            // which a closing thread may report for a moment.
+        if self.asked.is_some_and(|(window, want, _)| self.followed(window, want)) {
+            // What comes after is another switch.
             self.asked = None;
         }
         self.set_icon(on);

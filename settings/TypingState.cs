@@ -21,6 +21,7 @@ namespace NgoSen.Settings
         static readonly TimeSpan Soon = TimeSpan.FromMilliseconds(500), Later = TimeSpan.FromSeconds(2);
         readonly DispatcherTimer retry = new DispatcherTimer { Interval = Soon };
         readonly DispatcherTimer settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        readonly DispatcherTimer leave = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         HwndSource source;
         int unanswered;
         bool on;
@@ -30,13 +31,24 @@ namespace NgoSen.Settings
         public TypingState(Action<bool?, Failure> changed)
         {
             this.changed = changed;
-            retry.Tick += (_, _) => Send();
+            retry.Tick += (_, _) =>
+            {
+                // Only a question left without an answer.
+                if (retry.Interval == Soon && ++unanswered >= 2) changed(null, Failure.None);
+                Send();
+            };
+            leave.Tick += (_, _) => { leave.Stop(); source?.RemoveHook(Hook); source = null; };
             // An app still switching reports its old keyboard for a moment.
             settle.Tick += (_, _) => { settle.Stop(); this.changed(on, Failure.None); };
         }
 
         public void Start(Window window)
         {
+            if (leave.IsEnabled)
+            {
+                leave.Stop();
+                Send();
+            }
             if (source != null) return;
             source = PresentationSource.FromVisual(window) as HwndSource;
             if (source == null) return;
@@ -48,18 +60,19 @@ namespace NgoSen.Settings
             Send();
         }
 
+        /// Leaving the page. A switch made just before may still fail, and the
+        /// window says so on any page.
         public void Stop()
         {
             retry.Stop();
             settle.Stop();
-            source?.RemoveHook(Hook);
-            source = null;
+            if (source != null) leave.Start();
         }
 
         /// Asks again: the tray program may have been closed or started since.
         public void Refresh()
         {
-            if (source != null) Send();
+            if (source != null && !leave.IsEnabled) Send();
         }
 
         public void Switch(bool to)
@@ -78,7 +91,6 @@ namespace NgoSen.Settings
         {
             var window = TrayProgram.Window;
             if (window != IntPtr.Zero) PostMessage(window, Ask, source.Handle, IntPtr.Zero);
-            if (unanswered++ >= 2) changed(null, Failure.None);
             Wait();
         }
 
@@ -91,8 +103,8 @@ namespace NgoSen.Settings
 
         IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            // Not marked handled: the page gone back to listens as well.
             if (msg != State) return IntPtr.Zero;
-            handled = true;
             // Still now and then: the program may be closed while this shows.
             retry.Interval = Later;
             unanswered = 0;
