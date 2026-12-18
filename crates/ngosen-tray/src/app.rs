@@ -52,8 +52,9 @@ const MSG_SAVE_LOG: u32 = WM_APP + 0x101;
 /// match wingosen-tsf's tray.rs.
 const MSG_ENDED: u32 = WM_APP + 0x102;
 /// The settings window's "Gõ tiếng Việt" switch. It asks with its window in
-/// wParam, and is then told each state: wParam 1 on, 0 off, lParam 1 when a
-/// switch it asked for failed. To switch: wParam 1 on, 0 off, lParam its
+/// wParam, and is then told each state: wParam 1 on, 0 off, lParam 0, or for a
+/// switch it asked for 1 when Windows refused and 2 when the window in front
+/// did not follow. To switch: wParam 1 on, 0 off, lParam its
 /// window. Must match settings/TypingState.cs.
 const MSG_ASK_TYPING: u32 = WM_APP + 0x103;
 const MSG_TYPING: u32 = WM_APP + 0x104;
@@ -194,6 +195,8 @@ struct App {
     /// The settings window to tell of changes, and what it was told last.
     settings: HWND,
     told: Option<bool>,
+    /// What it asked for, until checked.
+    asked: Option<bool>,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -314,6 +317,7 @@ pub fn main() {
             off_since: None,
             settings: HWND::default(),
             told: None,
+            asked: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
             watch_tries: 0,
@@ -421,7 +425,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with(|app| {
                 app.settings = HWND(wparam.0 as *mut _);
                 app.told = None;
-                app.tell_settings(false);
+                app.tell_settings(0);
             });
             LRESULT(0)
         }
@@ -429,13 +433,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // For the window in front: that one, unless the user left it at
             // once. The switch is for the whole session, so the app gone
             // back to follows.
-            let front = with(|app| app.last_app).unwrap_or_default();
-            let done = switch_to(front, wparam.0 != 0, None);
+            let on = wparam.0 != 0;
+            let mut front = unsafe { GetForegroundWindow() };
+            if front.0.is_null() || front == hwnd || shell_window(front) {
+                front = with(|app| app.last_app).unwrap_or_default();
+            }
+            let done = switch_to(front, on, None);
             with(|app| {
                 app.settings = HWND(lparam.0 as *mut _);
                 app.told = None;
-                app.tell_settings(!done);
+                app.tell_settings(!done as isize);
                 // Read again once the window has had time to follow.
+                app.asked = done.then_some(on);
                 unsafe { SetTimer(Some(app.hwnd), TIMER_RECHECK, RECHECK_MS, None) };
             });
             LRESULT(0)
@@ -506,6 +515,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     with(|app| {
                         app.threads.retain(thread_alive);
                         app.show(false);
+                        if app.asked.take().is_some_and(|on| on != app.on) {
+                            app.told = None;
+                            app.tell_settings(2);
+                        }
                     });
                 }
                 TIMER_WATCH_LOCK => {
@@ -721,7 +734,7 @@ impl App {
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.on = on;
         self.set_icon(on);
-        self.tell_settings(false);
+        self.tell_settings(0);
         if hkl != 0 && self.lock.give_back(on, hkl) {
             // Windows moved, not the user on the way out (see `fix_up`).
             self.on_before_plain = false;
@@ -740,11 +753,11 @@ impl App {
     }
 
     /// Keeps the settings window's switch on the state the icon shows.
-    fn tell_settings(&mut self, failed: bool) {
+    fn tell_settings(&mut self, failed: isize) {
         if self.settings.0.is_null() || self.told == Some(self.on) {
             return;
         }
-        let (on, failed) = (WPARAM(self.on as usize), LPARAM(failed as isize));
+        let (on, failed) = (WPARAM(self.on as usize), LPARAM(failed));
         if unsafe { PostMessageW(Some(self.settings), MSG_TYPING, on, failed) }.is_ok() {
             self.told = Some(self.on);
         } else {
@@ -1196,7 +1209,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
             app.tried = true;
             app.on = !on;
             app.set_icon(!on);
-            app.tell_settings(false);
+            app.tell_settings(0);
         });
     }
     sys::trim_memory();

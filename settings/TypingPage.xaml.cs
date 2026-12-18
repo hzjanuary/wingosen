@@ -62,7 +62,7 @@ namespace NgoSen.Settings
         }
 
         /// The state the tray icon shows; null while its program is not there.
-        void ShowVietnamese(bool? on, bool failed)
+        void ShowVietnamese(bool? on, TypingState.Failure failed)
         {
             loading = true;
             Vietnamese.IsEnabled = on != null;
@@ -70,8 +70,11 @@ namespace NgoSen.Settings
             VietnameseHelp.Text = on != null ? VietnameseLine
                 : "Chương trình nền của Ngó Sen chưa chạy nên chưa đổi được ở đây. Đóng cửa sổ này rồi mở lại Ngó Sen từ menu Start.";
             loading = false;
-            if (failed)
-                MainWindow.ShowError(on == true
+            // Not an error of a saved setting: without its Undo.
+            if (failed == TypingState.Failure.NotFollowed)
+                MainWindow.ShowNote("Chưa chuyển được bàn phím. Hãy bấm lại công tắc.");
+            else if (failed == TypingState.Failure.Refused)
+                MainWindow.ShowNote(on == true
                     ? "Không tắt được: Windows không có bàn phím nào khác để chuyển sang. Hãy thêm tiếng Anh trong Cài đặt Windows, mục Thời gian & ngôn ngữ."
                     : "Không bật được: Windows không cho chuyển sang Ngó Sen. Xem trang Kiểm tra máy.");
         }

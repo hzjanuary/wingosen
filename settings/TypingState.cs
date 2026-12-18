@@ -10,25 +10,30 @@ namespace NgoSen.Settings
     /// tray program knows the state and does the switching: this asks it.
     sealed class TypingState
     {
+        /// Refused: no keyboard to go to, or Windows said no. NotFollowed:
+        /// this window kept its keyboard.
+        public enum Failure { None = 0, Refused = 1, NotFollowed = 2 }
+
         // Must match crates/ngosen-tray/src/app.rs.
         const int Ask = 0x8000 + 0x103, State = 0x8000 + 0x104, Set = 0x8000 + 0x105;
 
-        readonly Action<bool?, bool> changed;
+        readonly Action<bool?, Failure> changed;
         static readonly TimeSpan Soon = TimeSpan.FromMilliseconds(500), Later = TimeSpan.FromSeconds(2);
         readonly DispatcherTimer retry = new DispatcherTimer { Interval = Soon };
         readonly DispatcherTimer settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         HwndSource source;
         int unanswered;
-        bool on, failed;
+        bool on;
+        Failure failed;
 
         /// `changed` gets the state, null while the tray program is not there,
-        /// and whether a switch asked for here failed.
-        public TypingState(Action<bool?, bool> changed)
+        /// and why a switch asked for here failed.
+        public TypingState(Action<bool?, Failure> changed)
         {
             this.changed = changed;
             retry.Tick += (_, _) => Send();
             // An app still switching reports its old keyboard for a moment.
-            settle.Tick += (_, _) => { settle.Stop(); this.changed(on, failed); failed = false; };
+            settle.Tick += (_, _) => { settle.Stop(); var why = failed; failed = Failure.None; this.changed(on, why); };
         }
 
         public void Start(Window window)
@@ -62,6 +67,7 @@ namespace NgoSen.Settings
         {
             // Not what was told before this.
             settle.Stop();
+            failed = Failure.None;
             if (source == null) return;
             var window = TrayProgram.Window;
             if (window != IntPtr.Zero) PostMessage(window, Set, (IntPtr)(to ? 1 : 0), source.Handle);
@@ -74,7 +80,7 @@ namespace NgoSen.Settings
         {
             var window = TrayProgram.Window;
             if (window != IntPtr.Zero) PostMessage(window, Ask, source.Handle, IntPtr.Zero);
-            if (unanswered++ >= 2) changed(null, false);
+            if (unanswered++ >= 2) changed(null, Failure.None);
             Wait();
         }
 
@@ -93,7 +99,7 @@ namespace NgoSen.Settings
             retry.Interval = Later;
             unanswered = 0;
             on = wParam != IntPtr.Zero;
-            failed |= lParam != IntPtr.Zero;
+            if (lParam != IntPtr.Zero) failed = (Failure)(int)lParam;
             settle.Stop();
             settle.Start();
             return IntPtr.Zero;
