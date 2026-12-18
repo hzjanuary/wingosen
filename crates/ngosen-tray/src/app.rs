@@ -77,6 +77,9 @@ const TIMER_WATCH_LOCK: usize = 7;
 const TIMER_EXIT: usize = 8;
 const EXIT_EVERY_MS: u32 = 50;
 const EXIT_WAIT: Duration = Duration::from_secs(2);
+/// Off for this long, past the recheck of a report (RECHECK_MS) and the news
+/// of another window in front.
+const EXIT_STEADY: Duration = Duration::from_millis(600);
 const WATCH_LOCK_EVERY_MS: u32 = 5000;
 const WATCH_LOCK_TRIES: u32 = 24;
 /// How long after an unlock a switch to English is taken for Windows' own,
@@ -179,6 +182,8 @@ struct App {
     clicks: Clicks<Before>,
     /// The app "Thoát Ngó Sen" switched to English, and when.
     exiting: Option<(HWND, Instant)>,
+    /// Since when the field has been off Ngo Sen during that.
+    off_since: Option<Instant>,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -296,6 +301,7 @@ pub fn main() {
             on: false,
             clicks: Clicks::default(),
             exiting: None,
+            off_since: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
             watch_tries: 0,
@@ -1163,7 +1169,10 @@ fn exit() {
     }
     if !on || switch_to(last, false, None) {
         // Not before the app in front types English (TIMER_EXIT).
-        with(|app| app.exiting = Some((last, Instant::now())));
+        with(|app| {
+            app.exiting = Some((last, Instant::now()));
+            app.off_since = None;
+        });
         unsafe { SetTimer(Some(hwnd), TIMER_EXIT, EXIT_EVERY_MS, None) };
     } else {
         message(
@@ -1190,13 +1199,18 @@ fn close_for_good(hwnd: HWND) {
 /// Closes once the app types English: gone earlier, it could go on typing
 /// Vietnamese with no icon to turn that off.
 fn exit_when_off(hwnd: HWND) {
-    let Some(Some((on, late))) = with(|app| {
+    let Some(Some((on, late, steady))) = with(|app| {
+        let (window, since) = app.exiting?;
         // That app, and the one the user may have gone to meanwhile.
-        app.exiting.map(|(window, since)| (app.typing_on_in(window) || app.typing_on(), since.elapsed() >= EXIT_WAIT))
+        let on = app.typing_on_in(window) || app.typing_on();
+        app.off_since = if on { None } else { app.off_since.or(Some(Instant::now())) };
+        let steady = app.off_since.is_some_and(|t| t.elapsed() >= EXIT_STEADY);
+        Some((on, since.elapsed() >= EXIT_WAIT, steady))
     }) else {
         return;
     };
-    if on && !late {
+    let wait = if on { !late } else { !steady };
+    if wait {
         return;
     }
     unsafe {
