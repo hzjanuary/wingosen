@@ -70,7 +70,7 @@ const TIMER_WATCH_LOCK: usize = 7;
 const WATCH_LOCK_EVERY_MS: u32 = 5000;
 const WATCH_LOCK_TRIES: u32 = 24;
 /// How long after an unlock a switch to English is taken for Windows' own,
-/// which came 55 to 112 ms after it (Windows 11 VM, 2026-12-18).
+/// which came 42 to 294 ms after it (Windows 11 VM, 2026-12-18).
 const UNLOCK_MS: u32 = 1000;
 /// Explorer writes the icon's entry shortly after it is added: looked for
 /// every two seconds, at most a minute.
@@ -638,8 +638,11 @@ impl App {
     }
 
     fn locked(&mut self) {
-        // Read again: a switch to English is not always reported.
-        self.show(false);
+        // Read again: a switch to English is not always reported. Not once the
+        // app has closed, which would read the lock screen's keyboard.
+        if unsafe { IsWindow(Some(self.last_app)) }.as_bool() {
+            self.show(false);
+        }
         let on = self.on;
         self.lock.lock(on);
         sys::log(&format!("tray: locked, Ngo Sen on {on}"));
@@ -682,6 +685,10 @@ impl App {
         // After an unlock it was Windows that moved, not the user.
         if self.lock.owed() || state::leave_plain_for_ngosen(self.on_before_plain, report) {
             let done = profiles::activate_ngosen();
+            if done.is_ok() {
+                // Given back: the next switch is the user's.
+                self.lock.settled();
+            }
             sys::log(&format!("tray: plain Vietnamese keyboard, back to Ngo Sen: {done:?}"));
         } else {
             let done = profiles::activate_other();
