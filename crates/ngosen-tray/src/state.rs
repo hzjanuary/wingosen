@@ -3,6 +3,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 pub const LANG_VI: u16 = 0x042A;
 /// The keyboard layout Ngo Sen runs over, and Windows 10's extra entry has:
@@ -196,6 +197,44 @@ impl Lock {
     }
 }
 
+/// The clicks on the icon: one switches at once, and a second one within the
+/// double-click time takes that back. `B` is what is put back.
+pub struct Clicks<B> {
+    before: Option<B>,
+    /// Until when a selection belongs to a double-click already handled:
+    /// Windows 11 sends one after it.
+    ignore_until: Option<Instant>,
+}
+
+impl<B> Default for Clicks<B> {
+    fn default() -> Self {
+        Self { before: None, ignore_until: None }
+    }
+}
+
+impl<B> Clicks<B> {
+    /// Whether this selection is a click of its own.
+    pub fn select(&mut self, now: Instant) -> bool {
+        self.before = None;
+        self.ignore_until.take().is_none_or(|t| now >= t)
+    }
+
+    pub fn switched(&mut self, before: B) {
+        self.before = Some(before);
+    }
+
+    /// What the first click switched away from.
+    pub fn double(&mut self) -> Option<B> {
+        self.before.take()
+    }
+
+    /// The double-click is handled: counted from here, as the selection that
+    /// follows it waits while the keyboard is put back.
+    pub fn handled(&mut self, now: Instant, wait: Duration) {
+        self.ignore_until = Some(now + wait);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +397,43 @@ mod tests {
         assert!(!on_plain_vietnamese(Some(false), 0x0409_0409));
         // So is Windows' own Vietnamese keyboard, picked on purpose.
         assert!(!on_plain_vietnamese(Some(false), 0x042A_042A));
+    }
+
+    const WAIT: Duration = Duration::from_millis(500);
+
+    #[test]
+    fn a_double_click_gives_back_what_the_first_click_changed() {
+        let t = Instant::now();
+        let mut c = Clicks::default();
+        assert!(c.select(t));
+        c.switched("V");
+        assert_eq!(c.double(), Some("V"));
+        // Putting the keyboard back took longer than a double-click.
+        c.handled(t + WAIT * 2, WAIT);
+        // Windows 11 selects once more.
+        assert!(!c.select(t + WAIT * 2 + WAIT / 4));
+        // The next click counts again.
+        assert!(c.select(t + WAIT * 2 + WAIT / 2));
+    }
+
+    #[test]
+    fn a_click_after_a_double_click_without_a_second_selection_counts() {
+        let t = Instant::now();
+        let mut c = Clicks::default();
+        assert!(c.select(t));
+        c.switched("E");
+        assert_eq!(c.double(), Some("E"));
+        c.handled(t, WAIT);
+        assert!(c.select(t + WAIT));
+    }
+
+    #[test]
+    fn a_double_click_puts_back_only_its_own_click() {
+        let t = Instant::now();
+        let mut c = Clicks::default();
+        assert!(c.select(t));
+        c.switched("V");
+        assert_eq!(c.double(), Some("V"));
+        assert_eq!(c.double(), None);
     }
 }

@@ -17,14 +17,14 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::Ime::ImmDisableIME;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
+    ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
     GetGUIThreadInfo, GetMessageW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
@@ -36,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::icons::{Look, Pair};
-use crate::state::{self, Lock, Threads};
+use crate::state::{self, Clicks, Lock, Threads};
 use crate::update::{self, Version};
 use crate::{fetch, methods, profiles, rivals, savelog, sys};
 
@@ -133,6 +133,14 @@ enum Balloon {
     Update(Version),
 }
 
+/// What a click on the icon switched away from.
+#[derive(Clone, Copy)]
+struct Before {
+    app: HWND,
+    on: bool,
+    layout: u32,
+}
+
 struct App {
     hwnd: HWND,
     win10: bool,
@@ -156,6 +164,7 @@ struct App {
     /// Ngo Sen's state as last read, also when the icon could not show it.
     on: bool,
     lock: Lock,
+    clicks: Clicks<Before>,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -265,6 +274,7 @@ pub fn main() {
             tried: false,
             on_before_plain: false,
             on: false,
+            clicks: Clicks::default(),
             lock: Lock::default(),
             unlocked_at: Instant::now(),
             watch_tries: 0,
@@ -386,7 +396,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let event = (lparam.0 as u32) & 0xFFFF;
             let pt = POINT { x: (wparam.0 & 0xFFFF) as i16 as i32, y: ((wparam.0 >> 16) & 0xFFFF) as i16 as i32 };
             match event {
-                NIN_SELECT | NIN_KEYSELECT => toggle(),
+                NIN_SELECT => {
+                    if with(|app| app.clicks.select(Instant::now())).unwrap_or(false) {
+                        toggle();
+                    }
+                }
+                NIN_KEYSELECT => toggle(),
+                WM_LBUTTONDBLCLK => double_click(),
                 WM_CONTEXTMENU => show_menu(hwnd, pt),
                 // Also from the notification centre after the balloon left
                 // the screen: the last one shown is the one clicked.
@@ -790,7 +806,7 @@ impl App {
             }
             sys::log(&format!("tray: plain Vietnamese keyboard, back to Ngo Sen: {done:?}"));
         } else {
-            let done = profiles::activate_other();
+            let done = profiles::activate_other(None);
             if let Ok(Some(hkl)) = done
                 && !hkl.is_invalid()
             {
@@ -1001,18 +1017,49 @@ fn running_rivals() -> Vec<&'static str> {
 /// A click on the icon: Ngo Sen off when on, on when off, for the app
 /// typed in last, which then gets the focus back.
 fn toggle() {
-    let Some((on, last)) = with(|app| {
-        // The user's own switch: an unlock no longer takes it back.
-        app.lock.settled();
-        (app.shown.is_some_and(|(v, _)| v), app.last_app)
+    let Some(before) = with(|app| {
+        let on = app.shown.is_some_and(|(v, _)| v);
+        let before = Before { app: app.last_app, on, layout: app.field().2 };
+        app.clicks.switched(before);
+        before
     }) else {
         return;
     };
+    switch_to(before.app, !before.on, None);
+}
+
+/// The first click of a double-click has switched already, so that a single
+/// click does not wait: put back here, then the settings window opens.
+/// Windows 11 only. On Windows 10's taskbar the icon moves by its own width
+/// when V/E changes and the second click misses it, and behind the arrow the
+/// settings window was refused the front about one time in eight.
+fn double_click() {
+    let Some((false, before)) = with(|app| (app.win10, if app.win10 { None } else { app.clicks.double() })) else {
+        return;
+    };
+    // Allowed while the click still lets this program do so; the app gets the
+    // focus back first, and the window would open behind it.
+    let allowed = unsafe { AllowSetForegroundWindow(ASFW_ANY) }.is_ok();
+    sys::log(&format!("tray: double-click, switched before {}, window may come to the front {allowed}", before.is_some()));
+    if let Some(b) = before {
+        switch_to(b.app, b.on, (!b.on).then_some(b.layout));
+    }
+    run_settings(&[]);
+    let wait = Duration::from_millis(unsafe { GetDoubleClickTime() } as u64);
+    with(|app| app.clicks.handled(Instant::now(), wait));
+}
+
+/// Switches `last` and the session to Ngo Sen, or away from it to `layout`
+/// (the usual other keyboard when None).
+fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) {
+    let on = !to_ngosen;
+    // The user's own switch: an unlock no longer takes it back.
+    with(|app| app.lock.settled());
     // The app first, the keyboard after: switched while the taskbar is still in
     // front, Windows brought another window up in place of the app's (Edge and
     // a folder window, 2026-12-18).
     let back = give_focus(last);
-    let switched = if on { profiles::activate_other() } else { profiles::activate_ngosen().map(|_| None) };
+    let switched = if on { profiles::activate_other(layout) } else { profiles::activate_ngosen().map(|_| None) };
     sys::log(&format!("tray: click, Ngo Sen was on {on}, app in front {back}, switched {switched:?}"));
     if !back {
         give_focus(last);
