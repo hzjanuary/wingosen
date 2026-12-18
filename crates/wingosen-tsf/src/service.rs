@@ -922,6 +922,8 @@ impl TextService_Impl {
             inner.word.forget_take_back();
             inner.back_at = None;
             inner.window_back_at = None;
+            inner.retoned = None;
+            inner.retone_plan = None;
             inner.word.reset();
             inner.tail.reset();
             inner.composition = None;
@@ -4507,6 +4509,8 @@ impl TextService_Impl {
             inner.word.forget_take_back();
             inner.back_at = None;
             inner.window_back_at = None;
+            inner.retoned = None;
+            inner.retone_plan = None;
             inner.private = None;
             inner.quick.forget();
             inner.symbols.forget();
@@ -5062,6 +5066,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.word.forget_take_back();
                 inner.back_at = None;
                 inner.window_back_at = None;
+                inner.retoned = None;
+                inner.retone_plan = None;
             }
             if foreground.as_bool() {
                 let mut inner = self.inner.borrow_mut();

@@ -191,6 +191,11 @@ pub fn rewrite_word(ctx: &ITfContext, ec: u32, before: &str, after: &str, new: &
     if edit::read(&whole, ec, units.len() + 1)? != old {
         return Ok(Rewrite::NotWritten);
     }
+    // Still the whole word: nothing joined it at either end since it was read.
+    let joins = |c: Option<char>| c.is_some_and(wingosen_typing::joins_word);
+    if joins(edit::text_before(&whole, ec, 2)?.chars().next_back()) || joins(edit::char_after(&whole, ec)?) {
+        return Ok(Rewrite::NotWritten);
+    }
     // One edit over all the letters that change: a field that refuses a
     // second edit would leave half a change.
     let edits = match wingosen_typing::letter_edits(&old, new).as_slice() {
