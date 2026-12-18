@@ -41,7 +41,8 @@ pub fn activate_ngosen() -> Result<()> {
 /// first: the one Ctrl+Shift would reach. Gives its layout, for the caller
 /// to ask the app as well; None when there is none. `layout` is taken before
 /// those when it is in the list, Windows' own Vietnamese keyboard included,
-/// then an input method of its language: those have no layout of their own.
+/// then an input method of its language: Windows tells no other program which
+/// one an app uses, so with several the first is taken.
 pub fn activate_other(layout: Option<u32>) -> Result<Option<HKL>> {
     let mgr = manager()?;
     let profiles = unsafe { mgr.EnumProfiles(0)? };

@@ -612,6 +612,13 @@ impl App {
         (tid, pid, hkl, fg)
     }
 
+    /// Whether the field is on Ngo Sen now; the icon may lag behind.
+    fn typing_on(&self) -> bool {
+        let (tid, pid, hkl, _) = self.field();
+        let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
+        state::shows_on(report, hkl)
+    }
+
     /// Shows the field's state; `relook` redraws the icons first.
     fn show(&mut self, relook: bool) {
         if self.lock.locked() {
@@ -1022,15 +1029,14 @@ fn running_rivals() -> Vec<&'static str> {
 /// A click on the icon: Ngo Sen off when on, on when off, for the app
 /// typed in last, which then gets the focus back.
 fn toggle() {
-    let Some(before) = with(|app| {
-        let on = app.shown.is_some_and(|(v, _)| v);
-        let before = Before { app: app.last_app, on, layout: app.field().2 };
-        app.clicks.switched(before);
-        before
+    let Some((last, on)) = with(|app| {
+        // A second click puts back what was there, not what the icon said.
+        app.clicks.switched(Before { app: app.last_app, on: app.typing_on(), layout: app.field().2 });
+        (app.last_app, app.shown.is_some_and(|(v, _)| v))
     }) else {
         return;
     };
-    switch_to(before.app, !before.on, None);
+    switch_to(last, !on, None);
 }
 
 /// The first click of a double-click has switched already, so that a single
