@@ -70,8 +70,8 @@ const TIMER_WATCH_LOCK: usize = 7;
 const WATCH_LOCK_EVERY_MS: u32 = 5000;
 const WATCH_LOCK_TRIES: u32 = 24;
 /// How long after an unlock a switch to English is taken for Windows' own,
-/// which came 42 to 294 ms after it (Windows 11 VM, 2026-12-18).
-const UNLOCK_MS: u32 = 1000;
+/// which came 42 to 850 ms after it (Windows 11 VM, 2026-12-18).
+const UNLOCK_MS: u32 = 3000;
 /// Explorer writes the icon's entry shortly after it is added: looked for
 /// every two seconds, at most a minute.
 const PLACE_EVERY_MS: u32 = 2000;
