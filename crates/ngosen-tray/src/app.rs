@@ -17,14 +17,14 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::Ime::ImmDisableIME;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, GetKeyboardLayout, HKL};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
+    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
     GetGUIThreadInfo, GetMessageW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
@@ -397,11 +397,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let pt = POINT { x: (wparam.0 & 0xFFFF) as i16 as i32, y: ((wparam.0 >> 16) & 0xFFFF) as i16 as i32 };
             match event {
                 NIN_SELECT => {
-                    if with(|app| app.clicks.select(Instant::now())).unwrap_or(false) {
+                    if with(|app| app.clicks.select()).unwrap_or(false) {
                         toggle();
                     }
                 }
                 NIN_KEYSELECT => toggle(),
+                WM_LBUTTONDOWN => {
+                    with(|app| app.clicks.pressed());
+                }
                 WM_LBUTTONDBLCLK => double_click(),
                 WM_CONTEXTMENU => show_menu(hwnd, pt),
                 // Also from the notification centre after the balloon left
@@ -1045,8 +1048,6 @@ fn double_click() {
         switch_to(b.app, b.on, (!b.on).then_some(b.layout));
     }
     run_settings(&[]);
-    let wait = Duration::from_millis(unsafe { GetDoubleClickTime() } as u64);
-    with(|app| app.clicks.handled(Instant::now(), wait));
 }
 
 /// Switches `last` and the session to Ngo Sen, or away from it to `layout`

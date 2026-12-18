@@ -3,7 +3,6 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 pub const LANG_VI: u16 = 0x042A;
 /// The keyboard layout Ngo Sen runs over, and Windows 10's extra entry has:
@@ -201,22 +200,27 @@ impl Lock {
 /// double-click time takes that back. `B` is what is put back.
 pub struct Clicks<B> {
     before: Option<B>,
-    /// Until when a selection belongs to a double-click already handled:
-    /// Windows 11 sends one after it.
-    ignore_until: Option<Instant>,
+    /// A double-click was handled and the button not pressed since: Windows 11
+    /// sends one more selection when the button comes up, however late.
+    trailing: bool,
 }
 
 impl<B> Default for Clicks<B> {
     fn default() -> Self {
-        Self { before: None, ignore_until: None }
+        Self { before: None, trailing: false }
     }
 }
 
 impl<B> Clicks<B> {
+    /// The button went down for a click that is not the second of two.
+    pub fn pressed(&mut self) {
+        self.trailing = false;
+    }
+
     /// Whether this selection is a click of its own.
-    pub fn select(&mut self, now: Instant) -> bool {
+    pub fn select(&mut self) -> bool {
         self.before = None;
-        self.ignore_until.take().is_none_or(|t| now >= t)
+        !std::mem::take(&mut self.trailing)
     }
 
     pub fn switched(&mut self, before: B) {
@@ -225,13 +229,8 @@ impl<B> Clicks<B> {
 
     /// What the first click switched away from.
     pub fn double(&mut self) -> Option<B> {
+        self.trailing = true;
         self.before.take()
-    }
-
-    /// The double-click is handled: counted from here, as the selection that
-    /// follows it waits while the keyboard is put back.
-    pub fn handled(&mut self, now: Instant, wait: Duration) {
-        self.ignore_until = Some(now + wait);
     }
 }
 
@@ -399,39 +398,34 @@ mod tests {
         assert!(!on_plain_vietnamese(Some(false), 0x042A_042A));
     }
 
-    const WAIT: Duration = Duration::from_millis(500);
-
     #[test]
     fn a_double_click_gives_back_what_the_first_click_changed() {
-        let t = Instant::now();
         let mut c = Clicks::default();
-        assert!(c.select(t));
+        c.pressed();
+        assert!(c.select());
         c.switched("V");
         assert_eq!(c.double(), Some("V"));
-        // Putting the keyboard back took longer than a double-click.
-        c.handled(t + WAIT * 2, WAIT);
-        // Windows 11 selects once more.
-        assert!(!c.select(t + WAIT * 2 + WAIT / 4));
-        // The next click counts again.
-        assert!(c.select(t + WAIT * 2 + WAIT / 2));
+        // The button coming up selects once more.
+        assert!(!c.select());
+        c.pressed();
+        assert!(c.select());
     }
 
     #[test]
     fn a_click_after_a_double_click_without_a_second_selection_counts() {
-        let t = Instant::now();
         let mut c = Clicks::default();
-        assert!(c.select(t));
+        c.pressed();
+        assert!(c.select());
         c.switched("E");
         assert_eq!(c.double(), Some("E"));
-        c.handled(t, WAIT);
-        assert!(c.select(t + WAIT));
+        c.pressed();
+        assert!(c.select());
     }
 
     #[test]
     fn a_double_click_puts_back_only_its_own_click() {
-        let t = Instant::now();
         let mut c = Clicks::default();
-        assert!(c.select(t));
+        assert!(c.select());
         c.switched("V");
         assert_eq!(c.double(), Some("V"));
         assert_eq!(c.double(), None);

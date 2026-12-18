@@ -7,6 +7,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr, TF_INPUTPROCESSORPROFILE,
     TF_IPP_FLAG_ENABLED, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, TF_IPPMF_FORSESSION, TF_PROFILETYPE_INPUTPROCESSOR,
+    TF_PROFILETYPE_KEYBOARDLAYOUT,
 };
 use windows_core::{GUID, Result};
 
@@ -39,7 +40,7 @@ pub fn activate_ngosen() -> Result<()> {
 /// Switches to the user's first keyboard in another language, US English
 /// first: the one Ctrl+Shift would reach. Gives its layout, for the caller
 /// to ask the app as well; None when there is none. `layout` is taken before
-/// those when it is in the list.
+/// those when it is in the list, Windows' own Vietnamese keyboard included.
 pub fn activate_other(layout: Option<u32>) -> Result<Option<HKL>> {
     let mgr = manager()?;
     let profiles = unsafe { mgr.EnumProfiles(0)? };
@@ -51,12 +52,13 @@ pub fn activate_other(layout: Option<u32>) -> Result<Option<HKL>> {
             break;
         }
         let p = p[0];
-        if p.dwFlags & TF_IPP_FLAG_ENABLED == 0 || p.langid == LANG_VI {
+        let wanted = |p: &TF_INPUTPROCESSORPROFILE| {
+            p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && layout.is_some_and(|l| p.hkl.0 as usize as u32 == l)
+        };
+        if p.dwFlags & TF_IPP_FLAG_ENABLED == 0 || (p.langid == LANG_VI && !wanted(&p)) {
             continue;
         }
-        let rank = |p: &TF_INPUTPROCESSORPROFILE| {
-            (layout.is_some_and(|l| p.hkl.0 as usize as u32 == l), p.langid == LANG_EN_US)
-        };
+        let rank = |p: &TF_INPUTPROCESSORPROFILE| (wanted(p), p.langid == LANG_EN_US);
         if best.as_ref().is_none_or(|b| rank(&p) > rank(b)) {
             best = Some(p);
         }
