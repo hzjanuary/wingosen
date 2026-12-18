@@ -84,6 +84,35 @@ impl Retoned {
     }
 }
 
+/// Keys that rewrite a word around the caret where the field takes no edit
+/// after it (web content): caret steps, right when positive, then
+/// Backspaces, the text typed, and caret steps again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyEdit {
+    pub steps: isize,
+    pub deletes: usize,
+    pub insert: String,
+    pub steps_back: isize,
+}
+
+/// The keys that turn `old`, the caret `from` characters into it, into `new`
+/// with the caret `to` characters into it. None when nothing changes, or for
+/// text whose characters are not one caret step and one unit each.
+pub fn key_edit(old: &str, from: usize, new: &str, to: usize) -> Option<KeyEdit> {
+    let plain = |s: &str| s.chars().all(|c| c.len_utf16() == 1 && !('\u{300}'..='\u{36F}').contains(&c));
+    if !plain(old) || !plain(new) {
+        return None;
+    }
+    let e = crate::one_edit(old, new)?;
+    let written = e.start + e.insert.chars().count();
+    Some(KeyEdit {
+        steps: (e.start + e.len) as isize - from as isize,
+        deletes: e.len,
+        insert: e.insert,
+        steps_back: to as isize - written as isize,
+    })
+}
+
 /// Clicks as the host counts them, `(watch starts, presses)`: a pair that
 /// differs from an earlier one tells that a click may have moved the caret.
 pub type Clicks = (u32, u32);
@@ -219,6 +248,37 @@ mod tests {
         for vk in [0x43, 0x1B, 0x2E, 0x0D, 0x09, 0x74] {
             assert!(!moves_caret(vk), "{vk:#x}");
         }
+    }
+
+    /// What a field shows after `key_edit`'s keys, the caret as `|`.
+    fn press(old: &str, from: usize, new: &str, to: usize) -> String {
+        let e = key_edit(old, from, new, to).unwrap();
+        let mut text: Vec<char> = old.chars().collect();
+        let mut at = from.strict_add_signed(e.steps);
+        text.drain(at - e.deletes..at);
+        at -= e.deletes;
+        for c in e.insert.chars() {
+            text.insert(at, c);
+            at += 1;
+        }
+        text.insert(at.strict_add_signed(e.steps_back), '|');
+        text.into_iter().collect()
+    }
+
+    #[test]
+    fn keys_rewrite_the_word_and_put_the_caret_back() {
+        assert_eq!(press("nhanh", 2, "nhánh", 2), "nh|ánh");
+        assert_eq!(press("nhanh", 1, "nhánh", 1), "n|hánh");
+        assert_eq!(press("nhanh", 3, "nhánh", 3), "nhá|nh");
+        assert_eq!(press("nhanh", 4, "nhánh", 4), "nhán|h");
+        // Taken back, with the letter typed.
+        assert_eq!(press("nhánh", 2, "nhsanh", 3), "nhs|anh");
+        assert_eq!(press("nhánh", 4, "nhansh", 5), "nhans|h");
+        assert_eq!(press("nhánh", 1, "nshanh", 2), "ns|hanh");
+        // The mark moves to the other vowel.
+        assert_eq!(press("hòa", 1, "hoá", 1), "h|oá");
+        assert_eq!(key_edit("nhanh", 2, "nhanh", 2), None);
+        assert_eq!(key_edit("a\u{301}n", 1, "an", 1), None);
     }
 
     #[test]

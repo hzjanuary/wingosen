@@ -45,7 +45,7 @@ use crate::config::{self, EditMode, Route, Transitory};
 use crate::edit::{self, EditSession};
 use crate::guard;
 use crate::imm;
-use crate::in_place::InPlace;
+use crate::in_place::{How, InPlace, Rewrite};
 use crate::repost;
 use crate::sta::Sta;
 
@@ -143,6 +143,13 @@ struct RetonePlan {
 /// The click watch's starts and presses, see `Clicks`.
 fn clicks_now() -> Clicks {
     if clickwatch::start() { (clickwatch::starts(), clickwatch::client_presses()) } else { CLICKS_UNKNOWN }
+}
+
+/// Whether the caret, with nothing selected, is at `at`.
+fn caret_is_at(ctx: &ITfContext, ec: u32, at: &ITfRange) -> bool {
+    edit::selection(ctx, ec).ok().flatten().is_some_and(|sel| {
+        edit::is_empty(&sel, ec).unwrap_or(false) && unsafe { sel.IsEqualStart(ec, at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
+    })
 }
 
 /// The run of letters `text` starts with, None when longer than the engine
@@ -352,8 +359,8 @@ struct Inner {
     /// UTF-16 units. `retoned` is what it leaves for the same key again.
     retone_plan: Option<RetonePlan>,
     /// The word last retoned in place, its context, the clicks then and the
-    /// caret it left.
-    retoned: Option<(usize, Clicks, Retoned, ITfRange)>,
+    /// caret it left, where the field could give it.
+    retoned: Option<(usize, Clicks, Retoned, Option<ITfRange>)>,
     /// `plan` claimed this letter for `retone_plan`.
     retone_claimed: bool,
     /// The same for a window-route app: its window, the editor's document
@@ -1702,7 +1709,13 @@ impl TextService_Impl {
         }
         if self.uses_composition(ctx) {
             return match letter {
-                Some(ch) if !read_only(ctx) => Plan::Letter(ch),
+                Some(ch) if !read_only(ctx) => {
+                    if !composing && self.retones_composed(ctx) && self.plan_retone(ctx, ch) {
+                        config::detail("letter: tone key inside a word, composition route");
+                        self.inner.borrow_mut().retone_claimed = true;
+                    }
+                    Plan::Letter(ch)
+                }
                 _ if composing && vk == VK_BACK.0 as usize => Plan::Back,
                 // Shift for a capital letter keeps the word going.
                 _ if is_toggle_or_shift(vk) => Plan::Pass,
@@ -2398,7 +2411,7 @@ impl TextService_Impl {
                         *at == id
                             && *clicks != CLICKS_UNKNOWN
                             && *clicks == clicks_now()
-                            && unsafe { sel.IsEqualStart(ec, left, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
+                            && left.as_ref().is_none_or(|l| unsafe { sel.IsEqualStart(ec, l, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool()))
                     })
                     .and_then(|(_, _, r, _)| r.again(ch, &word, caret))
             };
@@ -2429,12 +2442,107 @@ impl TextService_Impl {
         granted && self.inner.borrow().retone_plan.is_some()
     }
 
+    /// Whether a word around the caret can be rewritten on the composition
+    /// route: in Word through TSF, in a browser's pages with keys. Not while
+    /// Shift is held there, which the arrows sent would select with.
+    fn retones_composed(&self, ctx: &ITfContext) -> bool {
+        self.rewrites_committed(ctx)
+            || (config::browser_process() && self.inner.borrow().chromium_composes && !is_imm_emulated(ctx) && !key_down(VK_SHIFT.0))
+    }
+
+    /// Writes a planned retone on a composition route, with no composition
+    /// open; false leaves the letter to a composition of its own.
+    fn retone_composed(&self, ctx: &ITfContext) -> bool {
+        let Some(plan) = self.inner.borrow_mut().retone_plan.take() else { return false };
+        let done = if plan.ctx != ctx_id(ctx) || self.inner.borrow().composition.is_some() {
+            false
+        } else if self.rewrites_committed(ctx) {
+            self.retone_styled(ctx, plan)
+        } else {
+            self.retone_with_keys(ctx, plan)
+        };
+        if !done {
+            self.inner.borrow_mut().caret_gate.typed(clicks_now());
+        }
+        done
+    }
+
+    /// `retone_composed` in Word, the clipboard kept around the edit: Word
+    /// copies text an input method edits.
+    fn retone_styled(&self, ctx: &ITfContext, plan: RetonePlan) -> bool {
+        crate::convert_key::settle_kept();
+        // A conversion running would take Word's copy for the user's.
+        let kept = match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
+            Some(Ok(kept)) => kept,
+            _ => {
+                config::log("retone: clipboard cannot be kept, letter typed");
+                return false;
+            }
+        };
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let done = Rc::new(Cell::new(false));
+        let done2 = done.clone();
+        self.edit(ctx, true, move |ec| {
+            if caret_is_at(&ctx2, ec, &plan.at) {
+                done2.set(this.write_retone(&ctx2, ec, How::Styled, plan));
+            }
+            Ok(())
+        });
+        if done.get() {
+            crate::convert_key::after_edit(kept);
+        }
+        done.get()
+    }
+
+    /// `retone_composed` in a browser's page, which takes no edit after the
+    /// caret: the caret is moved to the letter, rewritten and moved back
+    /// with keys sent to the window, as `type_in_composition` rewrites text
+    /// before a composition.
+    fn retone_with_keys(&self, ctx: &ITfContext, plan: RetonePlan) -> bool {
+        let old = format!("{}{}", plan.before, plan.after);
+        let Some(keys) = wingosen_typing::key_edit(&old, plan.before.chars().count(), &plan.new, plan.caret) else { return false };
+        let Some(hwnd) = imm::focus() else { return false };
+        let ctx2 = ctx.clone();
+        let same = Rc::new(Cell::new(false));
+        let same2 = same.clone();
+        let (at, before, after) = (plan.at, plan.before, plan.after);
+        self.edit(ctx, false, move |ec| {
+            same2.set(caret_is_at(&ctx2, ec, &at) && crate::in_place::word_around(&ctx2, ec, &before, &after)?.is_some());
+            Ok(())
+        });
+        if !same.get() {
+            config::detail("retone: the word or caret changed, letter typed");
+            return false;
+        }
+        imm::send_arrows(hwnd, keys.steps > 0, keys.steps.unsigned_abs());
+        imm::send_backspaces(hwnd, keys.deletes);
+        imm::send_chars(hwnd, &keys.insert);
+        imm::send_arrows(hwnd, keys.steps_back > 0, keys.steps_back.unsigned_abs());
+        config::detail(&format!(
+            "retone: keys sent, {} steps, {} deleted, {} typed, {} steps back",
+            keys.steps,
+            keys.deletes,
+            keys.insert.chars().count(),
+            keys.steps_back
+        ));
+        let mut inner = self.inner.borrow_mut();
+        inner.word.moved();
+        inner.recall = None;
+        // The page shows the keys a little later: the caret cannot be kept.
+        inner.retoned = None;
+        match plan.retoned {
+            Some(r) => inner.retoned = Some((plan.ctx, clicks_now(), r, None)),
+            None => inner.caret_gate.typed(clicks_now()),
+        }
+        true
+    }
+
     /// Writes a planned retone inside the edit session `ec`; false when the
     /// word around the caret was left as it was, and the letter goes to the
     /// app.
-    fn write_retone(&self, ctx: &ITfContext, ec: u32, plan: RetonePlan) -> bool {
-        use crate::in_place::Rewrite;
-        let written = crate::in_place::rewrite_word(ctx, ec, &plan.before, &plan.after, &plan.new, plan.caret);
+    fn write_retone(&self, ctx: &ITfContext, ec: u32, how: How, plan: RetonePlan) -> bool {
+        let written = crate::in_place::rewrite_word(ctx, ec, how, &plan.before, &plan.after, &plan.new, plan.caret);
         let mut inner = self.inner.borrow_mut();
         inner.retoned = None;
         let written = match written {
@@ -2461,14 +2569,16 @@ impl TextService_Impl {
         if written == Rewrite::Done {
             config::detail("retone: written");
             // The field shows what it was given: it takes in-place edits.
-            inner.verified.insert(plan.ctx);
+            if how == How::InPlace {
+                inner.verified.insert(plan.ctx);
+            }
             let caret = edit::selection(ctx, ec).ok().flatten().and_then(|sel| {
                 let c = unsafe { sel.Clone() }.ok()?;
                 unsafe { c.Collapse(ec, TF_ANCHOR_START) }.ok()?;
                 Some(c)
             });
             match (plan.retoned, caret) {
-                (Some(r), Some(caret)) => inner.retoned = Some((plan.ctx, clicks_now(), r, caret)),
+                (Some(r), Some(caret)) => inner.retoned = Some((plan.ctx, clicks_now(), r, Some(caret))),
                 (Some(_), None) => {}
                 // The letter is typed: the next one is typed on.
                 (None, _) => inner.caret_gate.typed(clicks_now()),
@@ -3166,10 +3276,8 @@ impl TextService_Impl {
             };
             let retone = this.inner.borrow_mut().retone_plan.take();
             if let Some(plan) = retone.filter(|p| p.ctx == ctx_id(&ctx2)) {
-                let same = unsafe { sel.IsEqualStart(ec, &plan.at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
-                    && edit::is_empty(&sel, ec).unwrap_or(false);
-                if same {
-                    eaten2.set(this.write_retone(&ctx2, ec, plan));
+                if caret_is_at(&ctx2, ec, &plan.at) {
+                    eaten2.set(this.write_retone(&ctx2, ec, How::InPlace, plan));
                 } else {
                     config::detail("retone: the caret moved since planned, letter left to the app");
                     this.inner.borrow_mut().caret_gate.typed(clicks_now());
@@ -3757,6 +3865,9 @@ impl TextService_Impl {
     }
 
     fn type_in_composition(&self, ctx: &ITfContext, ch: char) -> bool {
+        if self.retone_composed(ctx) {
+            return true;
+        }
         let this = self.to_object();
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
