@@ -25,7 +25,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
-    GetGUIThreadInfo, GetMessageW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
+    GetGUIThreadInfo, GetMessageW, GetPropW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     RemovePropW, SetForegroundWindow, SetPropW, SetTimer, GetShellWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
@@ -668,13 +668,8 @@ impl App {
             let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
         }
         sys::log(&format!("tray: icon added {added}"));
-        unsafe {
-            if added {
-                let _ = SetPropW(self.hwnd, ICON_SHOWN, Some(HANDLE(1 as *mut _)));
-            } else {
-                let _ = RemovePropW(self.hwnd, ICON_SHOWN);
-            }
-        }
+        // Until it has a picture (`set_icon`).
+        let _ = unsafe { RemovePropW(self.hwnd, ICON_SHOWN) };
         self.show(true);
         // Windows 11 hides a new icon behind the overflow arrow, and Ngo Sen
         // has no other icon there: shown once, then left to the user.
@@ -832,6 +827,9 @@ impl App {
         sys::fill(&mut data.szTip, &tip);
         if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
             self.shown = Some((on, charset));
+            if unsafe { GetPropW(self.hwnd, ICON_SHOWN) }.0.is_null() {
+                let _ = unsafe { SetPropW(self.hwnd, ICON_SHOWN, Some(HANDLE(1 as *mut _))) };
+            }
         }
     }
 
@@ -1209,11 +1207,9 @@ fn toggle() {
 /// program holds the front until the window has it. Only then is the keyboard
 /// put back, for the whole session: the app follows when the user returns.
 /// A third keyboard picked with Win+Space while the window opens is undone too.
-fn keep_front(before: Option<Before>) {
-    let Some(hwnd) = with(|app| app.hwnd) else { return };
-    let front = unsafe { SetForegroundWindow(hwnd) }.as_bool();
+fn keep_front(hwnd: HWND, before: Option<Before>) {
     let allowed = unsafe { AllowSetForegroundWindow(ASFW_ANY) }.is_ok();
-    sys::log(&format!("tray: double-click, switched before {}, front held {front}, window may come to the front {allowed}", before.is_some()));
+    sys::log(&format!("tray: double-click, switched before {}, front held, window may come to the front {allowed}", before.is_some()));
     with(|app| {
         // An earlier one still waits: it knows the keyboard before both.
         let before = before.or_else(|| app.back.take().and_then(|(b, _)| b));
@@ -1271,8 +1267,11 @@ fn put_keyboard_back(window: HWND, b: &Before) {
 /// A keyboard of Windows' own for Vietnamese is not put back, nor is the right
 /// one of two input methods for one language: English or the other comes.
 fn double_click(before: Option<Before>) {
-    if with(|app| app.win10) == Some(true) {
-        return keep_front(before);
+    // Refused the front, it goes as on Windows 11.
+    if let Some((true, hwnd)) = with(|app| (app.win10, app.hwnd))
+        && unsafe { SetForegroundWindow(hwnd) }.as_bool()
+    {
+        return keep_front(hwnd, before);
     }
     // Allowed while the click still lets this program do so; the app gets the
     // focus back first, and the window would open behind it.
