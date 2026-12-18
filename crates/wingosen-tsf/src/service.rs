@@ -5030,16 +5030,17 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     // Only where the Left key is sent again below and so
                     // comes back through `recall_plan` to be counted.
                     let left = wparam.0 == VK_LEFT.0 as usize && !modifier_down() && !key_down(VK_SHIFT.0);
-                    if left && is_imm_emulated(ctx) {
+                    let emulated = is_imm_emulated(ctx);
+                    if left && emulated {
                         self.remember_for_left(ctx);
                     }
                     self.end_composition(ctx);
                     // An IMM32 app drops a key we claimed and hand back, and a
                     // key left to it in OnTestKeyDown arrives before the word
-                    // (Java). Send the key again behind the word; it comes
-                    // back here with no composition and goes through.
-                    let sent = is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam));
-                    if left && !sent {
+                    // (Java). Word drops some keys too (`word_drops`). Send the key again behind the word; it comes back
+                    // here with no composition and goes through.
+                    let sent = (emulated || word_drops(wparam.0)) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam));
+                    if left && !(sent && emulated) {
                         // The key goes to the app unseen: the caret is lost.
                         self.inner.borrow_mut().recall = None;
                     }
@@ -5108,6 +5109,14 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
 /// setting; every process reads its settings again (measured 2026-12-09,
 /// Start search included once it may read the key).
 const SETTINGS_COMPARTMENT: GUID = GUID::from_u128(0xe4c81f5d_fcd7_439d_b220_ae29997eae1e);
+
+/// Whether Word loses `vk` when it ends a composition and is handed back: the
+/// keys that move the caret (PageUp to Down), Delete and the function keys.
+/// Tab and Enter work. Not F10 or a key with Alt, which Windows does not send
+/// as WM_KEYDOWN.
+fn word_drops(vk: usize) -> bool {
+    matches!(vk, 0x21..=0x28 | 0x2E | 0x70..=0x78 | 0x7A..=0x87) && !key_down(VK_MENU.0) && config::drops_returned_key()
+}
 
 /// What new typing settings make stale: words and keys kept for the
 /// caret's place, which were typed for the old settings.
