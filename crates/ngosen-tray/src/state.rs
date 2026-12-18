@@ -152,9 +152,15 @@ impl Lock {
     /// Once it was reported off, so that a switch the user makes next stands.
     /// Another thread's last "on" may be out of date, or the field's layout
     /// behind it (both seen in Windows 11 Notepad): then it is switched on
-    /// too, and still owed should Windows change the keyboard only later.
+    /// too, and still owed until the field is seen on it.
     pub fn give_back(&mut self, on: bool, hkl: u32) -> bool {
-        if !self.owed || (hkl & 0xFFFF) as u16 == LANG_VI {
+        if (hkl & 0xFFFF) as u16 == LANG_VI {
+            if on && self.early {
+                self.owed = false;
+            }
+            return false;
+        }
+        if !self.owed {
             return false;
         }
         if on {
@@ -162,6 +168,12 @@ impl Lock {
         }
         self.owed = false;
         true
+    }
+
+    /// Ngo Sen could not be switched on: the next look tries again.
+    pub fn not_given(&mut self) {
+        self.owed = true;
+        self.early = false;
     }
 
     /// The unlock has settled: switches from here on are the user's.
@@ -234,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn lock_still_owes_after_an_early_switch() {
+    fn lock_owes_after_an_early_switch_until_seen() {
         let mut l = Lock::default();
         l.lock(true);
         assert!(l.unlock());
@@ -242,6 +254,22 @@ mod tests {
         assert!(!l.give_back(true, 0x0409_0409));
         assert!(l.give_back(false, 0x0409_0409));
         assert!(!l.give_back(false, 0x0409_0409));
+        // Seen on it: the next switch is the user's.
+        l.lock(true);
+        assert!(l.unlock());
+        assert!(l.give_back(true, 0x0409_0409));
+        assert!(!l.give_back(true, HKL_PLAIN));
+        assert!(!l.give_back(false, 0x0409_0409));
+    }
+
+    #[test]
+    fn lock_tries_again_after_a_failure() {
+        let mut l = Lock::default();
+        l.lock(true);
+        assert!(l.unlock());
+        assert!(l.give_back(false, 0x0409_0409));
+        l.not_given();
+        assert!(l.give_back(false, 0x0409_0409));
     }
 
     #[test]

@@ -496,7 +496,12 @@ impl App {
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.set_icon(on);
         if hkl != 0 && self.lock.give_back(on, hkl) {
+            // Back from English: not on the way out of Ngo Sen (see `fix_up`).
+            self.on_before_plain = false;
             let done = profiles::activate_ngosen();
+            if done.is_err() {
+                self.lock.not_given();
+            }
             sys::log(&format!("tray: unlocked into another keyboard, back to Ngo Sen: {done:?}"));
             return;
         }
