@@ -1050,6 +1050,8 @@ fn toggle() {
 
 /// The first click of a double-click has switched already, so that a single
 /// click does not wait: put back here, then the settings window opens.
+/// A keyboard of Windows' own for Vietnamese is not put back, nor is the right
+/// one of two input methods for one language: English or the other comes.
 /// Windows 11 only. On Windows 10's taskbar the icon moves by its own width
 /// when V/E changes and the second click misses it, and behind the arrow the
 /// settings window was refused the front about one time in eight.
@@ -1060,7 +1062,12 @@ fn double_click(before: Option<Before>) {
     sys::log(&format!("tray: double-click, switched before {}, window may come to the front {allowed}", before.is_some()));
     if let Some(b) = before {
         switch_to(b.app, b.on, (!b.on).then_some(b.layout));
-        with(|app| app.lock = b.lock);
+        with(|app| {
+            // Past this time nothing would settle it again (TIMER_UNLOCK).
+            if app.unlocked_at.elapsed() < Duration::from_millis(UNLOCK_MS as u64) {
+                app.lock = b.lock;
+            }
+        });
     }
     run_settings(&[]);
 }
