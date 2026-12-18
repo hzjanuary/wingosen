@@ -5746,7 +5746,7 @@ impl TextService_Impl {
         let wanted = config::windows_10() || !config::tray_icon_placed() || config::tray_exited();
         let (shown, tm) = {
             // Called back while a key holds the state: left to the next focus change.
-            let Ok(inner) = self.inner.try_borrow() else { return };
+            let Ok(inner) = self.inner.try_borrow_mut() else { return };
             (inner.button.is_some(), inner.thread_mgr.clone())
         };
         match tm {

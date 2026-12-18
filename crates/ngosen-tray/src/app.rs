@@ -650,7 +650,7 @@ impl App {
             tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
         }
         let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
-        state::shows_on(self.threads.latest(tid, pid), hkl)
+        types_ngosen(self.threads.latest(tid, pid), hkl)
     }
 
     /// Shows the field's state; `relook` redraws the icons first.
