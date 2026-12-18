@@ -5034,12 +5034,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     if left && emulated {
                         self.remember_for_left(ctx);
                     }
+                    // The window the key was typed in: the edit may move focus.
+                    let target = imm::focus();
                     self.end_composition(ctx);
                     // An IMM32 app drops a key we claimed and hand back, and a
                     // key left to it in OnTestKeyDown arrives before the word
-                    // (Java). Word drops some keys too (`word_drops`). Send the key again behind the word; it comes back
-                    // here with no composition and goes through.
-                    let sent = (emulated || word_drops(wparam.0)) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam));
+                    // (Java). Word drops some keys too (`word_drops`). Send the
+                    // key again behind the word; it comes back here with no
+                    // composition and goes through.
+                    let sent = (emulated || word_drops(wparam.0)) && target.is_some_and(|h| repost::key(h, wparam, lparam));
                     if left && !(sent && emulated) {
                         // The key goes to the app unseen: the caret is lost.
                         self.inner.borrow_mut().recall = None;
