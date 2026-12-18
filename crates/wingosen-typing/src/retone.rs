@@ -40,7 +40,9 @@ pub fn retone_in_word(word: &str, key: char) -> Option<String> {
     }
     let mut t = Typing::new(&settings, &lists::lists());
     t.rebuild(word);
-    if t.preedit() != word {
+    // The engine may move the tone mark to the placement set (`hòa` as
+    // `hoà`), but not change a letter.
+    if t.preedit().chars().count() != word.chars().count() || without_tone(t.preedit()) != without_tone(word) {
         return None;
     }
     t.key(Key::Char(key));
@@ -117,6 +119,13 @@ impl CaretGate {
             Some(at) => at != CLICKS_UNKNOWN && now != CLICKS_UNKNOWN && now.0 == at.0 && now.1 != at.1,
         }
     }
+}
+
+/// Whether the shortcut with virtual-key code `vk`, Ctrl or Shift held,
+/// changes the text at the caret: Ctrl+V, X, Y, Z and Shift+Insert. Text
+/// written there is typed, as by a letter.
+pub fn shortcut_edits(vk: usize) -> bool {
+    matches!(vk, 0x56 | 0x58 | 0x59 | 0x5A | 0x2D)
 }
 
 /// Whether the key with virtual-key code `vk` moves the caret, whatever the
@@ -203,6 +212,26 @@ mod tests {
         for vk in [0x43, 0x1B, 0x2E, 0x0D, 0x09, 0x74] {
             assert!(!moves_caret(vk), "{vk:#x}");
         }
+    }
+
+    #[test]
+    fn editing_shortcuts_type() {
+        for vk in [0x56, 0x58, 0x59, 0x5A, 0x2D] {
+            assert!(shortcut_edits(vk), "{vk:#x}");
+        }
+        // C (Ctrl+C), A (Ctrl+A), F (Ctrl+F).
+        for vk in [0x43, 0x41, 0x46] {
+            assert!(!shortcut_edits(vk), "{vk:#x}");
+        }
+    }
+
+    #[test]
+    fn either_tone_placement_is_read() {
+        // Telex settings place the mark old or new; the word is read either way.
+        let got = retone_in_word("hòa", 's');
+        assert!(matches!(got.as_deref(), Some("hóa" | "hoá")), "{got:?}");
+        let got = retone_in_word("hoà", 's');
+        assert!(matches!(got.as_deref(), Some("hóa" | "hoá")), "{got:?}");
     }
 
     #[test]

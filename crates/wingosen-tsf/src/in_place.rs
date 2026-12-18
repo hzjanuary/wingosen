@@ -191,7 +191,19 @@ pub fn rewrite_word(ctx: &ITfContext, ec: u32, before: &str, after: &str, new: &
     if edit::read(&whole, ec, units.len() + 1)? != old {
         return Ok(Rewrite::NotWritten);
     }
-    let edits = wingosen_typing::letter_edits(&old, new);
+    // One edit over all the letters that change: a field that refuses a
+    // second edit would leave half a change.
+    let edits = match wingosen_typing::letter_edits(&old, new).as_slice() {
+        [] => Vec::new(),
+        [one] => vec![one.clone()],
+        [first, .., last] => {
+            let (start, end) = (first.start, last.start + last.len);
+            let kept_after = units.len() - end;
+            let new_units: Vec<u16> = new.encode_utf16().collect();
+            let insert = String::from_utf16_lossy(&new_units[start..new_units.len() - kept_after]);
+            vec![wingosen_typing::Edit { start, len: end - start, insert }]
+        }
+    };
     let Some(ranges) = ranges_of(&whole, ec, &edits, &units)? else { return Ok(Rewrite::NotWritten) };
     // `whole` grows over what is written at its ends, to stay over the word.
     unsafe { whole.SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD)? };

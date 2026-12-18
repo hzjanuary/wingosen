@@ -140,7 +140,7 @@ struct RetonePlan {
 
 /// The click watch's starts and presses, see `Clicks`.
 fn clicks_now() -> Clicks {
-    if clickwatch::start() { (clickwatch::starts(), clickwatch::presses()) } else { CLICKS_UNKNOWN }
+    if clickwatch::start() { (clickwatch::starts(), clickwatch::client_presses()) } else { CLICKS_UNKNOWN }
 }
 
 /// The run of letters `text` starts with, None when longer than the engine
@@ -349,8 +349,9 @@ struct Inner {
     /// after the caret, the word to write, and the caret in it then, in
     /// UTF-16 units. `retoned` is what it leaves for the same key again.
     retone_plan: Option<RetonePlan>,
-    /// The word last retoned in place, its context and the clicks then.
-    retoned: Option<(usize, Clicks, Retoned)>,
+    /// The word last retoned in place, its context, the clicks then and the
+    /// caret it left.
+    retoned: Option<(usize, Clicks, Retoned, ITfRange)>,
     /// `plan` claimed this letter for `retone_plan`.
     retone_claimed: bool,
     /// The same for a window-route app: its window, the editor's document
@@ -2351,6 +2352,10 @@ impl TextService_Impl {
         if is_imm_emulated(ctx) || config::code_editor() || self.web_terminal_here() || self.private_here(ctx) {
             return false;
         }
+        // A URL is no word to retone (Chromium's address bar edits in place).
+        if self.field_has_scope(ctx, &URL_SCOPE) != Some(false) {
+            return false;
+        }
         let this = self.to_object();
         let ctx2 = ctx.clone();
         let granted = self.edit(ctx, false, move |ec| {
@@ -2384,8 +2389,13 @@ impl TextService_Impl {
                 inner
                     .retoned
                     .as_ref()
-                    .filter(|(at, clicks, _)| *at == id && *clicks != CLICKS_UNKNOWN && *clicks == clicks_now())
-                    .and_then(|(_, _, r)| r.again(ch, &word, caret))
+                    .filter(|(at, clicks, _, left)| {
+                        *at == id
+                            && *clicks != CLICKS_UNKNOWN
+                            && *clicks == clicks_now()
+                            && unsafe { sel.IsEqualStart(ec, left, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
+                    })
+                    .and_then(|(_, _, r, _)| r.again(ch, &word, caret))
             };
             let plan = match again {
                 Some(old) => {
@@ -2445,10 +2455,16 @@ impl TextService_Impl {
             config::detail("retone: written");
             // The field shows what it was given: it takes in-place edits.
             inner.verified.insert(plan.ctx);
-            match plan.retoned {
-                Some(r) => inner.retoned = Some((plan.ctx, clicks_now(), r)),
+            let caret = edit::selection(ctx, ec).ok().flatten().and_then(|sel| {
+                let c = unsafe { sel.Clone() }.ok()?;
+                unsafe { c.Collapse(ec, TF_ANCHOR_START) }.ok()?;
+                Some(c)
+            });
+            match (plan.retoned, caret) {
+                (Some(r), Some(caret)) => inner.retoned = Some((plan.ctx, clicks_now(), r, caret)),
+                (Some(_), None) => {}
                 // The letter is typed: the next one is typed on.
-                None => inner.caret_gate.typed(clicks_now()),
+                (None, _) => inner.caret_gate.typed(clicks_now()),
             }
         } else {
             config::log("retone: written, the word or caret reads back otherwise");
@@ -3281,6 +3297,10 @@ impl TextService_Impl {
             config::detail("in-place: suggestion dropped in its own edit");
             return self.type_in_place(ctx, ch);
         }
+        if self.inner.borrow_mut().retone_plan.take().is_some() {
+            // Not written: the letter is typed some other way.
+            self.inner.borrow_mut().caret_gate.typed(clicks_now());
+        }
         match granted {
             Granted::Ran => eaten.get(),
             // Queued, a separator could land after a caret move.
@@ -3432,7 +3452,8 @@ impl TextService_Impl {
                 inner.retoned = None;
                 if wingosen_typing::moves_caret(vk) {
                     inner.caret_gate.moved();
-                } else if types_text && !modifier_down() {
+                } else if (types_text && !modifier_down()) || (modifier_down() && wingosen_typing::shortcut_edits(vk)) || vk == 0x2E {
+                    // Delete edits at the caret too.
                     inner.caret_gate.typed(clicks_now());
                 }
             }
