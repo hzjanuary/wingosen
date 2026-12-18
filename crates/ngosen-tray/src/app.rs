@@ -51,6 +51,14 @@ const MSG_SAVE_LOG: u32 = WM_APP + 0x101;
 /// From the DLL: wParam a thread that ended with Ngo Sen still chosen. Must
 /// match wingosen-tsf's tray.rs.
 const MSG_ENDED: u32 = WM_APP + 0x102;
+/// The settings window's "Gõ tiếng Việt" switch. It asks with its window in
+/// wParam, and is then told each state: wParam 1 on, 0 off, lParam 0, or for a
+/// switch it asked for 1 when Windows refused and 2 when the window in front
+/// did not follow. To switch: wParam 1 on, 0 off, lParam its
+/// window. Must match settings/TypingState.cs.
+const MSG_ASK_TYPING: u32 = WM_APP + 0x103;
+const MSG_TYPING: u32 = WM_APP + 0x104;
+const MSG_SET_TYPING: u32 = WM_APP + 0x105;
 /// Saves asked for closer together than this are dropped: the message may
 /// come from any app, and each save writes a file.
 const SAVE_GAP: Duration = Duration::from_secs(3);
@@ -184,6 +192,12 @@ struct App {
     exiting: Option<(HWND, Instant)>,
     /// Since when the field has been off Ngo Sen during that.
     off_since: Option<Instant>,
+    /// The settings window to tell of changes, and what it was told last.
+    settings: HWND,
+    told: Option<bool>,
+    /// A switch to check: the window it was for, the state, and the settings
+    /// window to tell, as another may ask meanwhile.
+    asked: Option<(HWND, bool, HWND)>,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -302,6 +316,9 @@ pub fn main() {
             clicks: Clicks::default(),
             exiting: None,
             off_since: None,
+            settings: HWND::default(),
+            told: None,
+            asked: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
             watch_tries: 0,
@@ -405,6 +422,35 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with(|app| app.ended(wparam.0 as u32));
             LRESULT(0)
         }
+        MSG_ASK_TYPING => {
+            with(|app| {
+                app.settings = HWND(wparam.0 as *mut _);
+                app.told = None;
+                app.tell_settings(0);
+            });
+            LRESULT(0)
+        }
+        MSG_SET_TYPING => {
+            // For the window in front: that one, unless the user left it at
+            // once. The switch is for the whole session, so the app gone
+            // back to follows.
+            let on = wparam.0 != 0;
+            let mut front = unsafe { GetForegroundWindow() };
+            if front.0.is_null() || front == hwnd || shell_window(front) {
+                front = with(|app| app.last_app).unwrap_or_default();
+            }
+            let done = switch_to(front, on, None);
+            let from = HWND(lparam.0 as *mut _);
+            with(|app| {
+                app.settings = from;
+                app.told = None;
+                app.tell_settings(!done as isize);
+                // Read again once the window has had time to follow.
+                app.asked = done.then_some((front, on, from));
+                unsafe { SetTimer(Some(app.hwnd), TIMER_RECHECK, RECHECK_MS, None) };
+            });
+            LRESULT(0)
+        }
         WM_WTSSESSION_CHANGE => {
             with(|app| match wparam.0 as u32 {
                 WTS_SESSION_LOCK => app.locked(),
@@ -471,6 +517,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     with(|app| {
                         app.threads.retain(thread_alive);
                         app.show(false);
+                        if let Some((window, on, from)) = app.asked.take()
+                            && on != app.typing_on_in(window)
+                        {
+                            app.settings = from;
+                            app.told = None;
+                            app.tell_settings(2);
+                        }
                     });
                 }
                 TIMER_WATCH_LOCK => {
@@ -650,17 +703,29 @@ impl App {
     /// As `typing_on`, for a window that may no longer be in front. A window
     /// that closed types nothing.
     fn typing_on_in(&self, window: HWND) -> bool {
+        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| types_ngosen(self.threads.latest(tid, pid), hkl))
+    }
+
+    /// The thread, process and layout of a window's field.
+    fn keyboard_in(&self, window: HWND) -> Option<(u32, u32, u32)> {
         let mut pid = 0u32;
         let mut tid = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
         if tid == 0 {
-            return false;
+            return None;
         }
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         if unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
             tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
         }
         let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
-        types_ngosen(self.threads.latest(tid, pid), hkl)
+        Some((tid, pid, hkl))
+    }
+
+    /// Whether a window took a switch. Off needs the layout too: a closing
+    /// thread may report off while the app stays on Ngo Sen.
+    fn followed(&self, window: HWND, on: bool) -> bool {
+        let vietnamese = |hkl: u32| hkl == 0 || (hkl & 0xFFFF) as u16 == state::LANG_VI;
+        self.typing_on_in(window) == on && (on || self.keyboard_in(window).is_some_and(|(_, _, hkl)| !vietnamese(hkl)))
     }
 
     /// Shows the field's state; `relook` redraws the icons first.
@@ -685,7 +750,12 @@ impl App {
         let on = state::shows_on(report, hkl);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.on = on;
+        if self.asked.is_some_and(|(window, want, _)| self.followed(window, want)) {
+            // What comes after is another switch.
+            self.asked = None;
+        }
         self.set_icon(on);
+        self.tell_settings(0);
         if hkl != 0 && self.lock.give_back(on, hkl) {
             // Windows moved, not the user on the way out (see `fix_up`).
             self.on_before_plain = false;
@@ -700,6 +770,20 @@ impl App {
             self.on_before_plain = on;
         } else if !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
+        }
+    }
+
+    /// Keeps the settings window's switch on the state the icon shows.
+    fn tell_settings(&mut self, failed: isize) {
+        if self.settings.0.is_null() || self.told == Some(self.on) {
+            return;
+        }
+        let (on, failed) = (WPARAM(self.on as usize), LPARAM(failed));
+        if unsafe { PostMessageW(Some(self.settings), MSG_TYPING, on, failed) }.is_ok() {
+            self.told = Some(self.on);
+        } else {
+            // The window closed.
+            self.settings = HWND::default();
         }
     }
 
@@ -1120,7 +1204,11 @@ fn double_click(before: Option<Before>) {
 fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
     let on = !to_ngosen;
     // The user's own switch: an unlock no longer takes it back.
-    with(|app| app.lock.settled());
+    with(|app| {
+        app.lock.settled();
+        // An earlier one from the settings window no longer counts.
+        app.asked = None;
+    });
     // The app first, the keyboard after: switched while the taskbar is still in
     // front, Windows brought another window up in place of the app's (Edge and
     // a folder window, 2026-12-18).
@@ -1146,6 +1234,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
             app.tried = true;
             app.on = !on;
             app.set_icon(!on);
+            app.tell_settings(0);
         });
     }
     sys::trim_memory();

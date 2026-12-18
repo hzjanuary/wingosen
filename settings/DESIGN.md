@@ -54,7 +54,11 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 - Pages: Gõ chữ, Đoán chữ, Gõ tắt, Chuyển mã, Phím, Giao diện, Kiểm tra máy, Giới thiệu.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
-- Gõ chữ: Kiểu gõ, Bảng mã (OutputCharset: Unicode, TCVN3 (ABC), VNI Windows; Unicode by default,
+- Gõ chữ: first "Gõ tiếng Việt", set apart from the settings below it: not a saved setting but the
+  keyboard in use, so it has no Undo. It always shows what the tray icon shows; the tray program does
+  the switching, for the whole session, and tells the window of changes made elsewhere. While that
+  program is not running the switch is disabled and its line says how to start it.
+  Then Kiểu gõ, Bảng mã (OutputCharset: Unicode, TCVN3 (ABC), VNI Windows; Unicode by default,
   the help line says legacy charsets are for documents in old fonts and that consoles always get
   Unicode; while one is on, the V icon in the tray and language bar carries an orange dot and the
   tray tip names the charset, as on Linux), Cách bỏ dấu, then "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
@@ -142,7 +146,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 ## Keyboard
 
-- Tab: navigation item, then the page's controls in order (Gõ chữ: Kiểu gõ, Bảng mã, Cách bỏ dấu, Gõ w ra ư,
+- Tab: navigation item, then the page's controls in order (Gõ chữ: Gõ tiếng Việt, Kiểu gõ, Bảng mã, Cách bỏ dấu, Gõ w ra ư,
   Gõ [ ] ra ơ ư, Gõ nguyên chữ bắt đầu bằng /, Hai dấu cách ra dấu chấm, Hai gạch nối ra gạch dài,
   Tự viết hoa đầu câu và đầu dòng,
   Gõ thử;
