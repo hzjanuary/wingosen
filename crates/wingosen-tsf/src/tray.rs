@@ -47,8 +47,22 @@ pub fn still_chosen() -> bool {
     read.is_ok() && profile.clsid == crate::CLSID_WINGOSEN
 }
 
+thread_local! {
+    /// The program's window when this thread last told its state.
+    static TOLD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn tell(on: bool) {
+    TOLD.set(window().map_or(0, |h| h.0 as isize));
     post(MSG_STATE, on as isize);
+}
+
+/// Tells a program started since, which knows nothing of this thread, that
+/// the input method is on. Asked for while it is.
+pub fn tell_new() {
+    if window().is_some_and(|h| h.0 as isize != TOLD.get()) {
+        tell(true);
+    }
 }
 
 /// Tells that this thread ends, which is no switch.

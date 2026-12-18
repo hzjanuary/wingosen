@@ -176,7 +176,8 @@ struct App {
     on: bool,
     lock: Lock,
     clicks: Clicks<Before>,
-    exit_since: Option<Instant>,
+    /// The app "Thoát Ngó Sen" switched to English, and when.
+    exiting: Option<(HWND, Instant)>,
     unlocked_at: Instant,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -290,7 +291,7 @@ pub fn main() {
             on_before_plain: false,
             on: false,
             clicks: Clicks::default(),
-            exit_since: None,
+            exiting: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
             watch_tries: 0,
@@ -634,6 +635,22 @@ impl App {
         let (tid, pid, hkl, _) = self.field();
         let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
         types_ngosen(report, hkl)
+    }
+
+    /// As `typing_on`, for a window that may no longer be in front. A window
+    /// that closed types nothing.
+    fn typing_on_in(&self, window: HWND) -> bool {
+        let mut pid = 0u32;
+        let mut tid = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+        if tid == 0 {
+            return false;
+        }
+        let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        if unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
+            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
+        }
+        let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
+        state::shows_on(self.threads.latest(tid, pid), hkl)
     }
 
     /// Shows the field's state; `relook` redraws the icons first.
@@ -1138,7 +1155,7 @@ fn exit() {
         close_for_good(hwnd);
     } else if switch_to(last, false, None) {
         // Not before the app has followed (TIMER_EXIT).
-        with(|app| app.exit_since = Some(Instant::now()));
+        with(|app| app.exiting = Some((last, Instant::now())));
         unsafe { SetTimer(Some(hwnd), TIMER_EXIT, EXIT_EVERY_MS, None) };
     } else {
         message(
@@ -1151,13 +1168,21 @@ fn exit() {
 fn close_for_good(hwnd: HWND) {
     sys::log("tray: exit chosen");
     sys::set_dword(EXITED, 1);
+    if sys::dword(EXITED) != Some(1) {
+        // The input method would not know to show its own button.
+        message("Chưa thoát được: Windows không cho ghi cài đặt.", MB_ICONWARNING);
+        return;
+    }
     let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
 /// Closes once the app types English: gone earlier, it could go on typing
 /// Vietnamese with no icon to turn that off.
 fn exit_when_off(hwnd: HWND) {
-    let Some((on, late)) = with(|app| (app.typing_on(), app.exit_since.is_none_or(|t| t.elapsed() >= EXIT_WAIT))) else {
+    let Some(Some((on, late))) = with(|app| {
+        // That app, also when the user has gone to another meanwhile.
+        app.exiting.map(|(window, since)| (app.typing_on_in(window), since.elapsed() >= EXIT_WAIT))
+    }) else {
         return;
     };
     if on && !late {

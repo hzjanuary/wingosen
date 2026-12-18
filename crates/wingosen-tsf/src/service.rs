@@ -5263,6 +5263,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if foreground.as_bool() {
                 // The icon may have come or gone while another app was in front.
                 self.fit_button();
+                crate::tray::tell_new();
                 let mut inner = self.inner.borrow_mut();
                 inner.word.reset();
                 inner.tail.reset();
