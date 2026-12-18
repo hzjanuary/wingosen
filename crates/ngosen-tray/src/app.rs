@@ -733,6 +733,10 @@ impl App {
         let on = state::shows_on(report, hkl);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.on = on;
+        if self.asked.is_some_and(|(window, want)| want == self.typing_on_in(window)) {
+            // It followed: what comes after is another switch.
+            self.asked = None;
+        }
         self.set_icon(on);
         self.tell_settings(0);
         if hkl != 0 && self.lock.give_back(on, hkl) {
