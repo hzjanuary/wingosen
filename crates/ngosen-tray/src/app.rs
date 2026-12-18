@@ -830,6 +830,9 @@ fn toggle() {
     let back = give_focus(last);
     let switched = if on { profiles::activate_other() } else { profiles::activate_ngosen().map(|_| None) };
     sys::log(&format!("tray: click, Ngo Sen was on {on}, app in front {back}, switched {switched:?}"));
+    if !back {
+        give_focus(last);
+    }
     // Off Ngo Sen, the session switch alone leaves an app that has Ngo Sen
     // active on it (Windows 11, measured 2026-12-17): the field typed in is
     // asked for the layout too, as a click on the language list does.
