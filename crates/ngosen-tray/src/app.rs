@@ -824,13 +824,12 @@ fn toggle() {
     }) else {
         return;
     };
+    // The app first, the keyboard after: switched while the taskbar is still in
+    // front, Windows brought another window up in place of the app's (Edge and
+    // a folder window, 2026-12-18).
+    let back = give_focus(last);
     let switched = if on { profiles::activate_other() } else { profiles::activate_ngosen().map(|_| None) };
-    sys::log(&format!("tray: click, Ngo Sen was on {on}, switched {switched:?}"));
-    if !last.0.is_null() {
-        unsafe {
-            let _ = SetForegroundWindow(last);
-        }
-    }
+    sys::log(&format!("tray: click, Ngo Sen was on {on}, app in front {back}, switched {switched:?}"));
     // Off Ngo Sen, the session switch alone leaves an app that has Ngo Sen
     // active on it (Windows 11, measured 2026-12-17): the field typed in is
     // asked for the layout too, as a click on the language list does.
@@ -850,6 +849,23 @@ fn toggle() {
         });
     }
     sys::trim_memory();
+}
+
+/// Brings the app back to the front and waits until it is there, which took 3
+/// to 6 ms; an app that does not answer is not waited for longer than this.
+fn give_focus(app: HWND) -> bool {
+    const WAIT: Duration = Duration::from_millis(300);
+    if app.0.is_null() || !unsafe { IsWindow(Some(app)) }.as_bool() || !unsafe { SetForegroundWindow(app) }.as_bool() {
+        return false;
+    }
+    let start = Instant::now();
+    while unsafe { GetForegroundWindow() } != app {
+        if start.elapsed() >= WAIT {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    true
 }
 
 /// Posts WM_INPUTLANGCHANGEREQUEST to the focused window of `top`'s thread
