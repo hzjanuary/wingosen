@@ -184,9 +184,10 @@ impl Lock {
         self.early = false;
     }
 
-    /// The unlock has settled: switches from here on are the user's.
-    pub fn settled(&mut self) {
-        self.owed = false;
+    /// The unlock has settled: switches from here on are the user's. Whether
+    /// Ngo Sen was still owed.
+    pub fn settled(&mut self) -> bool {
+        std::mem::take(&mut self.owed)
     }
 }
 
@@ -302,7 +303,8 @@ mod tests {
         // A second notice while locked: the first one's state stands.
         l.lock(false);
         assert!(l.unlock());
-        l.settled();
+        assert!(l.settled());
+        assert!(!l.settled());
         assert!(!l.give_back(false, 0x0409_0409));
         assert!(!l.unlock());
     }

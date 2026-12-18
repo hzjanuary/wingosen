@@ -65,6 +65,9 @@ const TIMER_RECHECK: usize = 2;
 const TIMER_RIVALS: usize = 3;
 const TIMER_PLACE: usize = 4;
 const TIMER_UNLOCK: usize = 6;
+const TIMER_WATCH_LOCK: usize = 7;
+const WATCH_LOCK_EVERY_MS: u32 = 5000;
+const WATCH_LOCK_TRIES: u32 = 24;
 /// How long after an unlock a switch to English is taken for Windows' own,
 /// which came 55 to 112 ms after it (Windows 11 VM, 2026-12-18).
 const UNLOCK_MS: u32 = 1000;
@@ -120,6 +123,8 @@ struct App {
     on_before_plain: bool,
     lock: Lock,
     unlocked_at: Instant,
+    /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
+    watch_tries: u32,
     warned: Vec<&'static str>,
     last_warn: Option<Instant>,
     last_scan: Instant,
@@ -200,6 +205,7 @@ pub fn main() {
             on_before_plain: false,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
+            watch_tries: 0,
             warned: Vec::new(),
             last_warn: None,
             last_scan: Instant::now(),
@@ -222,9 +228,6 @@ pub fn main() {
     sys::watch_settings(move || {
         let _ = unsafe { PostMessageW(Some(HWND(target as *mut _)), MSG_SETTINGS, WPARAM(0), LPARAM(0)) };
     });
-    if let Err(e) = unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } {
-        sys::log(&format!("tray: not told of locking: {e}"));
-    }
     sys::log(&format!("tray: started, windows 10 {win10}, hook {}", !hook.is_invalid()));
     if sys::plain_vietnamese_listed() {
         let started = sys::remove_plain_vietnamese();
@@ -232,6 +235,7 @@ pub fn main() {
     }
     with(|app| {
         app.add_icon();
+        app.watch_lock();
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
     });
@@ -338,13 +342,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         app.show(false);
                     });
                 }
+                TIMER_WATCH_LOCK => {
+                    with(|app| app.watch_lock());
+                }
                 TIMER_UNLOCK => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_UNLOCK);
                     }
                     with(|app| {
                         app.show(false);
-                        app.lock.settled();
+                        // Windows may also have gone to its own Vietnamese
+                        // keyboard, which the layout alone does not tell.
+                        if app.lock.settled() && app.shown.is_some_and(|(v, _)| !v) {
+                            let done = profiles::activate_ngosen();
+                            sys::log(&format!("tray: unlock settled without Ngo Sen, back to it: {done:?}"));
+                        }
                     });
                 }
                 TIMER_PLACE => {
@@ -597,7 +609,29 @@ impl App {
         }
     }
 
+    /// Asks to be told of locking. Refused while Windows' session service is
+    /// still starting, as it may be at sign-in: then asked again for a while.
+    fn watch_lock(&mut self) {
+        let Err(e) = (unsafe { WTSRegisterSessionNotification(self.hwnd, NOTIFY_FOR_THIS_SESSION) }) else {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_WATCH_LOCK);
+            }
+            return;
+        };
+        self.watch_tries += 1;
+        sys::log(&format!("tray: not told of locking, try {}: {e}", self.watch_tries));
+        unsafe {
+            if self.watch_tries < WATCH_LOCK_TRIES {
+                SetTimer(Some(self.hwnd), TIMER_WATCH_LOCK, WATCH_LOCK_EVERY_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_WATCH_LOCK);
+            }
+        }
+    }
+
     fn locked(&mut self) {
+        // Read again: a switch to English is not always reported.
+        self.show(false);
         let on = self.shown.is_some_and(|(v, _)| v);
         self.lock.lock(on);
         sys::log(&format!("tray: locked, Ngo Sen on {on}"));
