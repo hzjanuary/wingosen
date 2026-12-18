@@ -139,6 +139,8 @@ struct Before {
     app: HWND,
     on: bool,
     layout: u32,
+    /// With Ngo Sen still owed after an unlock, when it is.
+    lock: Lock,
 }
 
 struct App {
@@ -616,7 +618,7 @@ impl App {
     fn typing_on(&self) -> bool {
         let (tid, pid, hkl, _) = self.field();
         let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
-        state::shows_on(report, hkl)
+        types_ngosen(report, hkl)
     }
 
     /// Shows the field's state; `relook` redraws the icons first.
@@ -956,6 +958,13 @@ fn open_release(v: Version) {
 /// taskbar, the desktop, and the keyboard list Win+Space and Ctrl+Shift pop
 /// up on Windows 10. They take the front for a moment; the icon keeps showing
 /// the app the keys go back to.
+fn types_ngosen(report: Option<state::Report>, hkl: u32) -> bool {
+    // Without a report the layout alone says Ngo Sen, unless the user made the
+    // plain Vietnamese keyboard, which has the same one, the default.
+    state::shows_on(report, hkl)
+        && !(state::on_plain_vietnamese(report.map(|r| r.on), hkl) && sys::plain_vietnamese_default())
+}
+
 fn shell_window(hwnd: HWND) -> bool {
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
@@ -1031,7 +1040,7 @@ fn running_rivals() -> Vec<&'static str> {
 fn toggle() {
     let Some((last, on)) = with(|app| {
         // A second click puts back what was there, not what the icon said.
-        app.clicks.switched(Before { app: app.last_app, on: app.typing_on(), layout: app.field().2 });
+        app.clicks.switched(Before { app: app.last_app, on: app.typing_on(), layout: app.field().2, lock: app.lock });
         (app.last_app, app.shown.is_some_and(|(v, _)| v))
     }) else {
         return;
@@ -1051,6 +1060,7 @@ fn double_click(before: Option<Before>) {
     sys::log(&format!("tray: double-click, switched before {}, window may come to the front {allowed}", before.is_some()));
     if let Some(b) = before {
         switch_to(b.app, b.on, (!b.on).then_some(b.layout));
+        with(|app| app.lock = b.lock);
     }
     run_settings(&[]);
 }

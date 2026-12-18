@@ -118,7 +118,7 @@ pub fn leave_plain_for_ngosen(on_before: bool, report: Option<Report>) -> bool {
 /// Ngo Sen across a locked screen: Windows goes to English on unlock, with or
 /// without this program and also with Vietnamese first in the list (measured
 /// on Windows 11, 2026-12-18), so Ngo Sen is switched on again when it was on.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Lock {
     locked: bool,
     was_on: bool,
