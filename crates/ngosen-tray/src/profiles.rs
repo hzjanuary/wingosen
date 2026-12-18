@@ -40,8 +40,8 @@ pub fn activate_ngosen() -> Result<()> {
 /// Switches to the user's first keyboard in another language, US English
 /// first: the one Ctrl+Shift would reach. Gives its layout, for the caller
 /// to ask the app as well; None when there is none. `layout` is taken before
-/// those when it is in the list, Windows' own Vietnamese keyboard included,
-/// then an input method of its language: Windows tells no other program which
+/// those when it is in the list, then any keyboard of its language, another
+/// Vietnamese one included: Windows tells no other program which
 /// one an app uses, so with several the first is taken.
 pub fn activate_other(layout: Option<u32>) -> Result<Option<HKL>> {
     let mgr = manager()?;
@@ -57,12 +57,11 @@ pub fn activate_other(layout: Option<u32>) -> Result<Option<HKL>> {
         let wanted = |p: &TF_INPUTPROCESSORPROFILE| {
             p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && layout.is_some_and(|l| p.hkl.0 as usize as u32 == l)
         };
-        if p.dwFlags & TF_IPP_FLAG_ENABLED == 0 || (p.langid == LANG_VI && !wanted(&p)) {
+        let same_language = |p: &TF_INPUTPROCESSORPROFILE| layout.is_some_and(|l| l as u16 == p.langid);
+        if p.dwFlags & TF_IPP_FLAG_ENABLED == 0 || p.clsid == CLSID_NGOSEN || (p.langid == LANG_VI && !same_language(&p)) {
             continue;
         }
-        let rank = |p: &TF_INPUTPROCESSORPROFILE| {
-            (wanted(p), layout.is_some_and(|l| l as u16 == p.langid), p.langid == LANG_EN_US)
-        };
+        let rank = |p: &TF_INPUTPROCESSORPROFILE| (wanted(p), same_language(p), p.langid == LANG_EN_US);
         if best.as_ref().is_none_or(|b| rank(&p) > rank(b)) {
             best = Some(p);
         }
