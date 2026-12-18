@@ -60,6 +60,17 @@ impl Threads {
             .map(|(&t, e)| Report { on: e.on, own: t == tid })
     }
 
+    /// Lets go of a thread that ended with Ngo Sen still chosen, which is no
+    /// switch. Returns its process. When its report was the process's latest,
+    /// the older "off" ones it had outdated go with it.
+    pub fn forget(&mut self, tid: u32) -> Option<u32> {
+        let ended = self.map.remove(&tid)?;
+        if ended.on {
+            self.map.retain(|_, e| e.pid != ended.pid || e.on || e.seq > ended.seq);
+        }
+        Some(ended.pid)
+    }
+
     pub fn len(&self) -> usize {
         self.map.len()
     }
@@ -104,6 +115,87 @@ pub fn leave_plain_for_ngosen(on_before: bool, report: Option<Report>) -> bool {
     !(on_before && report.is_some_and(|r| !r.on))
 }
 
+/// Ngo Sen across a locked screen: Windows goes to English on unlock, with or
+/// without this program and also with Vietnamese first in the list (measured
+/// on Windows 11, 2026-12-18), so Ngo Sen is switched on again when it was on.
+#[derive(Default)]
+pub struct Lock {
+    locked: bool,
+    was_on: bool,
+    owed: bool,
+    /// Switched on once while the reports still said on.
+    early: bool,
+}
+
+impl Lock {
+    pub fn locked(&self) -> bool {
+        self.locked
+    }
+
+    /// Whether Windows' own switch is still waited for.
+    pub fn owed(&self) -> bool {
+        self.owed
+    }
+
+    pub fn lock(&mut self, on: bool) {
+        if !self.locked {
+            self.was_on = on;
+        }
+        self.locked = true;
+        self.owed = false;
+        self.early = false;
+    }
+
+    /// Whether Ngo Sen is to be switched on again should Windows turn it off.
+    pub fn unlock(&mut self) -> bool {
+        self.owed = self.locked && self.was_on;
+        self.locked = false;
+        self.owed
+    }
+
+    /// Told the field's state after the unlock: whether to switch Ngo Sen on.
+    /// Once it was reported off, so that a switch the user makes next stands.
+    /// Another thread's last "on" may be out of date, or the field's layout
+    /// behind it (both seen in Windows 11 Notepad): then it is switched on
+    /// too, and still owed until the field is seen on it.
+    pub fn give_back(&mut self, on: bool, hkl: u32) -> bool {
+        if (hkl & 0xFFFF) as u16 == LANG_VI {
+            if on && self.early {
+                self.owed = false;
+            }
+            return false;
+        }
+        if !self.owed {
+            return false;
+        }
+        if on {
+            return !std::mem::replace(&mut self.early, true);
+        }
+        self.owed = false;
+        true
+    }
+
+    /// The app in front just reported Ngo Sen on: an early switch arrived,
+    /// also when the field's layout still lags behind.
+    pub fn reported_on(&mut self) {
+        if self.early {
+            self.owed = false;
+        }
+    }
+
+    /// Ngo Sen could not be switched on: the next look tries again.
+    pub fn not_given(&mut self) {
+        self.owed = true;
+        self.early = false;
+    }
+
+    /// The unlock has settled: switches from here on are the user's. Whether
+    /// Ngo Sen was still owed.
+    pub fn settled(&mut self) -> bool {
+        std::mem::take(&mut self.owed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +223,95 @@ mod tests {
         t.retain(|tid| tid == 2);
         assert_eq!(t.len(), 1);
         assert_eq!(t.lookup(1, 0), None);
+    }
+
+    #[test]
+    fn ended_thread_is_no_switch() {
+        let mut t = Threads::default();
+        t.set(10, 1, true);
+        t.set(11, 1, true);
+        assert_eq!(t.forget(11), Some(1));
+        assert_eq!(t.latest(10, 1), Some(Report { on: true, own: true }));
+        assert_eq!(t.forget(11), None);
+        // An older "off" does not come back with the newer "on" gone.
+        t.set(10, 1, false);
+        t.set(20, 2, false);
+        t.set(12, 1, true);
+        t.forget(12);
+        assert_eq!(t.latest(10, 1), None);
+        assert_eq!(t.lookup(20, 2), Some(false));
+        // A newer one stands.
+        t.set(12, 1, true);
+        t.set(10, 1, false);
+        t.forget(12);
+        assert_eq!(t.lookup(10, 1), Some(false));
+    }
+
+    #[test]
+    fn lock_gives_ngosen_back_once() {
+        let mut l = Lock::default();
+        l.lock(true);
+        assert!(l.locked());
+        assert!(l.unlock());
+        // Seen before Windows changes the keyboard, then after.
+        assert!(!l.give_back(true, HKL_PLAIN));
+        assert!(l.give_back(false, 0x0409_0409));
+        assert!(!l.give_back(false, 0x0409_0409));
+    }
+
+    #[test]
+    fn lock_owes_after_an_early_switch_until_seen() {
+        let mut l = Lock::default();
+        l.lock(true);
+        assert!(l.unlock());
+        assert!(l.give_back(true, 0x0409_0409));
+        assert!(!l.give_back(true, 0x0409_0409));
+        assert!(l.give_back(false, 0x0409_0409));
+        assert!(!l.give_back(false, 0x0409_0409));
+        // Seen on it: the next switch is the user's.
+        l.lock(true);
+        assert!(l.unlock());
+        assert!(l.give_back(true, 0x0409_0409));
+        assert!(!l.give_back(true, HKL_PLAIN));
+        assert!(!l.give_back(false, 0x0409_0409));
+    }
+
+    #[test]
+    fn lock_settles_on_a_fresh_report() {
+        let mut l = Lock::default();
+        l.lock(true);
+        assert!(l.unlock());
+        // No switch was made yet: the report says nothing about one.
+        l.reported_on();
+        assert!(l.give_back(true, 0x0409_0409));
+        l.reported_on();
+        assert!(!l.give_back(false, 0x0409_0409));
+    }
+
+    #[test]
+    fn lock_tries_again_after_a_failure() {
+        let mut l = Lock::default();
+        l.lock(true);
+        assert!(l.unlock());
+        assert!(l.give_back(false, 0x0409_0409));
+        l.not_given();
+        assert!(l.give_back(false, 0x0409_0409));
+    }
+
+    #[test]
+    fn lock_leaves_english_and_later_switches_alone() {
+        let mut l = Lock::default();
+        l.lock(false);
+        assert!(!l.unlock());
+        assert!(!l.give_back(false, 0x0409_0409));
+        l.lock(true);
+        // A second notice while locked: the first one's state stands.
+        l.lock(false);
+        assert!(l.unlock());
+        assert!(l.settled());
+        assert!(!l.settled());
+        assert!(!l.give_back(false, 0x0409_0409));
+        assert!(!l.unlock());
     }
 
     #[test]
