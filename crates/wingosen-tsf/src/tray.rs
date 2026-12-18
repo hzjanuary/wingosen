@@ -29,6 +29,11 @@ fn window() -> Option<HWND> {
     unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())
 }
 
+/// Whether the program is there to show its icon.
+pub fn running() -> bool {
+    window().is_some()
+}
+
 /// Asks the program to save the typing log; false when it is not running or
 /// the message is refused.
 pub fn ask_to_save_log() -> bool {

@@ -69,6 +69,8 @@ const MSG_SETTINGS: u32 = WM_APP + 2;
 /// From the `--check-update` copy: wParam major << 16 | minor, lParam
 /// patch + 1; both 0 when the check failed.
 const MSG_UPDATE: u32 = WM_APP + 3;
+/// To itself: the icon moved to or from Windows 10's taskbar.
+const MSG_PLACED: u32 = WM_APP + 4;
 const ICON_ID: u32 = 1;
 /// NIN_SELECT with NINF_KEY: Space or Enter on the focused icon.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
@@ -429,6 +431,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with(|app| app.reported(wparam.0 as u32, lparam.0 != 0));
             LRESULT(0)
         }
+        MSG_PLACED => {
+            sys::log(&format!("tray: apps told of the icon's place {:?}", profiles::tell_apps()));
+            LRESULT(0)
+        }
         MSG_ENDED => {
             with(|app| app.ended(wparam.0 as u32));
             LRESULT(0)
@@ -694,6 +700,9 @@ impl App {
         if sys::dword(ON_TASKBAR).unwrap_or(0) != shown {
             sys::set_dword(ON_TASKBAR, shown);
             sys::log(&format!("tray: icon on the taskbar {shown}, at {icon:?}"));
+            // An app that had the focus first read the old value. Told later:
+            // it may call back into this program.
+            let _ = unsafe { PostMessageW(Some(self.hwnd), MSG_PLACED, WPARAM(0), LPARAM(0)) };
         }
     }
 
@@ -1205,8 +1214,10 @@ fn running_rivals() -> Vec<&'static str> {
 /// typed in last, which then gets the focus back.
 fn toggle() {
     let Some((last, on)) = with(|app| {
-        // A second click puts back what was there, not what the icon said.
-        app.clicks.switched(Before { app: app.last_app, on: app.typing_on(), layout: app.field().2, lock: app.lock });
+        // A second click puts back what was there, not what the icon said; and
+        // while an earlier double-click still waits, what was there before it.
+        let now = Before { app: app.last_app, on: app.typing_on(), layout: app.field().2, lock: app.lock };
+        app.clicks.switched(app.back.take().and_then(|(before, _)| before).unwrap_or(now));
         (app.last_app, app.shown.is_some_and(|(v, _)| v))
     }) else {
         return;
@@ -1218,13 +1229,15 @@ fn toggle() {
 /// settings window starts, and Windows then refuses it to that window: this
 /// program holds the front until the window has it. Only then is the keyboard
 /// put back, for the whole session: the app follows when the user returns.
+/// A third keyboard picked with Win+Space while the window opens is undone too.
 fn keep_front(before: Option<Before>) {
     let Some(hwnd) = with(|app| app.hwnd) else { return };
     let front = unsafe { SetForegroundWindow(hwnd) }.as_bool();
     let allowed = unsafe { AllowSetForegroundWindow(ASFW_ANY) }.is_ok();
     sys::log(&format!("tray: double-click, switched before {}, front held {front}, window may come to the front {allowed}", before.is_some()));
-    run_settings(&[]);
-    with(|app| app.back = Some((before, Instant::now())));
+    // Not started: nothing to wait for.
+    let since = if run_settings(&[]) { Some(Instant::now()) } else { Instant::now().checked_sub(BACK_WAIT) };
+    with(|app| app.back = Some((before, since.unwrap_or_else(Instant::now))));
     unsafe { SetTimer(Some(hwnd), TIMER_BACK, BACK_EVERY_MS, None) };
 }
 
@@ -1526,15 +1539,15 @@ fn select(id: usize) {
             ),
             MB_ICONINFORMATION,
         ),
-        MENU_SETTINGS => run_settings(&[]),
+        MENU_SETTINGS => { run_settings(&[]); }
         MENU_SAVE_LOG => save_log_soon(),
         MENU_EXIT => exit(),
         // The settings app flips it: two quick clicks give two flips.
-        MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
-        MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
-        MENU_RESTORE => run_settings(&["--menu-toggle", "AutoNonVnRestore"]),
-        MENU_DICTIONARY => run_settings(&["--menu-toggle", "EnableDictionary"]),
-        MENU_CAP_MACROS => run_settings(&["--menu-toggle", "CapitalizeMacros"]),
+        MENU_MACROS => { run_settings(&["--menu-toggle", "Macros"]); }
+        MENU_CAPITALS => { run_settings(&["--menu-toggle", "Capitals"]); }
+        MENU_RESTORE => { run_settings(&["--menu-toggle", "AutoNonVnRestore"]); }
+        MENU_DICTIONARY => { run_settings(&["--menu-toggle", "EnableDictionary"]); }
+        MENU_CAP_MACROS => { run_settings(&["--menu-toggle", "CapitalizeMacros"]); }
         id if id >= MENU_CHARSET => {
             if let Some(name) = wingosen_typing::OUTPUT_CHARSETS.get(id - MENU_CHARSET) {
                 run_settings(&["--menu-set", "OutputCharset", name]);
@@ -1605,14 +1618,16 @@ fn message(text: &str, icon: MESSAGEBOX_STYLE) {
 /// Starts the settings window installed beside this program, with the
 /// same arguments the DLL's menu passes: it saves the setting and tells
 /// every app to read it again.
-fn run_settings(args: &[&str]) {
+fn run_settings(args: &[&str]) -> bool {
     let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("NgoSen.Settings.exe")));
     let Some(exe) = exe.filter(|e| e.exists()) else {
         message("Không tìm thấy chương trình Cài đặt của Ngó Sen. Hãy cài lại Ngó Sen.", MB_ICONWARNING);
-        return;
+        return false;
     };
-    if let Err(e) = std::process::Command::new(&exe).args(args).spawn() {
+    let started = std::process::Command::new(&exe).args(args).spawn();
+    if let Err(e) = &started {
         sys::log(&format!("tray: settings window did not start: {e}"));
         message("Không mở được cửa sổ Cài đặt của Ngó Sen.", MB_ICONWARNING);
     }
+    started.is_ok()
 }
