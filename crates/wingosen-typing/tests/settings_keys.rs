@@ -237,6 +237,10 @@ fn the_guess_page_reads_and_writes_what_the_input_method_does() {
     let learned = include_str!("../../../settings/Learned.cs");
     assert!(lib.contains("extern \"system\" fn NgoSenForgetLearned() -> i32"));
     assert!(learned.contains("\"NgoSenForgetLearned\""));
+    assert!(lib.contains("extern \"system\" fn NgoSenLearnedWords(out: *mut u16, cap: i32) -> i32"));
+    assert!(learned.contains("\"NgoSenLearnedWords\""));
+    assert!(lib.contains("extern \"system\" fn NgoSenForgetWord(text: *const u16, len: i32) -> i32"));
+    assert!(learned.contains("\"NgoSenForgetWord\""));
 }
 
 #[test]

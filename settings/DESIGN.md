@@ -96,7 +96,12 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   closed expander "Học thế nào, lưu ở đâu" with what is kept, when and where. Then Gõ thử. The
   switches read as the input method does: only 1 turns marks on, only 0 turns fixing or learning
   off. "Quên hết…" asks first and has no Undo: it calls the installed input method's DLL
-  (`NgoSenForgetLearned`), so the window never writes the learned files itself.
+  (`NgoSenForgetLearned`), so the window never writes the learned files itself. Above it, "Chữ mới đã
+  học": how many learned words the guessing table lacks, and "Xem", which opens a search box and the
+  words in Vietnamese order, each with "Quên" (`NgoSenLearnedWords`, `NgoSenForgetWord`, off the UI
+  thread). Closed at first, as the words show what was typed. Counts are not shown: they fade, so they
+  are not how often a word was typed. Forgetting one word asks nothing and has no Undo: typed on, the
+  word is learned again. Focus then goes to the row that took its place.
 - An action that cannot be undone asks first in a dialog: the question as the title, one line on
   what it changes and that it cannot be undone, the action as a red primary button named with the
   same words, and Huỷ. Afterwards a note says it is done, without Undo.

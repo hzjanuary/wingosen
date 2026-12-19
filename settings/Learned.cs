@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 
@@ -9,10 +11,18 @@ namespace NgoSen.Settings
     /// follows the same locking and marking every app reads.
     static class Learned
     {
-        public enum Result { Done, Failed, NotInstalled }
+        /// OldBuild: the installed input method is from before the function.
+        /// Elevated: this window runs as administrator, which leaves the files alone.
+        public enum Result { Done, Failed, NotInstalled, OldBuild, NotThere, Elevated }
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         delegate int ForgetFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate int WordsFn([Out] char[] output, int capacity);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate int ForgetWordFn([In] char[] word, int length);
 
         /// Makes the folder the input method writes into. Only the installer
         /// made it, for the account that ran it; apps never make it, as one a
@@ -32,6 +42,48 @@ namespace NgoSen.Settings
             // A build from before this window.
             if (forget == null) return Result.Failed;
             return forget() == 0 ? Result.Done : Result.Failed;
+        }
+
+        /// The learned words the guessing table lacks, with how often each
+        /// counts. Opens the files and waits for their lock: call it off the
+        /// UI thread.
+        public static Result Words(out List<KeyValuePair<string, ulong>> words)
+        {
+            words = new List<KeyValuePair<string, ulong>>();
+            if (!InputMethodDll.Installed) return Result.NotInstalled;
+            var list = InputMethodDll.Proc<WordsFn>("NgoSenLearnedWords");
+            if (list == null) return Result.OldBuild;
+            var buffer = new char[8192];
+            var n = list(buffer, buffer.Length);
+            // An app may learn more between the two calls.
+            for (int again = 0; n > buffer.Length && again < 3; again++)
+            {
+                buffer = new char[n + 1024];
+                n = list(buffer, buffer.Length);
+            }
+            if (n < 0 || n > buffer.Length) return Result.Failed;
+            foreach (var line in new string(buffer, 0, n).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var tab = line.IndexOf('\t');
+                if (tab > 0 && ulong.TryParse(line.Substring(tab + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+                    words.Add(new KeyValuePair<string, ulong>(line.Substring(0, tab), count));
+            }
+            return Result.Done;
+        }
+
+        /// Forgets one word. Waits as `Words` does.
+        public static Result ForgetWord(string word)
+        {
+            if (!InputMethodDll.Installed) return Result.NotInstalled;
+            var forget = InputMethodDll.Proc<ForgetWordFn>("NgoSenForgetWord");
+            if (forget == null) return Result.OldBuild;
+            switch (forget(word.ToCharArray(), word.Length))
+            {
+                case 0: return Result.Done;
+                case 3: return Result.NotThere;
+                case 4: return Result.Elevated;
+                default: return Result.Failed;
+            }
         }
     }
 }

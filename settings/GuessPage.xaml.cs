@@ -1,8 +1,11 @@
-using System.IO;
+using System;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace NgoSen.Settings
 {
@@ -32,6 +35,7 @@ namespace NgoSen.Settings
                 ?? Keep.Items[1];
             ShowLearn();
             loading = false;
+            _ = ReadWords();
         }
 
         public void SetNarrow(bool narrow) => Pages.Fit(Body, narrow);
@@ -72,6 +76,111 @@ namespace NgoSen.Settings
                 Pages.Save(this, "KeepAfter", (string)item.Tag, "Giữ chữ như đã gõ khi trả về");
         }
 
+        public sealed class WordRow
+        {
+            public WordRow(string word) { Word = word; }
+            public string Word { get; }
+            public string ForgetName => $"Quên “{Word}”";
+        }
+
+        // In Vietnamese order: by code, đ and accented letters come after z.
+        static readonly StringComparer Vietnamese = StringComparer.Create(CultureInfo.GetCultureInfo("vi-VN"), true);
+
+        string[] words = new string[0];
+        // The last read asked for: an older one ending later is dropped.
+        int reading;
+
+        /// Reads the learned words on another thread, and shows them.
+        async Task ReadWords()
+        {
+            var mine = ++reading;
+            var (result, found) = await Task.Run(() =>
+            {
+                var r = Learned.Words(out var list);
+                return (r, list);
+            });
+            if (mine != reading) return;
+            words = found.Select(w => w.Key).OrderBy(w => w, Vietnamese).ToArray();
+            WordsLine.Text = result switch
+            {
+                Learned.Result.Done => words.Length == 0 ? "Chưa học chữ mới nào." : $"Đã học {words.Length:N0} chữ mới.",
+                Learned.Result.NotInstalled => "Chưa thấy Ngó Sen được cài trên máy này.",
+                Learned.Result.OldBuild => "Bộ gõ đang cài là bản cũ nên chưa xem được. Cài bản mới rồi mở lại cửa sổ này.",
+                _ => "Chưa đọc được những chữ đã học. Mở lại trang này để thử lại.",
+            };
+            ShowWords.IsEnabled = words.Length > 0;
+            if (words.Length == 0) OpenWords(false);
+            ShowFound();
+        }
+
+        void OpenWords(bool open)
+        {
+            WordsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            ShowWords.Content = open ? "Ẩn" : "Xem";
+            AutomationProperties.SetName(ShowWords, open ? "Ẩn chữ mới đã học" : "Xem chữ mới đã học");
+            if (!open) FindWord.Text = "";
+        }
+
+        void ShowFound()
+        {
+            var wanted = FindWord.Text.Trim();
+            // As typed, whatever its capitals and however its marks are written.
+            try { wanted = wanted.Normalize(); }
+            catch (ArgumentException) { }
+            var found = words.Where(w => w.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0);
+            WordList.ItemsSource = found.Select(w => new WordRow(w)).ToArray();
+            NoneFound.Visibility = WordList.Items.Count == 0 && words.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void OnShowWords(object sender, RoutedEventArgs e) => OpenWords(WordsPanel.Visibility != Visibility.Visible);
+
+        void OnFindWord(object sender, TextChangedEventArgs e) => ShowFound();
+
+        void OnFindWordKey(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape || FindWord.Text.Length == 0) return;
+            FindWord.Text = "";
+            e.Handled = true;
+        }
+
+        void OnWordsWheel(object sender, MouseWheelEventArgs e) => Pages.PassWheel(WordList, e);
+
+        // No question first: the word is learned again if it is typed on.
+        async void OnForgetWord(object sender, RoutedEventArgs e)
+        {
+            if (((FrameworkElement)sender).DataContext is not WordRow row) return;
+            var at = WordList.Items.IndexOf(row);
+            // One at a time, so the rows stay where they are until this one goes.
+            WordList.IsEnabled = false;
+            var result = await Task.Run(() => Learned.ForgetWord(row.Word));
+            WordList.IsEnabled = true;
+            if (result == Learned.Result.Done) Tsf.NotifySettingsChanged();
+            await ReadWords();
+            FocusRow(at);
+            if (result == Learned.Result.Done) MainWindow.ShowNote($"Đã quên “{row.Word}”.");
+            // Forgotten or faded meanwhile in an app: gone, as was asked.
+            else if (result == Learned.Result.NotThere) MainWindow.ShowNote($"“{row.Word}” không còn trong những chữ đã học.");
+            else if (result == Learned.Result.Elevated) MainWindow.ShowError("Không quên được khi cửa sổ này chạy bằng quyền quản trị. Đóng lại rồi mở Ngó Sen từ menu Start.");
+            else if (result == Learned.Result.OldBuild) MainWindow.ShowError("Bộ gõ đang cài là bản cũ. Cài bản mới rồi thử lại.");
+            else MainWindow.ShowError($"Không quên được “{row.Word}”: tệp đang bận hoặc không ghi được. Thử lại sau.");
+        }
+
+        // The button pressed went with its row: focus goes to the row now in
+        // its place, or out of the list when it was the last.
+        void FocusRow(int at)
+        {
+            if (!IsVisible) return;
+            if (WordList.Items.Count == 0)
+            {
+                if (WordsPanel.Visibility == Visibility.Visible) FindWord.Focus();
+                else Forget.Focus();
+                return;
+            }
+            WordList.UpdateLayout();
+            var row = WordList.ItemContainerGenerator.ContainerFromIndex(Math.Min(at, WordList.Items.Count - 1)) as FrameworkElement;
+            if (row == null || !row.MoveFocus(new TraversalRequest(FocusNavigationDirection.First))) FindWord.Focus();
+        }
+
         async void OnForget(object sender, RoutedEventArgs e)
         {
             var ask = new Wpf.Ui.Controls.MessageBox
@@ -96,6 +205,7 @@ namespace NgoSen.Settings
             // Apps already open read the files again now, not at their next
             // focus change.
             if (result == Learned.Result.Done) Tsf.NotifySettingsChanged();
+            _ = ReadWords();
             if (result == Learned.Result.Done) MainWindow.ShowNote("Đã quên hết những gì Đoán dấu đã học.");
             else if (result == Learned.Result.NotInstalled) MainWindow.ShowError("Không quên được: chưa thấy Ngó Sen được cài trên máy này.");
             else MainWindow.ShowError("Không quên hết được. Thử lại sau, hoặc gửi “Chép thông tin máy” ở trang Kiểm tra máy.");

@@ -173,7 +173,17 @@ unsafe extern "system" fn NgoSenConvertText(text: *const u16, len: i32, out: *mu
         config::log("convert: not converted");
         return -2;
     };
-    let units: Vec<u16> = converted.encode_utf16().collect();
+    // SAFETY: the caller passes `cap` writable units.
+    unsafe { give(&converted, out, cap) }
+}
+
+/// Writes `text` to the caller's buffer when it fits, and returns its length
+/// in UTF-16 units; -2 for a text too long to say.
+///
+/// # Safety
+/// `out` points to `cap` writable units.
+unsafe fn give(text: &str, out: *mut u16, cap: usize) -> i32 {
+    let units: Vec<u16> = text.encode_utf16().collect();
     let Ok(n) = i32::try_from(units.len()) else {
         return -2;
     };
@@ -182,6 +192,73 @@ unsafe extern "system" fn NgoSenConvertText(text: *const u16, len: i32, out: *mu
         unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), out, units.len()) };
     }
     n
+}
+
+/// Called by the settings window: the learned words the table lacks, one
+/// line each, the word, a tab and its count. Returns and writes as
+/// `NgoSenConvertText` does; -2 when they could not be read. It opens the
+/// files and waits for their lock: called off the window's UI thread.
+///
+/// # Safety
+/// `out` points to `cap` writable units.
+#[unsafe(no_mangle)]
+unsafe extern "system" fn NgoSenLearnedWords(out: *mut u16, cap: i32) -> i32 {
+    let Ok(cap) = usize::try_from(cap) else {
+        return -1;
+    };
+    if out.is_null() && cap > 0 {
+        return -1;
+    }
+    match catch_unwind(|| table::store_files().and_then(wingosen_typing::new_words)) {
+        // SAFETY: the caller passes `cap` writable units.
+        Ok(Ok(words)) => unsafe { give(&words, out, cap) },
+        Ok(Err(e)) => {
+            config::log(&format!("learned: not listed: {e}"));
+            -2
+        }
+        Err(_) => {
+            config::log("panic in NgoSenLearnedWords");
+            -2
+        }
+    }
+}
+
+/// Called by the settings window: forgets the learned word of `len` UTF-16
+/// units at `text`. 0 when done, 1 when it could not be (the log says why,
+/// never which word), 2 on a panic, 3 when the word was not there, 4 in a
+/// window run as administrator, which leaves the user's files alone, -1 for
+/// bad arguments. Called off the UI thread, as `NgoSenLearnedWords`.
+///
+/// # Safety
+/// `text` points to `len` readable units.
+#[unsafe(no_mangle)]
+unsafe extern "system" fn NgoSenForgetWord(text: *const u16, len: i32) -> i32 {
+    let Ok(len) = usize::try_from(len) else {
+        return -1;
+    };
+    if text.is_null() || len == 0 {
+        return -1;
+    }
+    // SAFETY: the caller passes `len` readable units.
+    let word = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
+    if langbar::elevated() {
+        return 4;
+    }
+    match catch_unwind(|| wingosen_typing::forget_word(table::store_files()?, &word)) {
+        Ok(Ok(true)) => {
+            config::log("learned: one word forgotten on request");
+            0
+        }
+        Ok(Ok(false)) => 3,
+        Ok(Err(e)) => {
+            config::log(&format!("learned: word not forgotten: {e}"));
+            1
+        }
+        Err(_) => {
+            config::log("panic in NgoSenForgetWord");
+            2
+        }
+    }
 }
 
 fn to_hresult(r: Result<()>) -> HRESULT {
