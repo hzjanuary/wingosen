@@ -91,7 +91,8 @@ namespace NgoSen.Settings
         int reading;
 
         /// Reads the learned words on another thread, and shows them.
-        async Task ReadWords()
+        /// `forgotten`: the row a button forgot, which takes that button away.
+        async Task ReadWords(int forgotten = -1)
         {
             var mine = ++reading;
             var (result, found) = await Task.Run(() =>
@@ -106,11 +107,15 @@ namespace NgoSen.Settings
                 Learned.Result.Done => words.Length == 0 ? "Chưa học chữ mới nào." : $"Đã học {words.Length:N0} chữ mới.",
                 Learned.Result.NotInstalled => "Chưa thấy Ngó Sen được cài trên máy này.",
                 Learned.Result.OldBuild => "Bộ gõ đang cài là bản cũ nên chưa xem được. Cài bản mới rồi mở lại cửa sổ này.",
+                Learned.Result.Elevated => "Chưa xem được khi cửa sổ này chạy bằng quyền quản trị. Đóng lại rồi mở Ngó Sen từ menu Start.",
                 _ => "Chưa đọc được những chữ đã học. Mở lại trang này để thử lại.",
             };
+            // Not when the user went elsewhere while the files were busy.
+            var refocus = forgotten >= 0 && WordList.IsKeyboardFocusWithin;
             ShowWords.IsEnabled = words.Length > 0;
             if (words.Length == 0) OpenWords(false);
             ShowFound();
+            if (refocus) FocusRow(forgotten);
         }
 
         void OpenWords(bool open)
@@ -145,18 +150,20 @@ namespace NgoSen.Settings
 
         void OnWordsWheel(object sender, MouseWheelEventArgs e) => Pages.PassWheel(WordList, e);
 
+        bool forgetting;
+
         // No question first: the word is learned again if it is typed on.
         async void OnForgetWord(object sender, RoutedEventArgs e)
         {
-            if (((FrameworkElement)sender).DataContext is not WordRow row) return;
+            if (forgetting || ((FrameworkElement)sender).DataContext is not WordRow row) return;
             var at = WordList.Items.IndexOf(row);
-            // One at a time, so the rows stay where they are until this one goes.
-            WordList.IsEnabled = false;
+            // One at a time. The list is not disabled meanwhile: that would
+            // take the focus from the button.
+            forgetting = true;
             var result = await Task.Run(() => Learned.ForgetWord(row.Word));
-            WordList.IsEnabled = true;
             if (result == Learned.Result.Done) Tsf.NotifySettingsChanged();
-            await ReadWords();
-            FocusRow(at);
+            await ReadWords(at);
+            forgetting = false;
             if (result == Learned.Result.Done) MainWindow.ShowNote($"Đã quên “{row.Word}”.");
             // Forgotten or faded meanwhile in an app: gone, as was asked.
             else if (result == Learned.Result.NotThere) MainWindow.ShowNote($"“{row.Word}” không còn trong những chữ đã học.");
@@ -169,7 +176,6 @@ namespace NgoSen.Settings
         // its place, or out of the list when it was the last.
         void FocusRow(int at)
         {
-            if (!IsVisible) return;
             if (WordList.Items.Count == 0)
             {
                 if (WordsPanel.Visibility == Visibility.Visible) FindWord.Focus();

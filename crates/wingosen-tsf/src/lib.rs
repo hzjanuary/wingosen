@@ -196,8 +196,10 @@ unsafe fn give(text: &str, out: *mut u16, cap: usize) -> i32 {
 
 /// Called by the settings window: the learned words the table lacks, one
 /// line each, the word, a tab and its count. Returns and writes as
-/// `NgoSenConvertText` does; -2 when they could not be read. It opens the
-/// files and waits for their lock: called off the window's UI thread.
+/// `NgoSenConvertText` does; -2 when they could not be read, -3 in a window
+/// run as administrator: opening the files may finish a forget another app
+/// began, which writes. It waits for the files' lock: called off the
+/// window's UI thread.
 ///
 /// # Safety
 /// `out` points to `cap` writable units.
@@ -208,6 +210,9 @@ unsafe extern "system" fn NgoSenLearnedWords(out: *mut u16, cap: i32) -> i32 {
     };
     if out.is_null() && cap > 0 {
         return -1;
+    }
+    if langbar::elevated() {
+        return -3;
     }
     match catch_unwind(|| table::store_files().and_then(wingosen_typing::new_words)) {
         // SAFETY: the caller passes `cap` writable units.

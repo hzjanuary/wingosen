@@ -61,6 +61,7 @@ namespace NgoSen.Settings
                 buffer = new char[n + 1024];
                 n = list(buffer, buffer.Length);
             }
+            if (n == -3) return Result.Elevated;
             if (n < 0 || n > buffer.Length) return Result.Failed;
             foreach (var line in new string(buffer, 0, n).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
