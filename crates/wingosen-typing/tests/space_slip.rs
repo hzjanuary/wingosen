@@ -604,6 +604,35 @@ fn my_words_are_never_fixed() {
 }
 
 #[test]
+fn my_accented_words_are_never_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let words = [
+        ("đrăng", "ddrawng"),
+        ("knông", "knoong"),
+        ("phmí", "phmis"),
+        ("tbông", "tboong"),
+        ("nhgĩa", "nhgiax"),
+        ("trờii", "trowfii"),
+        ("hôngg", "hoongg"),
+        ("đắk", "ddawsk"),
+        ("krông", "kroong"),
+        ("roé", "roes"),
+    ];
+    let mut wrong = Vec::new();
+    for (word, keys) in words {
+        set_dictionary_words(&[word.to_string()]);
+        for (before, shown) in [("", ""), ("owr ", "ở ")] {
+            let got = typed_with(GuessOptions::default(), true, 0, &format!("{before}{keys} "));
+            if got != format!("{shown}{word} ") {
+                wrong.push(format!("{before}{keys}: {got}"));
+            }
+        }
+    }
+    set_dictionary_words(&[]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
 fn my_words_keep_the_letter_a_slipped_tone_key_shares() {
     let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let cases = [
