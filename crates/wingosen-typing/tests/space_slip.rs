@@ -614,6 +614,8 @@ fn my_words_keep_the_letter_a_slipped_tone_key_shares() {
         ("figma", "hieeu figma ", "hiều figma "),
         ("jira", "hieeu jira ", "hiệu jira "),
         ("roé", "hieeu roes ", "hiểu roé "),
+        // The key alone still goes back.
+        ("sao", "truowc s ", "trước "),
     ];
     let mut wrong = Vec::new();
     for chat in [false, true] {
