@@ -614,8 +614,6 @@ fn my_words_keep_the_letter_a_slipped_tone_key_shares() {
         ("figma", "hieeu figma ", "hiều figma "),
         ("jira", "hieeu jira ", "hiệu jira "),
         ("roé", "hieeu roes ", "hiểu roé "),
-        // The key alone still goes back.
-        ("sao", "truowc s ", "trước "),
     ];
     let mut wrong = Vec::new();
     for chat in [false, true] {
@@ -625,6 +623,11 @@ fn my_words_keep_the_letter_a_slipped_tone_key_shares() {
             if got != want {
                 wrong.push(format!("chat {chat}, {keys}: {got}"));
             }
+        }
+        // A key alone types as without the list; with chat words on, "s" is one.
+        let got = typed_full(GuessOptions::default(), true, 0, chat, "truowc s ");
+        if got != if chat { "truowc s " } else { "trước  " } {
+            wrong.push(format!("chat {chat}, s alone: {got}"));
         }
     }
     set_dictionary_words(&[]);
