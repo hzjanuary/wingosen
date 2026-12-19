@@ -574,6 +574,35 @@ fn a_mistyped_word_the_table_holds_is_fixed() {
 }
 
 #[test]
+fn my_words_are_never_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mine = ["tbong", "mihn", "hcung", "nhugn", "frong", "roé", "conf"];
+    set_dictionary_words(&mine.map(String::from));
+    let typed = |marks, keys| typed_with(GuessOptions { marks, ..GuessOptions::default() }, true, 0, keys);
+    let cases = [
+        ("tbong ", "tbong "),
+        ("Tbong ", "Tbong "),
+        ("owr tbong ", "ở tbong "),
+        ("tbong, ", "tbong, "),
+        ("mihn ", "mihn "),
+        ("owr mihn ", "ở mihn "),
+        ("hcung ", "hcung "),
+        ("owr nhugn ", "ở nhugn "),
+        ("frong ", "frong "),
+        ("roes ", "roé "),
+        // Keys that spell a Vietnamese word still type it.
+        ("conf ", "còn "),
+        // Other slips are still fixed.
+        ("xem phmi ", "xem phim "),
+    ];
+    let got: Vec<_> = cases.iter().flat_map(|(keys, _)| [typed(false, *keys), typed(true, *keys)]).collect();
+    set_dictionary_words(&[]);
+    let want: Vec<_> = cases.iter().flat_map(|(_, w)| [w.to_string(), w.to_string()]).collect();
+    assert_eq!(got, want);
+    assert_eq!(typed(false, "tbong "), "thong ");
+}
+
+#[test]
 fn a_word_added_to_the_dictionary_is_not_fixed() {
     let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_dictionary_words(&["cso".to_string()]);

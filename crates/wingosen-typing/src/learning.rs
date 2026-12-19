@@ -491,6 +491,17 @@ mod tests {
     }
 
     #[test]
+    fn forgetting_a_word_stops_keeping_it_as_typed() {
+        // A word put back with Backspace is learned and kept as typed.
+        let (files, dir) = learned_files("kept", "timsen-personal 1\n1\t1\ttbong\n");
+        let kept = dir.join("learned-diacritics.kept");
+        std::fs::write(&kept, "ngosen-kept 1\nmihn\ntbong\n").unwrap();
+        assert_eq!(forget_word(files(), "tbong"), Ok(true));
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "ngosen-kept 1\nmihn\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn nothing_learned_yet_is_an_empty_list() {
         let (files, dir) = learned_files("empty", "");
         std::fs::remove_file(dir.join("learned-diacritics")).unwrap();
