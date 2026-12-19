@@ -25,7 +25,7 @@
               <TextBlock x:Name="SummaryHelp" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
                          Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             </StackPanel>
-            <ui:Button Grid.Column="1" Content="Kiểm tra lại" Margin="16,0,0,0" Click="OnRecheck"
+            <ui:Button x:Name="Recheck" Grid.Column="1" Content="Kiểm tra lại" Margin="16,0,0,0" Click="OnRecheck"
                        Icon="{ui:SymbolIcon ArrowSync24}" />
           </Grid>
           <ItemsControl x:Name="Rows" Focusable="False">
@@ -35,6 +35,7 @@
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                   </Grid.ColumnDefinitions>
                   <!-- Dynamic: the colours follow a theme change while the page is open. -->
                   <ui:SymbolIcon Symbol="{Binding Symbol}" Filled="True" FontSize="20" Margin="0,0,12,0" VerticalAlignment="Top">
@@ -54,6 +55,9 @@
                     <TextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                   </StackPanel>
+                  <ui:Button Grid.Column="2" Content="{Binding RemoveText}" IsEnabled="{Binding CanRemove}"
+                             Visibility="{Binding RemoveShown}" Margin="16,0,0,0" MinWidth="120" VerticalAlignment="Center"
+                             Click="OnRemove" AutomationProperties.HelpText="{Binding Detail}" />
                 </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
