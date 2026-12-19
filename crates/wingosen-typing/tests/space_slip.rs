@@ -604,6 +604,32 @@ fn my_words_are_never_fixed() {
 }
 
 #[test]
+fn my_words_keep_the_letter_a_slipped_tone_key_shares() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cases = [
+        ("sao", "truowc sao ", "trước sao "),
+        ("sau", "hieeu sau ", "hiếu sau "),
+        ("sen", "truowc sen ", "trước sen "),
+        ("sale", "truowc sale ", "trước sale "),
+        ("figma", "hieeu figma ", "hiều figma "),
+        ("jira", "hieeu jira ", "hiệu jira "),
+        ("roé", "hieeu roes ", "hiểu roé "),
+    ];
+    let mut wrong = Vec::new();
+    for chat in [false, true] {
+        for (word, keys, want) in cases {
+            set_dictionary_words(&[word.to_string()]);
+            let got = typed_full(GuessOptions::default(), true, 0, chat, keys);
+            if got != want {
+                wrong.push(format!("chat {chat}, {keys}: {got}"));
+            }
+        }
+    }
+    set_dictionary_words(&[]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
 fn a_word_added_to_the_dictionary_is_not_fixed() {
     let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_dictionary_words(&["cso".to_string()]);
