@@ -20,16 +20,19 @@ namespace NgoSen.Settings
         /// sit under English.
         public readonly List<(string Language, string Tip)> Found = new List<(string, string)>();
         /// Those the button takes off: under Vietnamese, and only while Ngó Sen
-        /// is there too, or the user could be left with no Vietnamese keyboard.
+        /// is there too and another language has a keyboard, or the user could
+        /// be left with nothing to type Vietnamese, or English, with.
         public readonly List<string> Removable = new List<string>();
 
         public ExtraKeyboards(IEnumerable<(string Language, string[] Tips)> list)
         {
-            foreach (var (language, tips) in list)
+            var all = list.ToList();
+            var english = all.Any(l => !Same(l.Language, "vi") && l.Tips.Any(t => t.Contains(":")));
+            foreach (var (language, tips) in all)
             {
                 var extra = tips.Where(t => IsVietnamese(t) && !Same(t, NgoSen)).ToList();
                 Found.AddRange(extra.Select(t => (language, t)));
-                if (Same(language, "vi") && tips.Any(t => Same(t, NgoSen)))
+                if (english && Same(language, "vi") && tips.Any(t => Same(t, NgoSen)))
                     Removable.AddRange(extra.Where(t => t.StartsWith("042A:", StringComparison.OrdinalIgnoreCase)));
             }
         }

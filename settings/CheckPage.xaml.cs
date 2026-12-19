@@ -103,20 +103,27 @@ namespace NgoSen.Settings
 
         async void OnRemove(object sender, RoutedEventArgs e)
         {
-            if (removing || !(sender is FrameworkElement { DataContext: CheckRow row })) return;
-            removing = true;
+            if (removing) return;
+            // Looked at again: the page may have been open for a while.
+            var tips = Machine.Checks().SelectMany(c => c.Removable).ToList();
+            removing = tips.Count > 0;
             ShowChecks();
             // The pressed button went with its row.
             Recheck.Focus();
-            var result = Removal.Failed;
-            try { result = await Task.Run(() => KeyboardRemoval.Run(row.Removable)); }
+            if (!removing) return;
+            var done = false;
+            try
+            {
+                var run = Task.Run(() => KeyboardRemoval.Run(tips));
+                if (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(30))) != run)
+                    MainWindow.ShowNote("Windows gỡ lâu hơn thường lệ, hãy đợi thêm.");
+                done = await run;
+            }
             finally { removing = false; }
             (Pages.Current as CheckPage)?.ShowChecks();
-            if (result == Removal.Done)
+            if (done)
                 MainWindow.ShowNote("Đã gỡ bàn phím thừa."
-                    + (ExtraKeyboards.ComesBack(row.Removable) ? " Nếu gỡ cài đặt Ngó Sen, Windows sẽ có lại bàn phím này." : ""));
-            else if (result == Removal.Unfinished)
-                MainWindow.ShowError("Windows chưa gỡ xong. Đợi một lát rồi bấm Kiểm tra lại.");
+                    + (ExtraKeyboards.ComesBack(tips) ? " Nếu gỡ cài đặt Ngó Sen, Windows sẽ có lại bàn phím này." : ""));
             else
                 MainWindow.ShowError("Không gỡ được. Gỡ trong Cài đặt của Windows, phần Ngôn ngữ (Time & language).");
         }

@@ -8,8 +8,6 @@ using Microsoft.Win32;
 
 namespace NgoSen.Settings
 {
-    enum Removal { Done, Failed, Unfinished }
-
     /// Takes other Vietnamese keyboards off the language list, as
     /// Add-TipToUser in installer/common.ps1 does.
     static class KeyboardRemoval
@@ -28,6 +26,7 @@ try {
     $list = Get-WinUserLanguageList
     $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
     if (-not $vi -or $vi.InputMethodTips -inotcontains $ours) { exit 2 }
+    if (-not ($list | Where-Object { $_.LanguageTag -ne 'vi' -and $_.InputMethodTips.Count -gt 0 })) { exit 2 }
     $others = @($vi.InputMethodTips | Where-Object { $_ -ilike '042A:*' -and $_ -ine $ours })
     $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
     $keep = @($others | Where-Object { $_ -ine $plain -or $_ -ieq $default })
@@ -44,8 +43,10 @@ try {
     exit 0
 } catch { exit 1 }";
 
-        /// Blocks until Windows has answered: not for the window's thread.
-        public static Removal Run(List<string> tips)
+        /// Whether they are gone. Blocks until Windows has answered, however
+        /// long: not for the window's thread. Never stopped halfway, which could
+        /// leave the default on a keyboard no longer in the list.
+        public static bool Run(List<string> tips)
         {
             var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
             try
@@ -54,17 +55,15 @@ try {
                     "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + Script + "\"")
                     { UseShellExecute = false, CreateNoWindow = true }))
                 {
-                    // Left to finish when slow: stopped halfway, it could leave
-                    // the default on a keyboard no longer in the list.
-                    if (!p.WaitForExit(30000)) return Removal.Unfinished;
-                    if (p.ExitCode != 0) return Removal.Failed;
+                    p.WaitForExit();
+                    if (p.ExitCode != 0) return false;
                 }
             }
-            catch (Win32Exception) { return Removal.Failed; }
+            catch (Win32Exception) { return false; }
             // Windows' own record, not the script's word.
             var left = Machine.OtherKeyboards().Found.Where(f => string.Equals(f.Language, "vi", StringComparison.OrdinalIgnoreCase)).Select(f => f.Tip);
             var still = left.Append(Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\International\User Profile", "InputMethodOverride", null) as string);
-            return still.Any(t => tips.Contains(t, StringComparer.OrdinalIgnoreCase)) ? Removal.Failed : Removal.Done;
+            return !still.Any(t => tips.Contains(t, StringComparer.OrdinalIgnoreCase));
         }
     }
 }

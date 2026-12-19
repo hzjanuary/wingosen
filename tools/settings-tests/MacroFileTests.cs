@@ -128,6 +128,9 @@ static class MacroFileTests
         var alone = Keyboards(us, ("vi", new[] { telex }));
         Check(alone.Found.Count == 1 && alone.Removable.Count == 0 && alone.Detail(false).Contains("Time & language"), "without Ngó Sen");
         Check(!alone.Detail(false).Contains("phím số"), "Telex types digits");
+        // With no other language, the extra one may be how the user types English.
+        var only = Keyboards(("vi", new[] { ExtraKeyboards.NgoSen, ExtraKeyboards.Plain }));
+        Check(only.Found.Count == 1 && only.Removable.Count == 0, "no other language");
         // Uninstalling puts keyboards back under Vietnamese only, so one under English stays.
         var mixed = Keyboards(("en-US", new[] { "0409:0000042A" }), ("vi", new[] { ExtraKeyboards.NgoSen, telex }));
         Check(mixed.Found.Count == 2 && string.Join("|", mixed.Removable) == telex, "mixed languages");
