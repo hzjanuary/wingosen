@@ -70,11 +70,14 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   `windows → windows    rose → rose`: off, a word that is not Vietnamese keeps the marks its keys made.
   Đoán dấu still keeps an English word from its sentence: the core does not tie its guesses to this
   switch, so the card says so.
-  Then "Từ điển tuỳ chỉnh" (EnableDictionary, off as on Linux): a switch, a box to add one word
+  Then "Chữ của tôi" (EnableDictionary, off as on Linux): a switch, a box to add one word
   (letters only; Enter adds, Escape clears) and the added words with Xoá. The words, DictionaryWords, are a
   REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a newer
   built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
-  The card says Đoán dấu uses them too, and shows that they need "Tự khôi phục từ gõ sai" while it is off.
+  One list does two things, where Linux has two (Custom Dictionary and Your words): a word in it counts as
+  Vietnamese, so it keeps its marks, and Đoán chữ never changes it. Nothing is written into what was
+  learned, so forgetting all leaves the list. A line says when the switch is off while there are words, and
+  that only guessing uses them while "Tự khôi phục từ gõ sai" is off.
   Then two more switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
   `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
@@ -194,7 +197,7 @@ The tray menu opens the window ("Cài đặt…") except in app-container proces
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
 has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", named as on the Gõ tắt
 page), "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`, and
-"Tự khôi phục từ gõ sai" (AutoNonVnRestore) and "Từ điển tuỳ chỉnh" (EnableDictionary). A submenu
+"Tự khôi phục từ gõ sai" (AutoNonVnRestore) and "Chữ của tôi" (EnableDictionary). A submenu
 "Bảng mã: <name>" after Kiểu gõ names the charset in use, as a legacy one left on garbles every other
 field, and picks one of the three (`--menu-set OutputCharset`). An app opened before an upgrade keeps the old DLL, which
 does not read AutoNonVnRestore: the switch reaches it once it is opened again.

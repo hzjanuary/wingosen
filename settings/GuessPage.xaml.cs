@@ -196,7 +196,7 @@ namespace NgoSen.Settings
                 Title = "Quên những gì Đoán dấu đã học?",
                 Content = new TextBlock
                 {
-                    Text = "Đoán dấu sẽ chỉ đoán theo bảng, như trên máy mới cài. Việc này không hoàn tác được.",
+                    Text = "Đoán dấu sẽ chỉ đoán theo bảng, như trên máy mới cài. “Chữ của tôi” ở trang Gõ chữ vẫn giữ. Việc này không hoàn tác được.",
                     TextWrapping = TextWrapping.Wrap,
                 },
                 PrimaryButtonText = "Quên hết",
