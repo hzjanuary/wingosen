@@ -8,4 +8,4 @@ description = "Platform-independent word tracking for the wingosen text service"
 
 [dependencies]
 # The Ngó Sen typing core, shared with the Linux and Android input methods.
-ngosen-bamboo = { git = "https://github.com/ngosen/ngosen", rev = "3281879f788b6a16908159b9489bcc373a351daf" }
+ngosen-bamboo = { git = "https://github.com/ngosen/ngosen", rev = "86d09893e9a9" }
