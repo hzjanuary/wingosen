@@ -161,7 +161,8 @@ namespace NgoSen.Settings
             // take the focus from the button.
             forgetting = true;
             var result = await Task.Run(() => Learned.ForgetWord(row.Word));
-            if (result == Learned.Result.Done) Tsf.NotifySettingsChanged();
+            // After a failure too: the word may have left the files before it.
+            if (result == Learned.Result.Done || result == Learned.Result.Failed) Tsf.NotifySettingsChanged();
             await ReadWords(at);
             forgetting = false;
             if (result == Learned.Result.Done) MainWindow.ShowNote($"Đã quên “{row.Word}”.");
