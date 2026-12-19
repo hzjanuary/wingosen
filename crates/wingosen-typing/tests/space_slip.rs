@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use std::sync::Mutex;
 
-use wingosen_typing::{Fixing, GuessOptions, Store, Word, set_chat_shorthand, trailing_word};
+use wingosen_typing::{Fixing, GuessOptions, Store, Word, set_chat_shorthand, set_dictionary_words, trailing_word};
 
 /// The level these tests were written for, with no wide fixing: they check
 /// how keys move across a Space, which the default (the strongest level,
@@ -19,6 +19,9 @@ const CAUTIOUS: GuessOptions = GuessOptions { marks: false, fixing: Fixing::Caut
 
 /// Chat abbreviations are process-wide: the tests take turns.
 static TURN: Mutex<()> = Mutex::new(());
+
+/// So are the dictionary words: a test that sets them holds this first.
+static DICTIONARY: Mutex<()> = Mutex::new(());
 
 /// The full diacritics table: the moves weigh words the tiny test table
 /// lacks. Read from the core's checkout in Cargo's git cache.
@@ -477,6 +480,7 @@ fn wide_fixing_around_moves() {
 
 #[test]
 fn new_dictionary_lists_wait_for_backspace_to_put_a_move_back() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_chat_shorthand(false, None);
     let s = store("lists");
@@ -518,6 +522,7 @@ fn typed_with_lists_published(first: &str, then: &str, publish: bool) -> String 
 
 #[test]
 fn new_dictionary_lists_keep_the_sentence_a_tone_key_moves_back_into() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let plain = typed_with_lists_published("truowc ", "s ", false);
     assert!(plain.starts_with("trước"), "{plain:?}");
     assert_eq!(typed_with_lists_published("truowc ", "s ", true), plain);
@@ -549,6 +554,7 @@ fn typed_after_click(doc: &str, keys: &str, publish: bool) -> String {
 
 #[test]
 fn new_dictionary_lists_keep_the_word_clicked_into() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let plain = typed_after_click("", "s", false);
     assert_eq!(plain, "tôi bán");
     assert_eq!(typed_after_click("", "s", true), plain);
@@ -565,4 +571,14 @@ fn technical_words_stay_as_typed() {
 #[test]
 fn a_mistyped_word_the_table_holds_is_fixed() {
     assert_eq!(typed_with(GuessOptions::default(), true, 0, "owr frong nhaf "), "ở trong nhà ");
+}
+
+#[test]
+fn a_word_added_to_the_dictionary_is_not_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_dictionary_words(&["cso".to_string()]);
+    let kept = ["cso ", "Cso ", "owr cso "].map(|keys| typed_with(GuessOptions::default(), true, 0, keys));
+    set_dictionary_words(&[]);
+    assert_eq!(kept, ["cso ", "Cso ", "ở cso "]);
+    assert_eq!(typed_with(GuessOptions::default(), true, 0, "cso "), "có ");
 }
