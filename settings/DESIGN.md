@@ -133,8 +133,9 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 - Kiểm tra máy: one card with what the installer set up, read each time the page shows (Kiểm tra
   lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
   system's success colour, error circle in its critical colour; shape and words carry the state,
-  not colour alone) and one line on what the user sees. No fix buttons: a failed check says to run
-  the installer again. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
+  not colour alone) and one line on what the user sees. A failed check says to run the installer
+  again. One has a button: "Gỡ giúp tôi" takes other Vietnamese keyboards off Windows' list, kept
+  for the uninstaller to put back; never done without the click, as some users want both. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
   its size, and "Chép thông tin máy" (the one primary button on the page).
 - Giới thiệu: icon at 64px beside the wordmark, version with the build day, one line on what it
   is; while the tray's last check found a newer release (UpdateLatest above the running version),
@@ -156,7 +157,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
   Xoá; Chuyển mã: Từ bảng mã, Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
   Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
-  tra lại, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
+  tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
   Báo khi có bản mới, Chép thông tin máy, Mở Messenger). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
 - Phím chuyển Anh/Việt is a fixed list (Ctrl+Shift, Alt+Z, Ctrl+Space, none), not a key recorder;
