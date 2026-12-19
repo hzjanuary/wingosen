@@ -216,23 +216,38 @@ pub struct Clicks<B> {
     seen: u8,
     /// Selections of a double-click already told that may still come.
     late: u8,
+    /// A first press came, and its double-click not yet.
+    first: bool,
+    /// A double-click was told before its first press came.
+    swapped: bool,
 }
 
 impl<B> Default for Clicks<B> {
     fn default() -> Self {
-        Self { before: None, second: false, seen: 0, late: 0 }
+        Self { before: None, second: false, seen: 0, late: 0, first: false, swapped: false }
     }
 }
 
 impl<B> Clicks<B> {
-    /// The button went down; `second` when Windows calls it a double-click.
-    pub fn pressed(&mut self, second: bool) {
+    /// The button went down; `second` when Windows calls it a double-click,
+    /// `soon` within a double-click's time of the last one told: Windows 10 has
+    /// sent the first click after the second (2026-12-19).
+    pub fn pressed(&mut self, second: bool, soon: bool) {
         self.second = second;
-        self.late = 0;
-        if !second {
+        if second {
+            self.swapped = !std::mem::take(&mut self.first);
+            if self.swapped {
+                self.before = None;
+                self.seen = 0;
+            }
+        } else if std::mem::take(&mut self.swapped) && soon {
+            return;
+        } else {
+            self.first = true;
             self.before = None;
             self.seen = 0;
         }
+        self.late = 0;
     }
 
     /// The button came up, on a system that may not send the second selection:
@@ -431,27 +446,27 @@ mod tests {
     #[test]
     fn a_double_click_gives_back_what_the_first_click_changed() {
         let mut c = Clicks::default();
-        c.pressed(false);
+        c.pressed(false, false);
         assert_eq!(c.select(), Selected::Click);
         c.switched("V");
-        c.pressed(true);
+        c.pressed(true, false);
         assert_eq!(c.select(), Selected::Double(Some("V")));
-        c.pressed(false);
+        c.pressed(false, false);
         assert_eq!(c.select(), Selected::Click);
     }
 
     #[test]
     fn a_double_click_told_on_release_is_not_told_again() {
         let mut c = Clicks::default();
-        c.pressed(false);
+        c.pressed(false, false);
         assert_eq!(c.released(), None);
         assert_eq!(c.select(), Selected::Click);
         c.switched("V");
-        c.pressed(true);
+        c.pressed(true, false);
         assert_eq!(c.released(), Some(Some("V")));
         // Windows 10 sends this one only sometimes.
         assert_eq!(c.select(), Selected::Told);
-        c.pressed(false);
+        c.pressed(false, false);
         assert_eq!(c.released(), None);
         assert_eq!(c.select(), Selected::Click);
     }
@@ -459,15 +474,15 @@ mod tests {
     #[test]
     fn selections_after_the_double_click_switch_nothing() {
         let mut c = Clicks::<&str>::default();
-        c.pressed(false);
-        c.pressed(true);
+        c.pressed(false, false);
+        c.pressed(true, false);
         assert_eq!(c.released(), Some(None));
         assert_eq!(c.select(), Selected::Told);
         assert_eq!(c.select(), Selected::Told);
         assert_eq!(c.select(), Selected::Click);
         // The first one between the second press and its release.
-        c.pressed(false);
-        c.pressed(true);
+        c.pressed(false, false);
+        c.pressed(true, false);
         assert_eq!(c.select(), Selected::Double(None));
         assert_eq!(c.released(), None);
         assert_eq!(c.select(), Selected::Told);
@@ -475,14 +490,30 @@ mod tests {
     }
 
     #[test]
+    fn a_first_click_sent_after_the_second_switches_nothing() {
+        for soon in [true, false] {
+            let mut c = Clicks::<&str>::default();
+            c.pressed(true, false);
+            assert_eq!(c.released(), Some(None));
+            assert_eq!(c.select(), Selected::Told);
+            c.pressed(false, soon);
+            assert_eq!(c.released(), None);
+            // Later than that it is a click of its own.
+            assert_eq!(c.select(), if soon { Selected::Told } else { Selected::Click });
+            c.pressed(false, soon);
+            assert_eq!(c.select(), Selected::Click);
+        }
+    }
+
+    #[test]
     fn a_double_click_puts_back_only_its_own_click() {
         let mut c = Clicks::default();
-        c.pressed(false);
+        c.pressed(false, false);
         assert_eq!(c.select(), Selected::Click);
         c.switched("V");
         // The first press of these two was not followed by a selection.
-        c.pressed(false);
-        c.pressed(true);
+        c.pressed(false, false);
+        c.pressed(true, false);
         assert_eq!(c.select(), Selected::Double(None));
     }
 }

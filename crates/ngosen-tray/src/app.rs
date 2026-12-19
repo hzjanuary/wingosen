@@ -17,6 +17,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::Ime::ImmDisableIME;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
@@ -210,7 +211,9 @@ struct App {
     /// window to tell, as another may ask meanwhile.
     asked: Option<(HWND, bool, HWND)>,
     unlocked_at: Instant,
-    /// This program's last switch, and the layout it went to off Ngo Sen.
+    /// The last double-click on the icon.
+    doubled_at: Option<Instant>,
+    /// This program's last switch, until the app reports it, and the layout it went to off Ngo Sen.
     given: Option<(Instant, Option<u32>)>,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
@@ -335,6 +338,7 @@ pub fn main() {
             asked: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
+            doubled_at: None,
             given: None,
             watch_tries: 0,
             warned: Vec::new(),
@@ -494,10 +498,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 },
                 NIN_KEYSELECT => toggle(),
                 WM_LBUTTONDOWN => {
-                    with(|app| app.clicks.pressed(false));
+                    with(|app| {
+                        let soon = app.doubled_at.is_some_and(|at| at.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128);
+                        app.clicks.pressed(false, soon);
+                    });
                 }
                 WM_LBUTTONDBLCLK => {
-                    with(|app| app.clicks.pressed(true));
+                    with(|app| app.clicks.pressed(true, false));
                 }
                 // Windows 10 does not always tell the second click as a
                 // selection too.
@@ -899,6 +906,9 @@ impl App {
         self.catch_up(pid);
         if pid == self.fg_pid {
             self.tried = false;
+            if on == self.on {
+                self.given = None;
+            }
             if on {
                 self.lock.reported_on();
             }
@@ -1294,6 +1304,7 @@ fn put_keyboard_back(window: HWND, b: &Before) {
 /// A keyboard of Windows' own for Vietnamese is not put back, nor is the right
 /// one of two input methods for one language: English or the other comes.
 fn double_click(before: Option<Before>) {
+    with(|app| app.doubled_at = Some(Instant::now()));
     // Refused the front, it goes as on Windows 11.
     if let Some((true, hwnd)) = with(|app| (app.win10, app.hwnd))
         && unsafe { SetForegroundWindow(hwnd) }.as_bool()
