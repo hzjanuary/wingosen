@@ -51,7 +51,7 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src \
             -v "$HOME/.cache/wingosen-cargo:/cargo-home" -e CARGO_HOME=/cargo-home \
             --tmpfs /build:rw,exec,size=8g -e CARGO_TARGET_DIR=/build \
-            wingosen-build:1 cargo test -q -p wingosen-typing --no-fail-fast
+            wingosen-build:1 cargo test -q -p wingosen-typing -p ngosen-tray --no-fail-fast
       - name: Settings window tests
         run: tools/build/settings-tests.sh
 

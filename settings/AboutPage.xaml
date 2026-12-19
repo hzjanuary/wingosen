@@ -26,6 +26,18 @@
         </StackPanel>
       </Grid>
 
+      <!-- Shown while the tray's last check found a newer release. -->
+      <ui:CardControl x:Name="UpdateCard" Visibility="Collapsed" Focusable="False" Padding="16,12" Margin="0,0,0,24">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="UpdateTitle" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Cài đè lên bản đang dùng, cài đặt của bạn vẫn giữ nguyên." FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:Button x:Name="UpdateButton" Content="Tải về" Click="OnUpdate" Appearance="Primary" MinWidth="120"
+                   Icon="{ui:SymbolIcon ArrowDownload24}" AutomationProperties.HelpText="{Binding Text, ElementName=UpdateTitle}" />
+      </ui:CardControl>
       <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
         <ui:CardControl.Header>
           <StackPanel>
@@ -35,6 +47,18 @@
           </StackPanel>
         </ui:CardControl.Header>
         <ui:Button Content="Mở website" Click="OnWebsite" MinWidth="120" Icon="{ui:SymbolIcon Open24}" />
+      </ui:CardControl>
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="CheckLabel" Text="Báo khi có bản mới" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="CheckHelp" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch x:Name="Check" Checked="OnCheck" Unchecked="OnCheck"
+                         AutomationProperties.LabeledBy="{Binding ElementName=CheckLabel}"
+                         AutomationProperties.HelpText="{Binding Text, ElementName=CheckHelp}" />
       </ui:CardControl>
 
       <!-- Two actions: under the text, wrapping, so a narrow window keeps both. -->

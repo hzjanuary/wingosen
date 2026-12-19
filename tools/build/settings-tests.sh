@@ -9,5 +9,5 @@ docker run --rm --user "$(id -u):$(id -g)" \
   -e NUGET_PACKAGES=/nuget -v "$HOME/.cache/wingosen-nuget:/nuget" \
   -v "$root:/src:ro" --tmpfs /build:rw,exec,size=1g \
   mcr.microsoft.com/dotnet/sdk:10.0 sh -c 'mkdir -p /build/tools /build/settings &&
-    cp -r /src/tools/settings-tests /build/tools/ && cp /src/settings/MacroFile.cs /build/settings/ &&
+    cp -r /src/tools/settings-tests /build/tools/ && cp /src/settings/MacroFile.cs /src/settings/UpdateInfo.cs /build/settings/ &&
     cd /build/tools/settings-tests && dotnet run -c Release'

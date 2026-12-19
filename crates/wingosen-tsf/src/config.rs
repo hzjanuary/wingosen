@@ -607,7 +607,8 @@ pub fn forget_learned() -> Result<(), String> {
 }
 
 /// Whether the background program has put its icon on the taskbar (its
-/// TrayIconPlaced value); read at each activation.
+/// TrayIconPlaced value, 2 after "Thoát Ngó Sen"); read at each activation
+/// and focus.
 pub fn tray_icon_placed() -> bool {
     dword_value(&w!("TrayIconPlaced")) == Some(1)
 }

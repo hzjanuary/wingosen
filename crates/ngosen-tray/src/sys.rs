@@ -158,6 +158,35 @@ pub fn set_dword(name: PCWSTR, value: u32) {
     };
 }
 
+/// Writes a string under HKCU\Software\NgoSen.
+pub fn set_string(name: PCWSTR, value: &str) {
+    use windows::Win32::System::Registry::{REG_SZ, RegSetKeyValueW};
+    let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+    let _ = unsafe {
+        RegSetKeyValueW(HKEY_CURRENT_USER, OURS, name, REG_SZ.0, Some(wide.as_ptr().cast()), (wide.len() * 2) as u32)
+    };
+}
+
+/// A DWORD from HKLM\SOFTWARE\NgoSen: set by an administrator for every
+/// user of the machine.
+pub fn machine_dword(name: PCWSTR) -> Option<u32> {
+    dword_at(HKEY_LOCAL_MACHINE, w!("SOFTWARE\\NgoSen"), name)
+}
+
+/// Opens a web page in the default browser.
+pub fn open_url(url: &str) -> bool {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let done = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    // Greater than 32 on success.
+    done.0 as usize > 32
+}
+
+/// Seconds since 1970, as kept in UpdateLastCheck (enough until 2106).
+pub fn unix_now() -> u32 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0)
+}
+
 /// A DWORD from HKCU\Software\NgoSen, where the settings window saves.
 pub fn dword(name: PCWSTR) -> Option<u32> {
     dword_at(HKEY_CURRENT_USER, OURS, name)

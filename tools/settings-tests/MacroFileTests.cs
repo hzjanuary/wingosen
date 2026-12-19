@@ -104,6 +104,16 @@ static class MacroFileTests
         var overflow = new List<MacroPair> { new MacroPair("x", new string('ệ', 345) + "vn:oops"), new MacroPair("hn", "Hà Nội") };
         Check(Pairs(Parse(MacroFile.Decode(MacroFile.Write(overflow)))) == "hn=Hà Nội", "long row left out of the Unikey file");
 
+        // Update check: the same reading as the tray (crates/ngosen-tray/src/update.rs).
+        Check(UpdateInfo.Parse("1.0.1") == new Version(1, 0, 1), "version parsed");
+        foreach (var bad in new[] { null, "", "1.0", "1.0.1.2", "v1.0.1", "1.0.1-rc1", " 1.0.1", "1.0.+1", "1.0.99999", "-1.0.1" })
+            Check(UpdateInfo.Parse(bad) == null, "version refused " + bad);
+        Check(UpdateInfo.Newer("1.0.10", "1.0.9") == new Version(1, 0, 10), "newer by numbers");
+        Check(UpdateInfo.Newer("1.0.1", "1.0.1") == null, "same version not offered");
+        Check(UpdateInfo.Newer("1.0.0", "1.0.1") == null, "older left from before an upgrade");
+        Check(UpdateInfo.Newer("junk", "1.0.1") == null, "junk not offered");
+        Check(UpdateInfo.Page(new Version(1, 0, 2)) == "https://github.com/ngosen/wingosen/releases/tag/v1.0.2", "release page");
+
         Console.WriteLine(failed == 0 ? "all passed" : $"{failed} failed");
         return failed == 0 ? 0 : 1;
     }

@@ -8,7 +8,7 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_LEFT, VK_RIGHT, VK_SHIFT,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GW_OWNER, GetWindow, IsWindowUnicode,
@@ -439,6 +439,19 @@ pub fn send_backspaces(hwnd: HWND, n: usize) {
         unsafe {
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_BACK.0 as usize)), Some(down));
             SendMessageW(hwnd, WM_KEYUP, Some(WPARAM(VK_BACK.0 as usize)), Some(up));
+        }
+    }
+}
+
+/// As `send_backspaces`, with the Delete key.
+pub fn send_deletes(hwnd: HWND, n: usize) {
+    // Bit 24: an extended key, not the keypad's.
+    let down = LPARAM(1 | (0x53 << 16) | (1 << 24));
+    let up = LPARAM(1 | (0x53 << 16) | (1 << 24) | (1 << 30) | (1 << 31));
+    for _ in 0..n {
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_DELETE.0 as usize)), Some(down));
+            SendMessageW(hwnd, WM_KEYUP, Some(WPARAM(VK_DELETE.0 as usize)), Some(up));
         }
     }
 }

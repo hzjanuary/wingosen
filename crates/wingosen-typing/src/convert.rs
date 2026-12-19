@@ -124,6 +124,17 @@ pub fn in_place_edits(text: &str, settings: &ConvertSettings) -> Option<Vec<Edit
     Some(edits)
 }
 
+/// `letter_edits` as one edit, over everything from the first letter that
+/// changes to the last; None when nothing does.
+pub fn one_edit(old: &str, new: &str) -> Option<Edit> {
+    let edits = letter_edits(old, new);
+    let (first, last) = (edits.first()?, edits.last()?);
+    let (start, end) = (first.start, last.start + last.len);
+    let new: Vec<u16> = new.encode_utf16().collect();
+    let kept = old.encode_utf16().count() - end;
+    Some(Edit { start, len: end - start, insert: String::from_utf16_lossy(&new[start..new.len() - kept]) })
+}
+
 /// The edits that turn `old` into `new` keeping the letters both share in
 /// place (a longest common run), in UTF-16 units of `old`, in order and
 /// apart: written in place, each letter kept keeps its own style. Long

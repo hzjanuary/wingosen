@@ -14,6 +14,7 @@ mod lists;
 mod macros;
 mod capital;
 mod quick;
+mod retone;
 mod shorthand;
 mod slash;
 mod symbol_run;
@@ -22,7 +23,7 @@ mod terminal;
 pub mod typing_log;
 pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
-    copied_without_selection, in_place_edits, letter_edits, not_in_source,
+    copied_without_selection, in_place_edits, letter_edits, not_in_source, one_edit,
 };
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
@@ -37,6 +38,7 @@ pub use macros::{
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use capital::{CapitalKey, CapitalOptions, Capitalizer, capital_options, start_of_line};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
+pub use retone::{CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, key_edit, moves_caret, retone_in_word, shortcut_edits};
 pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
