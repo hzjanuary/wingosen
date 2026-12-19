@@ -570,6 +570,7 @@ fn technical_words_stay_as_typed() {
 
 #[test]
 fn a_mistyped_word_the_table_holds_is_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(typed_with(GuessOptions::default(), true, 0, "owr frong nhaf "), "ở trong nhà ");
 }
 
