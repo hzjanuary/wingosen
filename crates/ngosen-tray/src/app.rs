@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -12,6 +12,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, ProcessIdToSessionId, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{
     CreateMutexW, GetExitCodeThread, GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
 };
@@ -24,11 +25,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
-    GetGUIThreadInfo, GetMessageW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
+    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
+    GetGUIThreadInfo, GetMessageW, GetPropW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetForegroundWindow, SetTimer, GetShellWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+    RemovePropW, SetForegroundWindow, SetPropW, SetTimer, GetShellWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
     TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
     WM_DESTROY, WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP,
     ChangeWindowMessageFilterEx, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
@@ -42,6 +43,9 @@ use crate::{fetch, methods, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
+/// Property of that window while the icon is there. Must match wingosen-tsf's
+/// tray.rs.
+const ICON_SHOWN: PCWSTR = w!("NgoSenIconShown");
 /// From the DLL: wParam the thread id, lParam 1 on, 0 off. Must match
 /// wingosen-tsf's tray.rs.
 const MSG_STATE: u32 = WM_APP + 0x100;
@@ -83,6 +87,12 @@ const TIMER_UNLOCK: usize = 6;
 const TIMER_WATCH_LOCK: usize = 7;
 /// "Thoát Ngó Sen" waits for the app to leave Ngo Sen.
 const TIMER_EXIT: usize = 8;
+/// A double-click on Windows 10 waits for the settings window (`keep_front`).
+const TIMER_BACK: usize = 9;
+const BACK_EVERY_MS: u32 = 30;
+/// How long an app may take to report a switch made here.
+const GIVEN_WAIT: Duration = Duration::from_millis(1500);
+const BACK_WAIT: Duration = Duration::from_secs(8);
 const EXIT_EVERY_MS: u32 = 50;
 const EXIT_WAIT: Duration = Duration::from_secs(2);
 /// Off for this long, past the recheck of a report (RECHECK_MS) and the news
@@ -188,6 +198,8 @@ struct App {
     on: bool,
     lock: Lock,
     clicks: Clicks<Before>,
+    /// What to put back once the settings window is in front, and since when.
+    back: Option<(Option<Before>, Instant)>,
     /// The app "Thoát Ngó Sen" switched to English, and when.
     exiting: Option<(HWND, Instant)>,
     /// Since when the field has been off Ngo Sen during that.
@@ -199,6 +211,8 @@ struct App {
     /// window to tell, as another may ask meanwhile.
     asked: Option<(HWND, bool, HWND)>,
     unlocked_at: Instant,
+    /// This program's last switch, until the app reports it, and the layout it went to off Ngo Sen.
+    given: Option<(Instant, Option<u32>)>,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
     warned: Vec<&'static str>,
@@ -314,6 +328,7 @@ pub fn main() {
             on_before_plain: false,
             on: false,
             clicks: Clicks::default(),
+            back: None,
             exiting: None,
             off_since: None,
             settings: HWND::default(),
@@ -321,6 +336,7 @@ pub fn main() {
             asked: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
+            given: None,
             watch_tries: 0,
             warned: Vec::new(),
             last_warn: None,
@@ -468,18 +484,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // point in wParam.
             let event = (lparam.0 as u32) & 0xFFFF;
             let pt = POINT { x: (wparam.0 & 0xFFFF) as i16 as i32, y: ((wparam.0 >> 16) & 0xFFFF) as i16 as i32 };
+            if matches!(event, NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK) {
+                sys::log(&format!("tray: icon event {event:#x} at {} ms", unsafe { GetTickCount64() }));
+            }
             match event {
                 NIN_SELECT => match with(|app| app.clicks.select()) {
                     Some(Selected::Double(before)) => double_click(before),
+                    Some(Selected::Told) => {}
                     _ => toggle(),
                 },
                 NIN_KEYSELECT => toggle(),
                 WM_LBUTTONDOWN => {
-                    with(|app| app.clicks.pressed(false));
+                    with(|app| app.clicks.pressed(false, unsafe { GetTickCount64() }));
                 }
-                // Not on Windows 10, see `double_click`.
                 WM_LBUTTONDBLCLK => {
-                    with(|app| app.clicks.pressed(!app.win10));
+                    with(|app| app.clicks.pressed(true, unsafe { GetTickCount64() }));
+                }
+                // Windows 10 does not always tell the second click as a
+                // selection too.
+                WM_LBUTTONUP => {
+                    if let Some(Some(before)) = with(|app| if app.win10 { app.clicks.released() } else { None }) {
+                        double_click(before);
+                    }
                 }
                 WM_CONTEXTMENU => show_menu(hwnd, pt),
                 // Also from the notification centre after the balloon left
@@ -504,6 +530,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_TIMER => {
             match wparam.0 {
                 TIMER_EXIT => exit_when_off(hwnd),
+                TIMER_BACK => put_back(hwnd),
                 TIMER_FIX => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_FIX);
@@ -650,6 +677,8 @@ impl App {
             let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
         }
         sys::log(&format!("tray: icon added {added}"));
+        // Until it has a picture (`set_icon`).
+        let _ = unsafe { RemovePropW(self.hwnd, ICON_SHOWN) };
         self.show(true);
         // Windows 11 hides a new icon behind the overflow arrow, and Ngo Sen
         // has no other icon there: shown once, then left to the user.
@@ -807,6 +836,23 @@ impl App {
         sys::fill(&mut data.szTip, &tip);
         if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
             self.shown = Some((on, charset));
+            if unsafe { GetPropW(self.hwnd, ICON_SHOWN) }.0.is_null() {
+                let _ = unsafe { SetPropW(self.hwnd, ICON_SHOWN, Some(HANDLE(1 as *mut _))) };
+            }
+        }
+    }
+
+    /// Windows does not tell every change of the front window, for one when a
+    /// program ties its input to the other's: the app there reports anyway.
+    fn catch_up(&mut self, pid: u32) {
+        let front = unsafe { GetForegroundWindow() };
+        if front == self.last_app || front.0.is_null() {
+            return;
+        }
+        let mut theirs = 0u32;
+        unsafe { GetWindowThreadProcessId(front, Some(&mut theirs)) };
+        if pid != 0 && pid == theirs {
+            self.foreground(front);
         }
     }
 
@@ -851,8 +897,12 @@ impl App {
         }
         self.threads.set(tid, pid, on);
         sys::log(&format!("tray: thread {tid} of {pid} {}, front {}", if on { "on" } else { "off" }, self.fg_pid));
+        self.catch_up(pid);
         if pid == self.fg_pid {
             self.tried = false;
+            if on == self.on {
+                self.given = None;
+            }
             if on {
                 self.lock.reported_on();
             }
@@ -898,7 +948,8 @@ impl App {
         if unsafe { IsWindow(Some(self.last_app)) }.as_bool() {
             self.show(false);
         }
-        let on = self.on;
+        // A double-click still waiting: the keyboard before it is the user's.
+        let on = self.back.take().and_then(|(before, _)| before).map_or(self.on, |b| b.on);
         self.lock.lock(on);
         sys::log(&format!("tray: locked, Ngo Sen on {on}"));
         unsafe {
@@ -1165,35 +1216,101 @@ fn running_rivals() -> Vec<&'static str> {
 /// typed in last, which then gets the focus back.
 fn toggle() {
     let Some((last, on)) = with(|app| {
-        // A second click puts back what was there, not what the icon said.
-        app.clicks.switched(Before { app: app.last_app, on: app.typing_on(), layout: app.field().2, lock: app.lock });
-        (app.last_app, app.shown.is_some_and(|(v, _)| v))
+        // A second click puts back what was there, not what the icon said; and
+        // while an earlier double-click still waits, what was there before it.
+        // Right after a switch of this program's the app may not have followed.
+        let given = app.given.filter(|(at, _)| at.elapsed() < GIVEN_WAIT);
+        let on = if given.is_some() { app.on } else { app.typing_on() };
+        let seen = app.field().2;
+        let layout = given.and_then(|(_, layout)| layout).filter(|_| (seen & 0xFFFF) as u16 == state::LANG_VI).unwrap_or(seen);
+        let now = Before { app: app.last_app, on, layout, lock: app.lock };
+        let waiting = app.back.take().and_then(|(before, _)| before);
+        app.clicks.switched(waiting.unwrap_or(now));
+        // The icon still shows what that one is about to undo.
+        (app.last_app, waiting.map_or(app.shown.is_some_and(|(v, _)| v), |b| b.on))
     }) else {
         return;
     };
     switch_to(last, !on, None);
 }
 
+/// `double_click` on Windows 10, where the app takes the front again while the
+/// settings window starts, and Windows then refuses it to that window: this
+/// program holds the front until the window has it. Only then is the keyboard
+/// put back, for the whole session: the app follows when the user returns.
+/// A third keyboard picked with Win+Space while the window opens is undone too.
+fn keep_front(hwnd: HWND, before: Option<Before>) {
+    let allowed = unsafe { AllowSetForegroundWindow(ASFW_ANY) }.is_ok();
+    sys::log(&format!("tray: double-click, switched before {}, front held, window may come to the front {allowed}", before.is_some()));
+    with(|app| {
+        // An earlier one still waits: it knows the keyboard before both.
+        let before = before.or_else(|| app.back.take().and_then(|(b, _)| b));
+        app.back = Some((before, Instant::now()));
+    });
+    if !run_settings(&[]) {
+        // Nothing to wait for, unless the user did something else meanwhile.
+        with(|app| {
+            if let (Some((_, since)), Some(over)) = (&mut app.back, Instant::now().checked_sub(BACK_WAIT)) {
+                *since = over;
+            }
+        });
+    }
+    unsafe { SetTimer(Some(hwnd), TIMER_BACK, BACK_EVERY_MS, None) };
+}
+
+fn put_back(hwnd: HWND) {
+    let Some(Some((before, since))) = with(|app| app.back) else {
+        let _ = unsafe { KillTimer(Some(hwnd), TIMER_BACK) };
+        return;
+    };
+    let front = unsafe { GetForegroundWindow() };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
+    let there = sys::process_name(pid).is_some_and(|n| n.eq_ignore_ascii_case("NgoSen.Settings.exe"));
+    if !there && since.elapsed() < BACK_WAIT {
+        return;
+    }
+    let _ = unsafe { KillTimer(Some(hwnd), TIMER_BACK) };
+    with(|app| app.back = None);
+    sys::log(&format!("tray: settings window in front {there} after {} ms", since.elapsed().as_millis()));
+    // Without that window: the one the user went to, or the app as before.
+    let held = front == hwnd || front.0.is_null() || shell_window(front);
+    match before {
+        Some(b) => put_keyboard_back(if held { b.app } else { front }, &b),
+        None if held => {
+            give_focus(with(|app| app.last_app).unwrap_or_default());
+        }
+        None => {}
+    }
+}
+
+fn put_keyboard_back(window: HWND, b: &Before) {
+    switch_to(window, b.on, (!b.on).then_some(b.layout));
+    with(|app| {
+        // Past this time nothing would settle it again (TIMER_UNLOCK).
+        if app.unlocked_at.elapsed() < Duration::from_millis(UNLOCK_MS as u64) {
+            app.lock = b.lock;
+        }
+    });
+}
+
 /// The first click of a double-click has switched already, so that a single
 /// click does not wait: put back here, then the settings window opens.
 /// A keyboard of Windows' own for Vietnamese is not put back, nor is the right
 /// one of two input methods for one language: English or the other comes.
-/// Windows 11 only. On Windows 10's taskbar the icon moves by its own width
-/// when V/E changes and the second click misses it, and behind the arrow the
-/// settings window was refused the front about one time in eight.
 fn double_click(before: Option<Before>) {
+    // Refused the front, it goes as on Windows 11.
+    if let Some((true, hwnd)) = with(|app| (app.win10, app.hwnd))
+        && unsafe { SetForegroundWindow(hwnd) }.as_bool()
+    {
+        return keep_front(hwnd, before);
+    }
     // Allowed while the click still lets this program do so; the app gets the
     // focus back first, and the window would open behind it.
     let allowed = unsafe { AllowSetForegroundWindow(ASFW_ANY) }.is_ok();
     sys::log(&format!("tray: double-click, switched before {}, window may come to the front {allowed}", before.is_some()));
     if let Some(b) = before {
-        switch_to(b.app, b.on, (!b.on).then_some(b.layout));
-        with(|app| {
-            // Past this time nothing would settle it again (TIMER_UNLOCK).
-            if app.unlocked_at.elapsed() < Duration::from_millis(UNLOCK_MS as u64) {
-                app.lock = b.lock;
-            }
-        });
+        put_keyboard_back(b.app, &b);
     }
     run_settings(&[]);
 }
@@ -1208,6 +1325,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
         app.lock.settled();
         // An earlier one from the settings window no longer counts.
         app.asked = None;
+        app.back = None;
     });
     // The app first, the keyboard after: switched while the taskbar is still in
     // front, Windows brought another window up in place of the app's (Edge and
@@ -1227,9 +1345,11 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
         let asked = ask_field(last, hkl);
         sys::log(&format!("tray: asked the field for {:08x}: {asked}", hkl.0 as usize as u32));
     }
+    let layout = switched.as_ref().ok().copied().flatten().map(|hkl| hkl.0 as usize as u32);
     let switched = switched.is_ok_and(|hkl| !on || hkl.is_some());
     if switched {
         with(|app| {
+            app.given = Some((Instant::now(), layout));
             // The app confirms once it has the focus again.
             app.tried = true;
             app.on = !on;
@@ -1246,8 +1366,10 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
 /// again.
 fn exit() {
     let Some((hwnd, on, last)) = with(|app| {
-        // Leaving is the user's own switch: an unlock no longer takes it back.
+        // Leaving is the user's own switch: an unlock no longer takes it back,
+        // nor does a double-click still waiting for the settings window.
         app.lock.settled();
+        app.back = None;
         (app.hwnd, app.typing_on(), app.last_app)
     }) else {
         return;
@@ -1438,15 +1560,15 @@ fn select(id: usize) {
             ),
             MB_ICONINFORMATION,
         ),
-        MENU_SETTINGS => run_settings(&[]),
+        MENU_SETTINGS => { run_settings(&[]); }
         MENU_SAVE_LOG => save_log_soon(),
         MENU_EXIT => exit(),
         // The settings app flips it: two quick clicks give two flips.
-        MENU_MACROS => run_settings(&["--menu-toggle", "Macros"]),
-        MENU_CAPITALS => run_settings(&["--menu-toggle", "Capitals"]),
-        MENU_RESTORE => run_settings(&["--menu-toggle", "AutoNonVnRestore"]),
-        MENU_DICTIONARY => run_settings(&["--menu-toggle", "EnableDictionary"]),
-        MENU_CAP_MACROS => run_settings(&["--menu-toggle", "CapitalizeMacros"]),
+        MENU_MACROS => { run_settings(&["--menu-toggle", "Macros"]); }
+        MENU_CAPITALS => { run_settings(&["--menu-toggle", "Capitals"]); }
+        MENU_RESTORE => { run_settings(&["--menu-toggle", "AutoNonVnRestore"]); }
+        MENU_DICTIONARY => { run_settings(&["--menu-toggle", "EnableDictionary"]); }
+        MENU_CAP_MACROS => { run_settings(&["--menu-toggle", "CapitalizeMacros"]); }
         id if id >= MENU_CHARSET => {
             if let Some(name) = wingosen_typing::OUTPUT_CHARSETS.get(id - MENU_CHARSET) {
                 run_settings(&["--menu-set", "OutputCharset", name]);
@@ -1517,14 +1639,16 @@ fn message(text: &str, icon: MESSAGEBOX_STYLE) {
 /// Starts the settings window installed beside this program, with the
 /// same arguments the DLL's menu passes: it saves the setting and tells
 /// every app to read it again.
-fn run_settings(args: &[&str]) {
+fn run_settings(args: &[&str]) -> bool {
     let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("NgoSen.Settings.exe")));
     let Some(exe) = exe.filter(|e| e.exists()) else {
         message("Không tìm thấy chương trình Cài đặt của Ngó Sen. Hãy cài lại Ngó Sen.", MB_ICONWARNING);
-        return;
+        return false;
     };
-    if let Err(e) = std::process::Command::new(&exe).args(args).spawn() {
+    let started = std::process::Command::new(&exe).args(args).spawn();
+    if let Err(e) = &started {
         sys::log(&format!("tray: settings window did not start: {e}"));
         message("Không mở được cửa sổ Cài đặt của Ngó Sen.", MB_ICONWARNING);
     }
+    started.is_ok()
 }

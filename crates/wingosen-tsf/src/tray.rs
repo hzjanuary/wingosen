@@ -9,11 +9,14 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr, TF_INPUTPROCESSORPROFILE,
 };
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetPropW, PostMessageW, WM_APP};
 use windows_core::{PCWSTR, w};
 
 /// The program's hidden window. Must match ngosen-tray's `WINDOW_CLASS`.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
+/// Property of that window while the icon is there. Must match ngosen-tray's
+/// `ICON_SHOWN`.
+const ICON_SHOWN: PCWSTR = w!("NgoSenIconShown");
 /// wParam: the thread id; lParam: 1 on, 0 off. Must match ngosen-tray's
 /// `MSG_STATE`.
 const MSG_STATE: u32 = WM_APP + 0x100;
@@ -27,6 +30,11 @@ const MSG_ENDED: u32 = WM_APP + 0x102;
 
 fn window() -> Option<HWND> {
     unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())
+}
+
+/// Whether the program is there and Windows took its icon.
+pub fn icon_shown() -> bool {
+    window().is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ICON_SHOWN) }.0.is_null())
 }
 
 /// Asks the program to save the typing log; false when it is not running or
