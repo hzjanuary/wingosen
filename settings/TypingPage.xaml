@@ -9,6 +9,19 @@
       <TextBlock Text="Gõ chữ" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,20"
                  Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
 
+      <!-- The keyboard in use, not a saved setting: the tray program switches it. -->
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,20">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="VietnameseLabel" Text="Gõ tiếng Việt" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="VietnameseHelp" FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch x:Name="Vietnamese" IsEnabled="False" Checked="OnVietnamese" Unchecked="OnVietnamese"
+                         AutomationProperties.LabeledBy="{Binding ElementName=VietnameseLabel}" />
+      </ui:CardControl>
+
       <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
         <ui:CardControl.Header>
           <StackPanel>

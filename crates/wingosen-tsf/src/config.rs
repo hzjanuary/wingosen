@@ -135,6 +135,15 @@ pub fn convert_in_place() -> bool {
     listed(&w!("ConvertInPlaceProcs"), CONVERT_IN_PLACE_PROCS)
 }
 
+/// Apps listed in RepostKeyProcs (default winword.exe) lose some keys that
+/// end a composition when they are claimed and handed back: the first arrow
+/// after a word did not move the caret.
+const REPOST_KEY_PROCS: &str = "winword.exe";
+
+pub fn drops_returned_key() -> bool {
+    listed(&w!("RepostKeyProcs"), REPOST_KEY_PROCS)
+}
+
 pub fn ignore_after_caret() -> bool {
     listed(&w!("IgnoreAfterCaretProcs"), IGNORE_AFTER_CARET_PROCS)
 }
@@ -598,7 +607,8 @@ pub fn forget_learned() -> Result<(), String> {
 }
 
 /// Whether the background program has put its icon on the taskbar (its
-/// TrayIconPlaced value); read at each activation.
+/// TrayIconPlaced value, 2 after "Thoát Ngó Sen"); read at each activation
+/// and focus.
 pub fn tray_icon_placed() -> bool {
     dword_value(&w!("TrayIconPlaced")) == Some(1)
 }

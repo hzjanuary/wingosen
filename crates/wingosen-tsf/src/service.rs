@@ -34,7 +34,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun, 
-    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, ModifierTap, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
+    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, CLICKS_UNKNOWN, CaretGate, Clicks, ModifierTap, Retoned, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
 
@@ -45,7 +45,7 @@ use crate::config::{self, EditMode, Route, Transitory};
 use crate::edit::{self, EditSession};
 use crate::guard;
 use crate::imm;
-use crate::in_place::InPlace;
+use crate::in_place::{How, InPlace, Rewrite};
 use crate::repost;
 use crate::sta::Sta;
 
@@ -126,6 +126,77 @@ enum Plan {
     /// `Symbol` where edits outside a composition are dropped (browsers,
     /// Electron): the key is composed over and its text committed.
     ComposedSymbol,
+}
+
+/// A tone key planned for the word around the caret, see `Inner::retone_plan`.
+struct RetonePlan {
+    ctx: usize,
+    /// The caret when planned: the word is written only with it there still.
+    at: ITfRange,
+    before: String,
+    after: String,
+    new: String,
+    caret: usize,
+    retoned: Option<Retoned>,
+    /// The word, where the page still reports it as `before` and `after`
+    /// though keys sent to it have changed it.
+    late: Option<String>,
+}
+
+/// A word just retoned, see `Inner::retoned`.
+struct LastRetone {
+    ctx: usize,
+    clicks: Clicks,
+    word: Retoned,
+    left: Left,
+}
+
+/// Where a retone left the caret.
+enum Left {
+    At(ITfRange),
+    /// Written with keys, which the page shows a little later.
+    Keys(std::time::Instant),
+}
+
+/// How long a page may take to show keys sent to it. Until then it may still
+/// report the word as it was.
+const KEYS_SHOWN: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The click watch's starts and presses, see `Clicks`.
+fn clicks_now() -> Clicks {
+    if clickwatch::start() { (clickwatch::starts(), clickwatch::client_presses()) } else { CLICKS_UNKNOWN }
+}
+
+/// Whether the caret, with nothing selected, is at `at`.
+fn caret_is_at(ctx: &ITfContext, ec: u32, at: &ITfRange) -> bool {
+    edit::selection(ctx, ec).ok().flatten().is_some_and(|sel| {
+        edit::is_empty(&sel, ec).unwrap_or(false) && unsafe { sel.IsEqualStart(ec, at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool())
+    })
+}
+
+/// The word the caret `sel` is inside and the characters of it before the
+/// caret; None at either end of a word.
+fn read_word_around(sel: &ITfRange, ec: u32) -> Result<Option<(String, usize)>> {
+    let read = (MAX_WORD_CHARS + 1) * 2;
+    let after_text = edit::text_after(sel, ec, read)?;
+    let Some(after) = leading_word(&after_text).filter(|w| !w.is_empty()) else { return Ok(None) };
+    let before_text = edit::text_before(sel, ec, read)?;
+    let Some(before) = trailing_word(&before_text).filter(|w| !w.is_empty()) else { return Ok(None) };
+    // A combining mark next to the word belongs to its letters, which are
+    // then not one character each.
+    let joins = |c: Option<char>| c.is_some_and(wingosen_typing::joins_word);
+    if joins(before_text[..before_text.len() - before.len()].chars().next_back()) || joins(after_text[after.len()..].chars().next()) {
+        return Ok(None);
+    }
+    let word = format!("{before}{after}");
+    Ok((word.chars().count() <= MAX_WORD_CHARS).then(|| (word, before.chars().count())))
+}
+
+/// The run of letters `text` starts with, None when longer than the engine
+/// holds.
+fn leading_word(text: &str) -> Option<&str> {
+    let end = text.char_indices().find(|&(_, c)| !is_word_char(c)).map_or(text.len(), |(i, _)| i);
+    (text[..end].chars().count() <= MAX_WORD_CHARS).then_some(&text[..end])
 }
 
 /// A planned replacement of a macro key with symbols: the keys typed since
@@ -320,6 +391,17 @@ struct Inner {
     /// The context and caret the lock key last left a word at in place: a
     /// further tap swaps that word only with the caret still there.
     lock_at: Option<(usize, ITfRange)>,
+    /// Whether a navigation key or a click put the caret where it is since
+    /// text was last typed: a tone key inside a word retones it only then.
+    caret_gate: CaretGate,
+    /// A tone key inside a word, planned: the context, the word before and
+    /// after the caret, the word to write, and the caret in it then, in
+    /// UTF-16 units. `retoned` is what it leaves for the same key again.
+    retone_plan: Option<RetonePlan>,
+    /// The word last retoned, for the same key again.
+    retoned: Option<LastRetone>,
+    /// `plan` claimed this letter for `retone_plan`.
+    retone_claimed: bool,
     /// The same for a window-route app: its window, the editor's document
     /// and caret, and the end of the text the Space left before the caret.
     window_back_at: Option<(usize, Option<(isize, isize)>, String)>,
@@ -470,6 +552,10 @@ impl TextService {
                 swallow: None,
                 back_at: None,
                 lock_at: None,
+                caret_gate: CaretGate::default(),
+                retone_plan: None,
+                retoned: None,
+                retone_claimed: false,
                 window_back_at: None,
                 back_lock: false,
                 back_prefix: String::new(),
@@ -884,6 +970,8 @@ impl TextService_Impl {
             inner.word.forget_take_back();
             inner.back_at = None;
             inner.window_back_at = None;
+            inner.retoned = None;
+            inner.retone_plan = None;
             inner.word.reset();
             inner.tail.reset();
             inner.composition = None;
@@ -990,6 +1078,7 @@ impl TextService_Impl {
     }
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
+        self.inner.borrow_mut().retone_plan = None;
         // Only routes that can take a word end back turn these on (in place,
         // Scintilla, multiline Edit controls, Chromium compositions):
         // elsewhere Space drops no keys
@@ -1659,7 +1748,13 @@ impl TextService_Impl {
         }
         if self.uses_composition(ctx) {
             return match letter {
-                Some(ch) if !read_only(ctx) => Plan::Letter(ch),
+                Some(ch) if !read_only(ctx) => {
+                    if !composing && self.retones_composed(ctx) && self.plan_retone(ctx, ch) {
+                        config::detail("letter: tone key inside a word, composition route");
+                        self.inner.borrow_mut().retone_claimed = true;
+                    }
+                    Plan::Letter(ch)
+                }
                 _ if composing && vk == VK_BACK.0 as usize => Plan::Back,
                 // Shift for a capital letter keeps the word going.
                 _ if is_toggle_or_shift(vk) => Plan::Pass,
@@ -1743,12 +1838,24 @@ impl TextService_Impl {
             // The first letter in a new context is typed by us as a probe:
             // its read-back shows whether the app exposes its text at all.
             Some(ch) if !self.inner.borrow().verified.contains(&ctx_id(ctx)) => {
-                config::detail("letter: probe in a new context");
+                // A retone read back shows the field takes in-place edits,
+                // as the probe does.
+                if self.plan_retone(ctx, ch) {
+                    config::detail("letter: tone key inside a word, in a new context");
+                    self.inner.borrow_mut().retone_claimed = true;
+                } else {
+                    config::detail("letter: probe in a new context");
+                }
                 Plan::Letter(ch)
             }
             Some(ch) => {
                 if self.has_queue(ctx) {
                     config::detail("letter: behind a queued edit");
+                    return Plan::Letter(ch);
+                }
+                if self.plan_retone(ctx, ch) {
+                    config::detail("letter: tone key inside a word");
+                    self.inner.borrow_mut().retone_claimed = true;
                     return Plan::Letter(ch);
                 }
                 if !self.sync_now(ctx) {
@@ -2283,6 +2390,272 @@ impl TextService_Impl {
             sync_word(&mut this.inner.borrow_mut(), &before);
             Ok(())
         })
+    }
+
+    /// A letter typed with the caret inside a word, after a move put it
+    /// there: plans `retone_plan` when the key changes only the word's tone
+    /// mark, or takes back the tone the same key just gave. Fields that
+    /// report stale text after the caret, hide their text, ask not to be
+    /// learned from, or run code or a terminal keep the letter as typed.
+    fn plan_retone(&self, ctx: &ITfContext, ch: char) -> bool {
+        let id = ctx_id(ctx);
+        {
+            let inner = self.inner.borrow();
+            if !inner.caret_gate.placed(clicks_now()) || inner.ignore_after_caret || inner.slash.raw() || inner.hidden.contains(&id) {
+                return false;
+            }
+        }
+        if is_imm_emulated(ctx) || config::code_editor() || self.web_terminal_here() || self.private_here(ctx) {
+            return false;
+        }
+        // Addresses, numbers and passwords hold no words to retone
+        // (Chromium's address bar edits in place).
+        if self.field_has_scope(ctx, &NO_RETYPE_SCOPES) != Some(false) {
+            return false;
+        }
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let granted = self.edit(ctx, false, move |ec| {
+            // Other selections would be lost to the caret put back.
+            if edit::selection_count(&ctx2, ec)? != 1 {
+                return Ok(());
+            }
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            if !edit::is_empty(&sel, ec)? {
+                return Ok(());
+            }
+            let Some((read, caret)) = read_word_around(&sel, ec)? else { return Ok(()) };
+            let mut word = read.clone();
+            {
+                let inner = this.inner.borrow();
+                let sent = inner
+                    .retoned
+                    .as_ref()
+                    .filter(|l| l.ctx == id && l.clicks != CLICKS_UNKNOWN && l.clicks == clicks_now())
+                    .filter(|l| matches!(l.left, Left::Keys(sent) if sent.elapsed() < KEYS_SHOWN));
+                if let Some(l) = sent {
+                    if !l.word.shown_as(&word, caret) {
+                        config::detail("retone: the page shows another word or caret, letter typed");
+                        return Ok(());
+                    }
+                    word.clone_from(&l.word.new);
+                }
+            }
+            let late = (word != read).then(|| word.clone());
+            let units = |w: &str, chars: usize| w.chars().take(chars).map(char::len_utf16).sum::<usize>();
+            let again = {
+                let inner = this.inner.borrow();
+                inner
+                    .retoned
+                    .as_ref()
+                    .filter(|l| {
+                        l.ctx == id
+                            && l.clicks != CLICKS_UNKNOWN
+                            && l.clicks == clicks_now()
+                            && match &l.left {
+                                Left::At(at) => unsafe { sel.IsEqualStart(ec, at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool()),
+                                Left::Keys(_) => true,
+                            }
+                    })
+                    .and_then(|l| l.word.again(ch, &word, caret))
+            };
+            let at = unsafe { sel.Clone()? };
+            unsafe { at.Collapse(ec, TF_ANCHOR_START)? };
+            let (before, after) = (read.chars().take(caret).collect(), read.chars().skip(caret).collect());
+            let (new, caret, retoned) = match again {
+                Some(old) => {
+                    let caret = units(&old, caret + 1);
+                    (old, caret, None)
+                }
+                None => {
+                    let Some(new) = wingosen_typing::retone_in_word(&word, ch) else { return Ok(()) };
+                    let retoned = Retoned { key: ch, old: word, new: new.clone(), caret };
+                    let caret = units(&new, caret);
+                    (new, caret, Some(retoned))
+                }
+            };
+            let plan = RetonePlan { ctx: id, at, before, after, new, caret, retoned, late };
+            // Counts only, never the text.
+            config::detail(&format!(
+                "retone: planned, {} chars before the caret, {} after, {}",
+                plan.before.chars().count(),
+                plan.after.chars().count(),
+                if plan.retoned.is_some() { "tone" } else { "taken back" }
+            ));
+            this.inner.borrow_mut().retone_plan = Some(plan);
+            Ok(())
+        });
+        granted && self.inner.borrow().retone_plan.is_some()
+    }
+
+    /// Whether a word around the caret can be rewritten on the composition
+    /// route: in Word through TSF, in a browser's pages with keys. Not while
+    /// Shift is held there, which would make the keys sent select and cut.
+    fn retones_composed(&self, ctx: &ITfContext) -> bool {
+        self.rewrites_committed(ctx)
+            || (config::browser_process() && self.inner.borrow().chromium_composes && !is_imm_emulated(ctx) && !key_down(VK_SHIFT.0))
+    }
+
+    /// Writes a planned retone on a composition route, with no composition
+    /// open; false leaves the letter to a composition of its own.
+    fn retone_composed(&self, ctx: &ITfContext) -> bool {
+        let Some(plan) = self.inner.borrow_mut().retone_plan.take() else { return false };
+        let done = if plan.ctx != ctx_id(ctx) || self.inner.borrow().composition.is_some() {
+            false
+        } else if self.rewrites_committed(ctx) {
+            self.retone_styled(ctx, plan)
+        } else {
+            self.retone_with_keys(ctx, plan)
+        };
+        if !done {
+            self.inner.borrow_mut().caret_gate.typed(clicks_now());
+        }
+        done
+    }
+
+    /// `retone_composed` in Word, the clipboard kept around the edit: Word
+    /// copies text an input method edits.
+    fn retone_styled(&self, ctx: &ITfContext, plan: RetonePlan) -> bool {
+        crate::convert_key::settle_kept();
+        // A conversion running would take Word's copy for the user's.
+        let kept = match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
+            Some(Ok(kept)) => kept,
+            _ => {
+                config::log("retone: clipboard cannot be kept, letter typed");
+                return false;
+            }
+        };
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let did = Rc::new(Cell::new(Rewrite::NotWritten));
+        let did2 = did.clone();
+        self.edit(ctx, true, move |ec| {
+            if caret_is_at(&ctx2, ec, &plan.at) {
+                did2.set(this.write_retone(&ctx2, ec, How::Styled, plan));
+            }
+            Ok(())
+        });
+        // Word may copy text it then refuses to edit.
+        if did.get() == Rewrite::NotWritten {
+            crate::convert_key::drop_kept();
+        } else {
+            crate::convert_key::after_typing_edit(kept);
+        }
+        did.get().written()
+    }
+
+    /// `retone_composed` in a browser's page, which takes no edit after the
+    /// caret: the letters from the caret to the one that changes are written
+    /// again with keys sent to the window, as `type_in_composition` rewrites
+    /// text before a composition.
+    fn retone_with_keys(&self, ctx: &ITfContext, plan: RetonePlan) -> bool {
+        let late = plan.late.is_some();
+        let old = plan.late.unwrap_or_else(|| format!("{}{}", plan.before, plan.after));
+        let from = plan.before.chars().count();
+        // A tone taken back types its key after the word is as it was: a
+        // field that is full refuses only that letter.
+        let (new, typed) = match &plan.retoned {
+            Some(_) => (plan.new, None),
+            None => {
+                let typed = plan.new.chars().nth(from);
+                (plan.new.chars().take(from).chain(plan.new.chars().skip(from + 1)).collect(), typed)
+            }
+        };
+        let Some(keys) = wingosen_typing::key_edit(&old, &new, from) else { return false };
+        let Some(hwnd) = imm::focus() else { return false };
+        let ctx2 = ctx.clone();
+        let same = Rc::new(Cell::new(false));
+        let same2 = same.clone();
+        let (at, before, after) = (plan.at, plan.before, plan.after);
+        // A late page may have caught up since the plan.
+        let caught_up = late.then(|| (old.chars().take(from).collect::<String>(), old.chars().skip(from).collect::<String>()));
+        self.edit(ctx, false, move |ec| {
+            let shows = |before: &str, after: &str| crate::in_place::word_around(&ctx2, ec, before, after).map(|w| w.is_some());
+            let shown = shows(&before, &after)?
+                || match &caught_up {
+                    Some((before, after)) => shows(before, after)?,
+                    None => false,
+                };
+            same2.set(shown && caret_is_at(&ctx2, ec, &at));
+            Ok(())
+        });
+        if !same.get() {
+            config::detail("retone: the word or caret changed, letter typed");
+            return false;
+        }
+        imm::send_backspaces(hwnd, keys.backspaces);
+        imm::send_deletes(hwnd, keys.deletes);
+        imm::send_chars(hwnd, &keys.insert);
+        imm::send_arrows(hwnd, false, keys.left);
+        if let Some(c) = typed {
+            imm::send_chars(hwnd, c.encode_utf8(&mut [0; 4]));
+        }
+        config::detail(&format!(
+            "retone: keys sent, {} before and {} after the caret",
+            keys.backspaces, keys.deletes
+        ));
+        let mut inner = self.inner.borrow_mut();
+        inner.word.moved();
+        inner.recall = None;
+        let left = Left::Keys(std::time::Instant::now());
+        inner.retoned = plan.retoned.map(|word| LastRetone { ctx: plan.ctx, clicks: clicks_now(), word, left });
+        if inner.retoned.is_none() {
+            inner.caret_gate.typed(clicks_now());
+        }
+        true
+    }
+
+    /// Writes a planned retone inside the edit session `ec`. When the word
+    /// around the caret was left as it was, the letter goes to the app.
+    fn write_retone(&self, ctx: &ITfContext, ec: u32, how: How, plan: RetonePlan) -> Rewrite {
+        let written = crate::in_place::rewrite_word(ctx, ec, how, &plan.before, &plan.after, &plan.new, plan.caret);
+        let mut inner = self.inner.borrow_mut();
+        inner.retoned = None;
+        let written = match written {
+            Ok(w) => w,
+            Err(e) => {
+                config::log(&format!("retone: not written: {e:?}"));
+                Rewrite::NotWritten
+            }
+        };
+        if !written.written() {
+            config::detail(if written == Rewrite::Unchanged {
+                "retone: the field kept the word, letter left to the app"
+            } else {
+                "retone: the word changed, letter left to the app"
+            });
+            inner.caret_gate.typed(clicks_now());
+            return written;
+        }
+        // The word before the caret is no longer the one the keys typed.
+        inner.word.moved();
+        inner.expect = None;
+        inner.back_at = None;
+        inner.seed_next = None;
+        if written == Rewrite::Done {
+            config::detail("retone: written");
+            // The field shows what it was given: it takes in-place edits.
+            if how == How::InPlace {
+                inner.verified.insert(plan.ctx);
+            }
+            let caret = edit::selection(ctx, ec).ok().flatten().and_then(|sel| {
+                let c = unsafe { sel.Clone() }.ok()?;
+                unsafe { c.Collapse(ec, TF_ANCHOR_START) }.ok()?;
+                Some(c)
+            });
+            match (plan.retoned, caret) {
+                (Some(word), Some(caret)) => {
+                    inner.retoned = Some(LastRetone { ctx: plan.ctx, clicks: clicks_now(), word, left: Left::At(caret) });
+                }
+                (Some(_), None) => {}
+                // The letter is typed: the next one is typed on.
+                (None, _) => inner.caret_gate.typed(clicks_now()),
+            }
+        } else {
+            config::log("retone: written, the word or caret reads back otherwise");
+            inner.caret_gate.typed(clicks_now());
+        }
+        written
     }
 
     /// IMM32 apps that do not report their text (Java: Swing, IntelliJ) keep
@@ -2951,6 +3324,10 @@ impl TextService_Impl {
 
     fn type_in_place(&self, ctx: &ITfContext, ch: char) -> bool {
         if self.has_queue(ctx) {
+            if self.inner.borrow_mut().retone_plan.take().is_some() {
+                // Typed as a letter behind the queue.
+                self.inner.borrow_mut().caret_gate.typed(clicks_now());
+            }
             return self.queue_key(ctx, Queued::Letter(ch));
         }
         let this = self.to_object();
@@ -2965,6 +3342,16 @@ impl TextService_Impl {
                 this.refuse_in_place(&ctx2);
                 return Ok(());
             };
+            let retone = this.inner.borrow_mut().retone_plan.take();
+            if let Some(plan) = retone.filter(|p| p.ctx == ctx_id(&ctx2)) {
+                if caret_is_at(&ctx2, ec, &plan.at) {
+                    eaten2.set(this.write_retone(&ctx2, ec, How::InPlace, plan).written());
+                } else {
+                    config::detail("retone: the caret moved since planned, letter left to the app");
+                    this.inner.borrow_mut().caret_gate.typed(clicks_now());
+                }
+                return Ok(());
+            }
             if !edit::is_empty(&sel, ec)? && this.inner.borrow_mut().word.is_word_end(ch) {
                 // Space or punctuation replaces a selection: the app's job.
                 return Ok(());
@@ -3099,6 +3486,10 @@ impl TextService_Impl {
             self.inner.borrow_mut().dropped_at = Some(std::time::Instant::now());
             config::detail("in-place: suggestion dropped in its own edit");
             return self.type_in_place(ctx, ch);
+        }
+        if self.inner.borrow_mut().retone_plan.take().is_some() {
+            // Not written: the letter is typed some other way.
+            self.inner.borrow_mut().caret_gate.typed(clicks_now());
         }
         match granted {
             Granted::Ran => eaten.get(),
@@ -3244,6 +3635,20 @@ impl TextService_Impl {
         let types_text = is_printable(vk) || letter_for(vk).is_some() || matches!(vk, 0x08 | 0xE5 | 0xE7);
         // Num Lock, Scroll Lock, volume and media keys leave the caret alone.
         let still = matches!(vk, 0x90 | 0x91 | 0xAD..=0xB3);
+        {
+            let mut inner = self.inner.borrow_mut();
+            // A key claimed for a retone: `write_retone` notes what it typed.
+            if !std::mem::take(&mut inner.retone_claimed) && !still && !is_toggle_or_shift(vk) {
+                inner.retoned = None;
+                if wingosen_typing::moves_caret(vk) {
+                    inner.caret_gate.moved();
+                } else if (types_text && !modifier_down())
+                    || wingosen_typing::shortcut_edits(vk, key_down(VK_CONTROL.0), key_down(VK_SHIFT.0))
+                {
+                    inner.caret_gate.typed(clicks_now());
+                }
+            }
+        }
         // Enter that ends the word first needs it, and its lock boundary, as
         // they are: `OnKeyDown` forgets them once the word is written.
         if matches!(plan, Plan::EndLine | Plan::EndCompositionLine | Plan::ConsoleLine | Plan::TerminalLine | Plan::ImmLine) {
@@ -3528,6 +3933,9 @@ impl TextService_Impl {
     }
 
     fn type_in_composition(&self, ctx: &ITfContext, ch: char) -> bool {
+        if self.retone_composed(ctx) {
+            return true;
+        }
         let this = self.to_object();
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
@@ -4291,6 +4699,8 @@ impl TextService_Impl {
             inner.word.forget_take_back();
             inner.back_at = None;
             inner.window_back_at = None;
+            inner.retoned = None;
+            inner.retone_plan = None;
             inner.private = None;
             inner.quick.forget();
             inner.symbols.forget();
@@ -4681,10 +5091,17 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 
     fn Deactivate(&self) -> Result<()> {
         guard("Deactivate", || {
-            crate::tray::tell(false);
+            // A thread that ends with Ngo Sen still chosen (a window closing,
+            // also one behind) is no switch: taken for one, the program moved
+            // the whole session to English.
+            if crate::tray::still_chosen() {
+                crate::tray::tell_ended();
+            } else {
+                crate::tray::tell(false);
+            }
             crate::logwin::close();
             // Needs the thread manager, which is let go further down.
-            self.remove_button();
+            self.remove_button(true);
             self.attach_edit_sink(None);
             repost::close();
             clickwatch::on_press(None);
@@ -4790,13 +5207,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let cookie = unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &unknown)? };
                 self.inner.borrow_mut().thread_mgr_cookie = Some(cookie);
 
-                // On Windows 11 the background program's icon is the one
-                // icon once it is on the taskbar (a second V beside VIE showed
-                // the same thing twice); until then Explorer hides it behind
-                // the overflow arrow and this button stands in.
-                if config::windows_10() || !config::tray_icon_placed() {
-                    self.add_button(&tm);
-                }
+                self.fit_button();
                 crate::tray::tell(true);
                 crate::logwin::open();
                 let focus = unsafe { tm.GetFocus() }.ok();
@@ -4846,8 +5257,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 inner.word.forget_take_back();
                 inner.back_at = None;
                 inner.window_back_at = None;
+                inner.retoned = None;
+                inner.retone_plan = None;
             }
             if foreground.as_bool() {
+                // The icon may have come or gone while another app was in front.
+                self.meet_tray();
                 let mut inner = self.inner.borrow_mut();
                 inner.word.reset();
                 inner.tail.reset();
@@ -5030,16 +5445,20 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     // Only where the Left key is sent again below and so
                     // comes back through `recall_plan` to be counted.
                     let left = wparam.0 == VK_LEFT.0 as usize && !modifier_down() && !key_down(VK_SHIFT.0);
-                    if left && is_imm_emulated(ctx) {
+                    let emulated = is_imm_emulated(ctx);
+                    if left && emulated {
                         self.remember_for_left(ctx);
                     }
+                    // The window the key was typed in: the edit may move focus.
+                    let target = imm::focus();
                     self.end_composition(ctx);
                     // An IMM32 app drops a key we claimed and hand back, and a
                     // key left to it in OnTestKeyDown arrives before the word
-                    // (Java). Send the key again behind the word; it comes
-                    // back here with no composition and goes through.
-                    let sent = is_imm_emulated(ctx) && imm::focus().is_some_and(|h| repost::key(h, wparam, lparam));
-                    if left && !sent {
+                    // (Java). Word drops some keys too (`word_drops`). Send the
+                    // key again behind the word; it comes back here with no
+                    // composition and goes through.
+                    let sent = (emulated || word_drops(wparam.0)) && target.is_some_and(|h| repost::key(h, wparam, lparam));
+                    if left && !(sent && emulated) {
                         // The key goes to the app unseen: the caret is lost.
                         self.inner.borrow_mut().recall = None;
                     }
@@ -5109,10 +5528,21 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
 /// Start search included once it may read the key).
 const SETTINGS_COMPARTMENT: GUID = GUID::from_u128(0xe4c81f5d_fcd7_439d_b220_ae29997eae1e);
 
+/// Whether Word loses `vk` when it ends a composition and is handed back: the
+/// keys that move the caret (PageUp to Down), Delete and the function keys.
+/// Tab and Enter work. Not F10 or a key with Alt, which Windows does not send
+/// as WM_KEYDOWN.
+fn word_drops(vk: usize) -> bool {
+    matches!(vk, 0x21..=0x28 | 0x2E | 0x70..=0x78 | 0x7A..=0x87) && !key_down(VK_MENU.0) && config::drops_returned_key()
+}
+
 /// What new typing settings make stale: words and keys kept for the
 /// caret's place, which were typed for the old settings.
 fn forget_kept_words(inner: &mut Inner) {
     inner.word.moved();
+    // A tone taken back with the old settings' keys.
+    inner.retoned = None;
+    inner.retone_plan = None;
     inner.tail.reset();
     inner.recall = None;
     inner.replay = None;
@@ -5308,6 +5738,33 @@ impl TextService_Impl {
         config::log("settings: read again");
     }
 
+    /// On Windows 11 the background program's icon is the one icon once it is
+    /// on the taskbar (a second V beside VIE showed the same thing twice).
+    /// Until then Explorer hides it behind the overflow arrow and this button
+    /// stands in, as it does after the user closed the icon. On Windows 10
+    /// it is left out wherever the icon is: coming and going with V/E, it moved
+    /// the icon, and the window behind the arrow, from under a second click.
+    fn fit_button(&self) {
+        let wanted = if config::windows_10() { !crate::tray::icon_shown() } else { !config::tray_icon_placed() };
+        let (shown, tm) = {
+            // Called back while a key holds the state: left to the next focus change.
+            let Ok(inner) = self.inner.try_borrow_mut() else { return };
+            (inner.button.is_some(), inner.thread_mgr.clone())
+        };
+        match tm {
+            Some(tm) if wanted && !shown => self.add_button(&tm),
+            _ if !wanted && shown => self.remove_button(false),
+            _ => {}
+        }
+    }
+
+    /// The background program may have been closed or started since: it shows
+    /// the icon, and a new one does not know this thread is on.
+    fn meet_tray(&self) {
+        self.fit_button();
+        crate::tray::tell_new();
+    }
+
     /// Puts the V button in the taskbar's input indicator.
     fn add_button(&self, tm: &ITfThreadMgr) {
         let tm2 = tm.clone();
@@ -5325,9 +5782,13 @@ impl TextService_Impl {
         }
     }
 
-    fn remove_button(&self) {
+    /// `ending`: the input method goes away with it. Otherwise a button Windows
+    /// did not let go stays, to be tried again at the next focus change.
+    fn remove_button(&self, ending: bool) {
         let Some(button) = self.inner.borrow_mut().button.take() else { return };
-        button.detach();
+        if ending {
+            button.detach();
+        }
         let tm = self.inner.borrow().thread_mgr.clone();
         let item: ITfLangBarItemButton = button.to_interface();
         let removed = tm
@@ -5336,6 +5797,11 @@ impl TextService_Impl {
             .and_then(|mgr| unsafe { mgr.RemoveItem(&item) });
         if let Err(e) = removed {
             config::log(&format!("mode button not removed: {e:?}"));
+            if !ending {
+                self.inner.borrow_mut().button = Some(button);
+            }
+        } else if !ending {
+            button.detach();
         }
     }
 
@@ -5402,6 +5868,11 @@ impl TextService_Impl {
             let had_comp = std::mem::take(&mut inner.lock_had_comp);
             // A symbol key typed before the tap stays as typed too.
             inner.symbols.forget();
+            // A retoned word stays as it is, and the keys after the tap are
+            // typed as letters.
+            inner.retoned = None;
+            inner.retone_plan = None;
+            inner.caret_gate.typed(clicks_now());
             // A click before the tap moved the caret then, not after the lock.
             let watched = check_clicks(&mut inner);
             clickwatch::take();
@@ -5713,6 +6184,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 
     fn OnSetFocus(&self, focus: Ref<ITfDocumentMgr>, _prev: Ref<ITfDocumentMgr>) -> Result<()> {
         guard("ThreadMgr OnSetFocus", || {
+            self.meet_tray();
             config::console_may_change();
             self.focus_changed(focus.as_ref());
             Ok(())

@@ -87,6 +87,17 @@ pub fn char_after(at: &ITfRange, ec: u32) -> Result<Option<char>> {
     Ok(read(&r, ec, 2)?.chars().next())
 }
 
+/// Up to `max` UTF-16 units of text just after the end of `at`.
+pub fn text_after(at: &ITfRange, ec: u32, max: usize) -> Result<String> {
+    let r = unsafe { at.Clone()? };
+    unsafe {
+        r.Collapse(ec, TF_ANCHOR_END)?;
+        let mut moved = 0i32;
+        r.ShiftEnd(ec, max as i32, &mut moved, std::ptr::null())?;
+    }
+    read(&r, ec, max)
+}
+
 /// Deletes the text of `range`.
 pub fn clear(range: &ITfRange, ec: u32) -> Result<()> {
     unsafe { range.SetText(ec, 0, &[]) }

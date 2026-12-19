@@ -4,34 +4,84 @@
 //! caller's own; measured 2026-12-14), so the program learns it from here.
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_APP};
+use windows::Win32::UI::TextServices::{
+    CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr, TF_INPUTPROCESSORPROFILE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetPropW, PostMessageW, WM_APP};
 use windows_core::{PCWSTR, w};
 
 /// The program's hidden window. Must match ngosen-tray's `WINDOW_CLASS`.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
+/// Property of that window while the icon is there. Must match ngosen-tray's
+/// `ICON_SHOWN`.
+const ICON_SHOWN: PCWSTR = w!("NgoSenIconShown");
 /// wParam: the thread id; lParam: 1 on, 0 off. Must match ngosen-tray's
 /// `MSG_STATE`.
 const MSG_STATE: u32 = WM_APP + 0x100;
 /// Asks the program to save the typing log ("Lưu nhật ký gõ"). Must match
 /// ngosen-tray's `MSG_SAVE_LOG`.
 const MSG_SAVE_LOG: u32 = WM_APP + 0x101;
+/// wParam: a thread that ended with Ngo Sen still chosen. A message of its
+/// own, which an older program left running by an update ignores. Must match
+/// ngosen-tray's `MSG_ENDED`.
+const MSG_ENDED: u32 = WM_APP + 0x102;
 
 fn window() -> Option<HWND> {
     unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())
 }
 
-/// Posts this thread's state; nothing happens when the program is not
-/// running or the message is refused (an app container may not find it).
+/// Whether the program is there and Windows took its icon.
+pub fn icon_shown() -> bool {
+    window().is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ICON_SHOWN) }.0.is_null())
+}
+
 /// Asks the program to save the typing log; false when it is not running or
 /// the message is refused.
 pub fn ask_to_save_log() -> bool {
     window().is_some_and(|hwnd| unsafe { PostMessageW(Some(hwnd), MSG_SAVE_LOG, WPARAM(0), LPARAM(0)) }.is_ok())
 }
 
+/// Whether Ngo Sen is still the keyboard chosen in this thread. Asked when the
+/// service is taken off it: another one is chosen by then when the user
+/// switched, Ngo Sen still when the thread is ending (measured 2026-12-18).
+/// False when it cannot be read: the layout is no help, as Windows' extra
+/// "Vietnamese - US keyboard" has the same one.
+pub fn still_chosen() -> bool {
+    let mut profile = TF_INPUTPROCESSORPROFILE::default();
+    let read = unsafe { CoCreateInstance::<_, ITfInputProcessorProfileMgr>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) }
+        .and_then(|mgr| unsafe { mgr.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut profile) });
+    read.is_ok() && profile.clsid == crate::CLSID_WINGOSEN
+}
+
+thread_local! {
+    /// The program's window this thread last told its state.
+    static TOLD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn tell(on: bool) {
-    if let Some(hwnd) = window() {
-        let tid = unsafe { GetCurrentThreadId() };
-        let _ = unsafe { PostMessageW(Some(hwnd), MSG_STATE, WPARAM(tid as usize), LPARAM(on as isize)) };
+    TOLD.set(post(MSG_STATE, on as isize).map_or(0, |h| h.0 as isize));
+}
+
+/// Tells a program started since, which knows nothing of this thread, that
+/// the input method is on. Asked for while it is.
+pub fn tell_new() {
+    if window().is_some_and(|h| h.0 as isize != TOLD.get()) {
+        tell(true);
     }
+}
+
+/// Tells that this thread ends, which is no switch.
+pub fn tell_ended() {
+    post(MSG_ENDED, 0);
+}
+
+/// Posts a message about this thread; nothing happens when the program is not
+/// running or the message is refused (an app container may not find it).
+/// Gives the window it went to.
+fn post(msg: u32, state: isize) -> Option<HWND> {
+    let hwnd = window()?;
+    let tid = unsafe { GetCurrentThreadId() };
+    unsafe { PostMessageW(Some(hwnd), msg, WPARAM(tid as usize), LPARAM(state)) }.ok().map(|()| hwnd)
 }

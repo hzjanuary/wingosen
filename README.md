@@ -54,6 +54,7 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 - **Kiểu gõ:** Telex, VNI, Telex + VNI, Telex + VNI + VIQR, VIQR và bàn phím Microsoft. Mặc định đặt dấu thanh theo kiểu mới (`hoà`, `thuý`); có thể đổi sang kiểu cũ trong cài đặt.
 - **Chuyển Anh/Việt theo Windows:** Ngó Sen luôn gõ tiếng Việt; muốn gõ tiếng Anh thì chuyển sang bàn phím tiếng Anh (ENG) của Windows. Trình cài đặt đặt `Ctrl+Shift` làm phím đổi ngôn ngữ của Windows (`Win+Space` vẫn dùng được) và trình gỡ cài đặt trả lại như cũ. Biểu tượng cạnh đồng hồ cho biết đang gõ tiếng Việt (`V`) hay tiếng Anh (`E`).
 - **Phím chốt chữ:** nhấp riêng phím `Ctrl` (có thể đổi sang `Shift` hoặc tắt) để giữ nguyên từ đang gõ như đang thấy, để các phím gõ tiếp không ghép dấu vào từ đó. Ở nơi sửa chữ tại chỗ (Notepad, app WPF), nhấp liên tiếp trên một từ chỉ gõ bằng chữ cái sẽ đổi qua lại giữa dạng phím đã gõ và dạng có dấu (`tiếng` ↔ `tieengs`); từ đang hiện dạng phím (`tunx`) được lên dấu ngay ở lần nhấp đầu.
+- **Đổi dấu thanh giữa từ:** đặt con trỏ vào giữa từ rồi bấm phím Telex `s`, `f`, `r`, `x`, `j` hoặc `z` (bỏ dấu) để đổi ngay dấu thanh của cả từ, giữ nguyên vị trí con trỏ mà không cần bôi đen. Bấm lại cùng phím để trả từ về như cũ và chèn chữ cái đó. Dùng được trong Notepad, Firefox, Word và trên các trang web mở bằng trình duyệt nhân Chromium (Chrome, Edge…). Trình soạn mã, terminal, ô mật khẩu, Notepad++ và các ứng dụng chat dùng Electron vẫn chèn chữ như thường.
 - **Xử lý khi kết thúc từ:**
   - `Space` và các dấu câu không tạo dấu sẽ trả lại từ tiếng Anh bị nhảy dấu (`issue`, không thành `isue`). Trong terminal, `Enter` cũng làm vậy (`less`, không thành `les`), không bung gõ tắt hay chữ viết tắt.
   - Ở nơi `Backspace` lấy lại được chữ (không phải terminal hay Zalo chẳng hạn), `Space` còn bỏ phím thừa (`dduowjcd` → `được `) và tách từ dính (`coongty` → `công ty `). Bấm `Backspace` ngay sau phím `Space` đó để trả lại từ như trước khi bấm (`đượcd`, `côngty`).
@@ -103,7 +104,7 @@ Mở **"Ngó Sen"** từ Start menu, hoặc nhấp chuột phải vào biểu t�
 - **Phím:** phím chốt chữ và cách đổi Anh/Việt.
 - **Giao diện:** biểu tượng có màu hoặc chữ `V` / `E` đơn giản cạnh đồng hồ.
 - **Kiểm tra máy:** kiểm tra những gì trình cài đặt đã thiết lập, cảnh báo khi còn bàn phím tiếng Việt khác hoặc có chương trình gõ tiếng Việt đang chạy (UniKey, EVKey, OpenKey, GoTiengViet), bật/tắt ghi nhật ký (`Log`) và sao chép báo cáo.
-- **Giới thiệu:** phiên bản, trang web, nơi báo lỗi và ghi công.
+- **Giới thiệu:** phiên bản, trang web, nơi báo lỗi và ghi công. Công tắc **Báo khi có bản mới** bật sẵn để chương trình nền nhỏ giữ biểu tượng `V` / `E` hỏi GitHub tối đa một lần mỗi ngày (GitHub chỉ thấy địa chỉ IP như khi mở trang bằng trình duyệt và không nhận chữ đã gõ). Khi có bản mới, biểu tượng báo một lần cho mỗi bản (nhấp vào thông báo để mở trang tải bản đó), menu chuột phải có **"Đã có bản \<version>, tải về…"** ở đầu và trang này hiện **"Đã có Ngó Sen \<version>"** cùng nút **Tải về** để bạn tự tải và cài.
 
 <details>
 <summary><b>Cấu hình và nhật ký (dành cho người rành kỹ thuật)</b></summary>
@@ -112,6 +113,7 @@ Cài đặt lưu ở `HKCU\Software\NgoSen` (`settings/keys.tsv` liệt kê các
 
 - `Log` (DWORD): `0` tắt (mặc định), `1` ghi sự kiện vào `%LOCALAPPDATA%\NgoSen\ime.log`, `2` thêm một dòng cho mỗi quyết định xử lý phím. *Nhật ký chỉ lưu sự kiện và bộ đếm, không bao giờ lưu chữ đã gõ hay dòng gõ tắt.*
 - `Mode` (chuỗi, không có trong cửa sổ cài đặt): `auto` (mặc định), `inplace` hoặc `composition` chọn cách TSF sửa một từ. Terminal và các app được sửa qua cửa sổ của chúng vẫn đi đường riêng.
+- `UpdateCheck` (DWORD) trong `HKCU\Software\NgoSen` dùng `1` để bật (mặc định) và `0` để tắt. Nếu quản trị viên đặt `UpdateCheck` thành `0` trong `HKLM\SOFTWARE\NgoSen` thì tính năng tắt cho mọi người dùng và công tắc bị mờ.
 
 </details>
 

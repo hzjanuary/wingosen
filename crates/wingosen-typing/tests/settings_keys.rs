@@ -33,11 +33,15 @@ fn key(name: &str) -> Key {
 }
 
 const CONFIG: &str = include_str!("../../wingosen-tsf/src/config.rs");
+const TRAY: &str = include_str!("../../ngosen-tray/src/app.rs");
+/// Settings only the tray program reads.
+const TRAY_ONLY: &[&str] = &["UpdateCheck"];
 
 #[test]
 fn every_key_is_read_by_the_input_method() {
     for k in keys() {
-        assert!(CONFIG.contains(&format!("w!(\"{}\")", k.name)), "config.rs does not read {}", k.name);
+        let reader = if TRAY_ONLY.contains(&k.name.as_str()) { TRAY } else { CONFIG };
+        assert!(reader.contains(&format!("w!(\"{}\")", k.name)), "{} is not read", k.name);
         assert!(matches!(k.kind.as_str(), "string" | "dword"), "{}: type {}", k.name, k.kind);
         assert!(k.values.contains(&k.default), "{}: default not among its values", k.name);
     }

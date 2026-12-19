@@ -18,6 +18,7 @@ thread_local! {
     static COUNT: Cell<u32> = const { Cell::new(0) };
     static PRESSES: Cell<u32> = const { Cell::new(0) };
     static STARTS: Cell<u32> = const { Cell::new(0) };
+    static CLIENT_PRESSES: Cell<u32> = const { Cell::new(0) };
     static ON_PRESS: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
@@ -34,6 +35,9 @@ unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
         CLICKED.set(true);
         COUNT.set(COUNT.get().wrapping_add(1));
         PRESSES.set(PRESSES.get().wrapping_add(1));
+        if wp.0 as u32 != WM_NCLBUTTONDOWN {
+            CLIENT_PRESSES.set(CLIENT_PRESSES.get().wrapping_add(1));
+        }
         // Taken from the queue (not peeked) and aimed at the field with the
         // keyboard: the app has not moved its caret yet.
         let into_field = code == HC_ACTION as i32
@@ -120,6 +124,12 @@ pub fn take() -> bool {
 /// caret, select or paste; a wheel turn only scrolls.
 pub fn presses() -> u32 {
     PRESSES.get()
+}
+
+/// Presses inside windows' client areas: a press on a title bar or border
+/// moves no caret.
+pub fn client_presses() -> u32 {
+    CLIENT_PRESSES.get()
 }
 
 /// Clicks and wheel turns seen so far; compared before and after, it does

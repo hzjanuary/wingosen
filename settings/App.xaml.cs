@@ -55,6 +55,7 @@ namespace NgoSen.Settings
                 return;
             }
 
+            TrayProgram.Start();
             single = new Mutex(true, @"Local\NgoSen.Settings-" + Store.User, out var first);
             if (!first)
             {
