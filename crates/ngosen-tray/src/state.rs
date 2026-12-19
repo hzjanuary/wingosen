@@ -237,8 +237,8 @@ impl<B> Clicks<B> {
     /// `now` in ms. Windows 10 may send the first click after the second.
     pub fn pressed(&mut self, second: bool, now: u64) {
         let near = |at: u64| now.saturating_sub(at) < CLICKS_APART;
-        self.second = second;
         if second {
+            self.second = true;
             self.swapped = if self.first.take().is_some_and(near) { None } else { Some(now) };
             if self.swapped.is_some() {
                 self.before = None;
@@ -247,6 +247,7 @@ impl<B> Clicks<B> {
         } else if self.swapped.take().is_some_and(near) {
             return;
         } else {
+            self.second = false;
             self.first = Some(now);
             self.before = None;
             self.seen = 0;
@@ -511,6 +512,18 @@ mod tests {
             c.pressed(false, 9000);
             assert_eq!(c.select(), Selected::Click);
         }
+    }
+
+    #[test]
+    fn a_first_press_sent_during_the_second_keeps_the_double_click() {
+        let mut c = Clicks::<&str>::default();
+        c.pressed(true, 0);
+        c.pressed(false, 10);
+        assert_eq!(c.released(), Some(None));
+        assert_eq!(c.select(), Selected::Told);
+        assert_eq!(c.select(), Selected::Told);
+        c.pressed(false, 20);
+        assert_eq!(c.select(), Selected::Click);
     }
 
     #[test]
