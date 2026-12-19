@@ -75,9 +75,10 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a newer
   built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
   One list does two things, where Linux has two (Custom Dictionary and Your words): a word in it counts as
-  Vietnamese, so it keeps its marks, and Đoán chữ never changes it. Nothing is written into what was
-  learned, so forgetting all leaves the list. A line says when the switch is off while there are words, and
-  that only guessing uses them while "Tự khôi phục từ gõ sai" is off.
+  Vietnamese, so it keeps its marks, and "Sửa chữ gõ sai" never changes it. Đoán dấu may still add marks
+  to a listed word without any. Nothing is written into what was learned, so forgetting all leaves the
+  list. A line says when the switch is off while there are words, that only guessing uses them while "Tự
+  khôi phục từ gõ sai" is off, or else that marks may be added while Đoán dấu is on.
   Then two more switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
   `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
@@ -104,7 +105,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   words in Vietnamese order, each with "Quên" (`NgoSenLearnedWords`, `NgoSenForgetWord`, off the UI
   thread). Closed at first, as the words show what was typed. Counts are not shown: they fade, so they
   are not how often a word was typed. Forgetting one word asks nothing and has no Undo: typed on, the
-  word is learned again. Focus then goes to the row that took its place.
+  word is learned again. Focus then goes to the row that took its place. An app opened before an upgrade
+  keeps the old DLL, which can save a word it had just learned once more after it was forgotten.
 - An action that cannot be undone asks first in a dialog: the question as the title, one line on
   what it changes and that it cannot be undone, the action as a red primary button named with the
   same words, and Huỷ. Afterwards a note says it is done, without Undo.
