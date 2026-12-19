@@ -270,10 +270,10 @@ fn backspace_right_after_a_move_puts_the_words_back() {
     assert_eq!(typed("truowc s<"), "truowc s");
     // `w` goes back at once too.
     assert_eq!(typed("nguoif w<"), "nguoif w");
-    // A key typed before the Space moves on once the next word ends; the
-    // core puts back the next word only, as its own tests show.
+    // A key typed before the Space moves on once the next word ends; put
+    // back, it stays dropped as the stray key it was, as the core's tests show.
     assert_eq!(typed("lamfv ieecj "), "làm việc ");
-    assert_eq!(typed("lamfv ieecj <"), "làm v ieecj ");
+    assert_eq!(typed("lamfv ieecj <"), "làm ieecj ");
     // Put back once, the words stay as typed.
     assert_eq!(typed("truowc s<ddi "), "truowc sddi ");
 }
@@ -349,7 +349,7 @@ fn in_a_composition_nothing_moves_at_once() {
 #[test]
 fn in_a_composition_backspace_puts_a_move_back() {
     assert_eq!(composed(true, false, "nguoif wddi <"), "nguoif wddi ");
-    assert_eq!(composed(true, false, "lamfv ieecj <"), "làm v ieecj ");
+    assert_eq!(composed(true, false, "lamfv ieecj <"), "làm ieecj ");
 }
 
 #[test]
@@ -438,7 +438,8 @@ fn a_neighbouring_tone_key_is_a_typo_fix() {
     // `a` read as the tone key `s` beside it only where typos are fixed.
     let off = GuessOptions { fixing: Fixing::Off, ..CAUTIOUS };
     assert_eq!(typed_with(CAUTIOUS, true, 0, "huowang "), "hướng ");
-    assert_eq!(typed_with(off, true, 0, "huowang "), "huơ ang ");
+    // Nor are the keys split: "huơ" and "ang" do not go together.
+    assert_eq!(typed_with(off, true, 0, "huowang "), "huơang ");
 }
 
 #[test]
@@ -551,4 +552,17 @@ fn new_dictionary_lists_keep_the_word_clicked_into() {
     let plain = typed_after_click("", "s", false);
     assert_eq!(plain, "tôi bán");
     assert_eq!(typed_after_click("", "s", true), plain);
+}
+
+#[test]
+fn technical_words_stay_as_typed() {
+    for word in ["docx", "const", "passwd", "netstat", "sudo", "config", "cccd"] {
+        assert_eq!(typed_with(GuessOptions::default(), true, 0, &format!("{word} ")), format!("{word} "));
+        assert_eq!(typed_with(GuessOptions::default(), true, 0, &format!("mowr {word} ")), format!("mở {word} "));
+    }
+}
+
+#[test]
+fn a_mistyped_word_the_table_holds_is_fixed() {
+    assert_eq!(typed_with(GuessOptions::default(), true, 0, "owr frong nhaf "), "ở trong nhà ");
 }
