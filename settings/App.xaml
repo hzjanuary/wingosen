@@ -31,9 +31,15 @@
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="ItemsControl">
-              <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" Focusable="False">
-                <ItemsPresenter />
+              <ScrollViewer x:Name="Scroller" CanContentScroll="True" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <ItemsPresenter x:Name="Rows" />
               </ScrollViewer>
+              <ControlTemplate.Triggers>
+                <!-- The scroll bar is drawn over the rows: keep it off their buttons. -->
+                <Trigger SourceName="Scroller" Property="ComputedVerticalScrollBarVisibility" Value="Visible">
+                  <Setter TargetName="Rows" Property="Margin" Value="0,0,16,0" />
+                </Trigger>
+              </ControlTemplate.Triggers>
             </ControlTemplate>
           </Setter.Value>
         </Setter>
