@@ -18,10 +18,10 @@ namespace NgoSen.Settings
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         delegate int ForgetFn();
 
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)]
         delegate int WordsFn([Out] char[] output, int capacity);
 
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)]
         delegate int ForgetWordFn([In] char[] word, int length);
 
         /// Makes the folder the input method writes into. Only the installer
@@ -65,8 +65,10 @@ namespace NgoSen.Settings
             foreach (var line in new string(buffer, 0, n).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var tab = line.IndexOf('\t');
-                if (tab > 0 && ulong.TryParse(line.Substring(tab + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var count))
-                    words.Add(new KeyValuePair<string, ulong>(line.Substring(0, tab), count));
+                // Not an empty list: that would say nothing was learned.
+                if (tab <= 0 || !ulong.TryParse(line.Substring(tab + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+                    return Result.Failed;
+                words.Add(new KeyValuePair<string, ulong>(line.Substring(0, tab), count));
             }
             return Result.Done;
         }

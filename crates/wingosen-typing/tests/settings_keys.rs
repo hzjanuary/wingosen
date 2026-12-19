@@ -241,6 +241,11 @@ fn the_guess_page_reads_and_writes_what_the_input_method_does() {
     assert!(learned.contains("\"NgoSenLearnedWords\""));
     assert!(lib.contains("extern \"system\" fn NgoSenForgetWord(text: *const u16, len: i32) -> i32"));
     assert!(learned.contains("\"NgoSenForgetWord\""));
+    // Without it .NET passes the characters as ANSI.
+    for name in ["WordsFn", "ForgetWordFn"] {
+        let declared = learned.split(&format!("delegate int {name}(")).next().unwrap();
+        assert!(declared.trim_end().ends_with("CharSet = CharSet.Unicode)]"), "{name}");
+    }
 }
 
 #[test]
