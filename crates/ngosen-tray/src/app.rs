@@ -89,6 +89,8 @@ const TIMER_EXIT: usize = 8;
 /// A double-click on Windows 10 waits for the settings window (`keep_front`).
 const TIMER_BACK: usize = 9;
 const BACK_EVERY_MS: u32 = 30;
+/// How long an app may take to report a switch made here.
+const GIVEN_WAIT: Duration = Duration::from_millis(1500);
 const BACK_WAIT: Duration = Duration::from_secs(8);
 const EXIT_EVERY_MS: u32 = 50;
 const EXIT_WAIT: Duration = Duration::from_secs(2);
@@ -208,6 +210,8 @@ struct App {
     /// window to tell, as another may ask meanwhile.
     asked: Option<(HWND, bool, HWND)>,
     unlocked_at: Instant,
+    /// This program's last switch, and the layout it went to off Ngo Sen.
+    given: Option<(Instant, Option<u32>)>,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
     warned: Vec<&'static str>,
@@ -331,6 +335,7 @@ pub fn main() {
             asked: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
+            given: None,
             watch_tries: 0,
             warned: Vec::new(),
             last_warn: None,
@@ -478,6 +483,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // point in wParam.
             let event = (lparam.0 as u32) & 0xFFFF;
             let pt = POINT { x: (wparam.0 & 0xFFFF) as i16 as i32, y: ((wparam.0 >> 16) & 0xFFFF) as i16 as i32 };
+            if matches!(event, NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK) {
+                sys::log(&format!("tray: icon event {event:#x}"));
+            }
             match event {
                 NIN_SELECT => match with(|app| app.clicks.select()) {
                     Some(Selected::Double(before)) => double_click(before),
@@ -833,6 +841,20 @@ impl App {
         }
     }
 
+    /// Windows does not tell every change of the front window, for one when a
+    /// program ties its input to the other's: the app there reports anyway.
+    fn catch_up(&mut self, pid: u32) {
+        let front = unsafe { GetForegroundWindow() };
+        if front == self.last_app || front.0.is_null() {
+            return;
+        }
+        let mut theirs = 0u32;
+        unsafe { GetWindowThreadProcessId(front, Some(&mut theirs)) };
+        if pid != 0 && pid == theirs {
+            self.foreground(front);
+        }
+    }
+
     fn foreground(&mut self, hwnd: HWND) {
         if hwnd.0.is_null() || shell_window(hwnd) {
             // The taskbar keeps showing the app it came from.
@@ -874,6 +896,7 @@ impl App {
         }
         self.threads.set(tid, pid, on);
         sys::log(&format!("tray: thread {tid} of {pid} {}, front {}", if on { "on" } else { "off" }, self.fg_pid));
+        self.catch_up(pid);
         if pid == self.fg_pid {
             self.tried = false;
             if on {
@@ -1191,7 +1214,11 @@ fn toggle() {
     let Some((last, on)) = with(|app| {
         // A second click puts back what was there, not what the icon said; and
         // while an earlier double-click still waits, what was there before it.
-        let now = Before { app: app.last_app, on: app.typing_on(), layout: app.field().2, lock: app.lock };
+        // Right after a switch of this program's the app may not have followed.
+        let given = app.given.filter(|(at, _)| at.elapsed() < GIVEN_WAIT);
+        let on = if given.is_some() { app.on } else { app.typing_on() };
+        let layout = given.and_then(|(_, layout)| layout).unwrap_or_else(|| app.field().2);
+        let now = Before { app: app.last_app, on, layout, lock: app.lock };
         let waiting = app.back.take().and_then(|(before, _)| before);
         app.clicks.switched(waiting.unwrap_or(now));
         // The icon still shows what that one is about to undo.
@@ -1313,9 +1340,11 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
         let asked = ask_field(last, hkl);
         sys::log(&format!("tray: asked the field for {:08x}: {asked}", hkl.0 as usize as u32));
     }
+    let layout = switched.as_ref().ok().copied().flatten().map(|hkl| hkl.0 as usize as u32);
     let switched = switched.is_ok_and(|hkl| !on || hkl.is_some());
     if switched {
         with(|app| {
+            app.given = Some((Instant::now(), layout));
             // The app confirms once it has the focus again.
             app.tried = true;
             app.on = !on;

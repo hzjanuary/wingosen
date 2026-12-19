@@ -212,12 +212,15 @@ pub enum Selected<B> {
 pub struct Clicks<B> {
     before: Option<B>,
     second: bool,
-    told: bool,
+    /// Selections since the first press.
+    seen: u8,
+    /// Selections of a double-click already told that may still come.
+    late: u8,
 }
 
 impl<B> Default for Clicks<B> {
     fn default() -> Self {
-        Self { before: None, second: false, told: false }
+        Self { before: None, second: false, seen: 0, late: 0 }
     }
 }
 
@@ -225,9 +228,10 @@ impl<B> Clicks<B> {
     /// The button went down; `second` when Windows calls it a double-click.
     pub fn pressed(&mut self, second: bool) {
         self.second = second;
-        self.told = false;
+        self.late = 0;
         if !second {
             self.before = None;
+            self.seen = 0;
         }
     }
 
@@ -237,16 +241,22 @@ impl<B> Clicks<B> {
         if !std::mem::take(&mut self.second) {
             return None;
         }
-        self.told = true;
+        self.late = 2u8.saturating_sub(self.seen);
         Some(self.before.take())
     }
 
     pub fn select(&mut self) -> Selected<B> {
-        if std::mem::take(&mut self.told) {
+        if self.late > 0 {
+            self.late -= 1;
             return Selected::Told;
         }
-        let before = self.before.take();
-        if std::mem::take(&mut self.second) { Selected::Double(before) } else { Selected::Click }
+        self.seen = self.seen.saturating_add(1);
+        if !self.second {
+            self.before = None;
+            return Selected::Click;
+        }
+        // Windows 10 may send the first click's only now.
+        Selected::Double(self.released().flatten())
     }
 
     pub fn switched(&mut self, before: B) {
@@ -443,6 +453,24 @@ mod tests {
         assert_eq!(c.select(), Selected::Told);
         c.pressed(false);
         assert_eq!(c.released(), None);
+        assert_eq!(c.select(), Selected::Click);
+    }
+
+    #[test]
+    fn selections_after_the_double_click_switch_nothing() {
+        let mut c = Clicks::<&str>::default();
+        c.pressed(false);
+        c.pressed(true);
+        assert_eq!(c.released(), Some(None));
+        assert_eq!(c.select(), Selected::Told);
+        assert_eq!(c.select(), Selected::Told);
+        assert_eq!(c.select(), Selected::Click);
+        // The first one between the second press and its release.
+        c.pressed(false);
+        c.pressed(true);
+        assert_eq!(c.select(), Selected::Double(None));
+        assert_eq!(c.released(), None);
+        assert_eq!(c.select(), Selected::Told);
         assert_eq!(c.select(), Selected::Click);
     }
 
