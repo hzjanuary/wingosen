@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using Wpf.Ui.Controls;
@@ -17,11 +19,17 @@ namespace NgoSen.Settings
         public bool Ok { get; set; }
         public SymbolRegular Symbol => Ok ? SymbolRegular.CheckmarkCircle24 : SymbolRegular.ErrorCircle24;
         public string Spoken => $"{Title}: {Detail}";
+        public List<string> Removable { get; set; }
+        public bool CanRemove { get; set; }
+        public string RemoveText => CanRemove ? "Gỡ giúp tôi" : "Đang gỡ…";
+        public Visibility RemoveShown => Removable.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public partial class CheckPage : Page, ISettingsPage
     {
         bool loading;
+        // Static: the page can be left and opened again meanwhile.
+        static bool removing;
 
         public CheckPage()
         {
@@ -53,6 +61,8 @@ namespace NgoSen.Settings
                 Title = c.Title,
                 Detail = c.Detail,
                 Ok = c.Ok,
+                Removable = c.Removable,
+                CanRemove = !removing,
             }).ToList();
             var failed = checks.Count(c => !c.Ok);
             Summary.Text = failed == 0 ? "Mọi thứ đã sẵn sàng" : $"Có {failed} việc cần sửa";
@@ -61,6 +71,8 @@ namespace NgoSen.Settings
                 ? "Bộ cài đã làm đủ các việc dưới đây."
                 : byInstaller == failed
                     ? "Chạy lại bộ cài Ngó Sen (install.cmd) để sửa, rồi bấm Kiểm tra lại."
+                    : failed == 1 && checks.Any(c => c.Removable.Count > 0)
+                        ? "Bấm Gỡ giúp tôi ở dòng bị lỗi."
                     : byInstaller == 0
                         ? "Làm theo hướng dẫn ở dòng bị lỗi, rồi bấm Kiểm tra lại."
                         : "Làm theo hướng dẫn ở dòng có hướng dẫn riêng, chạy lại bộ cài Ngó Sen (install.cmd) cho các dòng còn lại, rồi bấm Kiểm tra lại.";
@@ -87,6 +99,26 @@ namespace NgoSen.Settings
             // Focus stays on the button: the event makes the new summary speak.
             System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(Summary)
                 ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+        }
+
+        async void OnRemove(object sender, RoutedEventArgs e)
+        {
+            if (removing || !(sender is FrameworkElement { DataContext: CheckRow row })) return;
+            removing = true;
+            ShowChecks();
+            // The pressed button went with its row.
+            Recheck.Focus();
+            var result = Removal.Failed;
+            try { result = await Task.Run(() => KeyboardRemoval.Run(row.Removable)); }
+            finally { removing = false; }
+            (Pages.Current as CheckPage)?.ShowChecks();
+            if (result == Removal.Done)
+                MainWindow.ShowNote("Đã gỡ bàn phím thừa."
+                    + (ExtraKeyboards.ComesBack(row.Removable) ? " Nếu gỡ cài đặt Ngó Sen, Windows sẽ có lại bàn phím này." : ""));
+            else if (result == Removal.Unfinished)
+                MainWindow.ShowError("Windows chưa gỡ xong. Đợi một lát rồi bấm Kiểm tra lại.");
+            else
+                MainWindow.ShowError("Không gỡ được. Gỡ trong Cài đặt của Windows, phần Ngôn ngữ (Time & language).");
         }
 
         void OnLog(object sender, RoutedEventArgs e)

@@ -114,6 +114,25 @@ static class MacroFileTests
         Check(UpdateInfo.Newer("junk", "1.0.1") == null, "junk not offered");
         Check(UpdateInfo.Page(new Version(1, 0, 2)) == "https://github.com/ngosen/wingosen/releases/tag/v1.0.2", "release page");
 
+        // Other Vietnamese keyboards: what the check page finds and what its button may take off.
+        const string telex = "042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}";
+        ExtraKeyboards Keyboards(params (string, string[])[] list) => new ExtraKeyboards(list);
+        var us = ("en-US", new[] { "CachedLanguageName", "0409:00000409" });
+        var clean = Keyboards(us, ("vi", new[] { "CachedLanguageName", ExtraKeyboards.NgoSen.ToLowerInvariant() }));
+        Check(clean.Found.Count == 0 && clean.Removable.Count == 0, "only Ngó Sen");
+        var both = Keyboards(us, ("vi", new[] { ExtraKeyboards.NgoSen, "042a:0000042a", telex }));
+        Check(string.Join("|", both.Removable) == "042a:0000042a|" + telex, "removable: " + string.Join("|", both.Removable));
+        Check(both.Detail(true).Contains("ă, â, ê, ô") && both.Detail(true).Contains("Vietnamese Telex của Windows") && !both.Detail(true).Contains("Time & language"), both.Detail(true));
+        Check(both.Report() == "other Vietnamese keyboards: vi 042a:0000042a, vi " + telex, both.Report());
+        // The last Vietnamese keyboard is never offered.
+        var alone = Keyboards(us, ("vi", new[] { telex }));
+        Check(alone.Found.Count == 1 && alone.Removable.Count == 0 && alone.Detail(false).Contains("Time & language"), "without Ngó Sen");
+        Check(!alone.Detail(false).Contains("phím số"), "Telex types digits");
+        // Uninstalling puts keyboards back under Vietnamese only, so one under English stays.
+        var mixed = Keyboards(("en-US", new[] { "0409:0000042A" }), ("vi", new[] { ExtraKeyboards.NgoSen, telex }));
+        Check(mixed.Found.Count == 2 && string.Join("|", mixed.Removable) == telex, "mixed languages");
+        Check(ExtraKeyboards.ComesBack(new[] { telex, ExtraKeyboards.Plain }) && !ExtraKeyboards.ComesBack(new[] { ExtraKeyboards.Plain }), "comes back");
+
         Console.WriteLine(failed == 0 ? "all passed" : $"{failed} failed");
         return failed == 0 ? 0 : 1;
     }
