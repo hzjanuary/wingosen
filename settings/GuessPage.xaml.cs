@@ -91,8 +91,8 @@ namespace NgoSen.Settings
         int reading;
 
         /// Reads the learned words on another thread, and shows them.
-        /// `forgotten`: the row a button forgot, which takes that button away.
-        async Task ReadWords(int forgotten = -1)
+        /// `quiet`: after forgetting a word, whose note says it.
+        async Task ReadWords(bool quiet = false)
         {
             var mine = ++reading;
             var (result, found) = await Task.Run(() =>
@@ -110,17 +110,18 @@ namespace NgoSen.Settings
                 Learned.Result.Elevated => "Chưa xem được khi cửa sổ này chạy bằng quyền quản trị. Đóng lại rồi mở Ngó Sen từ menu Start.",
                 _ => "Chưa đọc được những chữ đã học. Mở lại trang này để thử lại.",
             };
-            // A live setting alone announces nothing. Not after a word is
-            // forgotten: the note says that.
-            if (forgotten < 0)
+            // A live setting alone announces nothing.
+            if (!quiet)
                 System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(WordsLine)
                     ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
-            // Not when the user went elsewhere while the files were busy.
-            var refocus = forgotten >= 0 && WordList.IsKeyboardFocusWithin;
+            // The rows are made again. The user may have moved to another word
+            // while the files were busy, so this is not always the forgotten one.
+            var focused = WordList.IsKeyboardFocusWithin ? (Keyboard.FocusedElement as FrameworkElement)?.DataContext as WordRow : null;
+            var at = focused == null ? -1 : WordList.Items.IndexOf(focused);
             ShowWords.IsEnabled = words.Length > 0;
             if (words.Length == 0) OpenWords(false);
             ShowFound();
-            if (refocus) FocusRow(forgotten);
+            if (focused != null) FocusRow(focused.Word, at);
         }
 
         void OpenWords(bool open)
@@ -161,14 +162,13 @@ namespace NgoSen.Settings
         async void OnForgetWord(object sender, RoutedEventArgs e)
         {
             if (forgetting || ((FrameworkElement)sender).DataContext is not WordRow row) return;
-            var at = WordList.Items.IndexOf(row);
             // One at a time. The list is not disabled meanwhile: that would
             // take the focus from the button.
             forgetting = true;
             var result = await Task.Run(() => Learned.ForgetWord(row.Word));
             // After a failure too: the word may have left the files before it.
             if (result == Learned.Result.Done || result == Learned.Result.Failed) Tsf.NotifySettingsChanged();
-            await ReadWords(at);
+            await ReadWords(quiet: true);
             forgetting = false;
             if (result == Learned.Result.Done) MainWindow.ShowNote($"Đã quên “{row.Word}”.");
             // Forgotten or faded meanwhile in an app: gone, as was asked.
@@ -178,9 +178,9 @@ namespace NgoSen.Settings
             else MainWindow.ShowError($"Không quên được “{row.Word}”: tệp đang bận hoặc không ghi được. Thử lại sau.");
         }
 
-        // The button pressed went with its row: focus goes to the row now in
-        // its place, or out of the list when it was the last.
-        void FocusRow(int at)
+        // Back to the word's own row. When it is gone: to the row now in its
+        // place, or out of the list when it was the last.
+        void FocusRow(string word, int at)
         {
             if (WordList.Items.Count == 0)
             {
@@ -188,8 +188,10 @@ namespace NgoSen.Settings
                 else Forget.Focus();
                 return;
             }
+            var same = Array.FindIndex((WordRow[])WordList.ItemsSource, r => r.Word == word);
+            at = same >= 0 ? same : Math.Min(at, WordList.Items.Count - 1);
             WordList.UpdateLayout();
-            var row = WordList.ItemContainerGenerator.ContainerFromIndex(Math.Min(at, WordList.Items.Count - 1)) as FrameworkElement;
+            var row = WordList.ItemContainerGenerator.ContainerFromIndex(at) as FrameworkElement;
             if (row == null || !row.MoveFocus(new TraversalRequest(FocusNavigationDirection.First))) FindWord.Focus();
         }
 
