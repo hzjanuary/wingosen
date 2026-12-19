@@ -110,6 +110,11 @@ namespace NgoSen.Settings
                 Learned.Result.Elevated => "Chưa xem được khi cửa sổ này chạy bằng quyền quản trị. Đóng lại rồi mở Ngó Sen từ menu Start.",
                 _ => "Chưa đọc được những chữ đã học. Mở lại trang này để thử lại.",
             };
+            // A live setting alone announces nothing. Not after a word is
+            // forgotten: the note says that.
+            if (forgotten < 0)
+                System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(WordsLine)
+                    ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
             // Not when the user went elsewhere while the files were busy.
             var refocus = forgotten >= 0 && WordList.IsKeyboardFocusWithin;
             ShowWords.IsEnabled = words.Length > 0;
