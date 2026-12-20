@@ -1,11 +1,11 @@
 //! Short typing (`khoog` for không, `zi` for đi) through the word the text
-//! service types: the field is read after each key, the app deletes what
-//! Backspace deletes. What the keys mean is the core's, tested there. Its own
+//! service types: the field is read before each letter and again after each
+//! edit, as its change notice does. What the keys mean is the core's, tested there. Its own
 //! process: the typing settings are global, so the tests take turns.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use wingosen_typing::{TypingSettings, Word, set_chat_shorthand, set_macros, set_settings, trailing_word};
+use wingosen_typing::{BracketMode, TypingSettings, Word, set_chat_shorthand, set_dictionary_words, set_macros, set_settings, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -20,21 +20,29 @@ fn both(method: &str) -> TypingSettings {
     TypingSettings { input_method: method.into(), short_finals: true, short_onsets: true, ..TypingSettings::default() }
 }
 
-/// Types `keys` after `doc`; `<` is Backspace, done by the app, and `|` a tap
-/// of the lock key.
+/// Types `keys` after `doc`; `<` is Backspace, offered to the word first, and
+/// `|` a tap of the lock key.
 fn typed_after(doc: &str, keys: &str) -> String {
     let mut w = Word::new();
     let mut doc = doc.to_string();
-    w.sync(trailing_word(&doc).unwrap_or(""));
     for ch in keys.chars() {
         if ch == '<' {
-            doc.pop();
+            if let Some((del, insert)) = w.can_take_back().then(|| w.take_back(&doc)).flatten() {
+                let keep: String = doc.chars().take(doc.chars().count() - del).collect();
+                doc = keep + &insert;
+            } else {
+                doc.pop();
+            }
         } else if ch == '|' {
+            w.sync_text(&doc);
             if let Some((del, insert)) = w.tap_lock() {
                 let keep: String = doc.chars().take(doc.chars().count() - del).collect();
                 doc = keep + &insert;
             }
         } else {
+            w.forget_broken();
+            w.sync_text(&doc);
+            w.expire_take_back();
             let before = trailing_word(&doc).unwrap_or("").to_string();
             let end = w.is_word_end(ch);
             w.set_gives_back(end);
@@ -46,7 +54,7 @@ fn typed_after(doc: &str, keys: &str) -> String {
                 doc.push(ch);
             }
         }
-        w.sync(trailing_word(&doc).unwrap_or(""));
+        w.sync_text(&doc);
     }
     doc
 }
@@ -58,8 +66,10 @@ fn composed(keys: &str) -> String {
     for ch in keys.chars() {
         let mut shown = w.shown().to_string();
         if ch == '<' {
-            shown.pop();
-            w.sync(&shown);
+            if !w.can_take_back() || w.take_back(&shown).is_none() {
+                shown.pop();
+                w.sync(&shown);
+            }
         } else {
             w.type_key(ch, &shown);
         }
@@ -105,6 +115,109 @@ fn a_short_word_goes_on_after_backspace() {
 }
 
 #[test]
+fn backspace_brings_back_the_short_word_a_stray_key_broke() {
+    let _turn = turn();
+    check(
+        both("Telex"),
+        &[
+            ("", "fairb", "fairb"),
+            ("", "fairb<", "phải"),
+            ("xin ", "Fairb< ", "xin Phải "),
+            ("", "zuowcjb< ", "được "),
+            ("", "jowfb< ", "giờ "),
+            ("", "caskg< ", "cách "),
+            // The word goes on as before the stray key.
+            ("", "fairb<<", "phả"),
+            ("", "fairb<<i ", "phải "),
+            ("", "casb<kg< ", "cách "),
+            ("", "fairb<b", "fairb"),
+            ("", "fairn<ness", "fairness"),
+            // The second key was no short word's: the app deletes.
+            ("", "fairbb<", "fairb"),
+            // Nothing to bring back.
+            ("", "zalo<", "zal"),
+            ("", "phair<", "phả"),
+            // Typed in full, the word kept its marks past the stray key.
+            ("", "phairb<", "phải"),
+        ],
+    );
+    check(both("VNI"), &[("", "fai39< ", "phải "), ("", "ca1b<kg< ", "cách ")]);
+    // Off, Backspace is the app's as before.
+    check(TypingSettings::default(), &[("", "fairb<", "fair"), ("", "phairb<", "phải")]);
+}
+
+#[test]
+fn backspace_after_keys_that_undo_a_mark_is_the_apps_as_before() {
+    let _turn = turn();
+    let rows = [
+        ("Telex", &["aass<", "ass<", "ooo<", "ddd<", "caass<", "vieetjj<", "dduowcjj<", "tieengss<", "phairr<"][..]),
+        ("VNI", &["a611<", "a11<", "o66<", "ca611<", "vie65t5<", "phai33<"]),
+    ];
+    for (method, words) in rows {
+        for keys in words {
+            set_settings(TypingSettings { input_method: method.into(), ..TypingSettings::default() });
+            let off = (typed_after("", keys), composed(keys));
+            set_settings(both(method));
+            assert_eq!((typed_after("", keys), composed(keys)), off, "{method} {keys}");
+        }
+    }
+}
+
+/// `keys` then a stray b, with `between` run just before the b.
+fn broken_word(keys: &str, between: impl FnOnce()) -> (Word, String) {
+    let mut w = Word::new();
+    let mut doc = String::new();
+    for ch in keys.chars() {
+        doc = w.type_key(ch, &doc).to_string();
+    }
+    between();
+    doc = w.type_key('b', &doc).to_string();
+    (w, doc)
+}
+
+#[test]
+fn a_reset_forgets_the_word_a_stray_key_broke() {
+    let _turn = turn();
+    set_settings(both("Telex"));
+    let (mut w, doc) = broken_word("fair", || {});
+    assert_eq!((doc.as_str(), w.can_take_back()), ("fairb", true));
+    w.reset();
+    assert!(!w.can_take_back());
+    w.sync_text("xin");
+    assert_eq!(w.shown(), "xin");
+}
+
+#[test]
+fn other_text_before_the_word_forgets_the_one_broken() {
+    let _turn = turn();
+    set_settings(both("Telex"));
+    let (mut w, doc) = broken_word("fair", || {});
+    w.sync_text(&doc);
+    assert!(w.can_take_back());
+    w.sync_text(&format!("x{doc}"));
+    assert!(!w.can_take_back());
+}
+
+#[test]
+fn backspace_brings_back_a_short_word_after_a_bracket() {
+    let _turn = turn();
+    check(TypingSettings { brackets: BracketMode::NonStart, ..both("Telex") }, &[("", "x[[fairb<", "x[phải")]);
+    // The word and the bracket before it are one composition.
+    assert_eq!(composed("x[[fairb<"), "x[phải");
+}
+
+#[test]
+fn a_dictionary_change_inside_a_word_still_brings_it_back() {
+    let _turn = turn();
+    set_settings(both("Telex"));
+    set_dictionary_words(&[]);
+    let (mut w, doc) = broken_word("fair", || set_dictionary_words(&["fair".to_string()]));
+    let back = w.take_back(&doc);
+    set_dictionary_words(&[]);
+    assert_eq!((doc.as_str(), back.is_some(), w.shown()), ("fairb", true, "phải"));
+}
+
+#[test]
 fn a_word_read_from_the_field_takes_a_short_final() {
     let _turn = turn();
     check(both("Telex"), &[("khô", "g ", "không "), ("xin a", "h ", "xin anh "), ("sá", "k ", "sách ")]);
@@ -122,11 +235,11 @@ fn the_lock_key_swaps_a_short_word_and_its_keys() {
 fn a_composition_types_the_same() {
     let _turn = turn();
     for (method, cases) in [
-        ("Telex", [("khoog", "không"), ("zuowcj", "được"), ("khoog<", "khôn"), ("khoog<g", "không")]),
-        ("VNI", [("kho6g", "không"), ("fai3", "phải"), ("kho6g<", "khôn"), ("kho6g<g", "không")]),
+        ("Telex", &[("khoog", "không"), ("zuowcj", "được"), ("khoog<", "khôn"), ("khoog<g", "không"), ("fairb<", "phải"), ("fairb<<", "phả")][..]),
+        ("VNI", &[("kho6g", "không"), ("fai3", "phải"), ("kho6g<", "khôn"), ("kho6g<g", "không")]),
     ] {
         set_settings(both(method));
-        for (keys, want) in cases {
+        for &(keys, want) in cases {
             assert_eq!(composed(keys), want, "{method} {keys}");
         }
     }

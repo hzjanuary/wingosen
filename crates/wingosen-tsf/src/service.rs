@@ -1094,6 +1094,9 @@ impl TextService_Impl {
             word.set_drop_tail(false);
             word.set_gives_back(false);
         }
+        if vk != VK_BACK.0 as usize {
+            self.inner.borrow_mut().word.forget_broken();
+        }
         // What the field does with this key is watched from here on, not
         // what it did with the last one.
         self.inner.borrow_mut().terminal.key();
@@ -1107,9 +1110,10 @@ impl TextService_Impl {
         if cap {
             config::detail(if plan == Plan::Pass { "capital: left to the app" } else { "capital: typed" });
         }
-        if plan != Plan::TakeBack && !matches!(plan, Plan::WindowTakeBack(..)) {
+        if !matches!(plan, Plan::TakeBack | Plan::WindowTakeBack(..) | Plan::Back) {
             // Only a Backspace right after the Space takes the keys back:
-            // any other key ends it, even one the field then ignores.
+            // any other key ends it, even one the field then ignores. One in
+            // a composition may bring back the word a stray key broke.
             let mut inner = self.inner.borrow_mut();
             inner.word.expire_take_back();
             inner.back_at = None;
@@ -3066,10 +3070,11 @@ impl TextService_Impl {
             }
             Transitory::SendInput => imm::send_input(delete, insert),
         };
-        // Where the Space dropped keys, the Backspace right after brings them
-        // back if the text before the caret still ends the same.
+        // Where the Space dropped keys or a letter broke a short word, the
+        // Backspace right after brings them back if the text before the caret
+        // still ends the same.
         let tail = (done
-            && rewrite
+            && (rewrite || !separator)
             && self.inner.borrow().word.can_take_back()
             && caret_after.is_some()
             && imm::window_caret(hwnd) == caret_after)
@@ -4198,11 +4203,20 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         self.edit(ctx, true, move |ec| {
             let Some(comp) = this.inner.borrow().composition.clone() else { return Ok(()) };
-            let mut shorter = this.inner.borrow().word.shown().to_owned();
-            shorter.pop();
-            // The keys no longer spell the word.
-            this.inner.borrow_mut().comp_keys = None;
-            this.inner.borrow_mut().word.sync(&shorter);
+            let shown = this.inner.borrow().word.shown().to_owned();
+            let shorter = {
+                let mut inner = this.inner.borrow_mut();
+                // The keys no longer spell the word.
+                inner.comp_keys = None;
+                if inner.word.can_take_back() && inner.word.take_back(&shown).is_some() {
+                    config::detail("composition: Backspace brought the word back");
+                } else {
+                    let mut shorter = shown;
+                    shorter.pop();
+                    inner.word.sync(&shorter);
+                }
+                inner.word.shown().to_owned()
+            };
             let prefix = this.inner.borrow().prefix.clone();
             let typed = shorter.strip_prefix(prefix.as_str()).unwrap_or("").to_owned();
             set_composition_text(&ctx2, ec, &comp, &typed)?;
