@@ -5,7 +5,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use wingosen_typing::{TypingSettings, Word, set_chat_shorthand, set_dictionary_words, set_macros, set_settings, trailing_word};
+use wingosen_typing::{BracketMode, TypingSettings, Word, set_chat_shorthand, set_dictionary_words, set_macros, set_settings, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -185,6 +185,25 @@ fn a_reset_forgets_the_word_a_stray_key_broke() {
     assert!(!w.can_take_back());
     w.sync_text("xin");
     assert_eq!(w.shown(), "xin");
+}
+
+#[test]
+fn other_text_before_the_word_forgets_the_one_broken() {
+    let _turn = turn();
+    set_settings(both("Telex"));
+    let (mut w, doc) = broken_word("fair", || {});
+    w.sync_text(&doc);
+    assert!(w.can_take_back());
+    w.sync_text(&format!("x{doc}"));
+    assert!(!w.can_take_back());
+}
+
+#[test]
+fn backspace_brings_back_a_short_word_after_a_bracket() {
+    let _turn = turn();
+    check(TypingSettings { brackets: BracketMode::NonStart, ..both("Telex") }, &[("", "x[[fairb<", "x[phải")]);
+    // The word and the bracket before it are one composition.
+    assert_eq!(composed("x[[fairb<"), "x[phải");
 }
 
 #[test]

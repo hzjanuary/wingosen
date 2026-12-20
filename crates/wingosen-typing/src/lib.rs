@@ -664,7 +664,10 @@ impl Word {
     /// reads the same (the caret moved to an identical word): the keys typed
     /// for one are not the other's.
     pub fn sync_text(&mut self, text: &str) {
-        if self.broken.is_some() && text.ends_with(&self.shown) {
+        if self.broken.is_some()
+            && let Some(lead) = text.strip_suffix(self.shown.as_str())
+            && lead.chars().rev().take(LEAD_CHARS).eq(self.lead.chars())
+        {
             // As the key that broke the word left it. A digit in it ("fai39")
             // would read as the end of a word.
             return;
@@ -1071,8 +1074,10 @@ impl Word {
     /// word's keys in its place and the engine's Backspace brings it back: a
     /// stray key after a short word ("fairb"), not a letter the app would
     /// delete just as well. Only a word short typing made: after "aass" the
-    /// engine's Backspace gives "ấ" too, but the s was typed to undo it. A
-    /// word read from the field has no keys to tell by and is left alone.
+    /// engine's Backspace gives "ấ" too, but the s was typed to undo it. After
+    /// a short word a repeated tone key ("fairr") is a stray key like any
+    /// other, as on Linux. A word read from the field has no keys to tell by
+    /// and is left alone.
     fn note_broken(&mut self, word: String) {
         let one_less = self.shown.char_indices().last().map_or("", |(i, _)| &self.shown[..i]);
         if word.is_empty() || one_less == word || self.keys.is_none() || self.legacy() {
@@ -1101,7 +1106,7 @@ impl Word {
             for &key in keys {
                 t.key(key);
             }
-            t.take_commit() + t.preedit()
+            t.preedit().to_owned()
         };
         typed(settings) == word
             && typed(&TypingSettings { short_finals: false, short_onsets: false, ..settings.clone() }) != word
