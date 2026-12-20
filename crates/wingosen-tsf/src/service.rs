@@ -3351,6 +3351,7 @@ impl TextService_Impl {
     /// Types a character that ends or follows a word as it is, at once
     /// where the app allows it: Enter can overtake a queued key.
     fn type_plain(&self, ctx: &ITfContext, c: char) -> bool {
+        let this = self.to_object();
         let ctx2 = ctx.clone();
         let eaten = Rc::new(Cell::new(false));
         let eaten2 = eaten.clone();
@@ -3360,8 +3361,21 @@ impl TextService_Impl {
                 // It replaces a selection: the app's job.
                 return Ok(());
             }
+            // Settles what follows the caret before this character brings up
+            // a suggestion.
+            let _ = this.inside_word(&sel, ec, is_word_char);
+            let before = edit::text_before(&sel, ec, LEAD_READ)?;
             edit::replace_before(&ctx2, ec, &sel, 0, c.encode_utf8(&mut [0; 4]), TF_ST_CORRECTION)?;
-            eaten2.set(true);
+            // As in `type_in_place`, an edit may say it worked and change
+            // nothing: the app then types the key. A full read may look the
+            // same after it.
+            let full = before.encode_utf16().count() >= LEAD_READ;
+            let back = edit::selection(&ctx2, ec).ok().flatten().and_then(|sel| edit::text_before(&sel, ec, LEAD_READ).ok());
+            let unchanged = !full && back.is_some_and(|b| b == before);
+            if unchanged {
+                config::log("typed by us: edit left the text as it was");
+            }
+            eaten2.set(!unchanged);
             Ok(())
         });
         match granted {
@@ -3686,7 +3700,9 @@ impl TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             // A click is seen at the next key, Ctrl and Shift included: a
             // tap of the lock key counts it as handled.
-            if (wingosen_typing::moves_caret(vk) || inner.caret_gate.placed(clicks_now()))
+            // Delete and Ctrl+V may put a letter after the caret as well.
+            let edits = wingosen_typing::shortcut_edits(vk, key_down(VK_CONTROL.0), key_down(VK_SHIFT.0));
+            if (wingosen_typing::moves_caret(vk) || edits || inner.caret_gate.placed(clicks_now()))
                 && let Some(after) = &mut inner.after_caret
             {
                 after.moved();
