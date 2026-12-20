@@ -1072,9 +1072,12 @@ function Install-SettingsWindow([string]$from) {
             $target = Join-Path $Dest $name
             try {
                 if (Test-Path "$target.bak") {
-                    # Renamed, not copied: the old file may not be readable.
-                    if (Test-Path $target) { Remove-Item $target -Force -ErrorAction Stop }
-                    [IO.File]::Move("$target.bak", $target)
+                    # Swapped, not copied: the old file may not be readable.
+                    if (-not (Test-Path $target)) { [IO.File]::Move("$target.bak", $target) }
+                    else {
+                        try { [IO.File]::Replace("$target.bak", $target, [NullString]::Value) }
+                        catch { Copy-Item "$target.bak" $target -Force -ErrorAction Stop }
+                    }
                 }
                 # A new file that was moved in goes; one still staged was never placed.
                 elseif (-not (Test-Path "$target.new")) { Remove-Item $target -Force -ErrorAction Stop }
