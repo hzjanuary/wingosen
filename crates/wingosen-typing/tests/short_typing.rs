@@ -5,7 +5,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use wingosen_typing::{TypingSettings, Word, set_chat_shorthand, set_macros, set_settings, trailing_word};
+use wingosen_typing::{TypingSettings, Word, set_chat_shorthand, set_dictionary_words, set_macros, set_settings, trailing_word};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -161,6 +161,41 @@ fn backspace_after_keys_that_undo_a_mark_is_the_apps_as_before() {
             assert_eq!((typed_after("", keys), composed(keys)), off, "{method} {keys}");
         }
     }
+}
+
+/// `keys` then a stray b, with `between` run just before the b.
+fn broken_word(keys: &str, between: impl FnOnce()) -> (Word, String) {
+    let mut w = Word::new();
+    let mut doc = String::new();
+    for ch in keys.chars() {
+        doc = w.type_key(ch, &doc).to_string();
+    }
+    between();
+    doc = w.type_key('b', &doc).to_string();
+    (w, doc)
+}
+
+#[test]
+fn a_reset_forgets_the_word_a_stray_key_broke() {
+    let _turn = turn();
+    set_settings(both("Telex"));
+    let (mut w, doc) = broken_word("fair", || {});
+    assert_eq!((doc.as_str(), w.can_take_back()), ("fairb", true));
+    w.reset();
+    assert!(!w.can_take_back());
+    w.sync_text("xin");
+    assert_eq!(w.shown(), "xin");
+}
+
+#[test]
+fn a_dictionary_change_inside_a_word_still_brings_it_back() {
+    let _turn = turn();
+    set_settings(both("Telex"));
+    set_dictionary_words(&[]);
+    let (mut w, doc) = broken_word("fair", || set_dictionary_words(&["fair".to_string()]));
+    let back = w.take_back(&doc);
+    set_dictionary_words(&[]);
+    assert_eq!((doc.as_str(), back.is_some(), w.shown()), ("fairb", true, "phải"));
 }
 
 #[test]

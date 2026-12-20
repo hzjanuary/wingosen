@@ -155,6 +155,8 @@ pub struct Word {
     typing: Option<Typing>,
     /// The settings `typing` was made with.
     built_with: Option<TypingSettings>,
+    /// The word lists `typing` was made with.
+    lists_with: Option<ngosen_bamboo::typing::Lists>,
     /// `lists_generation()` when the engine was built.
     /// A reset since the last key: newer lists may replace the engine.
     at_reset: bool,
@@ -343,6 +345,7 @@ impl Word {
         Self {
             typing: None,
             built_with: None,
+            lists_with: None,
             lists_built: 0,
             at_reset: false,
             macros_given: None,
@@ -420,6 +423,7 @@ impl Word {
             let letters = legacy_letters(&settings.output_charset);
             WORD_LETTERS.with(|w| *w.borrow_mut() = Some(letters));
             self.built_with = Some(settings);
+            self.lists_with = Some(lists);
             self.macros_given = None;
             self.options_given = None;
             self.moves_given = None;
@@ -865,6 +869,7 @@ impl Word {
         }
         // The engine forgets the words a move could reach.
         self.walled = 0;
+        self.broken = None;
         self.shown.clear();
         self.committed.clear();
         self.fixed_start = false;
@@ -1089,10 +1094,10 @@ impl Word {
     /// Whether the keys before the last one make `word` with short typing on
     /// and something else with it off.
     fn was_short(&self, word: &str) -> bool {
-        let (Some(settings), Some([keys @ .., _])) = (&self.built_with, self.keys.as_deref()) else { return false };
-        let (lists, _) = lists::snapshot();
+        let (Some(settings), Some(lists)) = (&self.built_with, &self.lists_with) else { return false };
+        let Some([keys @ .., _]) = self.keys.as_deref() else { return false };
         let typed = |settings: &TypingSettings| {
-            let mut t = Typing::new(settings, &lists);
+            let mut t = Typing::new(settings, lists);
             for &key in keys {
                 t.key(key);
             }
