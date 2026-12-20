@@ -466,15 +466,6 @@ struct Inner {
 }
 
 impl Inner {
-    /// Whether the caret is inside a word, given whether a letter follows it.
-    fn inside_word(&mut self, letter_follows: bool) -> bool {
-        match &mut self.after_caret {
-            _ if self.ignore_after_caret => false,
-            Some(after) => after.inside_word(letter_follows),
-            None => letter_follows,
-        }
-    }
-
     /// The lock boundary, which the word also needs: a word composed right
     /// after a locked one is not an abbreviation on its own.
     fn set_lock_boundary(&mut self, on: bool) {
@@ -1694,11 +1685,16 @@ impl TextService_Impl {
             let changes = if letter.is_some() { inner.word.would_change(ch) } else { inner.word.end_changes(ch) };
             return if changes { Plan::Console(ch) } else { Plan::Pass };
         }
-        if raw && letter.is_some() && !composing && !self.inner.borrow().as_keys && !self.has_queue(ctx) {
+        if raw
+            && let Some(ch) = letter
+            && !composing
+            && !self.inner.borrow().as_keys
+            && !self.has_queue(ctx)
+        {
             // A word that starts with `/` goes to the app as typed. Not in a
             // composition: Discord's command list does not see one. Behind
             // queued keys it joins the queue, so that it lands after them.
-            return Plan::Pass;
+            return if self.types_all_here(ctx) && !modifier_down() { Plan::Type(ch) } else { Plan::Pass };
         }
         if letter.is_some() && self.inner.borrow().composition.is_none() {
             // A click before this letter: the word typed from here is new.
@@ -3287,8 +3283,7 @@ impl TextService_Impl {
                 None => (0, ch.to_string()),
             },
             Queued::Letter(ch) => {
-                let follows = edit::char_after(&sel, ec)?.is_some_and(is_word_char);
-                let mid_word = self.inner.borrow_mut().inside_word(follows);
+                let mid_word = self.inside_word(&sel, ec, is_word_char)?;
                 let text = if empty && !mid_word { edit::text_before(&sel, ec, LEAD_READ)? } else { String::new() };
                 match trailing_word(&text) {
                     Some(before) => {
@@ -3332,10 +3327,9 @@ impl TextService_Impl {
             }
         }
         // Mid-word, as for a letter: the text after the caret goes on.
-        match edit::char_after(sel, ec) {
-            Ok(after) if !self.inner.borrow_mut().inside_word(after.is_some_and(is_word_char)) => {}
+        if self.inside_word(sel, ec, is_word_char).unwrap_or(true) {
             // Mid-word, or the caret cannot be shown to end the word.
-            _ => return Ok(None),
+            return Ok(None);
         }
         let Ok(text) = edit::text_before(sel, ec, LEAD_READ) else { return Ok(None) };
         let Some(before) = trailing_word(&text) else { return Ok(None) };
@@ -3426,8 +3420,7 @@ impl TextService_Impl {
                 }
                 return Ok(());
             }
-            let follows = edit::char_after(&sel, ec)?.is_some_and(is_word_char);
-            if this.inner.borrow_mut().inside_word(follows) {
+            if this.inside_word(&sel, ec, is_word_char)? {
                 // Mid-word: leave the letter to the app.
                 config::detail("in-place: letter after the caret, left to the app");
                 return Ok(());
@@ -3563,8 +3556,7 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         let granted = self.request(ctx, sync_flags(true), move |ec| {
             let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
-            let follows = edit::char_after(&sel, ec)?.is_some_and(is_word_char);
-            if !edit::is_empty(&sel, ec)? || this.inner.borrow_mut().inside_word(follows) {
+            if !edit::is_empty(&sel, ec)? || this.inside_word(&sel, ec, is_word_char)? {
                 return Ok(());
             }
             let Ok(text) = edit::text_before(&sel, ec, LEAD_READ) else { return Ok(()) };
@@ -3692,15 +3684,16 @@ impl TextService_Impl {
         let still = matches!(vk, 0x90 | 0x91 | 0xAD..=0xB3);
         {
             let mut inner = self.inner.borrow_mut();
+            // A click is seen at the next key, Ctrl and Shift included: a
+            // tap of the lock key counts it as handled.
+            if (wingosen_typing::moves_caret(vk) || inner.caret_gate.placed(clicks_now()))
+                && let Some(after) = &mut inner.after_caret
+            {
+                after.moved();
+            }
             // A key claimed for a retone: `write_retone` notes what it typed.
             if !std::mem::take(&mut inner.retone_claimed) && !still && !is_toggle_or_shift(vk) {
                 inner.retoned = None;
-                // Clicks are seen here, at the next key.
-                if (wingosen_typing::moves_caret(vk) || inner.caret_gate.placed(clicks_now()))
-                    && let Some(after) = &mut inner.after_caret
-                {
-                    after.moved();
-                }
                 if wingosen_typing::moves_caret(vk) {
                     inner.caret_gate.moved();
                 } else if (types_text && !modifier_down())
@@ -3802,6 +3795,19 @@ impl TextService_Impl {
         }
     }
 
+    /// Whether the caret `sel` is inside a word: a letter, by `is_letter`,
+    /// follows it. Not read where what follows the caret is stale.
+    fn inside_word(&self, sel: &ITfRange, ec: u32, is_letter: fn(char) -> bool) -> Result<bool> {
+        if self.inner.borrow().ignore_after_caret {
+            return Ok(false);
+        }
+        let follows = edit::char_after(sel, ec)?.is_some_and(is_letter);
+        Ok(match &mut self.inner.borrow_mut().after_caret {
+            Some(after) => after.inside_word(follows),
+            None => follows,
+        })
+    }
+
     /// Whether the context shows a caret with nothing selected and no
     /// letter of the word after it; false when it cannot be read.
     fn caret_ends_word(&self, ctx: &ITfContext) -> bool {
@@ -3811,8 +3817,7 @@ impl TextService_Impl {
         let ends2 = ends.clone();
         self.edit(ctx, false, move |ec| {
             if let Some(sel) = edit::selection(&ctx2, ec)? {
-                let follows = edit::char_after(&sel, ec)?.is_some_and(is_word_char);
-                ends2.set(edit::is_empty(&sel, ec)? && !this.inner.borrow_mut().inside_word(follows));
+                ends2.set(edit::is_empty(&sel, ec)? && !this.inside_word(&sel, ec, is_word_char)?);
             }
             Ok(())
         });
@@ -4763,6 +4768,10 @@ impl TextService_Impl {
             inner.retoned = None;
             inner.retone_plan = None;
             inner.private = None;
+            // The caret is wherever the new field has it.
+            if let Some(after) = &mut inner.after_caret {
+                after.moved();
+            }
             inner.quick.forget();
             inner.symbols.forget();
             inner.symbol_edit = None;
@@ -6033,8 +6042,7 @@ impl TextService_Impl {
         }
         // Mid-word a swap would rewrite only part of the word, or leave a
         // combining mark after it on another letter.
-        let follows = edit::char_after(&sel, ec)?.is_some_and(wingosen_typing::joins_word);
-        if self.inner.borrow_mut().inside_word(follows) {
+        if self.inside_word(&sel, ec, wingosen_typing::joins_word)? {
             return Ok(false);
         }
         let Ok(text) = edit::text_before(&sel, ec, LEAD_READ) else { return Ok(false) };
