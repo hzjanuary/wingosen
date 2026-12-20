@@ -148,12 +148,12 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   for the uninstaller to put back; never done without the click, as some users want both. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
   its size, and "Chép thông tin máy" (the one primary button on the page).
 - Giới thiệu: icon at 64px beside the wordmark, version with the build day, one line on what it
-  is; while the tray's last check found a newer release (UpdateLatest above the running version),
+  is, one on who makes it; while the tray's last check found a newer release (UpdateLatest above the running version),
   a card "Đã có Ngó Sen <version>" with "Tải về" (the one primary button on the page, opening that
   release's page, built from the numbers); cards for the website, for "Báo khi có bản mới"
   (UpdateCheck, on by default; its line says what GitHub sees; disabled with a line saying so when
-  HKLM\SOFTWARE\NgoSen UpdateCheck is 0) and for reporting a problem (Messenger, with the same copy
-  button); credits; the licence line in secondary text.
+  HKLM\SOFTWARE\NgoSen UpdateCheck is 0) and for reporting a problem (Messenger or the issue forms on
+  GitHub, with the same copy button); credits; the licence line in secondary text.
 
 ## Keyboard
 
@@ -168,7 +168,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Xoá; Chuyển mã: Từ bảng mã, Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
   Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
   tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
-  Báo khi có bản mới, Chép thông tin máy, Mở Messenger). Cards are not stops.
+  Báo khi có bản mới, Chép thông tin máy, Mở Messenger, Báo lỗi trên GitHub). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
 - Phím chuyển Anh/Việt is a fixed list (Ctrl+Shift, Alt+Z, Ctrl+Space, none), not a key recorder;
   the line under it names the apps that lose the chosen key.
