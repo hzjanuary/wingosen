@@ -126,7 +126,7 @@ namespace NgoSen.Settings
                         Text = "Chữ đã học được thêm vào những gì máy này đã học. Phần này không hoàn tác được; cài đặt và các bảng thì hoàn tác được.",
                         TextWrapping = TextWrapping.Wrap,
                     },
-                    PrimaryButtonText = "Thêm cả chữ đã học",
+                    PrimaryButtonText = "Cả chữ đã học",
                     SecondaryButtonText = "Chỉ cài đặt",
                     CloseButtonText = "Huỷ",
                 };

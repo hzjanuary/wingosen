@@ -15,7 +15,7 @@
             <TextBlock Text="Sao lưu ra tệp" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
             <TextBlock x:Name="SaveHelp" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="Mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên. Ai có tệp cũng đọc được: đừng đưa người khác nếu gõ tắt có địa chỉ hay số tài khoản." />
-            <CheckBox x:Name="WithLearned" Margin="0,8,0,0" AutomationProperties.HelpText="{Binding Text, ElementName=LearnedHelp}">
+            <CheckBox x:Name="WithLearned" Margin="0,8,0,0" Padding="0,5,11,6" AutomationProperties.HelpText="{Binding Text, ElementName=LearnedHelp}">
               <TextBlock Text="Kèm chữ đã học" TextWrapping="Wrap" />
             </CheckBox>
             <TextBlock x:Name="LearnedHelp" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
