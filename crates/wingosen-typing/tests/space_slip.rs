@@ -608,10 +608,11 @@ fn my_accented_words_are_never_fixed() {
     let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let words = [
         ("đrăng", "ddrawng"),
+        ("Đrăng", "DDrawng"),
         ("knông", "knoong"),
         ("phmí", "phmis"),
         ("tbông", "tboong"),
-        ("nhgĩa", "nhgiax"),
+        ("nhgiã", "nhgiax"),
         ("trờii", "trowfii"),
         ("hôngg", "hoongg"),
         ("đắk", "ddawsk"),
