@@ -37,7 +37,7 @@ static class LinuxBackupTests
         var data = ReadText(text);
         var expected = new Dictionary<string, string>
         {
-            ["InputMethod"] = "VNI", ["ModernStyle"] = "0", ["W2U"] = "everywhere", ["BracketTransform"] = "non-start", ["RawWordAfterSlash"] = null,
+            ["InputMethod"] = "VNI", ["ModernStyle"] = "0", ["W2U"] = "everywhere", ["BracketTransform"] = "non-start", ["ShortFinals"] = null, ["ShortOnsets"] = null, ["RawWordAfterSlash"] = null,
             ["AutoNonVnRestore"] = null, ["OutputCharset"] = "VNI Windows", ["EnableDictionary"] = "1", ["DoubleSpaceToPeriod"] = "1",
             ["DoubleHyphenToEmDash"] = null, ["AutoCapitalizeAfterPunctuation"] = "1", ["LockWordKey"] = "shift", ["TrayIcon"] = "letters",
             ["Macros"] = "0", ["CapitalizeMacros"] = null, ["ChatShorthand"] = null, ["GuessDiacritics"] = "1", ["FixTypos"] = null,
@@ -59,8 +59,11 @@ static class LinuxBackupTests
         check(((string[])there.Values["Table"]).Length == 3 && there.Kept.SetEquals(new[] { "ko" }), "macros replaced, abbreviations left");
         check(there.Values["KeepAfter"] is int and 3 && there.Values["Log"] is int and 2 && !there.Values.ContainsKey("ChatShorthand"), "at the default, so unset; what Linux has not stays");
         check(there.Values["AutoCapitalizeAfterPunctuation"] is int and 1 && !there.Values.ContainsKey("CapitalizeStartOfText"), "capitals");
-        check(Backup.Summary(data) == "24 cài đặt, 3 gõ tắt, thêm 2 chữ của tôi", Backup.Summary(data));
+        check(Backup.Summary(data) == "26 cài đặt, 3 gõ tắt, thêm 2 chữ của tôi", Backup.Summary(data));
         check(Backup.Undo(there, changes) == 0 && there.Text() == Mine().Text(), "undone: " + there.Text());
+
+        data = Config("\"ShortFinals\":\"True\",\"ShortOnsets\":\"False\",\"ToneEndsWord\":\"True\"");
+        check(data.Settings.Count == 2 && data.Settings["ShortFinals"] == "1" && data.Settings["ShortOnsets"] == null, "short typing");
 
         // IBus always writes the whole dictionary; here nothing was changed.
         data = ReadText(File.ReadAllText("samples/linux-ibus-1.10.1.json"));

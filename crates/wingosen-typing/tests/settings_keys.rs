@@ -78,6 +78,17 @@ fn restore_default_matches_the_core() {
 
 
 #[test]
+fn short_typing_is_off_until_1_as_in_the_core() {
+    let core = TypingSettings::default();
+    for (name, field, on) in [("ShortFinals", "short_finals", core.short_finals), ("ShortOnsets", "short_onsets", core.short_onsets)] {
+        let k = key(name);
+        assert_eq!(k.values, ["1", "0"]);
+        assert_eq!(k.default, if on { "1" } else { "0" });
+        assert!(CONFIG.contains(&format!("settings.{field} = dword_value(&w!(\"{name}\")) == Some(1);")), "{name}");
+    }
+}
+
+#[test]
 fn w_and_bracket_values_are_the_linux_names_with_the_cores_defaults() {
     use wingosen_typing::{BracketMode, W2uMode, bracket_mode, w2u_mode};
     let w = key("W2U");
@@ -340,6 +351,7 @@ fn a_backup_covers_every_value_the_window_saves() {
         ("GuessPage.xaml.cs", include_str!("../../../settings/GuessPage.xaml.cs")),
         ("MacrosPage.xaml.cs", include_str!("../../../settings/MacrosPage.xaml.cs")),
         ("TypingPage.xaml.cs", include_str!("../../../settings/TypingPage.xaml.cs")),
+        ("QuickPage.xaml.cs", include_str!("../../../settings/QuickPage.xaml.cs")),
         ("KeysPage.xaml.cs", include_str!("../../../settings/KeysPage.xaml.cs")),
     ] {
         assert!(!code.contains(".SetValue("), "{file} writes the registry itself");

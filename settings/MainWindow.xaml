@@ -28,6 +28,8 @@
       <ui:NavigationView.MenuItems>
         <ui:NavigationViewItem Content="Gõ chữ" Icon="{ui:SymbolIcon Keyboard24}"
                                TargetPageType="{x:Type local:TypingPage}" />
+        <ui:NavigationViewItem Content="Gõ nhanh" Icon="{ui:SymbolIcon TopSpeed24}"
+                               TargetPageType="{x:Type local:QuickPage}" />
         <ui:NavigationViewItem Content="Đoán chữ" Icon="{ui:SymbolIcon TextProofingTools24}"
                                TargetPageType="{x:Type local:GuessPage}" />
         <ui:NavigationViewItem Content="Gõ tắt" Icon="{ui:SymbolIcon TextExpand24}"

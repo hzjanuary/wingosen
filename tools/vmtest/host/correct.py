@@ -22,7 +22,7 @@ import probe
 import runlog
 import vm
 from cases import (SYMBOL_SENTENCES, SYMBOL_TABLE, CARET_SENTENCES, DROP_SENTENCES, ENTER_SENTENCES, FIX_SENTENCES, GUESS_OFF_SENTENCES, GUESS_SENTENCES, SHORTHAND_SENTENCES, ENGLISH_SENTENCES,
-                   LINE_SENTENCES, LOCK_SENTENCES, SENTENCES, VNI_SENTENCES, WORDS)
+                   LINE_SENTENCES, LOCK_SENTENCES, SENTENCES, SHORT_SENTENCES, SHORT_VNI_SENTENCES, VNI_SENTENCES, WORDS)
 from vm import caret_blink, click, foreground, press, roll, shot
 
 
@@ -46,6 +46,9 @@ NO_GUESS_APPS = {'swingarea'}
 # The Đoán dấu switches, DWORDs, and the suites that set them:
 # (GuessDiacritics, FixTypos). Every other suite runs on the defaults.
 GUESS_KEYS = ('GuessDiacritics', 'FixTypos')
+# The suites that turn short typing on, and its switches, DWORDs.
+SHORT_SUITES = ('short', 'short-vni')
+SHORT_KEYS = ('ShortFinals', 'ShortOnsets')
 GUESS_SUITES = {'guess': (1, 1), 'fixtypos': (0, 1), 'guess-off': (0, 0)}
 
 # Apps whose words are rewritten in place: a case may expect other text there
@@ -124,7 +127,7 @@ def main():
     ap.add_argument('--gap', type=float, default=0.08, help='seconds between keys')
     ap.add_argument('--roll', metavar='FLIGHT,DWELL', help='overlapping keys, in ms (replaces --gap)')
     ap.add_argument('--cases', choices=['sentences', 'words', 'vni', 'english', 'caret', 'lines', 'lock', 'dropkeys', 'shorthand', 'enter',
-                                        'symbols', 'guess', 'guess-off', 'fixtypos'],
+                                        'symbols', 'guess', 'guess-off', 'fixtypos', *SHORT_SUITES],
                     default='sentences')
     ap.add_argument('--label', default='')
     ap.add_argument('--topic', default='wingosen-correct')
@@ -139,7 +142,7 @@ def main():
         # Its controls expect each app's installed route to restore words;
         # any other setting (Mode, Console, per-app lists) may change it.
         ap.error('--cases caret takes no --set but Log')
-    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter', 'symbols', *GUESS_SUITES) and a.roll:
+    if a.cases in ('lines', 'lock', 'dropkeys', 'shorthand', 'enter', 'symbols', *GUESS_SUITES, *SHORT_SUITES) and a.roll:
         # Rolled keys cannot send the arrows lines uses, and would hold Ctrl
         # down into the next key (Ctrl+D) where lock and dropkeys tap it alone.
         # Nor chords (SHIFT+SPACE in shorthand).
@@ -210,9 +213,11 @@ def main():
             if settings.get(name, value) != value:
                 ap.error(f'--cases {a.cases} sets {name} itself')
             settings[name] = value
+    if a.cases in SHORT_SUITES:
+        settings.update({name: 1 for name in SHORT_KEYS})
     # Put back as found, absent or not: the operator may have set them.
     saved_guess = {}
-    for name in GUESS_KEYS:
+    for name in (*GUESS_KEYS, *SHORT_KEYS):
         if name not in settings:
             continue
         saved = ime.setting(name)
@@ -224,12 +229,12 @@ def main():
         saved_guess[name] = saved
     # Each suite is written for one input method; a value left on the VM by an
     # earlier run would score it against the wrong keys.
-    want_method = 'VNI' if a.cases == 'vni' else None
+    want_method = 'VNI' if a.cases in ('vni', 'short-vni') else None
     if settings.get('InputMethod', want_method) != want_method:
         ap.error(f'--cases {a.cases} needs InputMethod={want_method or "(unset)"}')
     settings['InputMethod'] = want_method
     # The switches are set where the cleanup that puts them back runs.
-    guess_set = {name: settings.pop(name) for name in GUESS_KEYS if name in settings}
+    guess_set = {name: settings.pop(name) for name in (*GUESS_KEYS, *SHORT_KEYS) if name in settings}
     if settings:
         ime.settings(**settings)
     if a.roll:
@@ -239,7 +244,7 @@ def main():
     else:
         pace = f'{int(a.gap * 1000)} ms/key'
         type_keys = lambda keys: press(keys, a.gap)  # noqa: E731
-    cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES,
+    cases = {'words': WORDS, 'vni': VNI_SENTENCES, 'short': SHORT_SENTENCES, 'short-vni': SHORT_VNI_SENTENCES, 'english': ENGLISH_SENTENCES, 'caret': CARET_SENTENCES,
              'lines': LINE_SENTENCES, 'lock': LOCK_SENTENCES, 'dropkeys': DROP_SENTENCES,
              'shorthand': SHORTHAND_SENTENCES, 'enter': ENTER_SENTENCES, 'guess': GUESS_SENTENCES,
              'guess-off': GUESS_OFF_SENTENCES, 'fixtypos': FIX_SENTENCES,
