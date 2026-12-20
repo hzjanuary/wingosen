@@ -937,8 +937,11 @@ function Stop-SettingsWindow {
     # Asked first, so it takes its icon off the taskbar; killed if it stays.
     $tray = Join-Path $Dest $TrayExe
     if (@($running | Where-Object { $_.Path -eq $tray }).Count -gt 0) {
-        & $tray --quit
-        $running | Where-Object { $_.Path -eq $tray } | Wait-Process -Timeout 3 -ErrorAction SilentlyContinue
+        # An antivirus that blocks the old file keeps it from starting.
+        try {
+            & $tray --quit
+            $running | Where-Object { $_.Path -eq $tray } | Wait-Process -Timeout 3 -ErrorAction SilentlyContinue
+        } catch { Write-Host "$TrayExe could not be asked to quit: $_" }
     }
     $running | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue
     # Stop-Process returns before Windows lets go of the files.
@@ -1060,7 +1063,18 @@ function Install-SettingsWindow([string]$from) {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
             $touched += $name
-            if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, "$target.bak") }
+            if (Test-Path $target) {
+                try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
+                catch {
+                    # An antivirus may block reading the old file, which Replace
+                    # needs; the new one can still take its place. A new file
+                    # that is blocked itself fails here too.
+                    if ((Test-Path "$target.bak") -or -not (Test-Path "$target.new")) { throw }
+                    Remove-Item $target -Force -ErrorAction SilentlyContinue
+                    if (Test-Path $target) { throw }
+                    [IO.File]::Move("$target.new", $target)
+                }
+            }
             else { [IO.File]::Move("$target.new", $target) }
         }
     } catch {
