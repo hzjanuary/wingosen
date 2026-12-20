@@ -171,6 +171,11 @@ namespace NgoSen.Settings
             else if (dictionary != null)
             {
                 foreach (var line in Lines(dictionary.Value)) Add(line);
+            }
+            if (words.Count > 0)
+            {
+                // Out of the added ones too: a dictionary edited in an earlier
+                // version keeps its misspellings.
                 words.ExceptWith(bundled().Select(WordRules.DictionaryWord));
                 words.ExceptWith(dropped.Split(' '));
             }
