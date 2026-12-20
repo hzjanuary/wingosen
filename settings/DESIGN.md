@@ -52,7 +52,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   288px. Below 900 wide the pane folds to its icons and the wordmark hides.
-- Pages: Gõ chữ, Đoán chữ, Gõ tắt, Chuyển mã, Phím, Giao diện, Sao lưu, Kiểm tra máy, Giới thiệu.
+- Pages: Gõ chữ, Gõ nhanh, Đoán chữ, Gõ tắt, Chuyển mã, Phím, Giao diện, Sao lưu, Kiểm tra máy, Giới thiệu.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
 - Gõ chữ: first "Gõ tiếng Việt", set apart from the settings below it: not a saved setting but the
@@ -62,10 +62,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Then Kiểu gõ, Bảng mã (OutputCharset: Unicode, TCVN3 (ABC), VNI Windows; Unicode by default,
   the help line says legacy charsets are for documents in old fonts and that consoles always get
   Unicode; while one is on, the V icon in the tray and language bar carries an orange dot and the
-  tray tip names the charset, as on Linux), Cách bỏ dấu, then "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
-  BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
-  and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
-  is disabled while it is chosen, with a line that says so. Last a switch, "Gõ nguyên chữ bắt đầu bằng
+  tray tip names the charset, as on Linux), Cách bỏ dấu. Then a switch, "Gõ nguyên chữ bắt đầu bằng
   /" (RawWordAfterSlash, on as on Linux), with `/dd → /dd    ./dd → ./dd` at the typed size.
   Then "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), with
   `windows → windows    rose → rose`: off, a word that is not Vietnamese keeps the marks its keys made.
@@ -80,7 +77,15 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   one listed without any. Nothing is written into what was learned, so forgetting all leaves the
   list. A line says when the switch is off while there are words, or that only guessing uses them while "Tự
   khôi phục từ gõ sai" is off.
-  Then two more switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
+- Gõ nhanh, as on Linux: under the title, in Telex and VNI only, about how many fewer keys the settings take
+  (`KeySavings.cs`, the Linux table). "Phím gõ": "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
+  BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
+  and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
+  is disabled while it is chosen, with a line that says so.
+  "Gõ ngắn": two switches, off as on Linux, "Âm cuối một phím" (ShortFinals, `khoog → không`) and "Phụ âm
+  đầu một phím" (ShortOnsets, `zi → đi`). Each line says which English words change too, and follows the input
+  method. They do something in Telex and VNI only: otherwise they are disabled and a line says what to choose.
+  "Dấu câu và viết hoa": two switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
   `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
   ". . "); the input method replaces the first character only where it can read it just before
@@ -182,10 +187,10 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 ## Keyboard
 
-- Tab: navigation item, then the page's controls in order (Gõ chữ: Gõ tiếng Việt, Kiểu gõ, Bảng mã, Cách bỏ dấu, Gõ w ra ư,
-  Gõ [ ] ra ơ ư, Gõ nguyên chữ bắt đầu bằng /, Hai dấu cách ra dấu chấm, Hai gạch nối ra gạch dài,
-  Tự viết hoa đầu câu và đầu dòng,
-  Gõ thử;
+- Tab: navigation item, then the page's controls in order (Gõ chữ: Gõ tiếng Việt, Kiểu gõ, Bảng mã, Cách bỏ dấu,
+  Gõ nguyên chữ bắt đầu bằng /, Tự khôi phục từ gõ sai, Chữ của tôi, Gõ thử;
+  Gõ nhanh: Gõ w ra ư, Gõ [ ] ra ơ ư, Âm cuối một phím, Phụ âm đầu một phím, Hai dấu cách ra dấu chấm,
+  Hai gạch nối ra gạch dài, Tự viết hoa đầu câu và đầu dòng, Gõ thử;
   Đoán chữ: the two switches, Học từ chữ bạn gõ, Giữ chữ như đã gõ, Quên
   hết, the expander, Gõ thử;
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's

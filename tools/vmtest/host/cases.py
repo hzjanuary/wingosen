@@ -176,6 +176,23 @@ VNI_SENTENCES = [
     ('Xin cha2o 123 ca1c ba5n. ', 'Xin chào 123 các bạn. '),
 ]
 
+# Gõ ngắn: one key for a final (g, h, k) and an onset (z, f, j, q).
+SHORT_SENTENCES = [
+    ('Tooi khoog bieets zuowcj ', 'Tôi không biết được '),
+    ('fair saks jos qeen ah ', 'phải sách gió quên anh '),
+    ('Xin khoong sachs dduowcj 123. ', 'Xin không sách được 123. '),
+    ('zalo facebook windows ', 'zalo facebook windows '),
+    # Backspace takes one letter of the word shown, and typing goes on.
+    (['k', 'h', 'o', 'o', 'g', 'BS', 'g', ' '], 'không '),
+    (['f', 'a', 'i', 'r', 'BS', 'i', ' '], 'phải '),
+    (['k', 'h', 'o', 'o', 'g', 'BS', 'BS', 'i', ' '], 'khôi '),
+]
+SHORT_VNI_SENTENCES = [
+    ('To6i kho6g bie6t1 zu7o7c5 ', 'Tôi không biết được '),
+    ('fai3 sak1 jo1 ah ', 'phải sách gió anh '),
+    (['k', 'h', 'o', '6', 'g', 'BS', 'g', ' '], 'không '),
+]
+
 # Words with two marks, typed in the orders people use (tone or mark last, w
 # after the vowels). An app that reports its text late gets these wrong first.
 WORDS = [

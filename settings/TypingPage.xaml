@@ -61,39 +61,6 @@
         </ComboBox>
       </ui:CardControl>
 
-      <!-- W2U and BracketTransform, the Linux options; tags are the stored values. -->
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock x:Name="WLabel" Text="Gõ w ra ư" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Với Telex, uw luôn ra ư dù chọn gì." FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ComboBox x:Name="W2u" MinWidth="200" SelectionChanged="OnW2u"
-                  AutomationProperties.LabeledBy="{Binding ElementName=WLabel}">
-          <ComboBoxItem Content="Không: nhw → nhw" Tag="disabled" />
-          <ComboBoxItem Content="Trừ đầu chữ: nhw → như" Tag="non-start" />
-          <ComboBoxItem Content="Cả đầu chữ: w → ư" Tag="everywhere" />
-        </ComboBox>
-      </ui:CardControl>
-
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock x:Name="BracketLabel" Text="Gõ [ ] ra ơ ư" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock x:Name="BracketHelp" Text="{}{ } ra Ơ Ư. Cần gõ dấu ngoặc thì chọn Không." FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ComboBox x:Name="Brackets" MinWidth="200" SelectionChanged="OnBrackets"
-                  AutomationProperties.LabeledBy="{Binding ElementName=BracketLabel}">
-          <ComboBoxItem Content="Không" Tag="disabled" />
-          <ComboBoxItem Content="Trừ đầu chữ: ch]a → chưa" Tag="non-start" />
-          <ComboBoxItem Content="Cả đầu chữ: [ → ơ" Tag="everywhere" />
-        </ComboBox>
-      </ui:CardControl>
-
       <!-- RawWordAfterSlash, the Linux option. -->
       <ui:CardControl Focusable="False" Padding="16,12">
         <ui:CardControl.Header>
@@ -180,50 +147,6 @@
           </ItemsControl>
         </StackPanel>
       </ui:Card>
-
-      <!-- DoubleSpaceToPeriod and DoubleHyphenToEmDash, the Linux options, off by default as there. -->
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,4,0,4">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock x:Name="PeriodLabel" Text="Hai dấu cách ra dấu chấm" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Gõ hai dấu cách liền nhau để kết câu." FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            <TextBlock Text="xong␣␣ → xong. " TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ui:ToggleSwitch x:Name="Period" Checked="OnPeriod" Unchecked="OnPeriod"
-                         AutomationProperties.LabeledBy="{Binding ElementName=PeriodLabel}" />
-      </ui:CardControl>
-
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock x:Name="DashLabel" Text="Hai gạch nối ra gạch dài" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Trong cửa sổ dòng lệnh và ô địa chỉ, -- giữ nguyên." FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            <TextBlock Text="a--b → a—b" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ui:ToggleSwitch x:Name="Dash" Checked="OnDash" Unchecked="OnDash"
-                         AutomationProperties.LabeledBy="{Binding ElementName=DashLabel}" />
-      </ui:CardControl>
-
-      <!-- AutoCapitalizeAfterPunctuation, one switch as on Linux, off by default as there. -->
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,4,0,0">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock x:Name="SentenceLabel" Text="Tự viết hoa đầu câu và đầu dòng" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Chữ đầu tiên sau . ! ? và dấu cách, sau Enter, hoặc ở đầu ô trống tự viết hoa. Đầu ô chỉ ở ô cho đọc được chữ." FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            <TextBlock Text="xong. roi → xong. Roi" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ui:ToggleSwitch x:Name="Sentence" Checked="OnSentence" Unchecked="OnSentence"
-                         AutomationProperties.LabeledBy="{Binding ElementName=SentenceLabel}" />
-      </ui:CardControl>
 
       <ui:Card Padding="16,12,16,16" Margin="0,20,0,0">
         <StackPanel>

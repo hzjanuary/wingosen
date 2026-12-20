@@ -208,7 +208,7 @@ def clear_input_method():
 
 # Names the tools check: written as given they would slip past the checks,
 # while the registry matches names without case.
-CHECKED_NAMES = ('GuessDiacritics', 'FixTypos')
+CHECKED_NAMES = ('GuessDiacritics', 'FixTypos', 'ShortFinals', 'ShortOnsets')
 
 
 def parse_settings(pairs):
