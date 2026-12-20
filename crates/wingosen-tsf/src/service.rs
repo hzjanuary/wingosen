@@ -2002,11 +2002,11 @@ impl TextService_Impl {
         matches!(granted, Granted::Ran) && eaten.get()
     }
 
-    /// Whether every character is typed by us in this context, which has
-    /// shown that it takes in-place edits.
+    /// Whether every character is typed by us in this context, the first
+    /// one included: `type_plain` hands back a key the field did not take.
     fn types_all_here(&self, ctx: &ITfContext) -> bool {
         let inner = self.inner.borrow();
-        inner.types_all && !inner.as_keys && inner.verified.contains(&ctx_id(ctx)) && !read_only(ctx)
+        inner.types_all && !inner.as_keys && !inner.no_in_place.contains(&ctx_id(ctx)) && !read_only(ctx)
     }
 
     /// Space, punctuation or Enter in a context that takes in-place edits:
