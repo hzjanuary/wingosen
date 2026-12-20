@@ -186,12 +186,13 @@ pub fn listed_as_keys() -> bool {
     listed(&w!("AsKeysProcs"), AS_KEYS_PROCS)
 }
 
-/// Apps listed in TypesAllProcs (default systemsettings.exe) get every
-/// letter typed in place by the input method, not only the ones that change
-/// a word. Settings' search box takes a passed letter late, so the next
-/// letter read the word without it ("cascb ạn" at 30 ms a key). Firefox is
-/// not one: it refuses an edit made right after another one.
-const TYPES_ALL_PROCS: &str = "systemsettings.exe";
+/// Apps listed in TypesAllProcs (default systemsettings.exe searchapp.exe)
+/// get every letter typed in place by the input method, not only the ones
+/// that change a word. Settings' search box takes a passed letter late, so
+/// the next letter read the word without it ("cascb ạn" at 30 ms a key).
+/// Windows 10's Start search does the same while it opens ("dduowgnf").
+/// Firefox is not one: it refuses an edit made right after another one.
+const TYPES_ALL_PROCS: &str = "systemsettings.exe searchapp.exe";
 
 pub fn listed_types_all() -> bool {
     listed(&w!("TypesAllProcs"), TYPES_ALL_PROCS)
