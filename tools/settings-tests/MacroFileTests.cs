@@ -144,6 +144,7 @@ static class MacroFileTests
         Check(WordSearch.Fold("\uD83D") == "\uD83D", "half a pair");
 
         BackupTests.Run(Check, "../../settings/keys.tsv");
+        LinuxBackupTests.Run(Check, "../../settings/keys.tsv", "../../crates/wingosen-typing/data/vietnamese.cm.dict");
 
         Console.WriteLine(failed == 0 ? "all passed" : $"{failed} failed");
         return failed == 0 ? 0 : 1;

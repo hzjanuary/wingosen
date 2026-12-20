@@ -8,7 +8,7 @@ using NgoSen.Settings;
 /// Backing up and restoring, against settings kept in memory.
 static class BackupTests
 {
-    sealed class FakeStore : IBackupStore
+    internal sealed class FakeStore : IBackupStore
     {
         public Dictionary<string, object> Values = new Dictionary<string, object>();
         public HashSet<string> Kept = new HashSet<string>();
@@ -107,7 +107,7 @@ static class BackupTests
 
         BackupData Take(FakeStore s) => Backup.Take(s, specs, abbreviations);
         byte[] File(FakeStore s) => Backup.Write(Take(s), "1.2.0", now);
-        BackupData Read(byte[] b) => Backup.Read(b, specs, abbreviations);
+        BackupData Read(byte[] b) => Backup.Read(b, specs, abbreviations, () => new string[0]);
         BackupData ReadText(string t) => Read(Encoding.UTF8.GetBytes(t));
         List<BackupChange> Restore(FakeStore s, BackupData d) => Backup.Restore(s, d, specs, abbreviations);
         string Refused(string text)
@@ -272,7 +272,6 @@ static class BackupTests
         check(Refused(text + "x") != null, "more after the end");
         check(Refused("") != null && Refused("[]") != null && Refused("{}") != null && Refused("null") != null && Refused("hn:Hà Nội") != null, "not a backup");
         check(Refused(new string('[', 100000)) != null && Refused("{\"a\":" + string.Concat(Enumerable.Repeat("{\"a\":", 5000))) != null, "nested deep");
-        check(Refused("{\"meta\":{\"version\":1},\"config\":{\"Mode\":\"1\"}}").Contains("Linux"), "a Linux file");
         check(Refused(text.Replace("\"version\": 1", "\"version\": 2")).Contains("mới hơn"), "a newer file");
         string Windows(string inside) => "{\"meta\":{\"version\":1},\"windows\":{" + inside + "}}";
         foreach (var bad in new[]

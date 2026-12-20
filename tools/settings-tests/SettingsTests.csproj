@@ -15,5 +15,6 @@
     <Compile Include="../../settings/WordRules.cs" Link="WordRules.cs" />
     <Compile Include="../../settings/KeySpec.cs" Link="KeySpec.cs" />
     <Compile Include="../../settings/Backup.cs" Link="Backup.cs" />
+    <Compile Include="../../settings/LinuxBackup.cs" Link="LinuxBackup.cs" />
   </ItemGroup>
 </Project>

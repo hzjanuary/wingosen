@@ -42,6 +42,10 @@ namespace NgoSen.Settings
         public string Learned;
         // Entries of the file this version cannot use.
         public int Skipped;
+        // From a Linux edition: `Words` join the ones here instead of
+        // replacing them, and `Restore` counts how many were new in `Added`.
+        public bool FromLinux;
+        public int Added;
     }
 
     /// One value a restore wrote.
@@ -94,6 +98,9 @@ namespace NgoSen.Settings
         // Its highest count of one line.
         const ulong MaxLearnedCount = 1UL << 40;
 
+        internal const string Damaged = "Tệp sao lưu đã hỏng. Chưa đổi gì.";
+        internal const string Newer = "Tệp này do bản Ngó Sen mới hơn tạo ra. Cập nhật Ngó Sen rồi khôi phục lại. Chưa đổi gì.";
+
         public const string Words = "DictionaryWords";
         public const string Macros = "Table";
         public const string Capitals = "AutoCapitalizeAfterPunctuation";
@@ -102,12 +109,6 @@ namespace NgoSen.Settings
 
         // A log level is for one report, not for the next machine.
         static readonly string[] leftOut = { "Log" };
-
-        static readonly string[] linuxNames =
-        {
-            "config", "macros", "keymaps", "rules", "switches", "emoji_words", "emoji_apps",
-            "teencode_apps", "suggest_apps", "dictionary", "learned",
-        };
 
         public static bool IsStoreError(Exception e) =>
             e is IOException || e is UnauthorizedAccessException || e is SecurityException;
@@ -120,12 +121,13 @@ namespace NgoSen.Settings
             var parts = new List<string>();
             if (data.Settings != null) parts.Add($"{data.Settings.Count} cài đặt");
             if (data.Macros != null) parts.Add($"{data.Macros.Count} gõ tắt");
-            if (data.Words != null) parts.Add($"{data.Words.Count} chữ của tôi");
+            if (data.FromLinux ? data.Added > 0 : data.Words != null)
+                parts.Add(data.FromLinux ? $"thêm {data.Added} chữ của tôi" : $"{data.Words.Count} chữ của tôi");
             if (data.Kept != null) parts.Add($"{data.Kept.Count} chữ viết tắt để nguyên");
             return string.Join(", ", parts);
         }
 
-        static IEnumerable<KeySpec> Covered(IEnumerable<KeySpec> specs) => specs.Where(s => !leftOut.Contains(s.Name));
+        internal static IEnumerable<KeySpec> Covered(IEnumerable<KeySpec> specs) => specs.Where(s => !leftOut.Contains(s.Name));
 
         /// What the store holds now. Throws when any part cannot be read: an
         /// empty list in its place would clear the user's on restoring.
@@ -157,7 +159,7 @@ namespace NgoSen.Settings
 
         // Read by the input method once the settings are in, so checked here
         // first, as it reads them: how many words, their count, the words.
-        static bool IsLearned(string text)
+        internal static bool IsLearned(string text)
         {
             if (!text.StartsWith(LearnedHeader + "\n", StringComparison.Ordinal) || !text.EndsWith("\n")) return false;
             var body = text.Substring(LearnedHeader.Length + 1);
@@ -178,7 +180,7 @@ namespace NgoSen.Settings
             return digits.All(c => c >= '0' && c <= '9') && ulong.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : (ulong?)null;
         }
 
-        static string Known(KeySpec spec, string text) =>
+        internal static string Known(KeySpec spec, string text) =>
             spec.Values.FirstOrDefault(v => string.Equals(v, text, StringComparison.OrdinalIgnoreCase));
 
         static string[] Lines(IBackupStore store, string name)
@@ -189,7 +191,7 @@ namespace NgoSen.Settings
         }
 
         // Keys match without case and the later macro wins, as everywhere.
-        static List<MacroPair> Usable(IEnumerable<MacroPair> pairs, out int skipped)
+        internal static List<MacroPair> Usable(IEnumerable<MacroPair> pairs, out int skipped)
         {
             skipped = 0;
             var list = new List<MacroPair>();
@@ -256,11 +258,12 @@ namespace NgoSen.Settings
         }
 
         /// Reads and checks a whole file before anything is written. Throws
-        /// BackupFileException when it is not one to restore.
-        public static BackupData Read(byte[] bytes, IEnumerable<KeySpec> specs, ICollection<string> abbreviations)
+        /// BackupFileException when it is not one to restore. `bundled` gives
+        /// the spelling dictionary, for files of the Linux editions.
+        public static BackupData Read(byte[] bytes, IEnumerable<KeySpec> specs, ICollection<string> abbreviations, Func<IEnumerable<string>> bundled)
         {
             const string notOne = "Đây không phải tệp sao lưu của Ngó Sen, hoặc tệp đã hỏng. Chưa đổi gì.";
-            const string damaged = "Tệp sao lưu đã hỏng. Chưa đổi gì.";
+            const string damaged = Damaged;
             if (bytes.Length > MaxBytes) throw new BackupFileException("Tệp quá lớn để là tệp sao lưu của Ngó Sen. Chưa đổi gì.");
             XElement root;
             try
@@ -285,15 +288,12 @@ namespace NgoSen.Settings
             if (Type(root) != "object") throw new BackupFileException(notOne);
             var meta = Part(root, "meta");
             var part = Part(root, "windows");
-            if (part == null)
-                throw new BackupFileException(linuxNames.Any(n => Part(root, n) != null)
-                    ? "Tệp này của Ngó Sen trên Linux, bản Windows chưa khôi phục được. Riêng gõ tắt: xuất ra tệp ở bản Linux rồi nhập ở trang Gõ tắt. Chưa đổi gì."
-                    : notOne);
+            if (part == null) return LinuxBackup.Read(root, specs, bundled) ?? throw new BackupFileException(notOne);
             if (Type(part) != "object" || meta == null || Type(meta) != "object"
                 || !int.TryParse(Scalar(Part(meta, "version")), out var version) || version < 1)
                 throw new BackupFileException(damaged);
             if (version > Version)
-                throw new BackupFileException("Tệp này do bản Ngó Sen mới hơn tạo ra. Cập nhật Ngó Sen rồi khôi phục lại. Chưa đổi gì.");
+                throw new BackupFileException(Newer);
 
             var data = new BackupData();
             if (Part(part, "settings") is XElement settings)
@@ -461,12 +461,12 @@ namespace NgoSen.Settings
             }
         }
 
-        static string Type(XElement e) => (string)e.Attribute("type") ?? "string";
+        internal static string Type(XElement e) => (string)e.Attribute("type") ?? "string";
 
-        static XElement Part(XElement parent, string name) => parent.Elements(name).LastOrDefault();
+        internal static XElement Part(XElement parent, string name) => parent.Elements(name).LastOrDefault();
 
         /// Text, or a number or true/false edited in by hand; null for anything else.
-        static string Scalar(XElement e)
+        internal static string Scalar(XElement e)
         {
             if (e == null) return null;
             switch (Type(e))
@@ -502,7 +502,15 @@ namespace NgoSen.Settings
                     else Want(change);
                 }
             if (data.Macros != null) WantList(Macros, data.Macros.Select(m => m.Key + "\t" + m.Text));
-            if (data.Words != null) WantList(Words, data.Words);
+            if (data.Words != null && data.FromLinux)
+            {
+                var mine = Usable(Lines(store, Words), out _);
+                var joined = Usable(mine.Concat(data.Words), out var over);
+                data.Added = joined.Count - mine.Count;
+                data.Skipped += over;
+                if (data.Added > 0) WantList(Words, joined);
+            }
+            else if (data.Words != null) WantList(Words, data.Words);
             if (data.Kept != null)
             {
                 var kept = keptBefore = store.ReadKept();

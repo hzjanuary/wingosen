@@ -159,8 +159,10 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   learning, many new words make the least learned ones fade. Words kept as typed
   after being put back, and corrections, stay out, as on Linux.
   Everything in the file sits under `windows`, because the Linux editions take any file with a top-level `config`,
-  `macros`, `dictionary` or `learned` for their own. Files of the Linux editions are refused with a line that points to
-  the macro import. The keyboard switch key is Windows' own, so it is not in the file, and the page says so.
+  `macros`, `dictionary` or `learned` for their own. Files of the Linux editions restore too (`LinuxBackup.cs`):
+  settings are renamed and the macros replace the ones here, unless the file has none to use. The added words join
+  the ones here, as that file holds the whole spelling dictionary and a newer one has words this version does not
+  know to take out. The message says the file is a Linux one and what of it has no place here. The keyboard switch key is Windows' own, so it is not in the file, and the page says so.
 - Kiểm tra máy: one card with what the installer set up, read each time the page shows (Kiểm tra
   lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
   system's success colour, error circle in its critical colour; shape and words carry the state,

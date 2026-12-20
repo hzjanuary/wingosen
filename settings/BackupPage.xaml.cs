@@ -126,7 +126,7 @@ namespace NgoSen.Settings
                     MainWindow.ShowError($"Tệp “{name}” quá lớn để là tệp sao lưu của Ngó Sen. Chưa đổi gì.");
                     return;
                 }
-                data = Backup.Read(File.ReadAllBytes(dialog.FileName), Store.Specs(), ChatShorthand.Keys);
+                data = Backup.Read(File.ReadAllBytes(dialog.FileName), Store.Specs(), ChatShorthand.Keys, LinuxBackup.Bundled);
             }
             catch (BackupFileException ex)
             {
@@ -181,8 +181,10 @@ namespace NgoSen.Settings
                 return;
             }
             var skipped = data.Skipped > 0 ? $" Bỏ qua {data.Skipped} mục bản này không dùng được." : "";
+            if (data.FromLinux) skipped += " Chế độ từng app, emoji, cách gõ tự đặt và phím tắt của Linux không chuyển sang được.";
+            var from = data.FromLinux ? " (tệp của bản Linux)" : "";
             var changed = changes.Count > 0;
-            var done = changed ? $"Đã khôi phục từ “{name}”: {Backup.Summary(data)}.{skipped}" : $"Cài đặt không phải đổi: đã giống “{name}”.{skipped}";
+            var done = changed ? $"Đã khôi phục từ “{name}”{from}: {Backup.Summary(data)}.{skipped}" : $"Cài đặt không phải đổi: đã giống “{name}”.{skipped}";
             var applied = !changed || Tsf.NotifySettingsChanged();
             // Undo works from here on, while the learned words wait too.
             if (changed) MainWindow.ShowRestored(done + (applied ? "" : MainWindow.Reopen), changes);
