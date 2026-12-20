@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
@@ -22,18 +23,50 @@ namespace NgoSen.Settings
 
         public void SetNarrow(bool narrow) => Pages.Fit(Body, narrow);
 
-        void OnSave(object sender, RoutedEventArgs e)
+        static string Why(Learned.Result result) =>
+            result == Learned.Result.Elevated ? "cửa sổ này đang chạy bằng quyền quản trị. Mở lại Ngó Sen từ Start"
+            : result == Learned.Result.NotInstalled || result == Learned.Result.OldBuild ? "bộ gõ trên máy chưa có hoặc là bản cũ. Cài lại Ngó Sen rồi thử lại"
+            : "tệp đang bận hoặc không đọc được. Thử lại sau";
+
+        // Off while the learned words are read or added, which waits for the
+        // files' lock.
+        void Busy(bool busy) => SaveButton.IsEnabled = RestoreButton.IsEnabled = WithLearned.IsEnabled = !busy;
+
+        async void OnSave(object sender, RoutedEventArgs e)
         {
             var now = DateTime.Now;
             var dialog = new SaveFileDialog { Title = "Sao lưu ra tệp", FileName = Backup.FileName(now), Filter = Filter };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+            string learned = null;
+            if (WithLearned.IsChecked == true)
+            {
+                Busy(true);
+                var read = await Task.Run(() => Learned.Text(out learned));
+                Busy(false);
+                // Asked for, so not left out without a word.
+                if (read != Learned.Result.Done)
+                {
+                    MainWindow.ShowError($"Chưa sao lưu: không lấy được chữ đã học, {Why(read)}.");
+                    return;
+                }
+            }
             byte[] bytes;
             // Read before the file is touched: a backup that cannot hold
             // everything is not made.
-            try { bytes = Backup.Write(Backup.Take(Store.ForBackup, Store.Specs(), ChatShorthand.Keys), Machine.Version().Version, now); }
+            try
+            {
+                var data = Backup.Take(Store.ForBackup, Store.Specs(), ChatShorthand.Keys);
+                data.Learned = learned;
+                bytes = Backup.Write(data, Machine.Version().Version, now);
+            }
             catch (Exception ex) when (Backup.IsStoreError(ex))
             {
                 MainWindow.ShowError("Chưa sao lưu: có phần cài đặt đang bận hoặc không đọc được. Thử lại sau.");
+                return;
+            }
+            if (bytes.Length > Backup.MaxBytes)
+            {
+                MainWindow.ShowError("Chưa sao lưu: chữ đã học quá nhiều cho một tệp. Bỏ chọn “Kèm chữ đã học” rồi thử lại.");
                 return;
             }
             // Beside the file first: a full disk must not cost an older backup
@@ -52,10 +85,10 @@ namespace NgoSen.Settings
                 MainWindow.ShowError("Không ghi được tệp này. Thử lưu vào thư mục khác.");
                 return;
             }
-            MainWindow.ShowNote($"Đã sao lưu ra “{Path.GetFileName(dialog.FileName)}”.");
+            MainWindow.ShowNote($"Đã sao lưu ra “{Path.GetFileName(dialog.FileName)}”{(learned == null ? "" : learned.Length > 0 ? ", kèm chữ đã học" : "; chưa có chữ nào đã học")}.");
         }
 
-        void OnRestore(object sender, RoutedEventArgs e)
+        async void OnRestore(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog { Title = "Khôi phục từ tệp", Filter = Filter };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
@@ -80,6 +113,27 @@ namespace NgoSen.Settings
                 MainWindow.ShowError($"Không đọc được tệp “{name}”. Chưa đổi gì.");
                 return;
             }
+            var add = false;
+            if (data.Learned != null)
+            {
+                // Asked first, as nothing takes them back out one by one.
+                var ask = new Wpf.Ui.Controls.MessageBox
+                {
+                    Owner = Window.GetWindow(this),
+                    Title = "Thêm cả chữ đã học trong tệp?",
+                    Content = new TextBlock
+                    {
+                        Text = "Chữ đã học được thêm vào những gì máy này đã học. Phần này không hoàn tác được; cài đặt và các bảng thì hoàn tác được.",
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    PrimaryButtonText = "Thêm cả chữ đã học",
+                    SecondaryButtonText = "Chỉ cài đặt",
+                    CloseButtonText = "Huỷ",
+                };
+                var answer = await ask.ShowDialogAsync();
+                if (answer == Wpf.Ui.Controls.MessageBoxResult.None) return;
+                add = answer == Wpf.Ui.Controls.MessageBoxResult.Primary;
+            }
             List<BackupChange> changes;
             try { changes = Store.Restore(data); }
             catch (BackupHalfDoneException)
@@ -97,13 +151,25 @@ namespace NgoSen.Settings
                 return;
             }
             var skipped = data.Skipped > 0 ? $" Bỏ qua {data.Skipped} mục bản này không dùng được." : "";
+            var taken = "";
+            if (add)
+            {
+                // Only once the settings are in. Told of those first: adding
+                // waits for the files' lock.
+                if (changes.Count > 0) Tsf.NotifySettingsChanged();
+                Busy(true);
+                var result = await Task.Run(() => Learned.TakeIn(data.Learned));
+                Busy(false);
+                taken = result == Learned.Result.Done ? " Đã thêm chữ đã học; Hoàn tác không gỡ phần này." : $" Chưa thêm được chữ đã học: {Why(result)}.";
+            }
             if (changes.Count == 0)
             {
-                MainWindow.ShowNote($"Không có gì phải đổi: mọi thứ đã giống “{name}”.{skipped}");
+                if (add) Tsf.NotifySettingsChanged();
+                MainWindow.ShowNote($"Cài đặt không phải đổi: đã giống “{name}”.{skipped}{(add ? taken.Replace("; Hoàn tác không gỡ phần này", "") : "")}");
                 return;
             }
             var applied = Tsf.NotifySettingsChanged();
-            MainWindow.ShowRestored($"Đã khôi phục từ “{name}”: {Backup.Summary(data)}.{skipped}{(applied ? "" : MainWindow.Reopen)}", changes);
+            MainWindow.ShowRestored($"Đã khôi phục từ “{name}”: {Backup.Summary(data)}.{skipped}{taken}{(applied ? "" : MainWindow.Reopen)}", changes);
         }
     }
 }

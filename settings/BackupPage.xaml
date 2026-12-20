@@ -15,9 +15,14 @@
             <TextBlock Text="Sao lưu ra tệp" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
             <TextBlock x:Name="SaveHelp" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="Mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên. Ai có tệp cũng đọc được: đừng đưa người khác nếu gõ tắt có địa chỉ hay số tài khoản." />
+            <CheckBox x:Name="WithLearned" Margin="0,8,0,0" AutomationProperties.HelpText="{Binding Text, ElementName=LearnedHelp}">
+              <TextBlock Text="Kèm chữ đã học" TextWrapping="Wrap" />
+            </CheckBox>
+            <TextBlock x:Name="LearnedHelp" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="Chữ đã học có thể cho thấy câu bạn từng gõ. Chỉ kèm khi tệp dành cho chính bạn." />
           </StackPanel>
         </ui:CardControl.Header>
-        <ui:Button Content="Sao lưu…" Click="OnSave" MinWidth="120" Icon="{ui:SymbolIcon ArrowDownload24}"
+        <ui:Button x:Name="SaveButton" Content="Sao lưu…" Click="OnSave" MinWidth="120" Icon="{ui:SymbolIcon ArrowDownload24}"
                    AutomationProperties.HelpText="{Binding Text, ElementName=SaveHelp}" />
       </ui:CardControl>
 
@@ -29,7 +34,7 @@
                        Text="Cài đặt và các bảng trong tệp thay cho những gì đang dùng. Dùng ngay, hoàn tác được. Phím chuyển Anh/Việt là của Windows nên không có trong tệp." />
           </StackPanel>
         </ui:CardControl.Header>
-        <ui:Button Content="Khôi phục…" Click="OnRestore" MinWidth="120" Icon="{ui:SymbolIcon ArrowUpload24}"
+        <ui:Button x:Name="RestoreButton" Content="Khôi phục…" Click="OnRestore" MinWidth="120" Icon="{ui:SymbolIcon ArrowUpload24}"
                    AutomationProperties.HelpText="{Binding Text, ElementName=RestoreHelp}" />
       </ui:CardControl>
     </StackPanel>

@@ -228,6 +228,72 @@ unsafe extern "system" fn NgoSenLearnedWords(out: *mut u16, cap: i32) -> i32 {
     }
 }
 
+/// Called by the settings window: everything learned, as text for a backup;
+/// nothing when nothing was learned. Returns and writes as
+/// `NgoSenLearnedWords` does, and is called off the UI thread as it is.
+///
+/// # Safety
+/// `out` points to `cap` writable units.
+#[unsafe(no_mangle)]
+unsafe extern "system" fn NgoSenLearnedText(out: *mut u16, cap: i32) -> i32 {
+    let Ok(cap) = usize::try_from(cap) else {
+        return -1;
+    };
+    if out.is_null() && cap > 0 {
+        return -1;
+    }
+    if langbar::elevated() {
+        return -3;
+    }
+    match catch_unwind(|| table::store_files().and_then(wingosen_typing::learned_text)) {
+        // SAFETY: the caller passes `cap` writable units.
+        Ok(Ok(text)) => unsafe { give(&text, out, cap) },
+        Ok(Err(e)) => {
+            config::log(&format!("learned: not backed up: {e}"));
+            -2
+        }
+        Err(_) => {
+            config::log("panic in NgoSenLearnedText");
+            -2
+        }
+    }
+}
+
+/// Called by the settings window: adds a backup's learned words, the `len`
+/// UTF-16 units at `text`, to what was learned here. Returns as
+/// `NgoSenForgetWord` does, without its 3. Called off the UI thread.
+///
+/// # Safety
+/// `text` points to `len` readable units.
+#[unsafe(no_mangle)]
+unsafe extern "system" fn NgoSenTakeInLearned(text: *const u16, len: i32) -> i32 {
+    let Ok(len) = usize::try_from(len) else {
+        return -1;
+    };
+    if text.is_null() || len == 0 {
+        return -1;
+    }
+    // SAFETY: the caller passes `len` readable units.
+    let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
+    if langbar::elevated() {
+        return 4;
+    }
+    match catch_unwind(|| wingosen_typing::take_in_learned(table::store_files()?, &text)) {
+        Ok(Ok(())) => {
+            config::log("learned: words of a backup added");
+            0
+        }
+        Ok(Err(e)) => {
+            config::log(&format!("learned: backup not added: {e}"));
+            1
+        }
+        Err(_) => {
+            config::log("panic in NgoSenTakeInLearned");
+            2
+        }
+    }
+}
+
 /// Called by the settings window: forgets the learned word of `len` UTF-16
 /// units at `text`. 0 when done, 1 when it could not be (the log says why,
 /// never which word), 2 on a panic, 3 when the word was not there, 4 in a

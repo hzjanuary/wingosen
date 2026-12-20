@@ -283,6 +283,20 @@ static class BackupTests
         Restore(there, ReadText(Windows("\"macros\":[]")));
         check((there.Values["Table"] as string[]).Length == 0, "an empty table restored");
 
+        // Learned words: only when asked for, as written, and never part of a restore.
+        var words1 = "timsen-personal 1\n1\t4\tgemini\n2\t2\tđi\thọc\n";
+        var mine = Take(Mine());
+        check(mine.Learned == null && !text.Contains("learned"), "left out unless asked");
+        mine.Learned = words1;
+        var carried = Read(Backup.Write(mine, "1.2.0", now));
+        check(carried.Learned == words1, "learned words as written");
+        check(Restore(Mine(), carried).Count == 0, "learned words are not a setting");
+        mine.Learned = "";
+        check(Read(Backup.Write(mine, "1.2.0", now)).Learned == null, "nothing learned yet");
+        check(ReadText(Windows("\"learned\":\"timsen-personal 1\\n\"")).Learned != null, "only learned words");
+        foreach (var bad in new[] { "\"hello\"", "{}", "1", "null", "\"timsen-personal 12\\n\"" })
+            check(Refused(Windows("\"learned\":" + bad)) != null, "learned damaged: " + bad);
+
         // A full table at its longest still fits the size limit.
         string Letters(int n) => string.Concat(Enumerable.Range(0, 4).Select(i => (char)('a' + n / (int)Math.Pow(26, i) % 26)));
         var full = new FakeStore { Values = { ["Table"] = Enumerable.Range(0, MacroRules.MaxEntries).Select(i => Letters(i) + new string('k', 28) + "\t" + string.Concat(Enumerable.Repeat("😀", MacroRules.MaxText))).ToArray() } };

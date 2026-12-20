@@ -36,6 +36,9 @@ namespace NgoSen.Settings
         public List<MacroPair> Macros;
         public List<string> Words;
         public List<string> Kept;
+        // What Đoán dấu learned, as the input method wrote it; null when the
+        // user left it out. Not part of `Backup.Restore`, nor of its undo.
+        public string Learned;
         // Entries of the file this version cannot use.
         public int Skipped;
     }
@@ -75,8 +78,12 @@ namespace NgoSen.Settings
     static class Backup
     {
         public const int Version = 1;
-        // A full macro table at its longest, each letter escaped, with room.
-        public const int MaxBytes = 16 * 1024 * 1024;
+        // A full macro table at its longest, each letter escaped, takes 12 MB;
+        // the rest is for years of learned words.
+        public const int MaxBytes = 64 * 1024 * 1024;
+
+        // The first line of the input method's file of learned words.
+        public const string LearnedHeader = "timsen-personal 1";
 
         public const string Words = "DictionaryWords";
         public const string Macros = "Table";
@@ -201,6 +208,7 @@ namespace NgoSen.Settings
                 }),
                 Node("windows", "object", new[]
                 {
+                    data.Learned == null ? null : Text("learned", data.Learned),
                     Node("settings", "object", data.Settings.Select(s => Text(s.Key, s.Value))),
                     Node("macros", "array", data.Macros.Select(m => Node("item", "object", new[] { Text("key", m.Key), Text("text", m.Text) }))),
                     Node("words", "array", data.Words.Select(w => Text("item", w))),
@@ -292,7 +300,13 @@ namespace NgoSen.Settings
                 // None this version expands: nothing to put in place of the user's.
                 if (kept.Count > 0 && data.Kept.Count == 0) data.Kept = null;
             }
-            if (data.Settings == null && data.Macros == null && data.Words == null && data.Kept == null)
+            if (Part(part, "learned") is XElement learned)
+            {
+                if (Type(learned) != "string" || learned.Value.Length > 0 && !learned.Value.StartsWith(LearnedHeader + "\n", StringComparison.Ordinal))
+                    throw new BackupFileException(damaged);
+                if (learned.Value.Length > 0) data.Learned = learned.Value;
+            }
+            if (data.Settings == null && data.Macros == null && data.Words == null && data.Kept == null && data.Learned == null)
                 throw new BackupFileException(damaged);
             return data;
 

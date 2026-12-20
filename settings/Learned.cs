@@ -22,7 +22,7 @@ namespace NgoSen.Settings
         delegate int WordsFn([Out] char[] output, int capacity);
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)]
-        delegate int ForgetWordFn([In] char[] word, int length);
+        delegate int TextFn([In] char[] text, int length);
 
         /// Makes the folder the input method writes into. Only the installer
         /// made it, for the account that ran it; apps never make it, as one a
@@ -50,20 +50,9 @@ namespace NgoSen.Settings
         public static Result Words(out List<KeyValuePair<string, ulong>> words)
         {
             words = new List<KeyValuePair<string, ulong>>();
-            if (!InputMethodDll.Installed) return Result.NotInstalled;
-            var list = InputMethodDll.Proc<WordsFn>("NgoSenLearnedWords");
-            if (list == null) return Result.OldBuild;
-            var buffer = new char[8192];
-            var n = list(buffer, buffer.Length);
-            // An app may learn more between the two calls.
-            for (int again = 0; n > buffer.Length && again < 3; again++)
-            {
-                buffer = new char[n + 1024];
-                n = list(buffer, buffer.Length);
-            }
-            if (n == -3) return Result.Elevated;
-            if (n < 0 || n > buffer.Length) return Result.Failed;
-            foreach (var line in new string(buffer, 0, n).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            var read = Read("NgoSenLearnedWords", out var text);
+            if (read != Result.Done) return read;
+            foreach (var line in text.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var tab = line.IndexOf('\t');
                 // Not an empty list: that would say nothing was learned.
@@ -74,11 +63,49 @@ namespace NgoSen.Settings
             return Result.Done;
         }
 
+        /// Everything learned, as text for a backup. Waits as `Words` does.
+        public static Result Text(out string text) => Read("NgoSenLearnedText", out text);
+
+        static Result Read(string function, out string text)
+        {
+            text = "";
+            if (!InputMethodDll.Installed) return Result.NotInstalled;
+            var read = InputMethodDll.Proc<WordsFn>(function);
+            if (read == null) return Result.OldBuild;
+            var buffer = new char[8192];
+            var n = read(buffer, buffer.Length);
+            // An app may learn more between the two calls.
+            for (int again = 0; n > buffer.Length && again < 3; again++)
+            {
+                buffer = new char[n + 1024];
+                n = read(buffer, buffer.Length);
+            }
+            if (n == -3) return Result.Elevated;
+            if (n < 0 || n > buffer.Length) return Result.Failed;
+            text = new string(buffer, 0, n);
+            return Result.Done;
+        }
+
+        /// Adds a backup's learned words to those here. Waits as `Words` does.
+        public static Result TakeIn(string text)
+        {
+            EnsureFolder();
+            if (!InputMethodDll.Installed) return Result.NotInstalled;
+            var take = InputMethodDll.Proc<TextFn>("NgoSenTakeInLearned");
+            if (take == null) return Result.OldBuild;
+            switch (take(text.ToCharArray(), text.Length))
+            {
+                case 0: return Result.Done;
+                case 4: return Result.Elevated;
+                default: return Result.Failed;
+            }
+        }
+
         /// Forgets one word. Waits as `Words` does.
         public static Result ForgetWord(string word)
         {
             if (!InputMethodDll.Installed) return Result.NotInstalled;
-            var forget = InputMethodDll.Proc<ForgetWordFn>("NgoSenForgetWord");
+            var forget = InputMethodDll.Proc<TextFn>("NgoSenForgetWord");
             if (forget == null) return Result.OldBuild;
             switch (forget(word.ToCharArray(), word.Length))
             {
