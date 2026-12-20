@@ -1067,12 +1067,13 @@ function Install-SettingsWindow([string]$from) {
                 try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
                 catch {
                     # An antivirus may block reading the old file, which Replace
-                    # needs; the new one can still take its place. A new file
-                    # that is blocked itself fails here too.
+                    # needs; renaming it still works. Not when the new file is
+                    # the blocked one.
                     if ((Test-Path "$target.bak") -or -not (Test-Path "$target.new")) { throw }
-                    Remove-Item $target -Force -ErrorAction SilentlyContinue
-                    if (Test-Path $target) { throw }
-                    [IO.File]::Move("$target.new", $target)
+                    [IO.File]::OpenRead("$target.new").Dispose()
+                    [IO.File]::Move($target, "$target.bak")
+                    try { [IO.File]::Move("$target.new", $target) }
+                    catch { [IO.File]::Move("$target.bak", $target); throw }
                 }
             }
             else { [IO.File]::Move("$target.new", $target) }
