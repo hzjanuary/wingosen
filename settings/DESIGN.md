@@ -70,11 +70,15 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   `windows → windows    rose → rose`: off, a word that is not Vietnamese keeps the marks its keys made.
   Đoán dấu still keeps an English word from its sentence: the core does not tie its guesses to this
   switch, so the card says so.
-  Then "Từ điển tuỳ chỉnh" (EnableDictionary, off as on Linux): a switch, a box to add one word
+  Then "Chữ của tôi" (EnableDictionary, off as on Linux): a switch, a box to add one word
   (letters only; Enter adds, Escape clears) and the added words with Xoá. The words, DictionaryWords, are a
   REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a newer
   built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
-  The card says Đoán dấu uses them too, and shows that they need "Tự khôi phục từ gõ sai" while it is off.
+  One list does two things, where Linux has two (Custom Dictionary and Your words): a word in it counts as
+  Vietnamese, so it keeps its marks, and "Sửa chữ gõ sai" never changes it. Đoán dấu may still add marks
+  to a listed word without any. Nothing is written into what was learned, so forgetting all leaves the
+  list. A line says when the switch is off while there are words, that only guessing uses them while "Tự
+  khôi phục từ gõ sai" is off, or else that marks may be added while Đoán dấu is on.
   Then two more switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
   `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
@@ -96,7 +100,13 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   closed expander "Học thế nào, lưu ở đâu" with what is kept, when and where. Then Gõ thử. The
   switches read as the input method does: only 1 turns marks on, only 0 turns fixing or learning
   off. "Quên hết…" asks first and has no Undo: it calls the installed input method's DLL
-  (`NgoSenForgetLearned`), so the window never writes the learned files itself.
+  (`NgoSenForgetLearned`), so the window never writes the learned files itself. Above it, "Chữ mới đã
+  học": how many learned words the guessing table lacks, and "Xem", which opens a search box and the
+  words in Vietnamese order, each with "Quên" (`NgoSenLearnedWords`, `NgoSenForgetWord`, off the UI
+  thread). Closed at first, as the words show what was typed. Counts are not shown: they fade, so they
+  are not how often a word was typed. Forgetting one word asks nothing and has no Undo: typed on, the
+  word is learned again. Focus then goes to the row that took its place. An app opened before an upgrade
+  keeps the old DLL, which can save a word it had just learned once more after it was forgotten.
 - An action that cannot be undone asks first in a dialog: the question as the title, one line on
   what it changes and that it cannot be undone, the action as a red primary button named with the
   same words, and Huỷ. Afterwards a note says it is done, without Undo.
@@ -133,16 +143,17 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 - Kiểm tra máy: one card with what the installer set up, read each time the page shows (Kiểm tra
   lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
   system's success colour, error circle in its critical colour; shape and words carry the state,
-  not colour alone) and one line on what the user sees. No fix buttons: a failed check says to run
-  the installer again. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
+  not colour alone) and one line on what the user sees. A failed check says to run the installer
+  again. One has a button: "Gỡ giúp tôi" takes other Vietnamese keyboards off Windows' list, kept
+  for the uninstaller to put back; never done without the click, as some users want both. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
   its size, and "Chép thông tin máy" (the one primary button on the page).
 - Giới thiệu: icon at 64px beside the wordmark, version with the build day, one line on what it
-  is; while the tray's last check found a newer release (UpdateLatest above the running version),
+  is, one on who makes it; while the tray's last check found a newer release (UpdateLatest above the running version),
   a card "Đã có Ngó Sen <version>" with "Tải về" (the one primary button on the page, opening that
   release's page, built from the numbers); cards for the website, for "Báo khi có bản mới"
   (UpdateCheck, on by default; its line says what GitHub sees; disabled with a line saying so when
-  HKLM\SOFTWARE\NgoSen UpdateCheck is 0) and for reporting a problem (Messenger, with the same copy
-  button); credits; the licence line in secondary text.
+  HKLM\SOFTWARE\NgoSen UpdateCheck is 0) and for reporting a problem (Messenger or the issue forms on
+  GitHub, with the same copy button); credits; the licence line in secondary text.
 
 ## Keyboard
 
@@ -156,8 +167,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
   Xoá; Chuyển mã: Từ bảng mã, Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
   Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
-  tra lại, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
-  Báo khi có bản mới, Chép thông tin máy, Mở Messenger). Cards are not stops.
+  tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
+  Báo khi có bản mới, Chép thông tin máy, Mở Messenger, Báo lỗi trên GitHub). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
 - Phím chuyển Anh/Việt is a fixed list (Ctrl+Shift, Alt+Z, Ctrl+Space, none), not a key recorder;
   the line under it names the apps that lose the chosen key.
@@ -188,7 +199,7 @@ The tray menu opens the window ("Cài đặt…") except in app-container proces
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
 has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", named as on the Gõ tắt
 page), "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`, and
-"Tự khôi phục từ gõ sai" (AutoNonVnRestore) and "Từ điển tuỳ chỉnh" (EnableDictionary). A submenu
+"Tự khôi phục từ gõ sai" (AutoNonVnRestore) and "Chữ của tôi" (EnableDictionary). A submenu
 "Bảng mã: <name>" after Kiểu gõ names the charset in use, as a legacy one left on garbles every other
 field, and picks one of the three (`--menu-set OutputCharset`). An app opened before an upgrade keeps the old DLL, which
 does not read AutoNonVnRestore: the switch reaches it once it is opened again.

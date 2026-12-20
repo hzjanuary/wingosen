@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use std::sync::Mutex;
 
-use wingosen_typing::{Fixing, GuessOptions, Store, Word, set_chat_shorthand, trailing_word};
+use wingosen_typing::{Fixing, GuessOptions, Store, Word, set_chat_shorthand, set_dictionary_words, trailing_word};
 
 /// The level these tests were written for, with no wide fixing: they check
 /// how keys move across a Space, which the default (the strongest level,
@@ -19,6 +19,9 @@ const CAUTIOUS: GuessOptions = GuessOptions { marks: false, fixing: Fixing::Caut
 
 /// Chat abbreviations are process-wide: the tests take turns.
 static TURN: Mutex<()> = Mutex::new(());
+
+/// So are the dictionary words: a test that sets them holds this first.
+static DICTIONARY: Mutex<()> = Mutex::new(());
 
 /// The full diacritics table: the moves weigh words the tiny test table
 /// lacks. Read from the core's checkout in Cargo's git cache.
@@ -270,10 +273,10 @@ fn backspace_right_after_a_move_puts_the_words_back() {
     assert_eq!(typed("truowc s<"), "truowc s");
     // `w` goes back at once too.
     assert_eq!(typed("nguoif w<"), "nguoif w");
-    // A key typed before the Space moves on once the next word ends; the
-    // core puts back the next word only, as its own tests show.
+    // A key typed before the Space moves on once the next word ends; put
+    // back, it stays dropped as the stray key it was, as the core's tests show.
     assert_eq!(typed("lamfv ieecj "), "làm việc ");
-    assert_eq!(typed("lamfv ieecj <"), "làm v ieecj ");
+    assert_eq!(typed("lamfv ieecj <"), "làm ieecj ");
     // Put back once, the words stay as typed.
     assert_eq!(typed("truowc s<ddi "), "truowc sddi ");
 }
@@ -349,7 +352,7 @@ fn in_a_composition_nothing_moves_at_once() {
 #[test]
 fn in_a_composition_backspace_puts_a_move_back() {
     assert_eq!(composed(true, false, "nguoif wddi <"), "nguoif wddi ");
-    assert_eq!(composed(true, false, "lamfv ieecj <"), "làm v ieecj ");
+    assert_eq!(composed(true, false, "lamfv ieecj <"), "làm ieecj ");
 }
 
 #[test]
@@ -438,7 +441,8 @@ fn a_neighbouring_tone_key_is_a_typo_fix() {
     // `a` read as the tone key `s` beside it only where typos are fixed.
     let off = GuessOptions { fixing: Fixing::Off, ..CAUTIOUS };
     assert_eq!(typed_with(CAUTIOUS, true, 0, "huowang "), "hướng ");
-    assert_eq!(typed_with(off, true, 0, "huowang "), "huơ ang ");
+    // Nor are the keys split: "huơ" and "ang" do not go together.
+    assert_eq!(typed_with(off, true, 0, "huowang "), "huơang ");
 }
 
 #[test]
@@ -476,6 +480,7 @@ fn wide_fixing_around_moves() {
 
 #[test]
 fn new_dictionary_lists_wait_for_backspace_to_put_a_move_back() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_chat_shorthand(false, None);
     let s = store("lists");
@@ -517,6 +522,7 @@ fn typed_with_lists_published(first: &str, then: &str, publish: bool) -> String 
 
 #[test]
 fn new_dictionary_lists_keep_the_sentence_a_tone_key_moves_back_into() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let plain = typed_with_lists_published("truowc ", "s ", false);
     assert!(plain.starts_with("trước"), "{plain:?}");
     assert_eq!(typed_with_lists_published("truowc ", "s ", true), plain);
@@ -548,7 +554,122 @@ fn typed_after_click(doc: &str, keys: &str, publish: bool) -> String {
 
 #[test]
 fn new_dictionary_lists_keep_the_word_clicked_into() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let plain = typed_after_click("", "s", false);
     assert_eq!(plain, "tôi bán");
     assert_eq!(typed_after_click("", "s", true), plain);
+}
+
+#[test]
+fn technical_words_stay_as_typed() {
+    for word in ["docx", "const", "passwd", "netstat", "sudo", "config", "cccd"] {
+        assert_eq!(typed_with(GuessOptions::default(), true, 0, &format!("{word} ")), format!("{word} "));
+        assert_eq!(typed_with(GuessOptions::default(), true, 0, &format!("mowr {word} ")), format!("mở {word} "));
+    }
+}
+
+#[test]
+fn a_mistyped_word_the_table_holds_is_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(typed_with(GuessOptions::default(), true, 0, "owr frong nhaf "), "ở trong nhà ");
+}
+
+#[test]
+fn my_words_are_never_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mine = ["tbong", "mihn", "hcung", "nhugn", "frong", "roé", "conf"];
+    set_dictionary_words(&mine.map(String::from));
+    let typed = |marks, keys| typed_with(GuessOptions { marks, ..GuessOptions::default() }, true, 0, keys);
+    let cases = [
+        ("tbong ", "tbong "),
+        ("Tbong ", "Tbong "),
+        ("owr tbong ", "ở tbong "),
+        ("tbong, ", "tbong, "),
+        ("mihn ", "mihn "),
+        ("owr mihn ", "ở mihn "),
+        ("hcung ", "hcung "),
+        ("owr nhugn ", "ở nhugn "),
+        ("frong ", "frong "),
+        ("roes ", "roé "),
+        // Keys that spell a Vietnamese word still type it.
+        ("conf ", "còn "),
+        // Other slips are still fixed.
+        ("xem phmi ", "xem phim "),
+    ];
+    let got: Vec<_> = cases.iter().flat_map(|(keys, _)| [typed(false, *keys), typed(true, *keys)]).collect();
+    set_dictionary_words(&[]);
+    let want: Vec<_> = cases.iter().flat_map(|(_, w)| [w.to_string(), w.to_string()]).collect();
+    assert_eq!(got, want);
+    assert_eq!(typed(false, "tbong "), "thong ");
+}
+
+#[test]
+fn my_accented_words_are_never_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let words = [
+        ("đrăng", "ddrawng"),
+        ("Đrăng", "DDrawng"),
+        ("knông", "knoong"),
+        ("phmí", "phmis"),
+        ("tbông", "tboong"),
+        ("nhgiã", "nhgiax"),
+        ("trờii", "trowfii"),
+        ("hôngg", "hoongg"),
+        ("đắk", "ddawsk"),
+        ("krông", "kroong"),
+        ("roé", "roes"),
+    ];
+    let mut wrong = Vec::new();
+    for (word, keys) in words {
+        set_dictionary_words(&[word.to_string()]);
+        for (before, shown) in [("", ""), ("owr ", "ở ")] {
+            let got = typed_with(GuessOptions::default(), true, 0, &format!("{before}{keys} "));
+            if got != format!("{shown}{word} ") {
+                wrong.push(format!("{before}{keys}: {got}"));
+            }
+        }
+    }
+    set_dictionary_words(&[]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn my_words_keep_the_letter_a_slipped_tone_key_shares() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cases = [
+        ("sao", "truowc sao ", "trước sao "),
+        ("sau", "hieeu sau ", "hiếu sau "),
+        ("sen", "truowc sen ", "trước sen "),
+        ("sale", "truowc sale ", "trước sale "),
+        ("figma", "hieeu figma ", "hiều figma "),
+        ("jira", "hieeu jira ", "hiệu jira "),
+        ("roé", "hieeu roes ", "hiểu roé "),
+    ];
+    let mut wrong = Vec::new();
+    for chat in [false, true] {
+        for (word, keys, want) in cases {
+            set_dictionary_words(&[word.to_string()]);
+            let got = typed_full(GuessOptions::default(), true, 0, chat, keys);
+            if got != want {
+                wrong.push(format!("chat {chat}, {keys}: {got}"));
+            }
+        }
+        // A key alone types as without the list; with chat words on, "s" is one.
+        let got = typed_full(GuessOptions::default(), true, 0, chat, "truowc s ");
+        if got != if chat { "truowc s " } else { "trước  " } {
+            wrong.push(format!("chat {chat}, s alone: {got}"));
+        }
+    }
+    set_dictionary_words(&[]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_word_added_to_the_dictionary_is_not_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_dictionary_words(&["cso".to_string()]);
+    let kept = ["cso ", "Cso ", "owr cso "].map(|keys| typed_with(GuessOptions::default(), true, 0, keys));
+    set_dictionary_words(&[]);
+    assert_eq!(kept, ["cso ", "Cso ", "ở cso "]);
+    assert_eq!(typed_with(GuessOptions::default(), true, 0, "cso "), "có ");
 }

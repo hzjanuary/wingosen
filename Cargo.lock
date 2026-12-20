@@ -27,7 +27,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "ngosen-bamboo"
 version = "0.1.0"
-source = "git+https://github.com/ngosen/ngosen?rev=a8906ccfac87#a8906ccfac87f6c37a519d6ff7b54ffbd260ecb0"
+source = "git+https://github.com/ngosen/ngosen?rev=0d648617d034#0d648617d034ac24dfcecef282158b1154efd455"
 dependencies = [
  "bamboo-core",
  "libc",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "ngosen-tray"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -143,8 +143,8 @@ dependencies = [
 
 [[package]]
 name = "timsen"
-version = "0.1.2"
-source = "git+https://github.com/ngosen/timsen?rev=7f4ba75a116cc2fb9cd461080e3e04d9674323ae#7f4ba75a116cc2fb9cd461080e3e04d9674323ae"
+version = "0.2.0"
+source = "git+https://github.com/ngosen/timsen?rev=3f2af2daba89ef7cd94c2b2e924f114c6badf998#3f2af2daba89ef7cd94c2b2e924f114c6badf998"
 
 [[package]]
 name = "unicode-ident"
@@ -154,7 +154,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "vmtest-probe"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "wingosen-tsf"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "wingosen-typing"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ngosen-bamboo",
 ]

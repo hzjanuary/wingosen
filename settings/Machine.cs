@@ -24,6 +24,8 @@ namespace NgoSen.Settings
         public string Report;
         // Whether running the installer again fixes it; otherwise Detail says what to do.
         public bool InstallerFixes = true;
+        // Keyboards the row's button takes off the list; none, no button.
+        public List<string> Removable = new List<string>();
     }
 
     /// What the check page and the copied report say about this machine.
@@ -85,37 +87,42 @@ namespace NgoSen.Settings
             checks.Add(CtrlShiftSwitches());
             checks.Add(TrayRunning());
             checks.Add(AppContainersRead());
-            checks.Add(NoOtherVietnameseKeyboard());
+            checks.Add(NoOtherVietnameseKeyboard(checks[0].Ok && checks[1].Ok));
             checks.Add(NoOtherVietnameseApp());
             return checks;
         }
 
-        /// Other keyboards in the user's Vietnamese language (Windows' own
-        /// Telex or Number Key, its Vietnamese layout): the installer takes
-        /// them off, but Settings can add them back.
-        static Check NoOtherVietnameseKeyboard()
+        /// Other Vietnamese keyboards in the user's list (Windows' own Telex or
+        /// Number Key, its Vietnamese layout): the installer takes them off, but
+        /// Windows' Settings can add them back.
+        internal static ExtraKeyboards OtherKeyboards()
         {
-            var ours = $"{Vietnamese:X4}:{Clsid}{ProfileId}";
-            int others = 0;
+            var list = new List<(string, string[])>();
             using (var profile = Registry.CurrentUser.OpenSubKey(@"Control Panel\International\User Profile"))
             {
-                // Every language: the Vietnamese layout can also sit under English.
+                // Only the languages in the list: a removed one can leave its key behind.
                 if (profile?.GetValue("Languages") is string[] languages)
                     foreach (var name in languages)
                         using (var lang = profile.OpenSubKey(name))
-                            others += lang?.GetValueNames().Count(v =>
-                                (v.StartsWith("042A:", StringComparison.OrdinalIgnoreCase) || v.EndsWith(":0000042A", StringComparison.OrdinalIgnoreCase))
-                                && !string.Equals(v, ours, StringComparison.OrdinalIgnoreCase)) ?? 0;
+                            if (lang != null) list.Add((name, lang.GetValueNames()));
             }
+            return new ExtraKeyboards(list);
+        }
+
+        /// `installed`: Ngó Sen itself works, so taking the others off leaves
+        /// a Vietnamese keyboard.
+        static Check NoOtherVietnameseKeyboard(bool installed)
+        {
+            var others = OtherKeyboards();
+            var removable = installed ? others.Removable : new List<string>();
             return new Check
             {
                 Title = "Không có bàn phím tiếng Việt khác",
                 InstallerFixes = false,
-                Ok = others == 0,
-                Detail = others == 0
-                    ? "Win+Space không chuyển nhầm sang bộ gõ Telex của Windows."
-                    : "Còn bàn phím tiếng Việt khác (như Telex của Windows): Win+Space có thể chuyển nhầm sang đó. Gỡ nó trong Cài đặt của Windows, phần Ngôn ngữ (Time & language).",
-                Report = others == 0 ? "no other Vietnamese keyboard" : $"{others} other Vietnamese keyboard(s)",
+                Ok = others.Found.Count == 0,
+                Detail = others.Detail(removable.Count > 0),
+                Report = others.Report(),
+                Removable = removable,
             };
         }
 
@@ -439,6 +446,9 @@ namespace NgoSen.Settings
             s.AppendLine(WindowsLine());
             s.AppendLine("[Checks]");
             foreach (var c in Checks()) s.AppendLine($"  {(c.Ok ? "ok" : "FAIL")}: {c.Report}");
+            // Until then the number row types Vietnamese letters (installer/install.ps1).
+            using (var pending = Registry.CurrentUser.OpenSubKey(@"Software\NgoSen\SignInPending"))
+                if (pending != null) s.AppendLine("  Vietnamese just added: sign-in still needed");
             s.AppendLine("[Settings]");
             foreach (var name in Store.Names()) s.AppendLine($"  {name}: {Store.Get(name)}");
             string count;

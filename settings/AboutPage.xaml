@@ -23,6 +23,8 @@
           <TextBlock x:Name="VersionText" Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           <TextBlock Text="Bộ gõ tiếng Việt cho Windows, cùng lõi gõ với Ngó Sen trên Linux." Margin="0,4,0,0"
                      TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          <TextBlock Text="Phát triển bởi Nguyen Phi." Margin="0,4,0,0"
+                     TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
         </StackPanel>
       </Grid>
 
@@ -61,16 +63,17 @@
                          AutomationProperties.HelpText="{Binding Text, ElementName=CheckHelp}" />
       </ui:CardControl>
 
-      <!-- Two actions: under the text, wrapping, so a narrow window keeps both. -->
+      <!-- Several actions: under the text, wrapping, so a narrow window keeps them all. -->
       <ui:Card Padding="16,12" Margin="0,0,0,24">
         <StackPanel>
           <TextBlock Text="Báo lỗi hoặc góp ý" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-          <TextBlock x:Name="ReportHelp" Text="Nhắn Ngó Sen qua Messenger. Chép thông tin máy rồi dán vào tin nhắn để tìm lỗi nhanh hơn."
+          <TextBlock x:Name="ReportHelp" Text="Nhắn Ngó Sen qua Messenger hoặc báo trên GitHub. Chép thông tin máy rồi dán kèm để tìm lỗi nhanh hơn."
                      FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           <WrapPanel Margin="0,8,0,0">
             <ui:Button Content="Chép thông tin máy" Click="OnCopy" Margin="0,0,8,4" Icon="{ui:SymbolIcon Copy24}"
                        AutomationProperties.HelpText="{Binding Text, ElementName=ReportHelp}" />
-            <ui:Button Content="Mở Messenger" Click="OnMessenger" Margin="0,0,0,4" Icon="{ui:SymbolIcon Open24}" />
+            <ui:Button Content="Mở Messenger" Click="OnMessenger" Margin="0,0,8,4" Icon="{ui:SymbolIcon Open24}" />
+            <ui:Button Content="Báo lỗi trên GitHub" Click="OnGitHub" Margin="0,0,0,4" Icon="{ui:SymbolIcon Open24}" />
           </WrapPanel>
         </StackPanel>
       </ui:Card>
