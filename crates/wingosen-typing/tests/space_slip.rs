@@ -575,6 +575,15 @@ fn a_mistyped_word_the_table_holds_is_fixed() {
 }
 
 #[test]
+fn a_typo_fix_adds_no_marks_no_key_typed() {
+    // ngosen/ngosen#1509: with marks off, a fix may not add some.
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let on = GuessOptions::default();
+    assert_eq!(typed_with(on, true, 0, "ddax frong "), "đã frong ");
+    assert_eq!(typed_with(on, true, 0, "nhinf hco "), "nhìn cho ");
+}
+
+#[test]
 fn my_words_are_never_fixed() {
     let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mine = ["tbong", "mihn", "hcung", "nhugn", "frong", "roé", "conf"];
