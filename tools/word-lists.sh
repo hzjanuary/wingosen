@@ -18,4 +18,6 @@ for f in $files; do
 done
 mkdir -p "$dir"
 for f in $files; do mv "$tmp/${f##*/}" "$dir/${f##*/}"; done
+# tools/package.sh ships the notices by this ending.
+mv "$dir/LICENSE.vietnamese.cm.dict" "$dir/vietnamese.cm.dict.license"
 echo "word lists from ngosen/ngosen $rev"

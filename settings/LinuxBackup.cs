@@ -32,6 +32,8 @@ namespace NgoSen.Settings
         {
             ["LockWordKey"] = Map("Ctrl", "ctrl", "Shift", "shift", "Disabled", "off"),
             ["TrayIcon"] = Map("Colour icon", "colour", "V / E", "letters"),
+            // Only 1.15 to 1.17 wrote it; the last two became "Three times" there.
+            ["KeepAfter"] = Map("Once", "1", "Two times", "2", "Three times", "3", "Five times", "3", "Never", "3"),
             ["ConvertCase"] = Map("Keep", "0", "UPPER CASE", "1", "lower case", "2", "Sentence case", "3", "Title Case", "4"),
             ["ConvertHotkey"] = Map("", "off", "Control+Shift+F9", "ctrl+shift+f9", "Control+Alt+F9", "ctrl+alt+f9"),
         };
@@ -68,8 +70,11 @@ namespace NgoSen.Settings
                 if (Backup.Type(meta) != "object") throw Damaged();
                 // Emoji words or learned words to share, not a backup.
                 if (Backup.Part(meta, "kind") != null) return null;
-                if (int.TryParse(Backup.Scalar(Backup.Part(meta, "version")), out var version) && version > 1)
-                    throw new BackupFileException(Backup.Newer);
+                if (Backup.Part(meta, "version") is XElement v)
+                {
+                    if (!int.TryParse(Backup.Scalar(v), out var version) || version < 1) throw Damaged();
+                    if (version > 1) throw new BackupFileException(Backup.Newer);
+                }
             }
             var data = new BackupData { FromLinux = true };
             if (Part(root, "config", "object") is XElement config) ReadSettings(config, specs, data);
@@ -172,15 +177,22 @@ namespace NgoSen.Settings
                 // Phrases have no place in it.
                 var mine = Lines(Part(learned, "my_words", "string")?.Value ?? "").ToList();
                 if (mine.Count > 0 && mine[0].Trim() != myWordsHeader) throw Damaged();
-                foreach (var line in mine.Skip(1)) Add(line);
+                var own = mine.Skip(1).Count(Add);
+                // On Linux they count whether or not the dictionary is on.
+                if (own > 0)
+                {
+                    data.Settings = data.Settings ?? new Dictionary<string, string>();
+                    data.Settings["EnableDictionary"] = "1";
+                }
             }
             if (words.Count > 0) data.Words = words.ToList();
 
-            void Add(string raw)
+            bool Add(string raw)
             {
                 var word = WordRules.DictionaryWord(raw);
                 if (word == null) data.Skipped++;
                 else words.Add(word);
+                return word != null;
             }
         }
 

@@ -100,6 +100,13 @@ static class LinuxBackupTests
         check(data.Settings["FixTypos"] == "0" && data.Settings["GuessDiacritics"] == null && data.Settings["AutoCapitalizeAfterPunctuation"] == "1", "an older file");
         check(Config("\"GuessDiacritics\":\"True\",\"FixTypos\":\"False\"").Settings["GuessDiacritics"] == "1", "a newer one");
 
+        check(Config("\"KeepAfter\":\"Three times\"").Settings["KeepAfter"] == "3" && Config("\"KeepAfter\":\"Two times\"").Settings["KeepAfter"] == null
+            && Config("\"KeepAfter\":\"Never\"").Settings["KeepAfter"] == "3", "how many times to put back");
+        string Own(string config, string words) => "{\"config\":{" + config + "},\"dictionary_added\":[\"khoai\"],\"learned\":{\"my_words\":\"ngosen-my-words 1\\n" + words + "\"}}";
+        check(ReadText(Own("\"EnableDictionary\":\"False\"", "tbong\\n")).Settings["EnableDictionary"] == "1" && ReadText(Own("", "tbong\\n")).Settings["EnableDictionary"] == "1"
+            && ReadText(Own("\"EnableDictionary\":\"False\"", "khoai\\n")).Settings["EnableDictionary"] == "1", "words that were in use stay so");
+        check(ReadText(Own("\"EnableDictionary\":\"False\"", "Ngó Sen\\n")).Settings["EnableDictionary"] == null && ReadText(Own("", "")).Settings == null, "the dictionary stays off without them");
+
         // Lists with nothing to use leave the ones here.
         data = ReadText("{\"config\":{\"W2U\":\"Disabled\"},\"macros\":[{\"Key\":\"tk1\",\"Value\":\"x\"}],\"learned\":{\"dictionary\":\"\",\"my_words\":\"ngosen-my-words 1\\n\"}}");
         check(data.Macros == null && data.Words == null && data.Learned == null && data.Skipped == 1, "nothing usable");
@@ -109,6 +116,9 @@ static class LinuxBackupTests
         check(!ReadText("{\"meta\":{\"version\":1},\"config\":{\"W2U\":\"Disabled\"},\"windows\":{\"settings\":{}}}").FromLinux, "Windows first");
         check(Refused("{\"meta\":{\"version\":1,\"kind\":\"ngosen-learned\"},\"learned\":{\"dictionary\":\"timsen-personal 1\\n\"}}").Contains("không phải"), "a file of learned words");
         check(Refused("{\"meta\":{\"version\":2},\"config\":{\"W2U\":\"Disabled\"}}").Contains("mới hơn"), "a newer file");
+        foreach (var version in new[] { "\"2.0\"", "2.5", "0", "\"x\"", "null", "{}" })
+            check(Refused("{\"meta\":{\"version\":" + version + "},\"config\":{\"W2U\":\"Disabled\"}}")?.Contains("hỏng") == true, "version " + version);
+        check(ReadText("{\"meta\":{},\"config\":{\"W2U\":\"Disabled\"}}").Settings.Count == 1, "no version");
         check(Refused("{\"rules\":[]}").Contains("Linux"), "only what Windows has not");
         foreach (var bad in new[] { "\"config\":[]", "\"macros\":{}", "\"macros\":[1]", "\"macros\":[{\"Key\":\"a\"}]", "\"dictionary\":[\"a\"]", "\"dictionary_added\":\"a\"",
             "\"dictionary_added\":[{}]", "\"learned\":\"timsen-personal 1\\n\"", "\"learned\":{\"dictionary\":\"hello\"}", "\"learned\":{\"my_words\":\"hello\"}", "\"meta\":1,\"config\":{}" })
