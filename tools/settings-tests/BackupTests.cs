@@ -203,6 +203,19 @@ static class BackupTests
             catch (UnauthorizedAccessException) { check(i == 0, "said unchanged, stuck at " + i); }
             catch (BackupHalfDoneException) { check(i > 0 && s.Text() != Other().Text(), "said half done, stuck at " + i); }
         }
+        // Not JSON, though the reader takes some of these.
+        const string entry = "{\"key\":\"a\",\"text\":\"b\"}";
+        check(ReadText(Windows("\"macros\":[" + entry + " , " + entry.Replace("\"a\"", "\"c\"") + "]")).Macros.Count == 2, "a list as it should be");
+        foreach (var bad in new[]
+        {
+            "\"macros\":[" + entry + entry.Replace("\"a\"", "\"c\"") + "]", "\"macros\":[" + entry + ",]", "\"macros\":[," + entry + "]",
+            "\"macros\":[{\"key\":\"a\" \"text\":\"b\"}]", "\"macros\":[{\"key\":\"a\",\"text\":b}]", "\"macros\":[{key:\"a\",\"text\":\"b\"}]",
+            "\"macros\":[" + entry + "] \"words\":[]", "\"words\":[] x", "\"words\":[01]", "\"words\":[1.]", "\"words\":[1e]", "\"words\":[tru]",
+            "\"words\":[\"\\x\"]", "\"words\":[\"\\u12g4\"]", "\"words\":[\"a\nb\"]", "\"words\":[\"a]",
+        })
+            check(Refused(Windows(bad)) != null, "not JSON: " + bad);
+        check(ReadText(Windows("\"words\":[\"khoai\"], \"x\":[-0.5e+3, 0, true, false, null, \"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u00e0\", {}, [ ]]")).Words.Count == 1, "every kind of JSON value");
+
         // Half of a surrogate pair: not a text the input method reads as counted here.
         var halves = ReadText(Windows("\"macros\":[{\"key\":\"a\",\"text\":\"\\udc00\"},{\"key\":\"b\",\"text\":\"x\\ud83d\"},{\"key\":\"c\",\"text\":\"\\ud83d\\ude00\"}]"));
         check(halves.Macros.Count == 1 && halves.Macros[0].Key == "c" && halves.Skipped == 2, "lone surrogates");

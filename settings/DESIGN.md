@@ -155,7 +155,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   learned: its line says the words can show what was typed. The window gets and adds them through the input
   method's DLL (`NgoSenLearnedText`, `NgoSenTakeInLearned`), never the files itself. Asked for and not to be had
   (a window run as administrator, an older DLL), no backup is made. A file that holds them asks first whether to
-  add them, as Undo leaves them: each goes in at the larger of its two counts, after the settings.
+  add them, as Undo leaves them: each goes in at the larger of its two counts, after the settings. Words kept as typed
+  after being put back, and corrections, stay out, as on Linux.
   Everything in the file sits under `windows`, because the Linux editions take any file with a top-level `config`,
   `macros`, `dictionary` or `learned` for their own. Files of the Linux editions are refused with a line that points to
   the macro import. The keyboard switch key is Windows' own, so it is not in the file, and the page says so.

@@ -341,7 +341,8 @@ pub fn learned_text(files: StoreFiles) -> Result<String, String> {
     // forget another app began, so what was forgotten is not in the text.
     store.reload()?;
     match std::fs::read_to_string(&learned) {
-        Ok(text) => Ok(text),
+        // Lines as the core writes them: it reads a file an editor changed too.
+        Ok(text) => Ok(text.lines().flat_map(|line| [line, "\n"]).collect()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(format!("learned words: {e}")),
     }
@@ -538,6 +539,13 @@ mod tests {
         }
         std::fs::remove_dir_all(&from_dir).unwrap();
         std::fs::remove_dir_all(&to_dir).unwrap();
+    }
+
+    #[test]
+    fn a_backup_has_the_cores_line_ends() {
+        let (files, dir) = learned_files("lines", "timsen-personal 1\r\n1\t4\tgemini\r\n1\t3\tzalopay");
+        assert_eq!(learned_text(files()).unwrap(), "timsen-personal 1\n1\t4\tgemini\n1\t3\tzalopay\n");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
