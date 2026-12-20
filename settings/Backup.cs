@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.Serialization.Json;
@@ -88,6 +89,8 @@ namespace NgoSen.Settings
 
         // The first line of the input method's file of learned words.
         public const string LearnedHeader = "timsen-personal 1";
+        // Its highest count of one line.
+        const ulong MaxLearnedCount = 1UL << 40;
 
         public const string Words = "DictionaryWords";
         public const string Macros = "Table";
@@ -148,6 +151,22 @@ namespace NgoSen.Settings
         {
             if (spec.Dword ? !(raw is int) : !(raw is string)) return null;
             return Known(spec, Convert.ToString(raw, System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        // Read by the input method once the settings are in, so checked here
+        // first, as it reads them: how many words, their count, the words.
+        static bool IsLearned(string text)
+        {
+            if (!text.StartsWith(LearnedHeader + "\n", StringComparison.Ordinal) || !text.EndsWith("\n")) return false;
+            var body = text.Substring(LearnedHeader.Length + 1);
+            if (body.Length == 0) return true;
+            foreach (var line in body.Substring(0, body.Length - 1).Split('\n'))
+            {
+                var f = line.Split('\t');
+                if (f.Length < 3 || f.Length > 5 || f[0] != (f.Length - 2).ToString(CultureInfo.InvariantCulture)
+                    || !ulong.TryParse(f[1], NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count > MaxLearnedCount) return false;
+            }
+            return true;
         }
 
         static string Known(KeySpec spec, string text) =>
@@ -306,7 +325,7 @@ namespace NgoSen.Settings
             }
             if (Part(part, "learned") is XElement learned)
             {
-                if (Type(learned) != "string" || learned.Value.Length > 0 && !learned.Value.StartsWith(LearnedHeader + "\n", StringComparison.Ordinal))
+                if (Type(learned) != "string" || learned.Value.Length > 0 && !IsLearned(learned.Value))
                     throw new BackupFileException(damaged);
                 if (learned.Value.Length > 0) data.Learned = learned.Value;
             }

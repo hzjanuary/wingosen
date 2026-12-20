@@ -332,9 +332,14 @@ pub fn new_words(files: StoreFiles) -> Result<String, String> {
 /// was learned. What an app learned and has not saved yet is not there.
 pub fn learned_text(files: StoreFiles) -> Result<String, String> {
     let learned = files.learned.clone();
-    // Opened first: that finishes a forget another app began, and a file that
-    // does not read makes no backup.
-    for_window(files)?;
+    // Opened first: a file that does not read makes no backup.
+    let store = for_window(files)?;
+    if !learned.exists() {
+        return Ok(String::new());
+    }
+    // Opening goes on without the files' lock; this does not. It finishes a
+    // forget another app began, so what was forgotten is not in the text.
+    store.reload()?;
     match std::fs::read_to_string(&learned) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
@@ -533,6 +538,22 @@ mod tests {
         }
         std::fs::remove_dir_all(&from_dir).unwrap();
         std::fs::remove_dir_all(&to_dir).unwrap();
+    }
+
+    #[test]
+    fn a_backup_leaves_out_what_is_being_forgotten() {
+        let text = "timsen-personal 1\n1\t4\tgemini\n";
+        let (files, dir) = learned_files("forgetting", text);
+        std::fs::write(dir.join("learned-diacritics.forgets"), "1 pending\n").unwrap();
+        assert_eq!(learned_text(files()), Ok(String::new()));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // The lock cannot be had: no text, rather than the forgotten one.
+        let (files, dir) = learned_files("forget-locked", text);
+        std::fs::write(dir.join("learned-diacritics.forgets"), "1 pending\n").unwrap();
+        std::fs::create_dir(dir.join("learned-diacritics.lock")).unwrap();
+        assert!(learned_text(files()).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -303,7 +303,8 @@ static class BackupTests
         mine.Learned = "";
         check(Read(Backup.Write(mine, "1.2.0", now)).Learned == null, "nothing learned yet");
         check(ReadText(Windows("\"learned\":\"timsen-personal 1\\n\"")).Learned != null, "only learned words");
-        foreach (var bad in new[] { "\"hello\"", "{}", "1", "null", "\"timsen-personal 12\\n\"" })
+        foreach (var bad in new[] { "\"hello\"", "{}", "1", "null", "\"timsen-personal 12\\n\"",
+            "\"timsen-personal 1\\n1\\tx\\tgemini\\n\"", "\"timsen-personal 1\\n2\\t1\\tgemini\\n\"", "\"timsen-personal 1\\n1\\t1\\tgem\"", "\"timsen-personal 1\\n\\n\"" })
             check(Refused(Windows("\"learned\":" + bad)) != null, "learned damaged: " + bad);
 
         // A full table at its longest still fits the size limit.

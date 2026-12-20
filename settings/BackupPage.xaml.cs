@@ -28,9 +28,18 @@ namespace NgoSen.Settings
             : result == Learned.Result.NotInstalled || result == Learned.Result.OldBuild ? "bộ gõ trên máy chưa có hoặc là bản cũ. Cài lại Ngó Sen rồi thử lại"
             : "tệp đang bận hoặc không đọc được. Thử lại sau";
 
-        // Off while the learned words are read or added, which waits for the
-        // files' lock.
-        void Busy(bool busy) => SaveButton.IsEnabled = RestoreButton.IsEnabled = WithLearned.IsEnabled = !busy;
+        // Reads or adds the learned words, which waits for the files' lock,
+        // with the page off meanwhile. `pressed` then has the keyboard again.
+        async Task<Learned.Result> Wait(UIElement pressed, Func<Learned.Result> work)
+        {
+            SaveButton.IsEnabled = RestoreButton.IsEnabled = WithLearned.IsEnabled = false;
+            try { return await Task.Run(work); }
+            finally
+            {
+                SaveButton.IsEnabled = RestoreButton.IsEnabled = WithLearned.IsEnabled = true;
+                if (IsVisible && Window.GetWindow(this)?.IsActive == true) pressed.Focus();
+            }
+        }
 
         async void OnSave(object sender, RoutedEventArgs e)
         {
@@ -40,9 +49,7 @@ namespace NgoSen.Settings
             string learned = null;
             if (WithLearned.IsChecked == true)
             {
-                Busy(true);
-                var read = await Task.Run(() => Learned.Text(out learned));
-                Busy(false);
+                var read = await Wait(SaveButton, () => Learned.Text(out learned));
                 // Asked for, so not left out without a word.
                 if (read != Learned.Result.Done)
                 {
@@ -156,25 +163,26 @@ namespace NgoSen.Settings
                 return;
             }
             var skipped = data.Skipped > 0 ? $" Bỏ qua {data.Skipped} mục bản này không dùng được." : "";
-            var taken = "";
-            if (add)
+            var changed = changes.Count > 0;
+            var done = changed ? $"Đã khôi phục từ “{name}”: {Backup.Summary(data)}.{skipped}" : $"Cài đặt không phải đổi: đã giống “{name}”.{skipped}";
+            var applied = !changed || Tsf.NotifySettingsChanged();
+            // Undo works from here on, while the learned words wait too.
+            if (changed) MainWindow.ShowRestored(done + (applied ? "" : MainWindow.Reopen), changes);
+            if (!add)
             {
-                // Only once the settings are in. Told of those first: adding
-                // waits for the files' lock.
-                if (changes.Count > 0) Tsf.NotifySettingsChanged();
-                Busy(true);
-                var result = await Task.Run(() => Learned.TakeIn(data.Learned));
-                Busy(false);
-                taken = result == Learned.Result.Done ? " Đã thêm chữ đã học; Hoàn tác không gỡ phần này." : $" Chưa thêm được chữ đã học: {Why(result)}.";
-            }
-            if (changes.Count == 0)
-            {
-                if (add) Tsf.NotifySettingsChanged();
-                MainWindow.ShowNote($"Cài đặt không phải đổi: đã giống “{name}”.{skipped}{(add ? taken.Replace("; Hoàn tác không gỡ phần này", "") : "")}");
+                if (!changed) MainWindow.ShowNote(done);
                 return;
             }
-            var applied = Tsf.NotifySettingsChanged();
-            MainWindow.ShowRestored($"Đã khôi phục từ “{name}”: {Backup.Summary(data)}.{skipped}{taken}{(applied ? "" : MainWindow.Reopen)}", changes);
+            // Only once the settings are in.
+            var result = await Wait(RestoreButton, () => Learned.TakeIn(data.Learned));
+            var took = result == Learned.Result.Done;
+            if (took) applied &= Tsf.NotifySettingsChanged();
+            var taken = took ? "Đã thêm chữ đã học" : $"Chưa thêm được chữ đã học: {Why(result)}";
+            var reopen = applied ? "" : MainWindow.Reopen;
+            if (!changed) MainWindow.ShowNote($"{done} {taken}.{reopen}");
+            else if (MainWindow.IsRestored(changes)) MainWindow.ShowRestored($"{done} {taken}{(took ? "; Hoàn tác không gỡ phần này" : "")}.{reopen}", changes);
+            // Undone, or something else saved meanwhile: its Undo stays.
+            else MainWindow.ShowError($"{taken}.{reopen}");
         }
     }
 }

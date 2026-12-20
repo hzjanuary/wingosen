@@ -126,6 +126,11 @@ namespace NgoSen.Settings
             w.Announce(stays: true);
         }
 
+        /// Whether Undo still goes back to before this restore: the user may
+        /// have undone it or saved something else since.
+        internal static bool IsRestored(List<BackupChange> changes) =>
+            Application.Current.MainWindow is MainWindow w && w.restored == changes;
+
         void OnCloseMessage(object sender, RoutedEventArgs e) => SavedBar.Visibility = Visibility.Collapsed;
 
         internal const string Reopen = " App đang mở cần mở lại mới dùng cài đặt mới.";
