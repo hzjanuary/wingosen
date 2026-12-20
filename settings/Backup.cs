@@ -24,6 +24,12 @@ namespace NgoSen.Settings
         HashSet<string> ReadKept();
 
         void WriteKept(string key, bool kept);
+
+        /// The abbreviations' file as it is, and putting it back, for a write
+        /// cut short; null when there is none.
+        byte[] KeptFile();
+
+        void PutKeptFile(byte[] bytes);
     }
 
     /// What a backup file holds. A null list is one the file does not have,
@@ -50,6 +56,8 @@ namespace NgoSen.Settings
         public object After;
         // Values that mean something only together: undone all or none.
         public string Group;
+        // Put back by an undo that a store error then stopped.
+        public bool Undone;
     }
 
     /// The file is not one to restore; the message is for the user.
@@ -380,10 +388,13 @@ namespace NgoSen.Settings
             }
 
             var written = new List<BackupChange>();
+            var file = changes.Any(c => c.Abbreviation != null) ? store.KeptFile() : null;
+            BackupChange writing = null;
             try
             {
                 foreach (var change in changes.Where(c => !Same(c.Before, c.After)))
                 {
+                    writing = change;
                     Put(store, change, change.After);
                     written.Add(change);
                 }
@@ -392,7 +403,10 @@ namespace NgoSen.Settings
             {
                 try
                 {
-                    foreach (var change in Enumerable.Reverse(written)) Put(store, change, change.Before);
+                    // Abbreviations are written last: one cut short may have
+                    // emptied the whole file, the other keys with it.
+                    if (writing.Abbreviation != null) store.PutKeptFile(file);
+                    foreach (var change in Enumerable.Reverse(written).Where(c => c.Abbreviation == null)) Put(store, change, change.Before);
                 }
                 catch (Exception again) when (IsStoreError(again)) { throw new BackupHalfDoneException(again); }
                 throw;
@@ -415,14 +429,17 @@ namespace NgoSen.Settings
             var kept = changes.Any(c => c.Abbreviation != null) ? store.ReadKept() : null;
             var left = 0;
             var todo = new List<BackupChange>();
-            foreach (var group in changes.GroupBy(c => c.Group))
+            foreach (var group in changes.Where(c => !c.Undone).GroupBy(c => c.Group))
             {
                 var now = group.Select(c => (Change: c, Value: c.Abbreviation != null ? kept.Contains(c.Abbreviation) : store.Read(c.Name))).ToList();
-                if (now.All(n => Same(n.Value, n.Change.After) || Same(n.Value, n.Change.Before)))
-                    todo.AddRange(now.Where(n => !Same(n.Value, n.Change.Before)).Select(n => n.Change));
+                if (now.All(n => Same(n.Value, n.Change.After))) todo.AddRange(group);
                 else left++;
             }
-            foreach (var change in Enumerable.Reverse(todo)) Put(store, change, change.Before);
+            foreach (var change in Enumerable.Reverse(todo))
+            {
+                if (!Same(change.Before, change.After)) Put(store, change, change.Before);
+                change.Undone = true;
+            }
             return left;
         }
 

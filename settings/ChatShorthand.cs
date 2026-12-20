@@ -137,6 +137,32 @@ namespace NgoSen.Settings
             }
         }
 
+        /// The counts file's bytes; null when there is none.
+        public static byte[] ReadFile()
+        {
+            try
+            {
+                using (var f = OpenAlone(FileAccess.Read))
+                using (var m = new MemoryStream())
+                {
+                    f.CopyTo(m);
+                    return m.ToArray();
+                }
+            }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+        }
+
+        /// Puts back what `ReadFile` gave, an empty file for none.
+        public static void PutFile(byte[] bytes)
+        {
+            using (var f = OpenAlone(FileAccess.ReadWrite, FileMode.OpenOrCreate))
+            {
+                f.SetLength(0);
+                if (bytes != null) f.Write(bytes, 0, bytes.Length);
+            }
+        }
+
         static string ReadAll(FileStream f)
         {
             using (var m = new MemoryStream())

@@ -48,9 +48,21 @@ static class BackupTests
             return new HashSet<string>(Kept);
         }
 
+        public byte[] KeptFile() => Encoding.UTF8.GetBytes(string.Join("\n", Kept));
+
+        public void PutKeptFile(byte[] bytes)
+        {
+            if (Stuck) throw new IOException("stuck");
+            Kept = new HashSet<string>(Encoding.UTF8.GetString(bytes).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries));
+        }
+
         public void WriteKept(string key, bool kept)
         {
+            // As the file does: emptied before it is written again.
+            var all = Kept;
+            Kept = new HashSet<string>();
             Count();
+            Kept = all;
             if (kept) Kept.Add(key);
             else Kept.Remove(key);
         }
@@ -137,8 +149,8 @@ static class BackupTests
         changes = Restore(there, Read(file));
         there.Values["InputMethod"] = "VIQR";
         there.Kept.Remove("ko");
-        check(Backup.Undo(there, changes) == 1, "one value stays");
-        check(there.Values["InputMethod"] as string == "VIQR" && there.Values["FixTypos"] is int and 0 && there.Kept.SetEquals(new[] { "dc", "old" }), "the others went back");
+        check(Backup.Undo(there, changes) == 2, "what changed since stays");
+        check(there.Values["InputMethod"] as string == "VIQR" && there.Values["FixTypos"] is int and 0 && there.Kept.SetEquals(new[] { "dc", "old" }) && !there.Kept.Contains("đh"), "the others went back");
 
         // The older capital switch counts as the one switch, both ways.
         var old = new FakeStore { Values = { ["CapitalizeStartOfText"] = 1 } };
@@ -148,11 +160,20 @@ static class BackupTests
             var s = old.Copy();
             var done = Restore(s, new BackupData { Settings = new Dictionary<string, string> { ["AutoCapitalizeAfterPunctuation"] = value } });
             check(!s.Values.ContainsKey("CapitalizeStartOfText") && Equals(s.Values.TryGetValue("AutoCapitalizeAfterPunctuation", out var v) ? v : null, value == null ? null : int.Parse(value)), "capitals to " + value);
-            check(Backup.Undo(s.Copy(), done) == 0, "capitals undo");
+            var undone = s.Copy();
+            check(Backup.Undo(undone, done) == 0 && undone.Text() == old.Text(), "capitals undo");
+            foreach (var c in done) c.Undone = false;
             // The menu set it again: the old switch must not come back over it.
             s.Values["AutoCapitalizeAfterPunctuation"] = 7;
             check(Backup.Undo(s, done) == 1 && !s.Values.ContainsKey("CapitalizeStartOfText"), "capitals undone together or not at all");
         }
+
+        // Turned off by hand after a restore turned it on: off it stays,
+        // though that is what it was before.
+        var both = new FakeStore { Values = { ["CapitalizeStartOfText"] = 1, ["AutoCapitalizeAfterPunctuation"] = 0 } };
+        var capitals = Restore(both, new BackupData { Settings = new Dictionary<string, string> { ["AutoCapitalizeAfterPunctuation"] = "1" } });
+        both.Values["AutoCapitalizeAfterPunctuation"] = 0;
+        check(Backup.Undo(both, capitals) == 1 && !both.Values.ContainsKey("CapitalizeStartOfText"), "capitals turned off stay off");
 
         // A write refused at any point leaves everything as it was.
         var total = Other();

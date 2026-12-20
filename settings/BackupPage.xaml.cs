@@ -36,9 +36,19 @@ namespace NgoSen.Settings
                 MainWindow.ShowError("Chưa sao lưu: có phần cài đặt đang bận hoặc không đọc được. Thử lại sau.");
                 return;
             }
-            try { File.WriteAllBytes(dialog.FileName, bytes); }
+            // Beside the file first: a full disk must not cost an older backup
+            // the user chose to replace.
+            var part = dialog.FileName + ".part";
+            try
+            {
+                File.WriteAllBytes(part, bytes);
+                if (File.Exists(dialog.FileName)) File.Delete(dialog.FileName);
+                File.Move(part, dialog.FileName);
+            }
             catch (Exception ex) when (Backup.IsStoreError(ex))
             {
+                try { File.Delete(part); }
+                catch (Exception again) when (Backup.IsStoreError(again)) { }
                 MainWindow.ShowError("Không ghi được tệp này. Thử lưu vào thư mục khác.");
                 return;
             }
