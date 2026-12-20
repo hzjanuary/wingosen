@@ -42,7 +42,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
    a global TSF compartment so every running copy of the input method reads its settings again.
    A message over the bottom of the page says "Đã lưu “<setting>”." with Hoàn tác (`saved-*`
    colours); it leaves after 5 seconds unless the pointer or focus is on it. Ctrl+Z undoes the
-   last change while the window is open, since Tab cannot reach the message in time.
+   last change while the window is open, since Tab cannot reach the message in time. After a restore the
+   message stays, with a button to close it.
 5. **One table of settings.** `keys.tsv` lists each setting the window edits, with its type,
    default and values. The window embeds it; a Linux test checks the input method reads the same
    names and defaults.
@@ -51,7 +52,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   288px. Below 900 wide the pane folds to its icons and the wordmark hides.
-- Pages: Gõ chữ, Đoán chữ, Gõ tắt, Chuyển mã, Phím, Giao diện, Kiểm tra máy, Giới thiệu.
+- Pages: Gõ chữ, Đoán chữ, Gõ tắt, Chuyển mã, Phím, Giao diện, Sao lưu, Kiểm tra máy, Giới thiệu.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
 - Gõ chữ: first "Gõ tiếng Việt", set apart from the settings below it: not a saved setting but the
@@ -140,6 +141,18 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   history. Text the source charset cannot hold (Unicode taken for TCVN3) is left alone, and so is
   VS Code's whole-line copy without a selection. When nothing is converted a notice in the screen's
   corner says why, drawn by the input method: a taskbar balloon showed nothing on Windows 11.
+- Sao lưu: two cards, each with one button. "Sao lưu…" writes a JSON file with every setting of `keys.tsv`
+  but Log, the macro table, "Chữ của tôi" and the chat abbreviations kept as typed; its line warns that
+  anyone with the file can read it. A setting never changed is null there, and restoring unsets it, so it goes on
+  following the default. When any part cannot be read no file is made: an empty list in its place would
+  clear the user's on restoring. "Khôi phục…" applies the picked file at once: what it holds replaces what
+  is in use, lists included; what it lacks stays. The whole file is checked before anything is written, and a
+  write refused halfway puts everything back. The message says how much went in and how many entries were
+  skipped, and stays until closed, as Undo is the only way back from replacing whole lists. Undo leaves a
+  value changed again since (by the tray menu, say), puts the others back and says so.
+  Everything in the file sits under `windows`, because the Linux editions take any file with a top-level `config`,
+  `macros`, `dictionary` or `learned` for their own. Files of the Linux editions are refused with a line that points to
+  the macro import. The keyboard switch key is Windows' own, so it is not in the file, and the page says so.
 - Kiểm tra máy: one card with what the installer set up, read each time the page shows (Kiểm tra
   lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
   system's success colour, error circle in its critical colour; shape and words carry the state,
@@ -166,7 +179,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
   Xoá; Chuyển mã: Từ bảng mã, Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
-  Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
+  Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Sao lưu: Sao lưu, Khôi phục; Kiểm tra máy: Kiểm
   tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
   Báo khi có bản mới, Chép thông tin máy, Mở Messenger, Báo lỗi trên GitHub). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.

@@ -8,15 +8,6 @@ using Microsoft.Win32;
 
 namespace NgoSen.Settings
 {
-    /// One setting from keys.tsv, the table the input method follows too.
-    sealed class KeySpec
-    {
-        public string Name;
-        public bool Dword;
-        public string Default;
-        public string[] Values;
-    }
-
     /// What a setting held before a change, for Undo: null when it was unset.
     sealed class Saved
     {
@@ -49,19 +40,13 @@ namespace NgoSen.Settings
             using (var s = typeof(Store).Assembly.GetManifestResourceStream("keys.tsv"))
             using (var r = new StreamReader(s))
             {
-                var all = new Dictionary<string, KeySpec>();
-                string line;
-                while ((line = r.ReadLine()) != null)
-                {
-                    if (line.Length == 0 || line[0] == '#') continue;
-                    var f = line.Split('\t');
-                    all[f[0]] = new KeySpec { Name = f[0], Dword = f[1] == "dword", Default = f[2], Values = f[3].Split('|') };
-                }
-                return all;
+                return KeySpec.Parse(r).ToDictionary(k => k.Name);
             }
         }
 
         public static KeySpec Spec(string name) => keys[name];
+
+        public static IEnumerable<KeySpec> Specs() => keys.Values;
 
         /// Every setting in keys.tsv, in its order.
         public static IEnumerable<string> Names() => keys.Keys;
@@ -147,24 +132,6 @@ namespace NgoSen.Settings
 
         const string DictionaryName = "DictionaryWords";
 
-        /// The input method's MAX_DICTIONARY_WORDS: it reads no more.
-        public const int MaxDictionaryWords = 10000;
-
-        /// The input method's MAX_DICTIONARY_WORD_CHARS.
-        public const int MaxDictionaryWordChars = 10;
-
-        /// A word as the input method keeps it (dictionary_word): composed,
-        /// lowercase, a-z and Vietnamese letters only, not too long; else null.
-        public static string DictionaryWord(string raw)
-        {
-            string word;
-            // Text with a lone surrogate cannot be normalized: not a word.
-            try { word = raw.Trim().Normalize(System.Text.NormalizationForm.FormC).ToLowerInvariant(); }
-            catch (ArgumentException) { return null; }
-            if (word.Length == 0 || word.Length > MaxDictionaryWordChars) return null;
-            return word.All(c => c >= 'a' && c <= 'z' || MacroRules.VietnameseLetters.IndexOf(c) >= 0) ? word : null;
-        }
-
         /// Words EnableDictionary adds, one per entry, in the main key: they
         /// are not secret, so Start search types with them too.
         public static string[] GetDictionaryWords() => Raw(KeyPath, DictionaryName) as string[] ?? new string[0];
@@ -244,6 +211,59 @@ namespace NgoSen.Settings
                 own.AddAccessRule(new RegistryAccessRule(sid, RegistryRights.FullControl,
                     InheritanceFlags.ContainerInherit, PropagationFlags.None, AccessControlType.Allow));
             return own;
+        }
+
+        /// The settings as a backup reads and writes them. Its writes tell
+        /// nobody: the caller does, once for all of them.
+        public static readonly IBackupStore ForBackup = new BackupStore();
+
+        sealed class BackupStore : IBackupStore
+        {
+            static string PathOf(string name) => name == TableName ? MacrosPath : KeyPath;
+
+            public object Read(string name) => Raw(PathOf(name), name);
+
+            public void Write(string name, object value)
+            {
+                using (var k = name == TableName ? OpenMacrosKey() : Registry.CurrentUser.CreateSubKey(KeyPath))
+                {
+                    if (value == null) k.DeleteValue(name, false);
+                    else if (value is long) k.SetValue(name, value, RegistryValueKind.QWord);
+                    // From the value's type: DWORD, string, list or bytes.
+                    else k.SetValue(name, value);
+                }
+            }
+
+            public HashSet<string> ReadKept() => ChatShorthand.Kept();
+
+            public void WriteKept(string key, bool kept)
+            {
+                Learned.EnsureFolder();
+                if (kept) ChatShorthand.KeepAsTyped(key);
+                else ChatShorthand.ExpandAgain(key);
+            }
+        }
+
+        /// Restores a backup while no save from the tray menu runs.
+        public static List<BackupChange> Restore(BackupData data) =>
+            WithMenuSaves(() => Backup.Restore(ForBackup, data, Specs(), ChatShorthand.Keys));
+
+        /// Undoes a restore; returns how many values stay, changed since.
+        public static int Undo(List<BackupChange> changes) => WithMenuSaves(() => Backup.Undo(ForBackup, changes));
+
+        /// Held by a save from the tray menu.
+        public static string MenuSaveMutex => @"Local\NgoSen.MenuSave-" + User;
+
+        static T WithMenuSaves<T>(Func<T> work)
+        {
+            using (var turn = new System.Threading.Mutex(false, MenuSaveMutex))
+            {
+                bool held;
+                try { held = turn.WaitOne(2000); } catch (System.Threading.AbandonedMutexException) { held = true; }
+                if (!held) throw new IOException("a save from the tray menu is not done");
+                try { return work(); }
+                finally { turn.ReleaseMutex(); }
+            }
         }
 
         public static bool IsWriteError(Exception e) =>

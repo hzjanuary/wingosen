@@ -70,7 +70,12 @@ namespace NgoSen.Settings
                 .ToList();
         }
 
-        static HashSet<string> Kept()
+        /// Every abbreviation's key, as the table writes it.
+        public static List<string> Keys => table.Select(p => p.Key).ToList();
+
+        /// The keys kept as typed, in lower case. Throws IOException or
+        /// UnauthorizedAccessException when the counts cannot be read.
+        public static HashSet<string> Kept()
         {
             var kept = new HashSet<string>();
             string text;

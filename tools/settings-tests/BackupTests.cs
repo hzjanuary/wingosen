@@ -1,0 +1,243 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using NgoSen.Settings;
+
+/// Backing up and restoring, against settings kept in memory.
+static class BackupTests
+{
+    sealed class FakeStore : IBackupStore
+    {
+        public Dictionary<string, object> Values = new Dictionary<string, object>();
+        public HashSet<string> Kept = new HashSet<string>();
+        public string Unreadable;
+        public bool KeptUnreadable;
+        // The writes left before one fails; that one only, unless Stuck.
+        public int FailAt = -1;
+        public bool Stuck;
+        public int Writes;
+
+        public object Read(string name)
+        {
+            if (name == Unreadable) throw new IOException("busy");
+            return Values.TryGetValue(name, out var v) ? v : null;
+        }
+
+        void Count()
+        {
+            if (FailAt >= 0 && (Writes == FailAt || Stuck && Writes > FailAt))
+            {
+                Writes++;
+                throw new UnauthorizedAccessException("refused");
+            }
+            Writes++;
+        }
+
+        public void Write(string name, object value)
+        {
+            Count();
+            if (value == null) Values.Remove(name);
+            else Values[name] = value;
+        }
+
+        public HashSet<string> ReadKept()
+        {
+            if (KeptUnreadable) throw new IOException("busy");
+            return new HashSet<string>(Kept);
+        }
+
+        public void WriteKept(string key, bool kept)
+        {
+            Count();
+            if (kept) Kept.Add(key);
+            else Kept.Remove(key);
+        }
+
+        public string Text() => string.Join("\n", Values.OrderBy(v => v.Key, StringComparer.Ordinal)
+            .Select(v => v.Key + "=" + (v.Value is string[] a ? "[" + string.Join("|", a) + "]" : v.Value.GetType().Name + " " + v.Value)))
+            + "\nkept " + string.Join(",", Kept.OrderBy(k => k, StringComparer.Ordinal));
+
+        public FakeStore Copy() => new FakeStore { Values = new Dictionary<string, object>(Values), Kept = new HashSet<string>(Kept) };
+    }
+
+    static readonly DateTime now = new DateTime(2026, 12, 20, 9, 5, 7);
+    static readonly string[] abbreviations = { "ko", "dc", "K", "đh" };
+
+    static FakeStore Mine() => new FakeStore
+    {
+        Values =
+        {
+            ["InputMethod"] = "VNI", ["ModernStyle"] = 0, ["AutoCapitalizeAfterPunctuation"] = 1, ["Log"] = 2,
+            ["Table"] = new[] { "vn\tViệt Nam", "g.h\tGitHub \"/\\\" 😀", ">=\t≥" },
+            ["DictionaryWords"] = new[] { "khoai", "đắk" },
+        },
+        Kept = { "ko", "đh" },
+    };
+
+    static FakeStore Other() => new FakeStore
+    {
+        Values =
+        {
+            ["InputMethod"] = "telex + vni", ["FixTypos"] = 0, ["CapitalizeStartOfText"] = 1, ["Log"] = 1,
+            ["Table"] = new[] { "hn\tHà Nội" }, ["Elsewhere"] = "mine",
+        },
+        Kept = { "dc", "old" },
+    };
+
+    public static void Run(Action<bool, string> check, string keysPath)
+    {
+        List<KeySpec> specs;
+        using (var r = new StreamReader(keysPath)) specs = KeySpec.Parse(r);
+        check(specs.Count > 20, "keys.tsv read: " + specs.Count);
+
+        BackupData Take(FakeStore s) => Backup.Take(s, specs, abbreviations);
+        byte[] File(FakeStore s) => Backup.Write(Take(s), "1.2.0", now);
+        BackupData Read(byte[] b) => Backup.Read(b, specs, abbreviations);
+        BackupData ReadText(string t) => Read(Encoding.UTF8.GetBytes(t));
+        List<BackupChange> Restore(FakeStore s, BackupData d) => Backup.Restore(s, d, specs, abbreviations);
+        string Refused(string text)
+        {
+            try { ReadText(text); return null; }
+            catch (BackupFileException e) { return e.Message; }
+        }
+
+        // There and back, on a machine with other settings.
+        var file = File(Mine());
+        var text = Encoding.UTF8.GetString(file);
+        var there = Other();
+        var changes = Restore(there, Read(file));
+        check(there.Values["InputMethod"] as string == "VNI" && there.Values["ModernStyle"] is int and 0, "settings restored");
+        check(!there.Values.ContainsKey("FixTypos"), "a setting never changed goes back to never changed");
+        check(there.Values["Log"] is int and 1 && !text.Contains("\"Log\""), "the log level stays this machine's");
+        check((there.Values["Table"] as string[]).SequenceEqual((string[])Mine().Values["Table"]), "macros replaced, text as written");
+        check((there.Values["DictionaryWords"] as string[]).SequenceEqual(new[] { "khoai", "đắk" }), "words restored");
+        check(there.Kept.SetEquals(new[] { "ko", "đh", "old" }), "abbreviations: " + string.Join(",", there.Kept));
+        check(there.Values["Elsewhere"] as string == "mine", "other values left alone");
+        check(Encoding.UTF8.GetString(File(there)) == text, "backed up again it is the same file");
+        check(Restore(there, Read(file)).Count == 0, "restoring again changes nothing");
+        check(Read(file).Skipped == 0, "nothing skipped in our own file");
+
+        // Undo puts back the very same values.
+        check(Backup.Undo(there, changes) == 0 && there.Text() == Other().Text(), "undone: " + there.Text());
+
+        // Every setting makes the trip.
+        foreach (var spec in specs.Where(s => s.Name != "Log"))
+            foreach (var value in spec.Values)
+            {
+                var one = new FakeStore { Values = { [spec.Name] = spec.Dword ? int.Parse(value) : (object)value } };
+                var to = new FakeStore();
+                Restore(to, Read(File(one)));
+                check(to.Text() == one.Text(), $"{spec.Name} = {value}: {to.Text()}");
+            }
+
+        // Something changed since the restore stays; the rest goes back.
+        there = Other();
+        changes = Restore(there, Read(file));
+        there.Values["InputMethod"] = "VIQR";
+        there.Kept.Remove("ko");
+        check(Backup.Undo(there, changes) == 1, "one value stays");
+        check(there.Values["InputMethod"] as string == "VIQR" && there.Values["FixTypos"] is int and 0 && there.Kept.SetEquals(new[] { "dc", "old" }), "the others went back");
+
+        // The older capital switch counts as the one switch, both ways.
+        var old = new FakeStore { Values = { ["CapitalizeStartOfText"] = 1 } };
+        check(Take(old).Settings["AutoCapitalizeAfterPunctuation"] == "1", "old capital switch saved as the one");
+        foreach (var value in new[] { "0", "1", null })
+        {
+            var s = old.Copy();
+            var done = Restore(s, new BackupData { Settings = new Dictionary<string, string> { ["AutoCapitalizeAfterPunctuation"] = value } });
+            check(!s.Values.ContainsKey("CapitalizeStartOfText") && Equals(s.Values.TryGetValue("AutoCapitalizeAfterPunctuation", out var v) ? v : null, value == null ? null : int.Parse(value)), "capitals to " + value);
+            check(Backup.Undo(s.Copy(), done) == 0, "capitals undo");
+            // The menu set it again: the old switch must not come back over it.
+            s.Values["AutoCapitalizeAfterPunctuation"] = 7;
+            check(Backup.Undo(s, done) == 1 && !s.Values.ContainsKey("CapitalizeStartOfText"), "capitals undone together or not at all");
+        }
+
+        // A write refused at any point leaves everything as it was.
+        var total = Other();
+        Restore(total, Read(file));
+        check(total.Writes >= 8, "writes: " + total.Writes);
+        for (int i = 0; i < total.Writes; i++)
+        {
+            var s = Other();
+            s.FailAt = i;
+            try { Restore(s, Read(file)); check(false, "write " + i + " not refused"); }
+            catch (UnauthorizedAccessException) { }
+            check(s.Text() == Other().Text(), $"write {i} refused: {s.Text()}");
+            s = Other();
+            s.FailAt = i;
+            s.Stuck = true;
+            try { Restore(s, Read(file)); check(false, "stuck at " + i); }
+            catch (UnauthorizedAccessException) { check(i == 0, "said unchanged, stuck at " + i); }
+            catch (BackupHalfDoneException) { check(i > 0 && s.Text() != Other().Text(), "said half done, stuck at " + i); }
+        }
+        // An undo cut short goes on from there.
+        there = Other();
+        changes = Restore(there, Read(file));
+        there.FailAt = there.Writes + 3;
+        try { Backup.Undo(there, changes); check(false, "undo not refused"); }
+        catch (UnauthorizedAccessException) { }
+        check(Backup.Undo(there, changes) == 0 && there.Text() == Other().Text(), "undo goes on");
+
+        // What cannot be read makes no backup, and nothing is written over it.
+        foreach (var part in new[] { "Table", "DictionaryWords", "InputMethod", "CapitalizeStartOfText", "kept" })
+        {
+            var s = Other();
+            if (part == "kept") s.KeptUnreadable = true; else s.Unreadable = part;
+            try { Take(s); check(false, part + " unreadable, backed up"); }
+            catch (IOException) { }
+            try { Restore(s, Read(file)); check(false, part + " unreadable, restored"); }
+            catch (IOException) { }
+            check(s.Text() == Other().Text(), part + " unreadable, unchanged");
+        }
+        try { Take(new FakeStore { Values = { ["Table"] = "text" } }); check(false, "a table of another kind backed up"); }
+        catch (IOException) { }
+
+        // Files that are not one to restore.
+        for (int cut = 0; cut < file.Length; cut += 37)
+            check(Refused(Encoding.UTF8.GetString(file, 0, cut)) != null, "cut at " + cut);
+        check(Refused(text + "x") != null, "more after the end");
+        check(Refused("") != null && Refused("[]") != null && Refused("{}") != null && Refused("null") != null && Refused("hn:Hà Nội") != null, "not a backup");
+        check(Refused(new string('[', 100000)) != null && Refused("{\"a\":" + string.Concat(Enumerable.Repeat("{\"a\":", 5000))) != null, "nested deep");
+        check(Refused("{\"meta\":{\"version\":1},\"config\":{\"Mode\":\"1\"}}").Contains("Linux"), "a Linux file");
+        check(Refused(text.Replace("\"version\": 1", "\"version\": 2")).Contains("mới hơn"), "a newer file");
+        string Windows(string inside) => "{\"meta\":{\"version\":1},\"windows\":{" + inside + "}}";
+        foreach (var bad in new[]
+        {
+            "", "\"settings\":[]", "\"settings\":null", "\"macros\":{}", "\"macros\":[1]", "\"macros\":[{\"key\":\"a\"}]", "\"macros\":[{\"key\":\"a b\",\"text\":\"x\"}]",
+            "\"words\":\"a\"", "\"words\":[{}]", "\"words\":[\"a b\"]", "\"keptAbbreviations\":{\"ko\":1}",
+        })
+            check(Refused(Windows(bad)) != null, "damaged: " + bad);
+        check(Refused("{\"windows\":{\"words\":[\"a\"]}}") != null, "no version");
+        var big = new byte[Backup.MaxBytes + 1];
+        try { Read(big); check(false, "too big"); }
+        catch (BackupFileException) { }
+
+        // Parts the file lacks stay; entries this version cannot use are counted.
+        there = Other();
+        var part1 = ReadText("\uFEFF" + Windows("\"settings\":{\"InputMethod\":\"vni\",\"ModernStyle\":0,\"LearnDiacritics\":false,\"New\":\"1\",\"W2U\":\"all\",\"Log\":\"2\"}"));
+        check(part1.Skipped == 3, "skipped settings: " + part1.Skipped);
+        Restore(there, part1);
+        check(there.Values["InputMethod"] as string == "VNI" && there.Values["ModernStyle"] is int and 0 && there.Values["LearnDiacritics"] is int and 0
+            && there.Values["FixTypos"] is int and 0 && (there.Values["Table"] as string[]).Length == 1 && there.Kept.Contains("dc"), "only what the file has");
+        var lists = ReadText(Windows("\"macros\":[{\"key\":\"VN\",\"text\":\"a\"},{\"key\":\"vn\",\"text\":\"b\"},{\"key\":\"x y\",\"text\":\"c\"},{\"key\":\"l\",\"text\":\"a\\nb\"}],"
+            + "\"words\":[\"B\",\"a\",\"b\",\"a1\"],\"keptAbbreviations\":[\"KO\",\"nope\"]"));
+        check(lists.Skipped == 4, "skipped in lists: " + lists.Skipped);
+        check(lists.Macros.Count == 1 && lists.Macros[0].Text == "b" && string.Join(",", lists.Words) == "a,b" && string.Join(",", lists.Kept) == "ko", "lists cleaned");
+        // An empty list is the user's choice and clears the one here.
+        there = Other();
+        Restore(there, ReadText(Windows("\"macros\":[]")));
+        check((there.Values["Table"] as string[]).Length == 0, "an empty table restored");
+
+        // A full table at its longest still fits the size limit.
+        string Letters(int n) => string.Concat(Enumerable.Range(0, 4).Select(i => (char)('a' + n / (int)Math.Pow(26, i) % 26)));
+        var full = new FakeStore { Values = { ["Table"] = Enumerable.Range(0, MacroRules.MaxEntries).Select(i => Letters(i) + new string('k', 28) + "\t" + string.Concat(Enumerable.Repeat("😀", MacroRules.MaxText))).ToArray() } };
+        var fullFile = File(full);
+        check(fullFile.Length < Backup.MaxBytes && Read(fullFile).Macros.Count == MacroRules.MaxEntries, "a full table: " + fullFile.Length);
+
+        check(Backup.FileName(now) == "ngosen-backup-20261220-090507.json", Backup.FileName(now));
+        var sample = Environment.GetEnvironmentVariable("BACKUP_SAMPLE");
+        if (sample != null) System.IO.File.WriteAllBytes(sample, file);
+    }
+}

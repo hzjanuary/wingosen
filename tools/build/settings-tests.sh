@@ -7,7 +7,8 @@ mkdir -p "$HOME/.cache/wingosen-nuget"
 docker run --rm --user "$(id -u):$(id -g)" \
   -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 \
   -e NUGET_PACKAGES=/nuget -v "$HOME/.cache/wingosen-nuget:/nuget" \
+  ${BACKUP_SAMPLE:+-e BACKUP_SAMPLE=/out/$(basename "$BACKUP_SAMPLE") -v "$(dirname "$BACKUP_SAMPLE"):/out"} \
   -v "$root:/src:ro" --tmpfs /build:rw,exec,size=1g \
   mcr.microsoft.com/dotnet/sdk:10.0 sh -c 'mkdir -p /build/tools /build/settings &&
-    cp -r /src/tools/settings-tests /build/tools/ && cp /src/settings/MacroFile.cs /src/settings/UpdateInfo.cs /src/settings/ExtraKeyboards.cs /src/settings/WordSearch.cs /build/settings/ &&
+    cp -r /src/tools/settings-tests /build/tools/ && cp /src/settings/*.cs /src/settings/keys.tsv /build/settings/ &&
     cd /build/tools/settings-tests && dotnet run -c Release'
