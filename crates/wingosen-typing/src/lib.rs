@@ -1065,7 +1065,9 @@ impl Word {
     /// Remembers `word` as shown before the last key, when that key put the
     /// word's keys in its place and the engine's Backspace brings it back: a
     /// stray key after a short word ("fairb"), not a letter the app would
-    /// delete just as well. Short typing only, as in the core.
+    /// delete just as well. Only a word short typing made: after "aass" the
+    /// engine's Backspace gives "ấ" too, but the s was typed to undo it. A
+    /// word read from the field has no keys to tell by and is left alone.
     fn note_broken(&mut self, word: String) {
         let one_less = self.shown.char_indices().last().map_or("", |(i, _)| &self.shown[..i]);
         if word.is_empty() || one_less == word || self.keys.is_none() || self.legacy() {
@@ -1075,9 +1077,29 @@ impl Word {
             return;
         }
         let peek = self.typing().peek(Key::Backspace);
-        if peek.took && peek.commit.is_empty() && format!("{}{}", self.committed, peek.preedit) == word {
+        if peek.took
+            && peek.commit.is_empty()
+            && format!("{}{}", self.committed, peek.preedit) == word
+            && self.was_short(&peek.preedit)
+        {
             self.broken = Some(word);
         }
+    }
+
+    /// Whether the keys before the last one make `word` with short typing on
+    /// and something else with it off.
+    fn was_short(&self, word: &str) -> bool {
+        let (Some(settings), Some([keys @ .., _])) = (&self.built_with, self.keys.as_deref()) else { return false };
+        let (lists, _) = lists::snapshot();
+        let typed = |settings: &TypingSettings| {
+            let mut t = Typing::new(settings, &lists);
+            for &key in keys {
+                t.key(key);
+            }
+            t.take_commit() + t.preedit()
+        };
+        typed(settings) == word
+            && typed(&TypingSettings { short_finals: false, short_onsets: false, ..settings.clone() }) != word
     }
 
     /// Backspace right after the key that broke `word`: the engine goes back

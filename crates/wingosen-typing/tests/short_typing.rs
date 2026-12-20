@@ -147,6 +147,23 @@ fn backspace_brings_back_the_short_word_a_stray_key_broke() {
 }
 
 #[test]
+fn backspace_after_keys_that_undo_a_mark_is_the_apps_as_before() {
+    let _turn = turn();
+    let rows = [
+        ("Telex", &["aass<", "ass<", "ooo<", "ddd<", "caass<", "vieetjj<", "dduowcjj<", "tieengss<", "phairr<"][..]),
+        ("VNI", &["a611<", "a11<", "o66<", "ca611<", "vie65t5<", "phai33<"]),
+    ];
+    for (method, words) in rows {
+        for keys in words {
+            set_settings(TypingSettings { input_method: method.into(), ..TypingSettings::default() });
+            let off = (typed_after("", keys), composed(keys));
+            set_settings(both(method));
+            assert_eq!((typed_after("", keys), composed(keys)), off, "{method} {keys}");
+        }
+    }
+}
+
+#[test]
 fn a_word_read_from_the_field_takes_a_short_final() {
     let _turn = turn();
     check(both("Telex"), &[("khô", "g ", "không "), ("xin a", "h ", "xin anh "), ("sá", "k ", "sách ")]);
