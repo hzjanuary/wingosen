@@ -186,11 +186,18 @@ SHORT_SENTENCES = [
     (['k', 'h', 'o', 'o', 'g', 'BS', 'g', ' '], 'không '),
     (['f', 'a', 'i', 'r', 'BS', 'i', ' '], 'phải '),
     (['k', 'h', 'o', 'o', 'g', 'BS', 'BS', 'i', ' '], 'khôi '),
+    # Right after a stray key it brings the word back, except in a terminal.
+    (['f', 'a', 'i', 'r', 'b', 'BS', ' '], {'terminal': 'fair ', 'else': 'phải '}),
+    (['a', ' ', 'z', 'u', 'o', 'w', 'c', 'j', 'b', 'BS', 'BS', 'c', ' '], {'terminal': 'a zuowcc ', 'else': 'a được '}),
+    # Typed in full, the word never lost its marks.
+    (['p', 'h', 'a', 'i', 'r', 'b', 'BS', ' '], 'phải '),
 ]
 SHORT_VNI_SENTENCES = [
     ('To6i kho6g bie6t1 zu7o7c5 ', 'Tôi không biết được '),
     ('fai3 sak1 jo1 ah ', 'phải sách gió anh '),
     (['k', 'h', 'o', '6', 'g', 'BS', 'g', ' '], 'không '),
+    (['f', 'a', 'i', '3', '9', 'BS', ' '], 'phải '),
+    (['c', 'a', '1', 'b', 'BS', 'k', ' '], 'cách '),
 ]
 
 # Words with two marks, typed in the orders people use (tone or mark last, w
