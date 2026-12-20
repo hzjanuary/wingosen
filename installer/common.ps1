@@ -1063,7 +1063,23 @@ function Install-SettingsWindow([string]$from) {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
             $touched += $name
-            if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, "$target.bak") }
+            if (Test-Path $target) {
+                try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
+                catch {
+                    # Defender blocks Replace on an old file it reports, not
+                    # renaming it. Not when the new file is the blocked one.
+                    if ((Test-Path "$target.bak") -or -not (Test-Path "$target.new")) { throw }
+                    [IO.File]::OpenRead("$target.new").Dispose()
+                    try { [IO.File]::Move($target, "$target.bak") }
+                    # It may be quarantined meanwhile.
+                    catch { if (Test-Path $target) { throw } }
+                    try { [IO.File]::Move("$target.new", $target) }
+                    catch {
+                        if (Test-Path "$target.bak") { [IO.File]::Move("$target.bak", $target) }
+                        throw
+                    }
+                }
+            }
             else { [IO.File]::Move("$target.new", $target) }
         }
     } catch {
