@@ -213,8 +213,11 @@ def main():
             if settings.get(name, value) != value:
                 ap.error(f'--cases {a.cases} sets {name} itself')
             settings[name] = value
-    if a.cases in SHORT_SUITES:
-        settings.update({name: 1 for name in SHORT_KEYS})
+    # Off in the other suites, whose cases expect keys like "gief" as typed.
+    for name in SHORT_KEYS:
+        if a.cases in SHORT_SUITES and settings.get(name, 1) != 1:
+            ap.error(f'--cases {a.cases} sets {name} itself')
+        settings.setdefault(name, 1 if a.cases in SHORT_SUITES else 0)
     # Put back as found, absent or not: the operator may have set them.
     saved_guess = {}
     for name in (*GUESS_KEYS, *SHORT_KEYS):
