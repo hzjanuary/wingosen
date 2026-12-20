@@ -70,7 +70,12 @@ namespace NgoSen.Settings
                 .ToList();
         }
 
-        static HashSet<string> Kept()
+        /// Every abbreviation's key, as the table writes it.
+        public static List<string> Keys => table.Select(p => p.Key).ToList();
+
+        /// The keys kept as typed, in lower case. Throws IOException or
+        /// UnauthorizedAccessException when the counts cannot be read.
+        public static HashSet<string> Kept()
         {
             var kept = new HashSet<string>();
             string text;
@@ -105,8 +110,7 @@ namespace NgoSen.Settings
             {
                 var text = ReadAll(f);
                 var bytes = Utf8.GetBytes((text.Length > 0 && !text.EndsWith("\n") ? "\n" : "") + line);
-                f.Seek(0, SeekOrigin.End);
-                f.Write(bytes, 0, bytes.Length);
+                WriteAt(f, f.Length, bytes, Utf8.GetBytes(text));
             }
         }
 
@@ -122,13 +126,34 @@ namespace NgoSen.Settings
             catch (DirectoryNotFoundException) { return; }
             using (f)
             {
-                var lines = ReadAll(f).Split('\n').Where(l => l.Length > 0).ToList();
+                var text = ReadAll(f);
+                var lines = text.Split('\n').Where(l => l.Length > 0).ToList();
                 var left = lines.Where(l => l.Split('\t')[0].ToLowerInvariant() != lower).ToList();
                 if (left.Count == lines.Count) return;
                 var bytes = Utf8.GetBytes(string.Concat(left.Select(l => l + "\n")));
-                f.Position = 0;
-                f.SetLength(0);
-                f.Write(bytes, 0, bytes.Length);
+                // Shorter than before, so written over it and then cut: emptied
+                // first, a write that failed would lose the other keys.
+                WriteAt(f, 0, bytes, Utf8.GetBytes(text));
+            }
+        }
+
+        /// Ends the file with `bytes` from `at` on. When that fails, writes back
+        /// what it held while no one else can open it.
+        static void WriteAt(FileStream f, long at, byte[] bytes, byte[] before)
+        {
+            try { Put(at, bytes); }
+            catch (IOException)
+            {
+                try { Put(0, before); } catch (IOException) { }
+                throw;
+            }
+
+            void Put(long from, byte[] what)
+            {
+                f.Position = from;
+                f.Write(what, 0, what.Length);
+                f.Flush();
+                f.SetLength(from + what.Length);
             }
         }
 

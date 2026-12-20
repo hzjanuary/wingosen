@@ -143,7 +143,7 @@ fn the_macro_page_checks_the_input_methods_limits() {
     assert_eq!(constant("MaxKey"), wingosen_typing::MAX_WORD_CHARS);
     assert_eq!(constant("MaxText"), wingosen_typing::MAX_TEXT_CHARS);
     assert_eq!(constant("MaxEntries"), wingosen_typing::MAX_ENTRIES);
-    let store = include_str!("../../../settings/Settings.cs");
+    let store = include_str!("../../../settings/WordRules.cs");
     let mark = "public const int MaxDictionaryWords = ";
     let at = store.find(mark).expect("MaxDictionaryWords missing") + mark.len();
     assert_eq!(store[at..at + store[at..].find(';').unwrap()].parse::<usize>().unwrap(), wingosen_typing::MAX_DICTIONARY_WORDS);
@@ -305,5 +305,39 @@ fn output_charsets_are_ones_the_core_knows() {
     let known = wingosen_typing::charsets();
     for c in wingosen_typing::OUTPUT_CHARSETS {
         assert!(known.iter().any(|k| k == c), "{c} is not a core charset name");
+    }
+}
+
+#[test]
+fn a_backup_covers_every_value_the_window_saves() {
+    let store = include_str!("../../../settings/Settings.cs");
+    let backup = include_str!("../../../settings/Backup.cs");
+    // Settings of keys.tsv are all taken but the ones named as left out.
+    assert!(backup.contains("static readonly string[] leftOut = { \"Log\" };"));
+    key("Log");
+    // Values outside keys.tsv are constants of the store. A new one goes into
+    // the backup, or here with the reason it stays out.
+    let not_values = ["CapitalsCommand"];
+    let mut seen = 0;
+    for line in store.lines().filter(|l| l.contains("const string ")) {
+        let (name, value) = line.split_once("const string ").unwrap().1.split_once(" = ").unwrap();
+        let Some(value) = value.strip_prefix('"').and_then(|v| v.split('"').next()) else { continue };
+        if not_values.contains(&name) {
+            continue;
+        }
+        seen += 1;
+        assert!(backup.contains(&format!("= \"{value}\";")), "{name}: the backup lacks {value}");
+    }
+    assert_eq!(seen, 4, "the macro table, the added words and the two capital switches");
+    // The window writes settings nowhere else.
+    for (file, code) in [
+        ("ChatShorthand.cs", include_str!("../../../settings/ChatShorthand.cs")),
+        ("Machine.cs", include_str!("../../../settings/Machine.cs")),
+        ("GuessPage.xaml.cs", include_str!("../../../settings/GuessPage.xaml.cs")),
+        ("MacrosPage.xaml.cs", include_str!("../../../settings/MacrosPage.xaml.cs")),
+        ("TypingPage.xaml.cs", include_str!("../../../settings/TypingPage.xaml.cs")),
+        ("KeysPage.xaml.cs", include_str!("../../../settings/KeysPage.xaml.cs")),
+    ] {
+        assert!(!code.contains(".SetValue("), "{file} writes the registry itself");
     }
 }

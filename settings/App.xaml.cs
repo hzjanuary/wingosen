@@ -112,7 +112,7 @@ namespace NgoSen.Settings
             // Messages wait until the lock is given back.
             string message = null;
             var error = true;
-            using (var turn = new Mutex(false, @"Local\NgoSen.MenuSave-" + Store.User))
+            using (var turn = new Mutex(false, Store.MenuSaveMutex))
             {
                 bool held;
                 try { held = turn.WaitOne(10000); } catch (AbandonedMutexException) { held = true; }

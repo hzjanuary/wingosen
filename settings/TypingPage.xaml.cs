@@ -175,11 +175,11 @@ namespace NgoSen.Settings
         {
             why = null;
             if (DictWord.Text.Trim().Length == 0) return null;
-            var word = Store.DictionaryWord(DictWord.Text);
-            if (word == null) { why = $"Chỉ một chữ tiếng Việt, tối đa {Store.MaxDictionaryWordChars} chữ cái: không dấu cách, số hay dấu câu."; return null; }
+            var word = WordRules.DictionaryWord(DictWord.Text);
+            if (word == null) { why = $"Chỉ một chữ tiếng Việt, tối đa {WordRules.MaxDictionaryWordChars} chữ cái: không dấu cách, số hay dấu câu."; return null; }
             var saved = Store.GetDictionaryWords();
             if (saved.Contains(word)) { why = $"“{word}” đã có trong danh sách."; return null; }
-            if (saved.Length >= Store.MaxDictionaryWords) { why = $"Danh sách đã đủ {Store.MaxDictionaryWords:N0} chữ: hãy xoá bớt trước."; return null; }
+            if (saved.Length >= WordRules.MaxDictionaryWords) { why = $"Danh sách đã đủ {WordRules.MaxDictionaryWords:N0} chữ: hãy xoá bớt trước."; return null; }
             return word;
         }
 
