@@ -18,6 +18,8 @@ static class BackupTests
         public int FailAt = -1;
         public bool Stuck;
         public bool KeptStuck;
+        // Refuses a write after it spoiled the file.
+        public bool KeptGarbles;
         public int Writes;
 
         public object Read(string name)
@@ -56,6 +58,11 @@ static class BackupTests
         public void WriteKept(string key, bool kept)
         {
             if (KeptStuck) throw new IOException("read-only");
+            if (KeptGarbles)
+            {
+                Kept.Clear();
+                throw new IOException("cut short");
+            }
             Count();
             if (kept) Kept.Add(key);
             else Kept.Remove(key);
@@ -169,6 +176,15 @@ static class BackupTests
         both.Values["AutoCapitalizeAfterPunctuation"] = 0;
         check(Backup.Undo(both, capitals) == 1 && !both.Values.ContainsKey("CapitalizeStartOfText"), "capitals turned off stay off");
 
+        // Half undone, then changed by hand: the rest stays too.
+        both = new FakeStore { Values = { ["CapitalizeStartOfText"] = 1, ["AutoCapitalizeAfterPunctuation"] = 0 } };
+        capitals = Restore(both, new BackupData { Settings = new Dictionary<string, string> { ["AutoCapitalizeAfterPunctuation"] = "1" } });
+        both.FailAt = both.Writes + 1;
+        try { Backup.Undo(both, capitals); check(false, "half undo not refused"); }
+        catch (UnauthorizedAccessException) { }
+        both.Values["CapitalizeStartOfText"] = 0;
+        check(Backup.Undo(both, capitals) == 1 && both.Values["CapitalizeStartOfText"] is int and 0 && both.Values["AutoCapitalizeAfterPunctuation"] is int and 1, "half undone, then changed");
+
         // A write refused at any point leaves everything as it was.
         var total = Other();
         Restore(total, Read(file));
@@ -193,6 +209,11 @@ static class BackupTests
         try { Restore(half, Read(file)); check(false, "abbreviations not refused"); }
         catch (IOException) { }
         check(half.Text() == Other().Text(), "abbreviations refused: " + half.Text());
+        half = Other();
+        half.KeptGarbles = true;
+        try { Restore(half, Read(file)); check(false, "spoiled file not refused"); }
+        catch (BackupHalfDoneException) { }
+        catch (IOException) { check(false, "a spoiled file said unchanged"); }
         // One value that cannot be put back leaves the others as they were.
         half = Other();
         half.FailAt = total.Writes - 1;
@@ -254,6 +275,9 @@ static class BackupTests
             + "\"words\":[\"B\",\"a\",\"b\",\"a1\"],\"keptAbbreviations\":[\"KO\",\"nope\"]"));
         check(lists.Skipped == 4, "skipped in lists: " + lists.Skipped);
         check(lists.Macros.Count == 1 && lists.Macros[0].Text == "b" && string.Join(",", lists.Words) == "a,b" && string.Join(",", lists.Kept) == "ko", "lists cleaned");
+        there = Other();
+        var unknown = ReadText(Windows("\"keptAbbreviations\":[\"nope\"],\"words\":[]"));
+        check(unknown.Kept == null && unknown.Skipped == 1 && Restore(there, unknown).Count == 0, "only abbreviations unknown here");
         // An empty list is the user's choice and clears the one here.
         there = Other();
         Restore(there, ReadText(Windows("\"macros\":[]")));

@@ -289,6 +289,8 @@ namespace NgoSen.Settings
                 var known = new HashSet<string>(abbreviations.Select(a => a.ToLowerInvariant()));
                 data.Kept = kept.Select(k => k.ToLowerInvariant()).Where(known.Contains).Distinct().ToList();
                 data.Skipped += kept.Count(k => !known.Contains(k.ToLowerInvariant()));
+                // None this version expands: nothing to put in place of the user's.
+                if (kept.Count > 0 && data.Kept.Count == 0) data.Kept = null;
             }
             if (data.Settings == null && data.Macros == null && data.Words == null && data.Kept == null)
                 throw new BackupFileException(damaged);
@@ -356,6 +358,7 @@ namespace NgoSen.Settings
         {
             // Everything is read first: a store that cannot be read is not written.
             var changes = new List<BackupChange>();
+            HashSet<string> keptBefore = null;
             BackupChange Change(string name, object after, string group = null) =>
                 new BackupChange { Name = name, Before = store.Read(name), After = after, Group = group ?? name };
             // A group is kept whole, so Undo sees a later change to any of it.
@@ -375,7 +378,7 @@ namespace NgoSen.Settings
             if (data.Words != null) WantList(Words, data.Words);
             if (data.Kept != null)
             {
-                var kept = store.ReadKept();
+                var kept = keptBefore = store.ReadKept();
                 foreach (var key in abbreviations.Select(a => a.ToLowerInvariant()).Distinct())
                     if (kept.Contains(key) != data.Kept.Contains(key))
                         changes.Add(new BackupChange { Abbreviation = key, Before = kept.Contains(key), After = data.Kept.Contains(key), Group = "kept " + key });
@@ -399,6 +402,12 @@ namespace NgoSen.Settings
                     try { Put(store, change, change.Before); }
                     catch (Exception again) when (IsStoreError(again)) { stuck = again; }
                 }
+                // All of them share one file, which the refused write may have changed.
+                try
+                {
+                    if (keptBefore != null && !keptBefore.SetEquals(store.ReadKept())) stuck = stuck ?? e;
+                }
+                catch (Exception again) when (IsStoreError(again)) { stuck = again; }
                 if (stuck != null) throw new BackupHalfDoneException(stuck);
                 throw;
             }
@@ -420,10 +429,10 @@ namespace NgoSen.Settings
             var kept = changes.Any(c => c.Abbreviation != null) ? store.ReadKept() : null;
             var left = 0;
             var todo = new List<BackupChange>();
-            foreach (var group in changes.Where(c => !c.Undone).GroupBy(c => c.Group))
+            foreach (var group in changes.GroupBy(c => c.Group).Where(g => g.Any(c => !c.Undone)))
             {
                 var now = group.Select(c => (Change: c, Value: c.Abbreviation != null ? kept.Contains(c.Abbreviation) : store.Read(c.Name))).ToList();
-                if (now.All(n => Same(n.Value, n.Change.After))) todo.AddRange(group);
+                if (now.All(n => Same(n.Value, n.Change.Undone ? n.Change.Before : n.Change.After))) todo.AddRange(group.Where(c => !c.Undone));
                 else left++;
             }
             foreach (var change in Enumerable.Reverse(todo))
