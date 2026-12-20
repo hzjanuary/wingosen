@@ -937,8 +937,11 @@ function Stop-SettingsWindow {
     # Asked first, so it takes its icon off the taskbar; killed if it stays.
     $tray = Join-Path $Dest $TrayExe
     if (@($running | Where-Object { $_.Path -eq $tray }).Count -gt 0) {
-        & $tray --quit
-        $running | Where-Object { $_.Path -eq $tray } | Wait-Process -Timeout 3 -ErrorAction SilentlyContinue
+        # An antivirus that blocks the old file keeps it from starting.
+        try {
+            & $tray --quit
+            $running | Where-Object { $_.Path -eq $tray } | Wait-Process -Timeout 3 -ErrorAction SilentlyContinue
+        } catch { Write-Host "$TrayExe could not be asked to quit: $_" }
     }
     $running | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue
     # Stop-Process returns before Windows lets go of the files.
@@ -1060,7 +1063,28 @@ function Install-SettingsWindow([string]$from) {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
             $touched += $name
-            if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, "$target.bak") }
+            if (Test-Path $target) {
+                try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
+                catch {
+                    $err = $_
+                    # Defender lets an old file it reports be deleted, but not
+                    # replaced, renamed or read. Nothing is lost: the file was
+                    # of no use any more. Any other failure stays one, as does
+                    # a new file that is blocked.
+                    if ((Test-Path "$target.bak") -or -not (Test-Path "$target.new")) { throw $err }
+                    [IO.File]::OpenRead("$target.new").Dispose()
+                    if (Test-Path $target) {
+                        $code = 0
+                        try { [IO.File]::OpenRead($target).Dispose() }
+                        catch { $code = $_.Exception.GetBaseException().HResult -band 0xFFFF }
+                        # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
+                        if ($code -ne 225 -and $code -ne 226) { throw $err }
+                        Remove-Item $target -Force -ErrorAction SilentlyContinue
+                        if (Test-Path $target) { throw $err }
+                    }
+                    [IO.File]::Move("$target.new", $target)
+                }
+            }
             else { [IO.File]::Move("$target.new", $target) }
         }
     } catch {
@@ -1068,7 +1092,13 @@ function Install-SettingsWindow([string]$from) {
         foreach ($name in $touched) {
             $target = Join-Path $Dest $name
             try {
-                if (Test-Path "$target.bak") { Copy-Item "$target.bak" $target -Force -ErrorAction Stop }
+                if (Test-Path "$target.bak") {
+                    # Renamed over it (MOVEFILE_REPLACE_EXISTING): the old file
+                    # may not be readable, which a copy needs.
+                    if (-not [NgoSen.Native]::MoveFileEx("$target.bak", $target, 1)) {
+                        Copy-Item "$target.bak" $target -Force -ErrorAction Stop
+                    }
+                }
                 # A new file that was moved in goes; one still staged was never placed.
                 elseif (-not (Test-Path "$target.new")) { Remove-Item $target -Force -ErrorAction Stop }
             } catch { $keepBackups = $true }
