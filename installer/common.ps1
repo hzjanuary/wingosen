@@ -1063,19 +1063,7 @@ function Install-SettingsWindow([string]$from) {
         foreach ($name in $SettingsFiles) {
             $target = Join-Path $Dest $name
             $touched += $name
-            if (Test-Path $target) {
-                try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
-                catch {
-                    # An antivirus may block reading the old file, which Replace
-                    # needs; renaming it still works. Not when the new file is
-                    # the blocked one.
-                    if ((Test-Path "$target.bak") -or -not (Test-Path "$target.new")) { throw }
-                    [IO.File]::OpenRead("$target.new").Dispose()
-                    [IO.File]::Move($target, "$target.bak")
-                    try { [IO.File]::Move("$target.new", $target) }
-                    catch { [IO.File]::Move("$target.bak", $target); throw }
-                }
-            }
+            if (Test-Path $target) { [IO.File]::Replace("$target.new", $target, "$target.bak") }
             else { [IO.File]::Move("$target.new", $target) }
         }
     } catch {
@@ -1083,7 +1071,11 @@ function Install-SettingsWindow([string]$from) {
         foreach ($name in $touched) {
             $target = Join-Path $Dest $name
             try {
-                if (Test-Path "$target.bak") { Copy-Item "$target.bak" $target -Force -ErrorAction Stop }
+                if (Test-Path "$target.bak") {
+                    # Renamed, not copied: the old file may not be readable.
+                    if (Test-Path $target) { Remove-Item $target -Force -ErrorAction Stop }
+                    [IO.File]::Move("$target.bak", $target)
+                }
                 # A new file that was moved in goes; one still staged was never placed.
                 elseif (-not (Test-Path "$target.new")) { Remove-Item $target -Force -ErrorAction Stop }
             } catch { $keepBackups = $true }
