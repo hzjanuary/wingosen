@@ -1072,11 +1072,10 @@ function Install-SettingsWindow([string]$from) {
             $target = Join-Path $Dest $name
             try {
                 if (Test-Path "$target.bak") {
-                    # Swapped, not copied: the old file may not be readable.
-                    if (-not (Test-Path $target)) { [IO.File]::Move("$target.bak", $target) }
-                    else {
-                        try { [IO.File]::Replace("$target.bak", $target, [NullString]::Value) }
-                        catch { Copy-Item "$target.bak" $target -Force -ErrorAction Stop }
+                    # Renamed over it (MOVEFILE_REPLACE_EXISTING): the old file
+                    # may not be readable, which a copy needs.
+                    if (-not [NgoSen.Native]::MoveFileEx("$target.bak", $target, 1)) {
+                        Copy-Item "$target.bak" $target -Force -ErrorAction Stop
                     }
                 }
                 # A new file that was moved in goes; one still staged was never placed.
