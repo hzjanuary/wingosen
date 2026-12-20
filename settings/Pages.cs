@@ -1,6 +1,8 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 
 namespace NgoSen.Settings
 {
@@ -32,6 +34,18 @@ namespace NgoSen.Settings
 
         public static void Fit(FrameworkElement body, bool narrow) =>
             body.Margin = narrow ? new Thickness(16, 8, 16, 104) : new Thickness(32, 8, 40, 104);
+
+        /// At the top or bottom of a list inside a page, or with nothing to
+        /// scroll, the wheel scrolls the page instead.
+        public static void PassWheel(ItemsControl list, MouseWheelEventArgs e)
+        {
+            if (VisualTreeHelper.GetChildrenCount(list) == 0 || !(VisualTreeHelper.GetChild(list, 0) is ScrollViewer inner)) return;
+            bool up = e.Delta > 0;
+            if (up ? inner.VerticalOffset > 0 : inner.VerticalOffset < inner.ScrollableHeight) return;
+            e.Handled = true;
+            var forward = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = UIElement.MouseWheelEvent };
+            ((UIElement)list.Parent).RaiseEvent(forward);
+        }
 
         /// Saves a change and shows "Đã lưu" with Undo, or the error.
         public static void Save(ISettingsPage page, string name, string value, string label) =>

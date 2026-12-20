@@ -10,6 +10,8 @@ namespace NgoSen.Settings
         const string Website = "https://ngosen.github.io/";
         // The Ngó Sen page's Messenger, as in the Linux window.
         const string Messenger = "https://m.me/61595753582618";
+        // The choice of issue forms.
+        const string Issues = "https://github.com/ngosen/wingosen/issues/new/choose";
 
         bool loading;
         System.Version update;
@@ -77,6 +79,7 @@ namespace NgoSen.Settings
         }
 
         void OnMessenger(object sender, RoutedEventArgs e) => Open(Messenger);
+        void OnGitHub(object sender, RoutedEventArgs e) => Open(Issues);
         void OnCopy(object sender, RoutedEventArgs e) => CheckPage.CopyReport();
     }
 }

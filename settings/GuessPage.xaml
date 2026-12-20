@@ -76,6 +76,53 @@
         </ComboBox>
       </ui:CardControl>
 
+      <!-- Opens to a list: closed, the words typed do not show to whoever looks on. -->
+      <ui:Card Padding="16,12" Margin="0,0,0,4">
+        <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,12,0">
+              <TextBlock Text="Chữ mới đã học" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+              <TextBlock Text="Chữ không có trong bảng đoán mà bạn hay gõ, như tên riêng. Ngó Sen học nhầm chữ nào thì bấm Quên chữ đó."
+                         FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+              <TextBlock x:Name="WordsLine" Text="Đang đọc…" FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                         Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <ui:Button x:Name="ShowWords" Grid.Column="1" Content="Xem" MinWidth="80" VerticalAlignment="Center" IsEnabled="False"
+                       Click="OnShowWords" AutomationProperties.Name="Xem chữ mới đã học" />
+          </Grid>
+          <StackPanel x:Name="WordsPanel" Visibility="Collapsed">
+            <ui:TextBox x:Name="FindWord" PlaceholderText="Tìm chữ" Margin="0,8,0,0" FontSize="{StaticResource TypedFontSize}"
+                        TextChanged="OnFindWord" KeyDown="OnFindWordKey" AutomationProperties.Name="Tìm chữ đã học" />
+            <TextBlock x:Name="NoneFound" Text="Không có chữ nào khớp." FontSize="12" Margin="0,8,0,0" Visibility="Collapsed"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <ItemsControl x:Name="WordList" Style="{StaticResource WordList}" PreviewMouseWheel="OnWordsWheel"
+                          AutomationProperties.Name="Chữ mới đã học">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" Padding="0,6">
+                    <Grid MinHeight="32">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Text="{Binding Word}" FontSize="{StaticResource TypedFontSize}" VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis" Margin="0,0,12,0"
+                                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                      <ui:Button Grid.Column="1" Content="Quên" MinWidth="80" VerticalAlignment="Center" Click="OnForgetWord"
+                                 AutomationProperties.Name="{Binding ForgetName}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </StackPanel>
+      </ui:Card>
+
       <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
         <ui:CardControl.Header>
           <StackPanel>

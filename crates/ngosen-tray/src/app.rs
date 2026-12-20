@@ -1528,7 +1528,7 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         let _ = AppendMenuW(menu, restore, MENU_RESTORE, w!("Tự khôi phục từ gõ sai"));
         // On only at 1, as the DLL reads it.
         let dictionary = if sys::dword(w!("EnableDictionary")) == Some(1) { MF_STRING | MF_CHECKED } else { MF_STRING };
-        let _ = AppendMenuW(menu, dictionary, MENU_DICTIONARY, w!("Từ điển tuỳ chỉnh"));
+        let _ = AppendMenuW(menu, dictionary, MENU_DICTIONARY, w!("Chữ của tôi"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt…"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SAVE_LOG, w!("Lưu nhật ký gõ"));
