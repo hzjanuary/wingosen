@@ -80,7 +80,8 @@ static class LinuxBackupTests
         Restore(there, data);
         check(string.Join(" ", (string[])there.Values["DictionaryWords"]) == "khoẳm khum tbong zalo", "and the ones here stay");
         check(Refused("{\"dictionary\":\"\"}").Contains("không có gì") && Config("\"W2U\":\"Disabled\"").Words == null, "no dictionary");
-        check(string.Join(" ", ReadText("{\"dictionary\":\"khoẳm\",\"dictionary_added\":[\"tbong\",\"khoai\"]}").Words) == "khoai tbong", "added words listed apart");
+        check(string.Join(" ", ReadText("{\"dictionary\":\"khoẳm\",\"dictionary_added\":[\"tbong\",\"khoai\",\"biêt\"]}").Words) == "tbong", "added words listed apart, from an old dictionary too");
+        check(ReadText("{\"config\":{\"W2U\":\"Disabled\"},\"dictionary_added\":[]}").Words == null, "none added");
         var full = Mine();
         full.Values["DictionaryWords"] = Enumerable.Range(0, WordRules.MaxDictionaryWords - 1).Select(Letters).ToArray();
         data = ReadText("{\"dictionary_added\":[\"tbong\",\"tbonga\"]}");
@@ -104,7 +105,7 @@ static class LinuxBackupTests
             && Config("\"KeepAfter\":\"Never\"").Settings["KeepAfter"] == "3", "how many times to put back");
         check(Config("\"MacroSkipTriggerModifier\":\"Shift\"").Settings["LockWordKey"] == "shift" && !Config("\"MacroSkipTriggerModifier\":\"Disabled\",\"W2U\":\"Disabled\"").Settings.ContainsKey("LockWordKey")
             && Config("\"MacroSkipTriggerModifier\":\"Shift\",\"LockWordModifier\":\"Ctrl\"").Settings["LockWordKey"] == null, "the lock key under its old name");
-        string Own(string config, string words) => "{\"config\":{" + config + "},\"dictionary_added\":[\"khoai\"],\"learned\":{\"my_words\":\"ngosen-my-words 1\\n" + words + "\"}}";
+        string Own(string config, string words) => "{\"config\":{" + config + "},\"dictionary_added\":[\"khoẳm\"],\"learned\":{\"my_words\":\"ngosen-my-words 1\\n" + words + "\"}}";
         check(ReadText(Own("\"EnableDictionary\":\"False\"", "tbong\\n")).Settings["EnableDictionary"] == "1" && ReadText(Own("", "tbong\\n")).Settings["EnableDictionary"] == "1"
             && ReadText(Own("\"EnableDictionary\":\"False\"", "khoai\\n")).Settings["EnableDictionary"] == "1", "words that were in use stay so");
         check(ReadText(Own("\"EnableDictionary\":\"False\"", "Ngó Sen\\n")).Settings["EnableDictionary"] == null && ReadText(Own("", "")).Settings == null, "the dictionary stays off without them");
