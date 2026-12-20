@@ -38,7 +38,7 @@ pub use macros::{
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use capital::{CapitalKey, CapitalOptions, Capitalizer, capital_options, start_of_line};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
-pub use retone::{CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, key_edit, moves_caret, retone_in_word, shortcut_edits};
+pub use retone::{AfterCaret, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, key_edit, moves_caret, retone_in_word, shortcut_edits};
 pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};

@@ -117,13 +117,22 @@ pub fn route() -> Route {
     }
 }
 
-/// Apps listed in IgnoreAfterCaretProcs (default code.exe marktext.exe
-/// searchapp.exe) let the in-place path rewrite a word with a letter after
-/// the caret: they keep stale text there, or, in Windows 10's Start search,
-/// the rest of a suggestion. Elsewhere such a letter means the caret is inside a
+/// Apps listed in IgnoreAfterCaretProcs (default code.exe marktext.exe) let
+/// the in-place path rewrite a word with a letter after the caret: they keep
+/// stale text there. Elsewhere such a letter means the caret is inside a
 /// word, and the key goes to the app; rewriting the part before the caret
 /// turned "té|t" + s into "test" in Notepad.
-const IGNORE_AFTER_CARET_PROCS: &str = "code.exe marktext.exe searchapp.exe";
+const IGNORE_AFTER_CARET_PROCS: &str = "code.exe marktext.exe";
+
+/// Apps listed in SuggestAfterCaretProcs (default searchapp.exe, Windows
+/// 10's Start search) show the rest of a suggestion as text after the caret,
+/// not selected: a letter there means the caret is inside a word only after
+/// a key or a click moved it (`AfterCaret`).
+const SUGGEST_AFTER_CARET_PROCS: &str = "searchapp.exe";
+
+pub fn suggests_after_caret() -> bool {
+    listed(&w!("SuggestAfterCaretProcs"), SUGGEST_AFTER_CARET_PROCS)
+}
 
 /// Apps listed in ConvertInPlaceProcs (default winword.exe) get the
 /// conversion key's letters replaced where they stand, so each keeps its
