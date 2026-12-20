@@ -203,6 +203,10 @@ static class BackupTests
             catch (UnauthorizedAccessException) { check(i == 0, "said unchanged, stuck at " + i); }
             catch (BackupHalfDoneException) { check(i > 0 && s.Text() != Other().Text(), "said half done, stuck at " + i); }
         }
+        // Half of a surrogate pair: not a text the input method reads as counted here.
+        var halves = ReadText(Windows("\"macros\":[{\"key\":\"a\",\"text\":\"\\udc00\"},{\"key\":\"b\",\"text\":\"x\\ud83d\"},{\"key\":\"c\",\"text\":\"\\ud83d\\ude00\"}]"));
+        check(halves.Macros.Count == 1 && halves.Macros[0].Key == "c" && halves.Skipped == 2, "lone surrogates");
+
         // Only the abbreviations refused, after every other value went in.
         var half = Other();
         half.KeptStuck = true;
@@ -219,8 +223,13 @@ static class BackupTests
         half.FailAt = total.Writes - 1;
         half.RefuseBack = "InputMethod";
         try { Restore(half, Read(file)); check(false, "not refused"); }
-        catch (BackupHalfDoneException) { }
-        half.Values["InputMethod"] = "telex + vni";
+        catch (BackupHalfDoneException e)
+        {
+            half.RefuseBack = null;
+            half.FailAt = int.MaxValue;
+            check(half.Text() != Other().Text() && e.Left.Count(c => !c.Undone) == 1, "one value stuck");
+            check(Backup.Undo(half, e.Left) == 0, "undo after a stuck restore");
+        }
         check(half.Text() == Other().Text(), "the others put back: " + half.Text());
         // An undo cut short goes on from there.
         there = Other();

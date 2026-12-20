@@ -82,9 +82,14 @@ namespace NgoSen.Settings
             }
             List<BackupChange> changes;
             try { changes = Store.Restore(data); }
-            catch (BackupHalfDoneException)
+            catch (BackupHalfDoneException ex)
             {
                 Tsf.NotifySettingsChanged();
+                if (ex.Left.Count > 0)
+                {
+                    MainWindow.ShowRestored("Khôi phục bị dừng giữa chừng: Windows không cho ghi. Một phần cài đặt đã đổi. Bấm Hoàn tác để trả lại phần đó.", ex.Left);
+                    return;
+                }
                 MainWindow.ShowError("Khôi phục bị dừng giữa chừng: Windows không cho ghi. Một phần cài đặt đã đổi; hãy thử khôi phục lại.");
                 return;
             }

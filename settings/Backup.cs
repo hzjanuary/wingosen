@@ -63,7 +63,11 @@ namespace NgoSen.Settings
     /// Restoring failed and some values could not be put back.
     sealed class BackupHalfDoneException : Exception
     {
-        public BackupHalfDoneException(Exception inner) : base("restore half done", inner) { }
+        /// What could not be put back yet, for `Undo`; empty when only the
+        /// abbreviations' file is not as it was.
+        public readonly List<BackupChange> Left;
+
+        public BackupHalfDoneException(List<BackupChange> left, Exception inner) : base("restore half done", inner) { Left = left; }
     }
 
     /// Backup files: every setting, the macros, the added words and the chat
@@ -397,9 +401,14 @@ namespace NgoSen.Settings
             {
                 // One that cannot be put back does not stop the others.
                 Exception stuck = null;
+                foreach (var change in changes) change.Undone = !written.Contains(change);
                 foreach (var change in Enumerable.Reverse(written))
                 {
-                    try { Put(store, change, change.Before); }
+                    try
+                    {
+                        Put(store, change, change.Before);
+                        change.Undone = true;
+                    }
                     catch (Exception again) when (IsStoreError(again)) { stuck = again; }
                 }
                 // All of them share one file, which the refused write may have changed.
@@ -408,7 +417,7 @@ namespace NgoSen.Settings
                     if (keptBefore != null && !keptBefore.SetEquals(store.ReadKept())) stuck = stuck ?? e;
                 }
                 catch (Exception again) when (IsStoreError(again)) { stuck = again; }
-                if (stuck != null) throw new BackupHalfDoneException(stuck);
+                if (stuck != null) throw new BackupHalfDoneException(changes.Any(c => !c.Undone) ? changes : new List<BackupChange>(), stuck);
                 throw;
             }
             return changes;
