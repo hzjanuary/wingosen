@@ -1066,14 +1066,20 @@ function Install-SettingsWindow([string]$from) {
             if (Test-Path $target) {
                 try { [IO.File]::Replace("$target.new", $target, "$target.bak") }
                 catch {
-                    # Defender blocks Replace on an old file it reports, not
-                    # renaming it. Not when the new file is the blocked one.
-                    if ((Test-Path "$target.bak") -or -not (Test-Path "$target.new")) { throw }
+                    $err = $_
+                    # Defender lets an old file it reports be deleted, but not
+                    # replaced, renamed or read. Nothing is lost: the file was
+                    # of no use any more. Any other failure stays one, as does
+                    # a new file that is blocked.
+                    if ((Test-Path "$target.bak") -or -not (Test-Path "$target.new")) { throw $err }
                     [IO.File]::OpenRead("$target.new").Dispose()
-                    try { [IO.File]::Move($target, "$target.bak") }
-                    # It may be quarantined meanwhile.
-                    catch { if (Test-Path $target) { throw } }
-                    # Should this fail, the backup is put back below.
+                    if (Test-Path $target) {
+                        $readable = $true
+                        try { [IO.File]::OpenRead($target).Dispose() } catch { $readable = $false }
+                        if ($readable) { throw $err }
+                        Remove-Item $target -Force -ErrorAction SilentlyContinue
+                        if (Test-Path $target) { throw $err }
+                    }
                     [IO.File]::Move("$target.new", $target)
                 }
             }
