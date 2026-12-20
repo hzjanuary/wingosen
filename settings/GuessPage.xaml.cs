@@ -134,11 +134,8 @@ namespace NgoSen.Settings
 
         void ShowFound()
         {
-            var wanted = FindWord.Text.Trim();
-            // As typed, whatever its capitals and however its marks are written.
-            try { wanted = wanted.Normalize(); }
-            catch (ArgumentException) { }
-            var found = words.Where(w => w.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0);
+            var wanted = WordSearch.Fold(FindWord.Text);
+            var found = words.Where(w => WordSearch.Fold(w).Contains(wanted));
             WordList.ItemsSource = found.Select(w => new WordRow(w)).ToArray();
             NoneFound.Visibility = WordList.Items.Count == 0 && words.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
