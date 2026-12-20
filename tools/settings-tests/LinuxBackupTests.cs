@@ -102,6 +102,8 @@ static class LinuxBackupTests
 
         check(Config("\"KeepAfter\":\"Three times\"").Settings["KeepAfter"] == "3" && Config("\"KeepAfter\":\"Two times\"").Settings["KeepAfter"] == null
             && Config("\"KeepAfter\":\"Never\"").Settings["KeepAfter"] == "3", "how many times to put back");
+        check(Config("\"MacroSkipTriggerModifier\":\"Shift\"").Settings["LockWordKey"] == "shift" && !Config("\"MacroSkipTriggerModifier\":\"Disabled\",\"W2U\":\"Disabled\"").Settings.ContainsKey("LockWordKey")
+            && Config("\"MacroSkipTriggerModifier\":\"Shift\",\"LockWordModifier\":\"Ctrl\"").Settings["LockWordKey"] == null, "the lock key under its old name");
         string Own(string config, string words) => "{\"config\":{" + config + "},\"dictionary_added\":[\"khoai\"],\"learned\":{\"my_words\":\"ngosen-my-words 1\\n" + words + "\"}}";
         check(ReadText(Own("\"EnableDictionary\":\"False\"", "tbong\\n")).Settings["EnableDictionary"] == "1" && ReadText(Own("", "tbong\\n")).Settings["EnableDictionary"] == "1"
             && ReadText(Own("\"EnableDictionary\":\"False\"", "khoai\\n")).Settings["EnableDictionary"] == "1", "words that were in use stay so");

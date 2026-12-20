@@ -101,6 +101,12 @@ namespace NgoSen.Settings
             {
                 // Settings only Linux has are not counted: there are dozens.
                 var e = Backup.Part(config, renamed.TryGetValue(spec.Name, out var other) ? other : spec.Name);
+                if (e == null && spec.Name == "LockWordKey")
+                {
+                    // Its name up to 1.5, when it was off unless chosen.
+                    e = Backup.Part(config, "MacroSkipTriggerModifier");
+                    if (Backup.Scalar(e) == "Disabled") continue;
+                }
                 if (e == null) continue;
                 var value = Value(spec, spec.Name == "ConvertHotkey" ? Key(e) : Backup.Scalar(e));
                 if (value == null) data.Skipped++;
