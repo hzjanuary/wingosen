@@ -124,6 +124,16 @@ pub fn route() -> Route {
 /// turned "té|t" + s into "test" in Notepad.
 const IGNORE_AFTER_CARET_PROCS: &str = "code.exe marktext.exe";
 
+/// Apps listed in SuggestAfterCaretProcs (default searchapp.exe, Windows
+/// 10's Start search) show the rest of a suggestion as text after the caret,
+/// not selected: a letter there means the caret is inside a word only after
+/// a key or a click moved it (`AfterCaret`).
+const SUGGEST_AFTER_CARET_PROCS: &str = "searchapp.exe";
+
+pub fn suggests_after_caret() -> bool {
+    listed(&w!("SuggestAfterCaretProcs"), SUGGEST_AFTER_CARET_PROCS)
+}
+
 /// Apps listed in ConvertInPlaceProcs (default winword.exe) get the
 /// conversion key's letters replaced where they stand, so each keeps its
 /// style, and undone in one step. Elsewhere the key goes through the
@@ -186,12 +196,13 @@ pub fn listed_as_keys() -> bool {
     listed(&w!("AsKeysProcs"), AS_KEYS_PROCS)
 }
 
-/// Apps listed in TypesAllProcs (default systemsettings.exe) get every
-/// letter typed in place by the input method, not only the ones that change
-/// a word. Settings' search box takes a passed letter late, so the next
-/// letter read the word without it ("cascb ạn" at 30 ms a key). Firefox is
-/// not one: it refuses an edit made right after another one.
-const TYPES_ALL_PROCS: &str = "systemsettings.exe";
+/// Apps listed in TypesAllProcs (default systemsettings.exe searchapp.exe)
+/// get every letter typed in place by the input method, not only the ones
+/// that change a word. Settings' search box takes a passed letter late, so
+/// the next letter read the word without it ("cascb ạn" at 30 ms a key).
+/// Windows 10's Start search does the same while it opens ("dduowgnf").
+/// Firefox is not one: it refuses an edit made right after another one.
+const TYPES_ALL_PROCS: &str = "systemsettings.exe searchapp.exe";
 
 pub fn listed_types_all() -> bool {
     listed(&w!("TypesAllProcs"), TYPES_ALL_PROCS)
