@@ -136,6 +136,13 @@ static class MacroFileTests
         Check(mixed.Found.Count == 2 && string.Join("|", mixed.Removable) == telex, "mixed languages");
         Check(ExtraKeyboards.ComesBack(new[] { telex, ExtraKeyboards.Plain }) && !ExtraKeyboards.ComesBack(new[] { ExtraKeyboards.Plain }), "comes back");
 
+        // Words are found however they are written.
+        foreach (var typed in new[] { "róe", "roé", "RÓE", " róe ", "ro\u0065\u0301", "é" })
+            Check(WordSearch.Fold("roé").Contains(WordSearch.Fold(typed)), "finds roé by " + typed);
+        Check(WordSearch.Fold("Tủy") == "tuỷ" && WordSearch.Fold("hoàn") == "hoàn", "tone placement");
+        Check(!WordSearch.Fold("roé").Contains(WordSearch.Fold("roe")), "marks still count");
+        Check(WordSearch.Fold("\uD83D") == "\uD83D", "half a pair");
+
         Console.WriteLine(failed == 0 ? "all passed" : $"{failed} failed");
         return failed == 0 ? 0 : 1;
     }

@@ -96,8 +96,8 @@ pub fn dictionary_words(stored: &[String]) -> Vec<String> {
     words
 }
 
-/// Words the user added to the dictionary (EnableDictionary on), counted
-/// as Vietnamese on top of the built-in list. The same words again change
+/// The user's own words (EnableDictionary on), counted as Vietnamese on top
+/// of the built-in list and never fixed into another word. The same words again change
 /// nothing.
 pub fn set_dictionary_words(words: &[String]) {
     set_dictionary_words_from(|| words.to_vec());
@@ -119,7 +119,14 @@ pub fn set_dictionary_words_from(read: impl FnOnce() -> Vec<String>) {
     if same {
         return;
     }
-    let lists = if words.is_empty() { built_in().clone() } else { built_in().with_dictionary_edits(&words.join("\n"), "") };
+    let lists = if words.is_empty() {
+        built_in().clone()
+    } else {
+        // In the dictionary alone, a word no Vietnamese syllable starts like
+        // (`tbong`) is still fixed as a slip.
+        let added = words.join("\n");
+        built_in().with_dictionary_edits(&added, "").with_kept_words(&added)
+    };
     *EDITED.lock().unwrap_or_else(PoisonError::into_inner) = Some((lists, words, generation + 1));
 }
 

@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace NgoSen.Settings
 {
@@ -53,7 +52,6 @@ namespace NgoSen.Settings
             Restore.IsChecked = Store.Get("AutoNonVnRestore") == "1";
             Dict.IsChecked = Store.Get("EnableDictionary") == "1";
             ShowDict(Store.GetDictionaryWords());
-            DictNeedsRestore.Visibility = Restore.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
             Period.IsChecked = Store.Get("DoubleSpaceToPeriod") == "1";
             Dash.IsChecked = Store.Get("DoubleHyphenToEmDash") == "1";
             Sentence.IsChecked = Store.Get(Store.Capitals) == "1";
@@ -135,12 +133,26 @@ namespace NgoSen.Settings
 
         void OnRestore(object sender, RoutedEventArgs e)
         {
-            DictNeedsRestore.Visibility = Restore.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
+            ShowDictNote();
             Save("AutoNonVnRestore", Restore.IsChecked == true ? "1" : "0", "Tự khôi phục từ gõ sai");
         }
 
-        void OnDict(object sender, RoutedEventArgs e) =>
-            Save("EnableDictionary", Dict.IsChecked == true ? "1" : "0", "Từ điển tuỳ chỉnh");
+        void OnDict(object sender, RoutedEventArgs e)
+        {
+            ShowDictNote();
+            Save("EnableDictionary", Dict.IsChecked == true ? "1" : "0", "Chữ của tôi");
+        }
+
+        /// Says why the words do less than the card promises, if they do.
+        void ShowDictNote()
+        {
+            var note = Dict.IsChecked != true
+                ? (DictList.Items.Count > 0 ? "Công tắc này đang tắt nên những chữ bên dưới chưa có tác dụng." : null)
+                : Restore.IsChecked != true ? "“Tự khôi phục từ gõ sai” đang tắt: danh sách này chỉ còn dùng khi đoán và sửa chữ."
+                : Store.Get("GuessDiacritics") == "1" ? "Đoán dấu đang bật: chữ không dấu trong danh sách, như mac, vẫn có thể được thêm dấu." : null;
+            DictNote.Text = note ?? "";
+            DictNote.Visibility = note == null ? Visibility.Collapsed : Visibility.Visible;
+        }
 
         public sealed class DictEntry
         {
@@ -152,6 +164,7 @@ namespace NgoSen.Settings
         void ShowDict(string[] words)
         {
             DictList.ItemsSource = words.Select(w => new DictEntry(w)).ToArray();
+            ShowDictNote();
             // The saved list decides whether the draft is new: check it again.
             OnDictWordChanged(null, null);
         }
@@ -197,17 +210,7 @@ namespace NgoSen.Settings
             DictWord.SelectionLength = 0;
         }
 
-        // At the top or bottom of the word list, or with nothing to scroll,
-        // the wheel scrolls the page instead.
-        void OnDictWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
-        {
-            if (!(VisualTreeHelper.GetChild(DictList, 0) is ScrollViewer inner)) return;
-            bool up = e.Delta > 0;
-            if (up ? inner.VerticalOffset > 0 : inner.VerticalOffset < inner.ScrollableHeight) return;
-            e.Handled = true;
-            var forward = new System.Windows.Input.MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = UIElement.MouseWheelEvent };
-            ((UIElement)DictList.Parent).RaiseEvent(forward);
-        }
+        void OnDictWheel(object sender, System.Windows.Input.MouseWheelEventArgs e) => Pages.PassWheel(DictList, e);
 
         void OnDictWordKey(object sender, System.Windows.Input.KeyEventArgs e)
         {
@@ -220,13 +223,13 @@ namespace NgoSen.Settings
             var word = DictCandidate(out _);
             if (word == null) return;
             var next = Store.GetDictionaryWords().Append(word).OrderBy(w => w, System.StringComparer.Ordinal).ToArray();
-            if (SaveDict(next, $"Đã thêm “{word}” vào từ điển.")) DictWord.Text = "";
+            if (SaveDict(next, $"Đã thêm “{word}” vào Chữ của tôi.")) DictWord.Text = "";
         }
 
         void OnDictDelete(object sender, RoutedEventArgs e)
         {
             if (((FrameworkElement)sender).DataContext is not DictEntry entry) return;
-            SaveDict(Store.GetDictionaryWords().Where(w => w != entry.Word).ToArray(), $"Đã xoá “{entry.Word}” khỏi từ điển.");
+            SaveDict(Store.GetDictionaryWords().Where(w => w != entry.Word).ToArray(), $"Đã xoá “{entry.Word}” khỏi Chữ của tôi.");
         }
 
         bool SaveDict(string[] words, string done)
@@ -235,7 +238,7 @@ namespace NgoSen.Settings
             try { saved = Store.SetDictionaryWords(words); }
             catch (System.Exception ex) when (Store.IsWriteError(ex))
             {
-                MainWindow.ShowError("Không lưu được từ điển: Windows không cho ghi cài đặt.");
+                MainWindow.ShowError("Không lưu được Chữ của tôi: Windows không cho ghi cài đặt.");
                 return false;
             }
             ShowDict(words);

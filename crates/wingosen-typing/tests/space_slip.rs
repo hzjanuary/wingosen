@@ -570,7 +570,98 @@ fn technical_words_stay_as_typed() {
 
 #[test]
 fn a_mistyped_word_the_table_holds_is_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(typed_with(GuessOptions::default(), true, 0, "owr frong nhaf "), "ở trong nhà ");
+}
+
+#[test]
+fn my_words_are_never_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mine = ["tbong", "mihn", "hcung", "nhugn", "frong", "roé", "conf"];
+    set_dictionary_words(&mine.map(String::from));
+    let typed = |marks, keys| typed_with(GuessOptions { marks, ..GuessOptions::default() }, true, 0, keys);
+    let cases = [
+        ("tbong ", "tbong "),
+        ("Tbong ", "Tbong "),
+        ("owr tbong ", "ở tbong "),
+        ("tbong, ", "tbong, "),
+        ("mihn ", "mihn "),
+        ("owr mihn ", "ở mihn "),
+        ("hcung ", "hcung "),
+        ("owr nhugn ", "ở nhugn "),
+        ("frong ", "frong "),
+        ("roes ", "roé "),
+        // Keys that spell a Vietnamese word still type it.
+        ("conf ", "còn "),
+        // Other slips are still fixed.
+        ("xem phmi ", "xem phim "),
+    ];
+    let got: Vec<_> = cases.iter().flat_map(|(keys, _)| [typed(false, *keys), typed(true, *keys)]).collect();
+    set_dictionary_words(&[]);
+    let want: Vec<_> = cases.iter().flat_map(|(_, w)| [w.to_string(), w.to_string()]).collect();
+    assert_eq!(got, want);
+    assert_eq!(typed(false, "tbong "), "thong ");
+}
+
+#[test]
+fn my_accented_words_are_never_fixed() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let words = [
+        ("đrăng", "ddrawng"),
+        ("Đrăng", "DDrawng"),
+        ("knông", "knoong"),
+        ("phmí", "phmis"),
+        ("tbông", "tboong"),
+        ("nhgiã", "nhgiax"),
+        ("trờii", "trowfii"),
+        ("hôngg", "hoongg"),
+        ("đắk", "ddawsk"),
+        ("krông", "kroong"),
+        ("roé", "roes"),
+    ];
+    let mut wrong = Vec::new();
+    for (word, keys) in words {
+        set_dictionary_words(&[word.to_string()]);
+        for (before, shown) in [("", ""), ("owr ", "ở ")] {
+            let got = typed_with(GuessOptions::default(), true, 0, &format!("{before}{keys} "));
+            if got != format!("{shown}{word} ") {
+                wrong.push(format!("{before}{keys}: {got}"));
+            }
+        }
+    }
+    set_dictionary_words(&[]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn my_words_keep_the_letter_a_slipped_tone_key_shares() {
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cases = [
+        ("sao", "truowc sao ", "trước sao "),
+        ("sau", "hieeu sau ", "hiếu sau "),
+        ("sen", "truowc sen ", "trước sen "),
+        ("sale", "truowc sale ", "trước sale "),
+        ("figma", "hieeu figma ", "hiều figma "),
+        ("jira", "hieeu jira ", "hiệu jira "),
+        ("roé", "hieeu roes ", "hiểu roé "),
+    ];
+    let mut wrong = Vec::new();
+    for chat in [false, true] {
+        for (word, keys, want) in cases {
+            set_dictionary_words(&[word.to_string()]);
+            let got = typed_full(GuessOptions::default(), true, 0, chat, keys);
+            if got != want {
+                wrong.push(format!("chat {chat}, {keys}: {got}"));
+            }
+        }
+        // A key alone types as without the list; with chat words on, "s" is one.
+        let got = typed_full(GuessOptions::default(), true, 0, chat, "truowc s ");
+        if got != if chat { "truowc s " } else { "trước  " } {
+            wrong.push(format!("chat {chat}, s alone: {got}"));
+        }
+    }
+    set_dictionary_words(&[]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

@@ -11,6 +11,39 @@
       </ResourceDictionary.MergedDictionaries>
       <!-- Text that shows typing (keys-to-result examples, the test field): one fixed larger size. -->
       <system:Double x:Key="TypedFontSize" xmlns:system="clr-namespace:System;assembly=mscorlib">17</system:Double>
+      <!-- A list of words on a page: it scrolls by itself, and makes rows only as they scroll into view.
+           Pages.PassWheel gives the wheel back to the page at its ends. -->
+      <Style x:Key="WordList" TargetType="ItemsControl">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Margin" Value="0,8,0,0" />
+        <Setter Property="MaxHeight" Value="320" />
+        <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+        <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+        <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+        <Setter Property="KeyboardNavigation.TabNavigation" Value="Continue" />
+        <Setter Property="ItemsPanel">
+          <Setter.Value>
+            <ItemsPanelTemplate>
+              <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+          </Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="ItemsControl">
+              <ScrollViewer x:Name="Scroller" CanContentScroll="True" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <ItemsPresenter x:Name="Rows" />
+              </ScrollViewer>
+              <ControlTemplate.Triggers>
+                <!-- The scroll bar is drawn over the rows: keep it off their buttons. -->
+                <Trigger SourceName="Scroller" Property="ComputedVerticalScrollBarVisibility" Value="Visible">
+                  <Setter TargetName="Rows" Property="Margin" Value="0,0,16,0" />
+                </Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
     </ResourceDictionary>
   </Application.Resources>
 </Application>

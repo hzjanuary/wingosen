@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::guess::{Store, store};
+use crate::guess::{Store, StoreFiles, store};
 use ngosen_bamboo::typing::LearningMode;
 
 /// Whether `LearnDiacritics` (a DWORD, unset meaning on, as on Linux) lets
@@ -306,6 +306,34 @@ pub fn forget_all(learned: &std::path::Path) -> Result<(), String> {
     Store::forget_files_in_existing_dir(learned).map_err(|e| format!("learned words: {e}"))
 }
 
+/// A store of the settings window's own, opened for one call: the window has
+/// the process's store only while Đoán chữ is on, and opening one takes some
+/// 50 ms. It learns nothing; a word it forgets leaves the files at once, under
+/// their lock, and apps that have them open drop it when they next read them.
+fn for_window(files: StoreFiles) -> Result<Store, String> {
+    let store = crate::guess::open(files)?;
+    store.set_creating_dir(false);
+    store.set_saving_recency(false);
+    match store.problem() {
+        // Not read: an empty list would say nothing was learned.
+        Some(problem) => Err(problem),
+        None => Ok(store),
+    }
+}
+
+/// The learned words the table lacks, for the settings window: one line each,
+/// the word, a tab and its count.
+pub fn new_words(files: StoreFiles) -> Result<String, String> {
+    let store = for_window(files)?;
+    Ok(store.new_words().iter().map(|(word, count)| format!("{word}\t{count}\n")).collect())
+}
+
+/// Forgets one learned word, with every run of words that holds it. False
+/// when it was not there.
+pub fn forget_word(files: StoreFiles, word: &str) -> Result<bool, String> {
+    for_window(files)?.forget_word(word)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,6 +454,68 @@ mod tests {
         let err = forget_all(&dir.join("learned-diacritics")).unwrap_err();
         assert!(err.contains("learned words"), "{err}");
         assert!(!dir.exists(), "no folder is made");
+    }
+
+    /// Files as the settings window opens them, beside what `text` says was learned.
+    fn learned_files(name: &str, text: &str) -> (impl Fn() -> StoreFiles, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("wingosen-window-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let learned = dir.join("learned-diacritics");
+        std::fs::write(&learned, text).unwrap();
+        let files = move || StoreFiles {
+            table: std::sync::Arc::new(include_bytes!("../tests/data/tiny.timsen").to_vec()),
+            extras: Vec::new(),
+            learned: learned.clone(),
+        };
+        (files, dir)
+    }
+
+    #[test]
+    fn the_window_lists_and_forgets_single_words() {
+        let (files, dir) = learned_files(
+            "forget",
+            "timsen-personal 1\n1\t4\tgemini\n1\t3\tzalopay\n2\t2\tgemini\tzalopay\n",
+        );
+        // Another app has the files open.
+        let app = crate::guess::open(files()).unwrap();
+        assert_eq!(new_words(files()).unwrap(), "gemini\t4\nzalopay\t3\n");
+        assert_eq!(forget_word(files(), "gemini"), Ok(true));
+        assert_eq!(new_words(files()).unwrap(), "zalopay\t3\n");
+        let text = std::fs::read_to_string(dir.join("learned-diacritics")).unwrap();
+        assert!(!text.contains("gemini"), "runs holding it go too: {text}");
+        assert_eq!(app.reload_if_changed(), Ok(true));
+        assert_eq!(app.new_words(), [("zalopay".to_string(), 3)]);
+        assert_eq!(forget_word(files(), "gemini"), Ok(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn forgetting_a_word_stops_keeping_it_as_typed() {
+        // A word put back with Backspace is learned and kept as typed.
+        let (files, dir) = learned_files("kept", "timsen-personal 1\n1\t1\ttbong\n");
+        let kept = dir.join("learned-diacritics.kept");
+        std::fs::write(&kept, "ngosen-kept 1\nmihn\ntbong\n").unwrap();
+        assert_eq!(forget_word(files(), "tbong"), Ok(true));
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "ngosen-kept 1\nmihn\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nothing_learned_yet_is_an_empty_list() {
+        let (files, dir) = learned_files("empty", "");
+        std::fs::remove_file(dir.join("learned-diacritics")).unwrap();
+        assert_eq!(new_words(files()).unwrap(), "");
+        assert_eq!(forget_word(files(), "gemini"), Ok(false));
+        assert!(!dir.join("learned-diacritics").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_learned_file_that_does_not_read_is_an_error() {
+        let (files, dir) = learned_files("broken", "not a dictionary\n");
+        assert!(new_words(files()).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
