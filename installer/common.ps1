@@ -1073,11 +1073,8 @@ function Install-SettingsWindow([string]$from) {
                     try { [IO.File]::Move($target, "$target.bak") }
                     # It may be quarantined meanwhile.
                     catch { if (Test-Path $target) { throw } }
-                    try { [IO.File]::Move("$target.new", $target) }
-                    catch {
-                        if (Test-Path "$target.bak") { [IO.File]::Move("$target.bak", $target) }
-                        throw
-                    }
+                    # Should this fail, the backup is put back below.
+                    [IO.File]::Move("$target.new", $target)
                 }
             }
             else { [IO.File]::Move("$target.new", $target) }
