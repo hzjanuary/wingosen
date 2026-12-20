@@ -76,10 +76,10 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a newer
   built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
   One list does two things, where Linux has two (Custom Dictionary and Your words): a word in it counts as
-  Vietnamese, so it keeps its marks, and "Sửa chữ gõ sai" never changes it. Đoán dấu may still add marks
-  to a listed word without any. Nothing is written into what was learned, so forgetting all leaves the
-  list. A line says when the switch is off while there are words, that only guessing uses them while "Tự
-  khôi phục từ gõ sai" is off, or else that marks may be added while Đoán dấu is on.
+  Vietnamese, so it keeps its marks, and "Sửa chữ gõ sai" never changes it, nor does Đoán dấu add marks to
+  one listed without any. Nothing is written into what was learned, so forgetting all leaves the
+  list. A line says when the switch is off while there are words, or that only guessing uses them while "Tự
+  khôi phục từ gõ sai" is off.
   Then two more switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
   `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give

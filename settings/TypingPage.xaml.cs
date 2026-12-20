@@ -149,7 +149,7 @@ namespace NgoSen.Settings
             var note = Dict.IsChecked != true
                 ? (DictList.Items.Count > 0 ? "Công tắc này đang tắt nên những chữ bên dưới chưa có tác dụng." : null)
                 : Restore.IsChecked != true ? "“Tự khôi phục từ gõ sai” đang tắt: danh sách này chỉ còn dùng khi đoán và sửa chữ."
-                : Store.Get("GuessDiacritics") == "1" ? "Đoán dấu đang bật: chữ không dấu trong danh sách, như mac, vẫn có thể được thêm dấu." : null;
+                : null;
             DictNote.Text = note ?? "";
             DictNote.Visibility = note == null ? Visibility.Collapsed : Visibility.Visible;
         }
