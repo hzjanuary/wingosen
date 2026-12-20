@@ -579,6 +579,32 @@ fn my_words_are_never_fixed() {
 }
 
 #[test]
+fn guessing_adds_no_marks_to_my_words() {
+    // ngosen/ngosen#1518
+    let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_dictionary_words(&["mac".to_string()]);
+    let mine = typed_with(GuessOptions::MARKS, true, 0, "toi mac ao ");
+    set_dictionary_words(&[]);
+    assert!(mine.ends_with(" mac áo "), "{mine}");
+    let other = typed_with(GuessOptions::MARKS, true, 0, "toi mac ao ");
+    assert!(other.ends_with(" mặc áo "), "{other}");
+}
+
+#[test]
+fn a_word_read_from_the_field_keeps_its_marks() {
+    // ngosen/ngosen#1522
+    let s = store("reopened");
+    for marks in [false, true] {
+        let mut w = Word::new();
+        w.set_guess(Some(&s));
+        w.set_guess_options(GuessOptions { marks, ..GuessOptions::default() });
+        let mut doc = "bá".to_string();
+        type_in_place(&mut w, &mut doc, "n", 0);
+        assert_eq!(doc, "bán", "marks {marks}");
+    }
+}
+
+#[test]
 fn my_accented_words_are_never_fixed() {
     let _words = DICTIONARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let words = [
