@@ -147,7 +147,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   following the default. When any part cannot be read no file is made: an empty list in its place would
   clear the user's on restoring. "Khôi phục…" applies the picked file at once: what it holds replaces what
   is in use, lists included; what it lacks stays. The whole file is checked before anything is written, and a
-  write refused halfway puts everything back. The message says how much went in and how many entries were
+  write refused halfway puts everything back, or the message says that it could not and offers Undo for the
+  rest. The message says how much went in and how many entries were
   skipped, and stays until closed, as Undo is the only way back from replacing whole lists. Undo leaves a
   value changed again since (by the tray menu, say), puts the others back and says so.
   A box under the first card's line, "Kèm chữ đã học", not ticked each time the page opens, adds what Đoán dấu
