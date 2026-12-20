@@ -165,10 +165,17 @@ namespace NgoSen.Settings
             foreach (var line in body.Substring(0, body.Length - 1).Split('\n'))
             {
                 var f = line.Split('\t');
-                if (f.Length < 3 || f.Length > 5 || f[0] != (f.Length - 2).ToString(CultureInfo.InvariantCulture)
-                    || !ulong.TryParse(f[1], NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count > MaxLearnedCount) return false;
+                if (f.Length < 3 || f.Length > 5 || Count(f[0]) != (ulong)(f.Length - 2) || !(Count(f[1]) <= MaxLearnedCount)) return false;
             }
             return true;
+        }
+
+        // As Rust reads a number: a plus may come first. TryParse alone takes
+        // a NUL after it too.
+        static ulong? Count(string text)
+        {
+            var digits = text.StartsWith("+", StringComparison.Ordinal) ? text.Substring(1) : text;
+            return digits.All(c => c >= '0' && c <= '9') && ulong.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : (ulong?)null;
         }
 
         static string Known(KeySpec spec, string text) =>

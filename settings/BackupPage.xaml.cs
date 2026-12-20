@@ -16,6 +16,8 @@ namespace NgoSen.Settings
         {
             InitializeComponent();
             Pages.Attach(this);
+            // Coming back to the page makes a new one.
+            if (waiting != null) OffUntil(waiting);
         }
 
         // Nothing on it shows a stored value.
@@ -28,15 +30,31 @@ namespace NgoSen.Settings
             : result == Learned.Result.NotInstalled || result == Learned.Result.OldBuild ? "bộ gõ trên máy chưa có hoặc là bản cũ. Cài lại Ngó Sen rồi thử lại"
             : "tệp đang bận hoặc không đọc được. Thử lại sau";
 
+        // Reading or adding learned words, for whichever page is shown: a
+        // second backup begun meanwhile could be written over by the first.
+        static Task waiting;
+
+        void Enable(bool on) => SaveButton.IsEnabled = RestoreButton.IsEnabled = WithLearned.IsEnabled = on;
+
+        async void OffUntil(Task done)
+        {
+            Enable(false);
+            await Task.WhenAny(done);
+            Enable(true);
+        }
+
         // Reads or adds the learned words, which waits for the files' lock,
         // with the page off meanwhile. `pressed` then has the keyboard again.
         async Task<Learned.Result> Wait(UIElement pressed, Func<Learned.Result> work)
         {
-            SaveButton.IsEnabled = RestoreButton.IsEnabled = WithLearned.IsEnabled = false;
-            try { return await Task.Run(work); }
+            Enable(false);
+            var task = Task.Run(work);
+            waiting = task;
+            try { return await task; }
             finally
             {
-                SaveButton.IsEnabled = RestoreButton.IsEnabled = WithLearned.IsEnabled = true;
+                waiting = null;
+                Enable(true);
                 if (IsVisible && Window.GetWindow(this)?.IsActive == true) pressed.Focus();
             }
         }

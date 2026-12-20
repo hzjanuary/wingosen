@@ -349,8 +349,9 @@ pub fn learned_text(files: StoreFiles) -> Result<String, String> {
 }
 
 /// Adds what a backup holds to what was learned, each run of words at the
-/// larger of its two counts, so adding a backup twice is adding it once. A
-/// text that does not read changes nothing.
+/// larger of its two counts. As when learning, new words past what the core
+/// keeps make the least learned ones fade. A text that does not read changes
+/// nothing.
 pub fn take_in_learned(files: StoreFiles, text: &str) -> Result<(), String> {
     for_window(files)?.take_in(text)
 }
