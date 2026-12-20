@@ -202,7 +202,7 @@ SHORT_VNI_SENTENCES = [
     ('fai3 sak1 jo1 ah ', 'phải sách gió anh '),
     (['k', 'h', 'o', '6', 'g', 'BS', 'g', ' '], 'không '),
     (['f', 'a', 'i', '3', '9', 'BS', ' '], in_consoles('fai3 ', 'phải ')),
-    (['c', 'a', '1', 'b', 'BS', 'k', ' '], in_consoles('ca1k ', 'cách ')),
+    (['c', 'a', '1', 'b', 'BS', 'k', ' '], 'cách '),
 ]
 
 # Words with two marks, typed in the orders people use (tone or mark last, w
