@@ -1074,9 +1074,11 @@ function Install-SettingsWindow([string]$from) {
                     if ((Test-Path "$target.bak") -or -not (Test-Path "$target.new")) { throw $err }
                     [IO.File]::OpenRead("$target.new").Dispose()
                     if (Test-Path $target) {
-                        $readable = $true
-                        try { [IO.File]::OpenRead($target).Dispose() } catch { $readable = $false }
-                        if ($readable) { throw $err }
+                        $code = 0
+                        try { [IO.File]::OpenRead($target).Dispose() }
+                        catch { $code = $_.Exception.GetBaseException().HResult -band 0xFFFF }
+                        # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
+                        if ($code -ne 225 -and $code -ne 226) { throw $err }
                         Remove-Item $target -Force -ErrorAction SilentlyContinue
                         if (Test-Path $target) { throw $err }
                     }
