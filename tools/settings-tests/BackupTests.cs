@@ -17,6 +17,7 @@ static class BackupTests
         // The writes left before one fails; that one only, unless Stuck.
         public int FailAt = -1;
         public bool Stuck;
+        public bool KeptStuck;
         public int Writes;
 
         public object Read(string name)
@@ -35,8 +36,12 @@ static class BackupTests
             Writes++;
         }
 
+        // A value that takes one write only.
+        public string RefuseBack;
+
         public void Write(string name, object value)
         {
+            if (name == RefuseBack && Writes > FailAt) throw new IOException("refused");
             Count();
             if (value == null) Values.Remove(name);
             else Values[name] = value;
@@ -48,21 +53,10 @@ static class BackupTests
             return new HashSet<string>(Kept);
         }
 
-        public byte[] KeptFile() => Encoding.UTF8.GetBytes(string.Join("\n", Kept));
-
-        public void PutKeptFile(byte[] bytes)
-        {
-            if (Stuck) throw new IOException("stuck");
-            Kept = new HashSet<string>(Encoding.UTF8.GetString(bytes).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries));
-        }
-
         public void WriteKept(string key, bool kept)
         {
-            // As the file does: emptied before it is written again.
-            var all = Kept;
-            Kept = new HashSet<string>();
+            if (KeptStuck) throw new IOException("read-only");
             Count();
-            Kept = all;
             if (kept) Kept.Add(key);
             else Kept.Remove(key);
         }
@@ -193,6 +187,20 @@ static class BackupTests
             catch (UnauthorizedAccessException) { check(i == 0, "said unchanged, stuck at " + i); }
             catch (BackupHalfDoneException) { check(i > 0 && s.Text() != Other().Text(), "said half done, stuck at " + i); }
         }
+        // Only the abbreviations refused, after every other value went in.
+        var half = Other();
+        half.KeptStuck = true;
+        try { Restore(half, Read(file)); check(false, "abbreviations not refused"); }
+        catch (IOException) { }
+        check(half.Text() == Other().Text(), "abbreviations refused: " + half.Text());
+        // One value that cannot be put back leaves the others as they were.
+        half = Other();
+        half.FailAt = total.Writes - 1;
+        half.RefuseBack = "InputMethod";
+        try { Restore(half, Read(file)); check(false, "not refused"); }
+        catch (BackupHalfDoneException) { }
+        half.Values["InputMethod"] = "telex + vni";
+        check(half.Text() == Other().Text(), "the others put back: " + half.Text());
         // An undo cut short goes on from there.
         there = Other();
         changes = Restore(there, Read(file));

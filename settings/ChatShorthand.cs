@@ -131,35 +131,12 @@ namespace NgoSen.Settings
                 var left = lines.Where(l => l.Split('\t')[0].ToLowerInvariant() != lower).ToList();
                 if (left.Count == lines.Count) return;
                 var bytes = Utf8.GetBytes(string.Concat(left.Select(l => l + "\n")));
+                // Shorter than before, so written over it and then cut: emptied
+                // first, a write that failed would lose the other keys.
                 f.Position = 0;
-                f.SetLength(0);
                 f.Write(bytes, 0, bytes.Length);
-            }
-        }
-
-        /// The counts file's bytes; null when there is none.
-        public static byte[] ReadFile()
-        {
-            try
-            {
-                using (var f = OpenAlone(FileAccess.Read))
-                using (var m = new MemoryStream())
-                {
-                    f.CopyTo(m);
-                    return m.ToArray();
-                }
-            }
-            catch (FileNotFoundException) { return null; }
-            catch (DirectoryNotFoundException) { return null; }
-        }
-
-        /// Puts back what `ReadFile` gave, an empty file for none.
-        public static void PutFile(byte[] bytes)
-        {
-            using (var f = OpenAlone(FileAccess.ReadWrite, FileMode.OpenOrCreate))
-            {
-                f.SetLength(0);
-                if (bytes != null) f.Write(bytes, 0, bytes.Length);
+                f.Flush();
+                f.SetLength(bytes.Length);
             }
         }
 

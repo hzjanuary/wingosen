@@ -24,12 +24,6 @@ namespace NgoSen.Settings
         HashSet<string> ReadKept();
 
         void WriteKept(string key, bool kept);
-
-        /// The abbreviations' file as it is, and putting it back, for a write
-        /// cut short; null when there is none.
-        byte[] KeptFile();
-
-        void PutKeptFile(byte[] bytes);
     }
 
     /// What a backup file holds. A null list is one the file does not have,
@@ -388,27 +382,24 @@ namespace NgoSen.Settings
             }
 
             var written = new List<BackupChange>();
-            var file = changes.Any(c => c.Abbreviation != null) ? store.KeptFile() : null;
-            BackupChange writing = null;
             try
             {
                 foreach (var change in changes.Where(c => !Same(c.Before, c.After)))
                 {
-                    writing = change;
                     Put(store, change, change.After);
                     written.Add(change);
                 }
             }
             catch (Exception e) when (IsStoreError(e))
             {
-                try
+                // One that cannot be put back does not stop the others.
+                Exception stuck = null;
+                foreach (var change in Enumerable.Reverse(written))
                 {
-                    // Abbreviations are written last: one cut short may have
-                    // emptied the whole file, the other keys with it.
-                    if (writing.Abbreviation != null) store.PutKeptFile(file);
-                    foreach (var change in Enumerable.Reverse(written).Where(c => c.Abbreviation == null)) Put(store, change, change.Before);
+                    try { Put(store, change, change.Before); }
+                    catch (Exception again) when (IsStoreError(again)) { stuck = again; }
                 }
-                catch (Exception again) when (IsStoreError(again)) { throw new BackupHalfDoneException(again); }
+                if (stuck != null) throw new BackupHalfDoneException(stuck);
                 throw;
             }
             return changes;

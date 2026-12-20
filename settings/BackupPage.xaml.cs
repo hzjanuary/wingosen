@@ -38,12 +38,12 @@ namespace NgoSen.Settings
             }
             // Beside the file first: a full disk must not cost an older backup
             // the user chose to replace.
-            var part = dialog.FileName + ".part";
+            var part = $"{dialog.FileName}.{Guid.NewGuid():N}.part";
             try
             {
                 File.WriteAllBytes(part, bytes);
-                if (File.Exists(dialog.FileName)) File.Delete(dialog.FileName);
-                File.Move(part, dialog.FileName);
+                if (File.Exists(dialog.FileName)) File.Replace(part, dialog.FileName, null);
+                else File.Move(part, dialog.FileName);
             }
             catch (Exception ex) when (Backup.IsStoreError(ex))
             {

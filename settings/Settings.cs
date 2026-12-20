@@ -242,10 +242,6 @@ namespace NgoSen.Settings
                 if (kept) ChatShorthand.KeepAsTyped(key);
                 else ChatShorthand.ExpandAgain(key);
             }
-
-            public byte[] KeptFile() => ChatShorthand.ReadFile();
-
-            public void PutKeptFile(byte[] bytes) => ChatShorthand.PutFile(bytes);
         }
 
         /// Restores a backup while no save from the tray menu runs.
