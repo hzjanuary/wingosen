@@ -1892,7 +1892,18 @@ impl TextService_Impl {
                 }
             }
             None if vk == VK_BACK.0 as usize => self.plan_take_back(ctx),
-            None => self.plan_word_end(ctx, vk),
+            None => match self.plan_word_end(ctx, vk) {
+                // Passed, a Space or a digit would land after the next
+                // letter, which is typed by us ("máytinh s").
+                Plan::Pass if self.types_all_here(ctx) && !modifier_down() && is_printable(vk) => match typed_char(vk) {
+                    Some(c) if !(c == ' ' && key_down(VK_SHIFT.0)) => {
+                        config::detail("word end: typed by us");
+                        Plan::Queue(Queued::Text(c))
+                    }
+                    _ => Plan::Pass,
+                },
+                plan => plan,
+            },
         }
     }
 
@@ -1978,6 +1989,13 @@ impl TextService_Impl {
         inner.word.forget_take_back();
         inner.back_at = None;
         matches!(granted, Granted::Ran) && eaten.get()
+    }
+
+    /// Whether every character is typed by us in this context, which has
+    /// shown that it takes in-place edits.
+    fn types_all_here(&self, ctx: &ITfContext) -> bool {
+        let inner = self.inner.borrow();
+        inner.types_all && !inner.as_keys && inner.verified.contains(&ctx_id(ctx)) && !read_only(ctx)
     }
 
     /// Space, punctuation or Enter in a context that takes in-place edits:
