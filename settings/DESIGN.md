@@ -151,6 +151,13 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   rest. The message says how much went in and how many entries were
   skipped, and stays until closed, as Undo is the only way back from replacing whole lists. Undo leaves a
   value changed again since (by the tray menu, say), puts the others back and says so.
+  A box under the first card's line, "Kèm chữ đã học", not ticked each time the page opens, adds what Đoán dấu
+  learned: its line says the words can show what was typed. The window gets and adds them through the input
+  method's DLL (`NgoSenLearnedText`, `NgoSenTakeInLearned`), never the files itself. Asked for and not to be had
+  (a window run as administrator, an older DLL), no backup is made. A file that holds them asks first whether to
+  add them, as Undo leaves them: each goes in at the larger of its two counts, after the settings; as when
+  learning, many new words make the least learned ones fade. Words kept as typed
+  after being put back, and corrections, stay out, as on Linux.
   Everything in the file sits under `windows`, because the Linux editions take any file with a top-level `config`,
   `macros`, `dictionary` or `learned` for their own. Files of the Linux editions are refused with a line that points to
   the macro import. The keyboard switch key is Windows' own, so it is not in the file, and the page says so.
@@ -180,7 +187,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
   Xoá; Chuyển mã: Từ bảng mã, Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
-  Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Sao lưu: Sao lưu, Khôi phục; Kiểm tra máy: Kiểm
+  Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Sao lưu: Kèm chữ đã học, Sao lưu, Khôi phục; Kiểm tra máy: Kiểm
   tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
   Báo khi có bản mới, Chép thông tin máy, Mở Messenger, Báo lỗi trên GitHub). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.

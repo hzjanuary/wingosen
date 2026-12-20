@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.Serialization.Json;
@@ -36,6 +37,9 @@ namespace NgoSen.Settings
         public List<MacroPair> Macros;
         public List<string> Words;
         public List<string> Kept;
+        // What Đoán dấu learned, as the input method wrote it; null when the
+        // user left it out. Not part of `Backup.Restore`, nor of its undo.
+        public string Learned;
         // Entries of the file this version cannot use.
         public int Skipped;
     }
@@ -79,8 +83,16 @@ namespace NgoSen.Settings
     static class Backup
     {
         public const int Version = 1;
-        // A full macro table at its longest, each letter escaped, with room.
-        public const int MaxBytes = 16 * 1024 * 1024;
+        // A full macro table at its longest, each letter escaped, takes 12 MB;
+        // the rest is for years of learned words.
+        public const int MaxBytes = 64 * 1024 * 1024;
+
+        const int MaxDepth = 16;
+
+        // The first line of the input method's file of learned words.
+        public const string LearnedHeader = "timsen-personal 1";
+        // Its highest count of one line.
+        const ulong MaxLearnedCount = 1UL << 40;
 
         public const string Words = "DictionaryWords";
         public const string Macros = "Table";
@@ -141,6 +153,29 @@ namespace NgoSen.Settings
         {
             if (spec.Dword ? !(raw is int) : !(raw is string)) return null;
             return Known(spec, Convert.ToString(raw, System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        // Read by the input method once the settings are in, so checked here
+        // first, as it reads them: how many words, their count, the words.
+        static bool IsLearned(string text)
+        {
+            if (!text.StartsWith(LearnedHeader + "\n", StringComparison.Ordinal) || !text.EndsWith("\n")) return false;
+            var body = text.Substring(LearnedHeader.Length + 1);
+            if (body.Length == 0) return true;
+            foreach (var line in body.Substring(0, body.Length - 1).Split('\n'))
+            {
+                var f = line.Split('\t');
+                if (f.Length < 3 || f.Length > 5 || Count(f[0]) != (ulong)(f.Length - 2) || !(Count(f[1]) <= MaxLearnedCount)) return false;
+            }
+            return true;
+        }
+
+        // As Rust reads a number: a plus may come first. TryParse alone takes
+        // a NUL after it too.
+        static ulong? Count(string text)
+        {
+            var digits = text.StartsWith("+", StringComparison.Ordinal) ? text.Substring(1) : text;
+            return digits.All(c => c >= '0' && c <= '9') && ulong.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : (ulong?)null;
         }
 
         static string Known(KeySpec spec, string text) =>
@@ -205,6 +240,7 @@ namespace NgoSen.Settings
                 }),
                 Node("windows", "object", new[]
                 {
+                    data.Learned == null ? null : Text("learned", data.Learned),
                     Node("settings", "object", data.Settings.Select(s => Text(s.Key, s.Value))),
                     Node("macros", "array", data.Macros.Select(m => Node("item", "object", new[] { Text("key", m.Key), Text("text", m.Text) }))),
                     Node("words", "array", data.Words.Select(w => Text("item", w))),
@@ -232,14 +268,13 @@ namespace NgoSen.Settings
                 var bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
                 var quotas = new XmlDictionaryReaderQuotas
                 {
-                    MaxDepth = 16,
+                    MaxDepth = MaxDepth,
                     MaxStringContentLength = MaxBytes,
                     MaxArrayLength = MaxBytes,
                     MaxBytesPerRead = MaxBytes,
                     MaxNameTableCharCount = MaxBytes,
                 };
-                // The reader takes a file cut short for a whole one.
-                if (!Whole(bytes, bom)) throw new BackupFileException(notOne);
+                if (!IsJson(bytes, bom)) throw new BackupFileException(notOne);
                 using (var r = JsonReaderWriterFactory.CreateJsonReader(bytes, bom, bytes.Length - bom, new UTF8Encoding(false, true), quotas, null))
                     root = XElement.Load(r);
             }
@@ -296,7 +331,13 @@ namespace NgoSen.Settings
                 // None this version expands: nothing to put in place of the user's.
                 if (kept.Count > 0 && data.Kept.Count == 0) data.Kept = null;
             }
-            if (data.Settings == null && data.Macros == null && data.Words == null && data.Kept == null)
+            if (Part(part, "learned") is XElement learned)
+            {
+                if (Type(learned) != "string" || learned.Value.Length > 0 && !IsLearned(learned.Value))
+                    throw new BackupFileException(damaged);
+                if (learned.Value.Length > 0) data.Learned = learned.Value;
+            }
+            if (data.Settings == null && data.Macros == null && data.Words == null && data.Kept == null && data.Learned == null)
                 throw new BackupFileException(damaged);
             return data;
 
@@ -316,26 +357,108 @@ namespace NgoSen.Settings
             }
         }
 
-        /// Whether the brackets outside strings close, the last one at the end.
-        static bool Whole(byte[] json, int from)
+        /// Whether the bytes from `i` on are one JSON value and nothing else.
+        /// The reader takes a file cut short, and a list without its commas as
+        /// its first entry, which would replace the user's whole list.
+        static bool IsJson(byte[] json, int i)
         {
-            var depth = 0;
-            bool text = false, closed = false;
-            for (int i = from; i < json.Length; i++)
+            return Value(0) && Next() < 0;
+
+            // The next byte that is not a space, or -1 at the end.
+            int Next()
             {
-                var b = json[i];
-                if (text)
-                {
-                    if (b == '\\') i++;
-                    else if (b == '"') text = false;
-                }
-                else if (b == ' ' || b == '\t' || b == '\r' || b == '\n') continue;
-                else if (closed) return false;
-                else if (b == '"') text = true;
-                else if (b == '{' || b == '[') depth++;
-                else if ((b == '}' || b == ']') && --depth <= 0) closed = true;
+                while (i < json.Length && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n')) i++;
+                return i < json.Length ? json[i] : -1;
             }
-            return closed && depth == 0;
+
+            bool Take(char c)
+            {
+                if (Next() != c) return false;
+                i++;
+                return true;
+            }
+
+            bool Value(int depth)
+            {
+                switch (Next())
+                {
+                    case '{': return Items('}', depth, named: true);
+                    case '[': return Items(']', depth, named: false);
+                    case '"': return Text();
+                    case 't': return Word("true");
+                    case 'f': return Word("false");
+                    case 'n': return Word("null");
+                    default: return Number();
+                }
+            }
+
+            bool Items(char end, int depth, bool named)
+            {
+                if (depth >= MaxDepth) return false;
+                i++;
+                if (Take(end)) return true;
+                do
+                {
+                    if (named && !(Next() == '"' && Text() && Take(':'))) return false;
+                    if (!Value(depth + 1)) return false;
+                }
+                while (Take(','));
+                return Take(end);
+            }
+
+            bool Text()
+            {
+                for (i++; i < json.Length; i++)
+                {
+                    if (json[i] == '"')
+                    {
+                        i++;
+                        return true;
+                    }
+                    if (json[i] < ' ') return false;
+                    if (json[i] != '\\') continue;
+                    if (++i >= json.Length) return false;
+                    if (json[i] == 'u')
+                    {
+                        for (int n = 0; n < 4; n++)
+                            if (++i >= json.Length || !Uri.IsHexDigit((char)json[i])) return false;
+                    }
+                    else if ("\"\\/bfnrt".IndexOf((char)json[i]) < 0) return false;
+                }
+                return false;
+            }
+
+            bool Word(string word)
+            {
+                foreach (var c in word)
+                    if (i >= json.Length || json[i++] != c) return false;
+                return true;
+            }
+
+            bool Digits()
+            {
+                var from = i;
+                while (i < json.Length && json[i] >= '0' && json[i] <= '9') i++;
+                return i > from;
+            }
+
+            bool Is(char c) => i < json.Length && json[i] == c;
+
+            bool Number()
+            {
+                if (Is('-')) i++;
+                if (Is('0')) i++;
+                else if (!Digits()) return false;
+                if (Is('.'))
+                {
+                    i++;
+                    if (!Digits()) return false;
+                }
+                if (!Is('e') && !Is('E')) return true;
+                i++;
+                if (Is('+') || Is('-')) i++;
+                return Digits();
+            }
         }
 
         static string Type(XElement e) => (string)e.Attribute("type") ?? "string";

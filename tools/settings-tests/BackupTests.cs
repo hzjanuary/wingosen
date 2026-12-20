@@ -203,6 +203,19 @@ static class BackupTests
             catch (UnauthorizedAccessException) { check(i == 0, "said unchanged, stuck at " + i); }
             catch (BackupHalfDoneException) { check(i > 0 && s.Text() != Other().Text(), "said half done, stuck at " + i); }
         }
+        // Not JSON, though the reader takes some of these.
+        const string entry = "{\"key\":\"a\",\"text\":\"b\"}";
+        check(ReadText(Windows("\"macros\":[" + entry + " , " + entry.Replace("\"a\"", "\"c\"") + "]")).Macros.Count == 2, "a list as it should be");
+        foreach (var bad in new[]
+        {
+            "\"macros\":[" + entry + entry.Replace("\"a\"", "\"c\"") + "]", "\"macros\":[" + entry + ",]", "\"macros\":[," + entry + "]",
+            "\"macros\":[{\"key\":\"a\" \"text\":\"b\"}]", "\"macros\":[{\"key\":\"a\",\"text\":b}]", "\"macros\":[{key:\"a\",\"text\":\"b\"}]",
+            "\"macros\":[" + entry + "] \"words\":[]", "\"words\":[] x", "\"words\":[01]", "\"words\":[1.]", "\"words\":[1e]", "\"words\":[tru]",
+            "\"words\":[\"\\x\"]", "\"words\":[\"\\u12g4\"]", "\"words\":[\"a\nb\"]", "\"words\":[\"a]",
+        })
+            check(Refused(Windows(bad)) != null, "not JSON: " + bad);
+        check(ReadText(Windows("\"words\":[\"khoai\"], \"x\":[-0.5e+3, 0, true, false, null, \"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u00e0\", {}, [ ]]")).Words.Count == 1, "every kind of JSON value");
+
         // Half of a surrogate pair: not a text the input method reads as counted here.
         var halves = ReadText(Windows("\"macros\":[{\"key\":\"a\",\"text\":\"\\udc00\"},{\"key\":\"b\",\"text\":\"x\\ud83d\"},{\"key\":\"c\",\"text\":\"\\ud83d\\ude00\"}]"));
         check(halves.Macros.Count == 1 && halves.Macros[0].Key == "c" && halves.Skipped == 2, "lone surrogates");
@@ -291,6 +304,23 @@ static class BackupTests
         there = Other();
         Restore(there, ReadText(Windows("\"macros\":[]")));
         check((there.Values["Table"] as string[]).Length == 0, "an empty table restored");
+
+        // Learned words: only when asked for, as written, and never part of a restore.
+        var words1 = "timsen-personal 1\n1\t4\tgemini\n2\t2\tđi\thọc\n";
+        var mine = Take(Mine());
+        check(mine.Learned == null && !text.Contains("learned"), "left out unless asked");
+        mine.Learned = words1;
+        var carried = Read(Backup.Write(mine, "1.2.0", now));
+        check(carried.Learned == words1, "learned words as written");
+        check(Restore(Mine(), carried).Count == 0, "learned words are not a setting");
+        mine.Learned = "";
+        check(Read(Backup.Write(mine, "1.2.0", now)).Learned == null, "nothing learned yet");
+        check(ReadText(Windows("\"learned\":\"timsen-personal 1\\n\"")).Learned != null, "only learned words");
+        check(ReadText(Windows("\"learned\":\"timsen-personal 1\\n01\\t+4\\tgemini\\n1\\t1099511627776\\ta\\n\"")).Learned != null, "numbers as the core reads them");
+        foreach (var bad in new[] { "\"hello\"", "{}", "1", "null", "\"timsen-personal 12\\n\"",
+            "\"timsen-personal 1\\n1\\tx\\tgemini\\n\"", "\"timsen-personal 1\\n2\\t1\\tgemini\\n\"", "\"timsen-personal 1\\n1\\t1\\tgem\"", "\"timsen-personal 1\\n\\n\"",
+            "\"timsen-personal 1\\n1\\t4\\u0000\\tgemini\\n\"", "\"timsen-personal 1\\n1\\t\\tgemini\\n\"", "\"timsen-personal 1\\n1\\t++4\\tgemini\\n\"", "\"timsen-personal 1\\n1\\t1099511627777\\tgemini\\n\"" })
+            check(Refused(Windows("\"learned\":" + bad)) != null, "learned damaged: " + bad);
 
         // A full table at its longest still fits the size limit.
         string Letters(int n) => string.Concat(Enumerable.Range(0, 4).Select(i => (char)('a' + n / (int)Math.Pow(26, i) % 26)));
