@@ -31,7 +31,7 @@
           <StackPanel>
             <TextBlock Text="Khôi phục từ tệp" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
             <TextBlock x:Name="RestoreHelp" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="Cài đặt và các bảng trong tệp thay cho những gì đang dùng. Dùng ngay, hoàn tác được. Phím chuyển Anh/Việt là của Windows nên không có trong tệp." />
+                       Text="Cài đặt và các bảng trong tệp thay cho những gì đang dùng. Dùng ngay, hoàn tác được. Phím chuyển Anh/Việt là của Windows nên không có trong tệp. Nhận cả tệp của Ngó Sen trên Linux." />
           </StackPanel>
         </ui:CardControl.Header>
         <ui:Button x:Name="RestoreButton" Content="Khôi phục…" Click="OnRestore" MinWidth="120" Icon="{ui:SymbolIcon ArrowUpload24}"

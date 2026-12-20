@@ -4,10 +4,9 @@
 //! an edit that reaches before the word (`Word::take_reach`) replaces that
 //! text too.
 
-use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+mod core_data;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use wingosen_typing::{Fixing, GuessOptions, Store, Word, set_chat_shorthand, set_dictionary_words, trailing_word};
 
@@ -28,41 +27,8 @@ static DICTIONARY: Mutex<()> = Mutex::new(());
 fn table() -> Arc<Vec<u8>> {
     static TABLE: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
     TABLE
-        .get_or_init(|| {
-            // As Cargo finds its home: CARGO_HOME, else `.cargo` in the
-            // user's home (USERPROFILE on Windows).
-            let home = std::env::var_os("CARGO_HOME")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    std::env::var_os("HOME")
-                        .or_else(|| std::env::var_os("USERPROFILE"))
-                        .map(|h| PathBuf::from(h).join(".cargo"))
-                })
-                .expect("CARGO_HOME, HOME or USERPROFILE");
-            let checkouts = home.join("git").join("checkouts");
-            let found = std::fs::read_dir(&checkouts)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .filter(|d| d.file_name().to_string_lossy().starts_with("ngosen-"))
-                .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-                .filter(|d| d.file_name().to_string_lossy().starts_with(&core_rev()[..7]))
-                .map(|d| d.path().join("data").join("diacritics.timsen"))
-                .find(|p| p.exists())
-                .unwrap_or_else(|| panic!("diacritics.timsen of core {} not under {}", core_rev(), checkouts.display()));
-            Arc::new(std::fs::read(found).unwrap())
-        })
+        .get_or_init(|| Arc::new(std::fs::read(core_data::path("diacritics.timsen")).unwrap()))
         .clone()
-}
-
-/// The core commit Cargo.toml pins, read from it so a bump cannot leave
-/// the tests on an older checkout.
-fn core_rev() -> &'static str {
-    let manifest = include_str!("../Cargo.toml");
-    let line = manifest.lines().find(|l| l.starts_with("ngosen-bamboo")).expect("ngosen-bamboo in Cargo.toml");
-    let rev = line.split("rev = \"").nth(1).and_then(|r| r.split('"').next()).expect("a rev for ngosen-bamboo");
-    assert!(rev.len() >= 7, "rev too short: {rev}");
-    rev
 }
 
 fn store(name: &str) -> Store {

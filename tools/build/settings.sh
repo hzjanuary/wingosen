@@ -18,7 +18,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
     sed -i "s/version=\"0.0.0.0\"/version=\"$VER.0\"/" /build/settings/app.manifest &&
     grep -q "version=\"$VER.0\"" /build/settings/app.manifest &&
     mkdir -p /build/crates/wingosen-tsf && cp -r /src/crates/wingosen-tsf/icons /build/crates/wingosen-tsf/ &&
-    mkdir -p /build/crates/wingosen-typing/data && cp /src/crates/wingosen-typing/data/chat-shorthand.tsv /build/crates/wingosen-typing/data/ &&
+    mkdir -p /build/crates/wingosen-typing/data && cp /src/crates/wingosen-typing/data/chat-shorthand.tsv /src/crates/wingosen-typing/data/vietnamese.cm.dict /build/crates/wingosen-typing/data/ &&
     cd /build/settings &&
     dotnet build -c Release -nologo -v:q -p:Version="$VER" -o /build/out && mkdir -p /src/dist/settings &&
     cp /build/out/*.exe /build/out/*.exe.config /build/out/*.dll /src/dist/settings/ &&
