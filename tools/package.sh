@@ -32,8 +32,8 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$root:/src" -w /src -v "$out:/out
       grep -o "\"manifest_path\":\"[^\"]*/bamboo-rs/Cargo.toml\"" | head -1 | cut -d\" -f4)
     test -n "$manifest"
     data=$(dirname "$(dirname "$manifest")")/data
-    for f in diacritics.timsen diacritics.names diacritics.sayings; do cp "$data/$f" "$data/$f.license" /out/; done'
-for f in diacritics.timsen diacritics.names diacritics.sayings; do
+    for f in diacritics.timsen diacritics.names; do cp "$data/$f" "$data/$f.license" /out/; done'
+for f in diacritics.timsen diacritics.names; do
   test -s "$out/$f" || { echo "$f missing from the package" >&2; exit 1; }
 done
 # The DLLs embed these word lists; their notices must travel with them.

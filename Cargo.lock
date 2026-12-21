@@ -27,7 +27,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "ngosen-bamboo"
 version = "0.1.0"
-source = "git+https://github.com/ngosen/ngosen?rev=23416ee66dfd#23416ee66dfd47c96246a3e25b5f9c3ad34debbf"
+source = "git+https://github.com/ngosen/ngosen?rev=e35684e4#e35684e49aa6fbebf89be3eb4a603527cee939f7"
 dependencies = [
  "bamboo-core",
  "libc",
@@ -144,7 +144,7 @@ dependencies = [
 [[package]]
 name = "timsen"
 version = "0.2.0"
-source = "git+https://github.com/ngosen/timsen?rev=3f2af2daba89ef7cd94c2b2e924f114c6badf998#3f2af2daba89ef7cd94c2b2e924f114c6badf998"
+source = "git+https://github.com/ngosen/timsen?rev=e36b41563b0a1c7b635f44840fd32ef923695dbf#e36b41563b0a1c7b635f44840fd32ef923695dbf"
 
 [[package]]
 name = "unicode-ident"
