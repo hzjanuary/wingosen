@@ -288,7 +288,7 @@ namespace NgoSen.Settings
             if (Type(root) != "object") throw new BackupFileException(notOne);
             var meta = Part(root, "meta");
             var part = Part(root, "windows");
-            if (part == null) return LinuxBackup.Read(root, specs, bundled) ?? throw new BackupFileException(notOne);
+            if (part == null) return LinuxBackup.Read(root, specs, abbreviations, bundled) ?? throw new BackupFileException(notOne);
             if (Type(part) != "object" || meta == null || Type(meta) != "object"
                 || !int.TryParse(Scalar(Part(meta, "version")), out var version) || version < 1)
                 throw new BackupFileException(damaged);
@@ -323,14 +323,7 @@ namespace NgoSen.Settings
                 if (words.Count > 0 && data.Words.Count == 0) throw new BackupFileException(damaged);
                 data.Skipped += skipped;
             }
-            if (Texts(part, "keptAbbreviations") is List<string> kept)
-            {
-                var known = new HashSet<string>(abbreviations.Select(a => a.ToLowerInvariant()));
-                data.Kept = kept.Select(k => k.ToLowerInvariant()).Where(known.Contains).Distinct().ToList();
-                data.Skipped += kept.Count(k => !known.Contains(k.ToLowerInvariant()));
-                // None this version expands: nothing to put in place of the user's.
-                if (kept.Count > 0 && data.Kept.Count == 0) data.Kept = null;
-            }
+            if (Texts(part, "keptAbbreviations") is List<string> kept) TakeKept(kept, abbreviations, data);
             if (Part(part, "learned") is XElement learned)
             {
                 if (Type(learned) != "string" || learned.Value.Length > 0 && !IsLearned(learned.Value))
@@ -355,6 +348,17 @@ namespace NgoSen.Settings
                 if (found != null && found.Contains(null)) throw new BackupFileException(damaged);
                 return found;
             }
+        }
+
+        /// The chat abbreviations a file keeps as typed, those this version
+        /// expands, into `data`.
+        internal static void TakeKept(List<string> kept, IEnumerable<string> abbreviations, BackupData data)
+        {
+            var known = new HashSet<string>(abbreviations.Select(a => a.ToLowerInvariant()));
+            data.Kept = kept.Select(k => k.ToLowerInvariant()).Where(known.Contains).Distinct().ToList();
+            data.Skipped += kept.Count(k => !known.Contains(k.ToLowerInvariant()));
+            // None this version expands: nothing to put in place of the user's.
+            if (kept.Count > 0 && data.Kept.Count == 0) data.Kept = null;
         }
 
         /// Whether the bytes from `i` on are one JSON value and nothing else.

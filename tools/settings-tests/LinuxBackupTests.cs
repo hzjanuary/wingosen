@@ -17,8 +17,8 @@ static class LinuxBackupTests
         var bundled = File.ReadAllLines(dictPath);
         check(bundled.Length > 8000 && bundled.All(w => WordRules.DictionaryWord(w) == w), "the bundled dictionary: " + bundled.Length);
 
-        BackupData ReadText(string t) => Backup.Read(Encoding.UTF8.GetBytes(t), specs, new string[0], () => bundled);
-        List<BackupChange> Restore(BackupTests.FakeStore s, BackupData d) => Backup.Restore(s, d, specs, new string[0]);
+        BackupData ReadText(string t) => Backup.Read(Encoding.UTF8.GetBytes(t), specs, BackupTests.abbreviations, () => bundled);
+        List<BackupChange> Restore(BackupTests.FakeStore s, BackupData d) => Backup.Restore(s, d, specs, BackupTests.abbreviations);
         string Refused(string t)
         {
             try { ReadText(t); return null; }
@@ -64,6 +64,26 @@ static class LinuxBackupTests
 
         data = Config("\"ShortFinals\":\"True\",\"ShortOnsets\":\"False\",\"ToneEndsWord\":\"True\"");
         check(data.Settings.Count == 2 && data.Settings["ShortFinals"] == "1" && data.Settings["ShortOnsets"] == null, "short typing");
+
+        // The chat abbreviations turned off there, as a Windows file keeps them.
+        BackupData Kept(string list)
+        {
+            try { return ReadText("{\"kept_shorthand\":" + list + "}"); }
+            catch (BackupFileException) { return null; }
+        }
+        data = Kept("[\"dc\",\"KO\",\"zzq\"]");
+        check(data?.Kept != null && data.Kept.SequenceEqual(new[] { "dc", "ko" }) && data.Skipped == 1, "kept abbreviations: " + (data?.Kept == null ? "none" : string.Join(",", data.Kept)));
+        if (data?.Kept != null)
+        {
+            there = Mine();
+            changes = Restore(there, data);
+            check(there.Kept.SetEquals(new[] { "dc", "ko" }), "kept abbreviations restored: " + string.Join(",", there.Kept));
+            check(Backup.Undo(there, changes) == 0 && there.Kept.SetEquals(new[] { "ko" }), "kept abbreviations undone");
+        }
+        data = Kept("[]");
+        check(data?.Kept != null && data.Kept.Count == 0, "none kept there expands all here");
+        check(Kept("[\"zzq\"]") == null, "only unknown ones: nothing to restore");
+        check(Refused("{\"kept_shorthand\":\"ko\"}") == Backup.Damaged, "kept abbreviations not a list");
 
         // IBus always writes the whole dictionary; here nothing was changed.
         data = ReadText(File.ReadAllText("samples/linux-ibus-1.10.1.json"));
