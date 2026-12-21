@@ -13,6 +13,8 @@ InputMethod	string	Telex	Telex|VNI|Telex + VNI|Telex + VNI + VIQR|VIQR|Microsoft
 ModernStyle	dword	1	1|0
 W2U	string	non-start	disabled|non-start|everywhere
 BracketTransform	string	disabled	disabled|non-start|everywhere
+ShortFinals	dword	0	1|0
+ShortOnsets	dword	0	1|0
 RawWordAfterSlash	dword	1	1|0
 AutoNonVnRestore	dword	1	1|0
 OutputCharset	string	Unicode	Unicode|TCVN3 (ABC)|VNI Windows

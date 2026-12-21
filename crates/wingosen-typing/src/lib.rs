@@ -26,7 +26,7 @@ pub use convert::{
     copied_without_selection, in_place_edits, letter_edits, not_in_source, one_edit,
 };
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, guess_options, preload_store, store};
-pub use learning::{Applied, forget_all, forget_word, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, new_words, reload_soon, save_and_wait, save_if_due, save_now, set_learning};
+pub use learning::{Applied, forget_all, forget_word, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, new_words, reload_soon, save_and_wait, save_if_due, save_now, set_learning, learned_text, take_in_learned};
 pub use lists::{
     MAX_DICTIONARY_WORD_CHARS, MAX_DICTIONARY_WORDS, dictionary_word, dictionary_words, lists, lists_generation, preload_lists, set_dictionary_words,
     set_dictionary_words_from,
@@ -155,6 +155,8 @@ pub struct Word {
     typing: Option<Typing>,
     /// The settings `typing` was made with.
     built_with: Option<TypingSettings>,
+    /// The word lists `typing` was made with.
+    lists_with: Option<ngosen_bamboo::typing::Lists>,
     /// `lists_generation()` when the engine was built.
     /// A reset since the last key: newer lists may replace the engine.
     at_reset: bool,
@@ -280,6 +282,9 @@ pub struct Word {
     /// The last key moved a key back across a Space: Backspace right after
     /// puts the words back as typed.
     slipped: bool,
+    /// The word the last key broke by showing its keys, "phải" before the b
+    /// of "fairb": Backspace right after brings it back, see `note_broken`.
+    broken: Option<String>,
     /// What the field shows if the host cannot write that move and keeps
     /// the key as typed: the text before the word, reversed, and the word.
     unslipped: Option<(String, String)>,
@@ -340,6 +345,7 @@ impl Word {
         Self {
             typing: None,
             built_with: None,
+            lists_with: None,
             lists_built: 0,
             at_reset: false,
             macros_given: None,
@@ -383,6 +389,7 @@ impl Word {
             reach: 0,
             replaced: String::new(),
             slipped: false,
+            broken: None,
             unslipped: None,
             walled: 0,
             caret_stayed: false,
@@ -416,6 +423,7 @@ impl Word {
             let letters = legacy_letters(&settings.output_charset);
             WORD_LETTERS.with(|w| *w.borrow_mut() = Some(letters));
             self.built_with = Some(settings);
+            self.lists_with = Some(lists);
             self.macros_given = None;
             self.options_given = None;
             self.moves_given = None;
@@ -656,6 +664,14 @@ impl Word {
     /// reads the same (the caret moved to an identical word): the keys typed
     /// for one are not the other's.
     pub fn sync_text(&mut self, text: &str) {
+        if self.broken.is_some()
+            && let Some(lead) = text.strip_suffix(self.shown.as_str())
+            && lead.chars().rev().take(LEAD_CHARS).eq(self.lead.chars())
+        {
+            // As the key that broke the word left it. A digit in it ("fai39")
+            // would read as the end of a word.
+            return;
+        }
         let typed = self.app_typed;
         let word = trailing_word(text).unwrap_or("");
         let lead: String = text[..text.len() - word.len()].chars().rev().take(LEAD_CHARS).collect();
@@ -803,6 +819,7 @@ impl Word {
         self.back = None;
         self.fixed = false;
         self.slipped = false;
+        self.broken = None;
         self.announced = None;
         self.reset();
         self.lead.clear();
@@ -855,6 +872,7 @@ impl Word {
         }
         // The engine forgets the words a move could reach.
         self.walled = 0;
+        self.broken = None;
         self.shown.clear();
         self.committed.clear();
         self.fixed_start = false;
@@ -900,6 +918,7 @@ impl Word {
         self.back = None;
         self.fixed = false;
         self.slipped = false;
+        self.broken = None;
         self.locked = None;
         self.announced = Some(ch);
         if self.literal || self.raw {
@@ -982,6 +1001,9 @@ impl Word {
         if std::mem::take(&mut self.fixed) {
             return self.undo_fix(before);
         }
+        if let Some(word) = self.broken.take() {
+            return self.undo_broken(word, before);
+        }
         let TakeBack { dropped, left, start, fixed_start, keys, found_start, joined } = self.back.take()?;
         if dropped.is_empty() || !before.ends_with(&format!("{start}{left}")) {
             return None;
@@ -1046,6 +1068,74 @@ impl Word {
         self.lead = rest.chars().rev().take(LEAD_CHARS).collect();
         self.resume(preedit, &keys);
         Some((delete, tail))
+    }
+
+    /// Remembers `word` as shown before the last key, when that key put the
+    /// word's keys in its place and the engine's Backspace brings it back: a
+    /// stray key after a short word ("fairb"), not a letter the app would
+    /// delete just as well. Only a word short typing made: after "aass" the
+    /// engine's Backspace gives "ấ" too, but the s was typed to undo it. After
+    /// a short word a repeated tone key ("fairr") is a stray key like any
+    /// other, as on Linux. A word read from the field has no keys to tell by
+    /// and is left alone.
+    fn note_broken(&mut self, word: String) {
+        let one_less = self.shown.char_indices().last().map_or("", |(i, _)| &self.shown[..i]);
+        if word.is_empty() || one_less == word || self.keys.is_none() || self.legacy() {
+            return;
+        }
+        if !self.built_with.as_ref().is_some_and(|s| s.short_finals || s.short_onsets) {
+            return;
+        }
+        let peek = self.typing().peek(Key::Backspace);
+        if peek.took
+            && peek.commit.is_empty()
+            && format!("{}{}", self.committed, peek.preedit) == word
+            && self.was_short(&peek.preedit)
+        {
+            self.broken = Some(word);
+        }
+    }
+
+    /// Whether the keys before the last one make `word` with short typing on
+    /// and something else with it off.
+    fn was_short(&self, word: &str) -> bool {
+        let (Some(settings), Some(lists)) = (&self.built_with, &self.lists_with) else { return false };
+        let Some([keys @ .., _]) = self.keys.as_deref() else { return false };
+        let typed = |settings: &TypingSettings| {
+            let mut t = Typing::new(settings, lists);
+            for &key in keys {
+                t.key(key);
+            }
+            t.preedit().to_owned()
+        };
+        typed(settings) == word
+            && typed(&TypingSettings { short_finals: false, short_onsets: false, ..settings.clone() }) != word
+    }
+
+    /// Backspace right after the key that broke `word`: the engine goes back
+    /// to before that key.
+    fn undo_broken(&mut self, word: String, before: &str) -> Option<(usize, String)> {
+        if !before.ends_with(&self.shown) {
+            return None;
+        }
+        let t = self.typing();
+        t.key(Key::Backspace);
+        let commit = t.take_commit();
+        let preedit = t.preedit().to_owned();
+        if !commit.is_empty() || format!("{}{preedit}", self.committed) != word {
+            // The engine no longer holds what the field shows.
+            let shown = self.shown.clone();
+            self.resync(&shown);
+            return None;
+        }
+        if let Some(keys) = &mut self.keys {
+            keys.pop();
+        }
+        self.end_peeked = None;
+        let (delete, insert) = suffix_edit(&self.shown, &word);
+        let insert = insert.to_owned();
+        self.shown = word;
+        Some((delete, insert))
     }
 
     /// The field shows `preedit`, the engine's word, after `lead`.
@@ -1113,8 +1203,15 @@ impl Word {
         }
         self.fixed = false;
         self.slipped = false;
+        self.broken = None;
         // A reset held for the take-back is still due at the next use.
         self.back = None;
+    }
+
+    /// Another key than Backspace is about to be planned: the word the last
+    /// key broke stays broken, and the field is read as usual again.
+    pub fn forget_broken(&mut self) {
+        self.broken = None;
     }
 
     /// After a word end that may not take back what it dropped or expanded
@@ -1159,6 +1256,7 @@ impl Word {
         // window route syncs only before the next key).
         self.fixed = false;
         self.slipped = false;
+        self.broken = None;
         let pending = self.back.take().is_some();
         if (std::mem::take(&mut self.held) || pending)
             && let Some(t) = &mut self.typing
@@ -1168,9 +1266,9 @@ impl Word {
     }
 
     /// Whether `take_back` may have something to bring back: the last key
-    /// was a word end that dropped keys.
+    /// was a word end that dropped keys, or broke a short word.
     pub fn can_take_back(&self) -> bool {
-        self.back.is_some() || self.fixed || self.slipped
+        self.back.is_some() || self.fixed || self.slipped || self.broken.is_some()
     }
 
     /// Whether `take_back` would put back a key moved across a Space: its
@@ -1394,6 +1492,7 @@ impl Word {
         }
         // The field changed: the word locked is no longer the one shown.
         self.locked = None;
+        self.broken = None;
         if self.raw {
             before.clone_into(&mut self.shown);
             return;
@@ -1597,6 +1696,7 @@ impl Word {
         self.out.clear();
         self.fixed = false;
         self.slipped = false;
+        self.broken = None;
         self.reach = 0;
         self.replaced.clear();
         self.end_peeked = None;
@@ -1662,7 +1762,10 @@ impl Word {
                 }
                 // The engine's word, digits included: in a composition it is
                 // what the next key's `before` will be.
-                self.shown.clone_from(&self.out);
+                let word = std::mem::replace(&mut self.shown, self.out.clone());
+                if commit.is_empty() && change.is_none() && !is_append(&word, &self.out, ch) && !self.is_word_end(ch) {
+                    self.note_broken(word);
+                }
                 return &self.out;
             }
             // Left to the caller: from here the word is typed as it is.

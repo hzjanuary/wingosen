@@ -97,12 +97,14 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 
 Mở **"Ngó Sen"** từ Start menu, hoặc nhấp chuột phải vào biểu tượng cạnh đồng hồ và chọn **"Cài đặt…"**. Thay đổi được lưu và áp dụng ngay cho các app đang chạy.
 
-- **Gõ chữ:** kiểu gõ, vị trí dấu thanh, chỗ `w` gõ `ư` và `[ ]` gõ `ơ ư`, giữ nguyên từ bắt đầu bằng `/`, hai lần `Space` thành `. `, `--` thành `—`, tự viết hoa đầu câu và đầu dòng (các mục cuối tắt sẵn, giống trên Linux), kèm ô gõ thử.
+- **Gõ chữ:** kiểu gõ, bảng mã, vị trí dấu thanh, giữ nguyên từ bắt đầu bằng `/`, tự khôi phục từ gõ sai và Chữ của tôi, kèm ô gõ thử.
+- **Gõ nhanh:** chỗ `w` gõ `ư` và `[ ]` gõ `ơ ư`; gõ ngắn cho Telex và VNI: một phím cho âm cuối (`khoog` → `không`) và cho phụ âm đầu (`zi` → `đi`); hai lần `Space` thành `. `, `--` thành `—`, tự viết hoa đầu câu và đầu dòng. Gõ ngắn và ba mục cuối tắt sẵn, giống trên Linux.
 - **Đoán chữ:** bật/tắt Đoán dấu, Sửa chữ gõ sai và việc học; số lần trả lại trước khi giữ nguyên một chữ như đã gõ; nút **Quên hết** để xoá những gì đã học.
 - **Gõ tắt:** bật/tắt gõ tắt, kiểu viết hoa, bật/tắt chữ viết tắt khi chat kèm danh sách chữ giữ nguyên, và bảng gõ tắt có tìm kiếm, nhập và xuất tệp.
 - **Chuyển mã:** đổi đoạn chữ dán vào giữa các bảng mã tiếng Việt (`TCVN3`, `VNI Windows`, `VISCII`… sang `Unicode` hoặc ngược lại), đổi chữ hoa/thường, bỏ dấu rồi sao chép kết quả. Phím tắt `Ctrl+Shift+F9` hoặc `Ctrl+Alt+F9` (tắt sẵn) đổi thẳng đoạn chữ đang chọn trong app: trong Word đổi từng chữ cái một để giữ định dạng của từng chữ; ở nơi khác đổi qua clipboard rồi trả lại clipboard.
 - **Phím:** phím chốt chữ và cách đổi Anh/Việt.
 - **Giao diện:** biểu tượng có màu hoặc chữ `V` / `E` đơn giản cạnh đồng hồ.
+- **Sao lưu:** lưu mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên ra một tệp, có thể kèm chữ đã học, rồi khôi phục trên máy này hoặc máy khác. Khôi phục thay cho những gì đang dùng và hoàn tác được. Nhận cả tệp sao lưu của Ngó Sen trên Linux.
 - **Kiểm tra máy:** kiểm tra những gì trình cài đặt đã thiết lập, cảnh báo khi còn bàn phím tiếng Việt khác hoặc có chương trình gõ tiếng Việt đang chạy (UniKey, EVKey, OpenKey, GoTiengViet), bật/tắt ghi nhật ký (`Log`) và sao chép báo cáo.
 - **Giới thiệu:** phiên bản, trang web, nơi báo lỗi và ghi công. Công tắc **Báo khi có bản mới** bật sẵn để chương trình nền nhỏ giữ biểu tượng `V` / `E` hỏi GitHub tối đa một lần mỗi ngày (GitHub chỉ thấy địa chỉ IP như khi mở trang bằng trình duyệt và không nhận chữ đã gõ). Khi có bản mới, biểu tượng báo một lần cho mỗi bản (nhấp vào thông báo để mở trang tải bản đó), menu chuột phải có **"Đã có bản \<version>, tải về…"** ở đầu và trang này hiện **"Đã có Ngó Sen \<version>"** cùng nút **Tải về** để bạn tự tải và cài.
 

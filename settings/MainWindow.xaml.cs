@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -11,6 +12,10 @@ namespace NgoSen.Settings
     {
         readonly DispatcherTimer hide = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         Saved undo;
+        // What the last restore replaced, when it is the last change.
+        List<BackupChange> restored;
+
+        bool HasUndo => undo != null || restored != null;
 
         public MainWindow()
         {
@@ -27,7 +32,7 @@ namespace NgoSen.Settings
             // undo keeps its own Ctrl+Z; an empty one would swallow the key.
             PreviewKeyDown += (_, e) =>
             {
-                if (e.Key == System.Windows.Input.Key.Z && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control && undo != null
+                if (e.Key == System.Windows.Input.Key.Z && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control && HasUndo
                     && !(System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase { CanUndo: true }))
                 {
                     OnUndo(this, null);
@@ -95,7 +100,7 @@ namespace NgoSen.Settings
         internal static void ShowError(string text)
         {
             if (Application.Current.MainWindow is not MainWindow w) return;
-            w.UndoButton.Visibility = w.undo != null ? Visibility.Visible : Visibility.Collapsed;
+            w.UndoButton.Visibility = w.HasUndo ? Visibility.Visible : Visibility.Collapsed;
             w.SavedText.Text = text;
             w.Announce();
         }
@@ -109,24 +114,45 @@ namespace NgoSen.Settings
             if (Application.Current.MainWindow is MainWindow w) w.Show(text, saved);
         }
 
+        /// Shows what a restore did. It stays until closed: Undo is the only
+        /// way back from replacing whole lists.
+        internal static void ShowRestored(string text, List<BackupChange> changes)
+        {
+            if (Application.Current.MainWindow is not MainWindow w) return;
+            w.undo = null;
+            w.restored = changes;
+            w.UndoButton.Visibility = Visibility.Visible;
+            w.SavedText.Text = text;
+            w.Announce(stays: true);
+        }
+
+        /// Whether Undo still goes back to before this restore: the user may
+        /// have undone it or saved something else since.
+        internal static bool IsRestored(List<BackupChange> changes) =>
+            Application.Current.MainWindow is MainWindow w && w.restored == changes;
+
+        void OnCloseMessage(object sender, RoutedEventArgs e) => SavedBar.Visibility = Visibility.Collapsed;
+
         internal const string Reopen = " App đang mở cần mở lại mới dùng cài đặt mới.";
 
         void Show(string text, Saved saved)
         {
             undo = saved;
+            restored = null;
             UndoButton.Visibility = Visibility.Visible;
             SavedText.Text = text + (saved.Applied ? "" : Reopen);
             Announce();
         }
 
-        void Announce()
+        void Announce(bool stays = false)
         {
+            CloseButton.Visibility = stays ? Visibility.Visible : Visibility.Collapsed;
             SavedBar.Visibility = Visibility.Visible;
             // A live setting alone announces nothing; the event makes it speak.
             System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(SavedText)
                 ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
             hide.Stop();
-            hide.Start();
+            if (!stays) hide.Start();
         }
 
         // Stays while the pointer or the keyboard is on it.
@@ -137,8 +163,35 @@ namespace NgoSen.Settings
             SavedBar.Visibility = Visibility.Collapsed;
         }
 
+        void UndoRestore()
+        {
+            int left;
+            try { left = Store.Undo(restored); }
+            catch (Exception ex) when (Backup.IsStoreError(ex))
+            {
+                Tsf.NotifySettingsChanged();
+                Pages.Current?.Reload();
+                // Undo can go on with the rest.
+                SavedText.Text = "Chưa hoàn tác hết: cài đặt đang bận hoặc Windows không cho ghi. Bấm Hoàn tác lần nữa.";
+                UndoButton.Visibility = Visibility.Visible;
+                Announce(stays: true);
+                return;
+            }
+            restored = null;
+            var applied = Tsf.NotifySettingsChanged();
+            Pages.Current?.Reload();
+            UndoButton.Visibility = Visibility.Collapsed;
+            SavedText.Text = "Đã hoàn tác khôi phục." + (left > 0 ? $" Giữ {left} mục bạn đã đổi sau đó." : "") + (applied ? "" : Reopen);
+            Announce();
+        }
+
         void OnUndo(object sender, RoutedEventArgs e)
         {
+            if (restored != null)
+            {
+                UndoRestore();
+                return;
+            }
             if (undo == null) return;
             ShowStored();
             if (undo == null) return;

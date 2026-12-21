@@ -319,6 +319,8 @@ fn read_classic_console_remote() -> Option<Option<u32>> {
 /// BracketTransform keep the Linux names and values too (disabled,
 /// non-start, everywhere). AutoNonVnRestore, on unless 0 as on Linux, gives
 /// back the keys of a word that is not Vietnamese (`rose`, `windows`).
+/// ShortFinals and ShortOnsets, off unless 1, type ng nh ch and đ ph gi qu
+/// with one key; the core does so in Telex and VNI only.
 pub fn typing_settings() -> wingosen_typing::TypingSettings {
     let mut settings = wingosen_typing::TypingSettings::default();
     // string_value lowercases; the core wants the name as it lists it.
@@ -347,6 +349,8 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
             None => log("BracketTransform not known, keeping the default"),
         }
     }
+    settings.short_finals = dword_value(&w!("ShortFinals")) == Some(1);
+    settings.short_onsets = dword_value(&w!("ShortOnsets")) == Some(1);
     settings
 }
 

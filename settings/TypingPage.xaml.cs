@@ -45,16 +45,10 @@ namespace NgoSen.Settings
             Example.Text = examples.TryGetValue(Store.Get("InputMethod"), out var ex) ? ex : "";
             var tone = Store.Get("ModernStyle");
             Tone.SelectedItem = Tone.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == tone);
-            Select(W2u, Store.Get("W2U"));
-            Select(Brackets, Store.Get("BracketTransform"));
-            ShowBracketsFor(Store.Get("InputMethod"));
             Slash.IsChecked = Store.Get("RawWordAfterSlash") == "1";
             Restore.IsChecked = Store.Get("AutoNonVnRestore") == "1";
             Dict.IsChecked = Store.Get("EnableDictionary") == "1";
             ShowDict(Store.GetDictionaryWords());
-            Period.IsChecked = Store.Get("DoubleSpaceToPeriod") == "1";
-            Dash.IsChecked = Store.Get("DoubleHyphenToEmDash") == "1";
-            Sentence.IsChecked = Store.Get(Store.Capitals) == "1";
             loading = false;
             typing.Refresh();
         }
@@ -94,7 +88,6 @@ namespace NgoSen.Settings
             if (Method.SelectedItem is string name)
             {
                 Example.Text = examples.TryGetValue(name, out var ex) ? ex : "";
-                ShowBracketsFor(name);
                 Save("InputMethod", name, "Kiểu gõ");
             }
         }
@@ -107,25 +100,6 @@ namespace NgoSen.Settings
         void OnTone(object sender, SelectionChangedEventArgs e)
         {
             if (Tone.SelectedItem is ComboBoxItem item) Save("ModernStyle", (string)item.Tag, "Cách bỏ dấu");
-        }
-
-        // The Microsoft layout types ư ơ on [ ] whatever the setting says.
-        void ShowBracketsFor(string method)
-        {
-            bool layout = method == "Microsoft layout";
-            Brackets.IsEnabled = !layout;
-            BracketHelp.Text = layout
-                ? "Kiểu Microsoft tự gõ [ ] ra ư ơ."
-                : "{ } ra Ơ Ư. Cần gõ dấu ngoặc thì chọn Không.";
-        }
-
-        // Store.Get gives one of the box's tags: the table's values.
-        static void Select(ComboBox box, string value) =>
-            box.SelectedItem = box.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == value);
-
-        void OnW2u(object sender, SelectionChangedEventArgs e)
-        {
-            if (W2u.SelectedItem is ComboBoxItem item) Save("W2U", (string)item.Tag, "Gõ w ra ư");
         }
 
         void OnSlash(object sender, RoutedEventArgs e) =>
@@ -149,7 +123,7 @@ namespace NgoSen.Settings
             var note = Dict.IsChecked != true
                 ? (DictList.Items.Count > 0 ? "Công tắc này đang tắt nên những chữ bên dưới chưa có tác dụng." : null)
                 : Restore.IsChecked != true ? "“Tự khôi phục từ gõ sai” đang tắt: danh sách này chỉ còn dùng khi đoán và sửa chữ."
-                : Store.Get("GuessDiacritics") == "1" ? "Đoán dấu đang bật: chữ không dấu trong danh sách, như mac, vẫn có thể được thêm dấu." : null;
+                : null;
             DictNote.Text = note ?? "";
             DictNote.Visibility = note == null ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -175,11 +149,11 @@ namespace NgoSen.Settings
         {
             why = null;
             if (DictWord.Text.Trim().Length == 0) return null;
-            var word = Store.DictionaryWord(DictWord.Text);
-            if (word == null) { why = $"Chỉ một chữ tiếng Việt, tối đa {Store.MaxDictionaryWordChars} chữ cái: không dấu cách, số hay dấu câu."; return null; }
+            var word = WordRules.DictionaryWord(DictWord.Text);
+            if (word == null) { why = $"Chỉ một chữ tiếng Việt, tối đa {WordRules.MaxDictionaryWordChars} chữ cái: không dấu cách, số hay dấu câu."; return null; }
             var saved = Store.GetDictionaryWords();
             if (saved.Contains(word)) { why = $"“{word}” đã có trong danh sách."; return null; }
-            if (saved.Length >= Store.MaxDictionaryWords) { why = $"Danh sách đã đủ {Store.MaxDictionaryWords:N0} chữ: hãy xoá bớt trước."; return null; }
+            if (saved.Length >= WordRules.MaxDictionaryWords) { why = $"Danh sách đã đủ {WordRules.MaxDictionaryWords:N0} chữ: hãy xoá bớt trước."; return null; }
             return word;
         }
 
@@ -244,20 +218,6 @@ namespace NgoSen.Settings
             ShowDict(words);
             MainWindow.ShowDone(done, saved);
             return true;
-        }
-
-        void OnPeriod(object sender, RoutedEventArgs e) =>
-            Save("DoubleSpaceToPeriod", Period.IsChecked == true ? "1" : "0", "Hai dấu cách ra dấu chấm");
-
-        void OnDash(object sender, RoutedEventArgs e) =>
-            Save("DoubleHyphenToEmDash", Dash.IsChecked == true ? "1" : "0", "Hai gạch nối ra gạch dài");
-
-        void OnSentence(object sender, RoutedEventArgs e) =>
-            Save(Store.Capitals, Sentence.IsChecked == true ? "1" : "0", "Tự viết hoa đầu câu và đầu dòng");
-
-        void OnBrackets(object sender, SelectionChangedEventArgs e)
-        {
-            if (Brackets.SelectedItem is ComboBoxItem item) Save("BracketTransform", (string)item.Tag, "Gõ [ ] ra ơ ư");
         }
     }
 }

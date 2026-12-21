@@ -42,7 +42,8 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
    a global TSF compartment so every running copy of the input method reads its settings again.
    A message over the bottom of the page says "Đã lưu “<setting>”." with Hoàn tác (`saved-*`
    colours); it leaves after 5 seconds unless the pointer or focus is on it. Ctrl+Z undoes the
-   last change while the window is open, since Tab cannot reach the message in time.
+   last change while the window is open, since Tab cannot reach the message in time. After a restore the
+   message stays, with a button to close it.
 5. **One table of settings.** `keys.tsv` lists each setting the window edits, with its type,
    default and values. The window embeds it; a Linux test checks the input method reads the same
    names and defaults.
@@ -51,7 +52,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   288px. Below 900 wide the pane folds to its icons and the wordmark hides.
-- Pages: Gõ chữ, Đoán chữ, Gõ tắt, Chuyển mã, Phím, Giao diện, Kiểm tra máy, Giới thiệu.
+- Pages: Gõ chữ, Gõ nhanh, Đoán chữ, Gõ tắt, Chuyển mã, Phím, Giao diện, Sao lưu, Kiểm tra máy, Giới thiệu.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
 - Gõ chữ: first "Gõ tiếng Việt", set apart from the settings below it: not a saved setting but the
@@ -61,10 +62,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Then Kiểu gõ, Bảng mã (OutputCharset: Unicode, TCVN3 (ABC), VNI Windows; Unicode by default,
   the help line says legacy charsets are for documents in old fonts and that consoles always get
   Unicode; while one is on, the V icon in the tray and language bar carries an orange dot and the
-  tray tip names the charset, as on Linux), Cách bỏ dấu, then "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
-  BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
-  and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
-  is disabled while it is chosen, with a line that says so. Last a switch, "Gõ nguyên chữ bắt đầu bằng
+  tray tip names the charset, as on Linux), Cách bỏ dấu. Then a switch, "Gõ nguyên chữ bắt đầu bằng
   /" (RawWordAfterSlash, on as on Linux), with `/dd → /dd    ./dd → ./dd` at the typed size.
   Then "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), with
   `windows → windows    rose → rose`: off, a word that is not Vietnamese keeps the marks its keys made.
@@ -75,11 +73,19 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a newer
   built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
   One list does two things, where Linux has two (Custom Dictionary and Your words): a word in it counts as
-  Vietnamese, so it keeps its marks, and "Sửa chữ gõ sai" never changes it. Đoán dấu may still add marks
-  to a listed word without any. Nothing is written into what was learned, so forgetting all leaves the
-  list. A line says when the switch is off while there are words, that only guessing uses them while "Tự
-  khôi phục từ gõ sai" is off, or else that marks may be added while Đoán dấu is on.
-  Then two more switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
+  Vietnamese, so it keeps its marks, and "Sửa chữ gõ sai" never changes it, nor does Đoán dấu add marks to
+  one listed without any. Nothing is written into what was learned, so forgetting all leaves the
+  list. A line says when the switch is off while there are words, or that only guessing uses them while "Tự
+  khôi phục từ gõ sai" is off.
+- Gõ nhanh, as on Linux: under the title, in Telex and VNI only, about how many fewer keys the settings take
+  (`KeySavings.cs`, the Linux table). "Phím gõ": "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
+  BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
+  and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
+  is disabled while it is chosen, with a line that says so.
+  "Gõ ngắn": two switches, off as on Linux, "Âm cuối một phím" (ShortFinals, `khoog → không`) and "Phụ âm
+  đầu một phím" (ShortOnsets, `zi → đi`). Each line says which English words change too, and follows the input
+  method. They do something in Telex and VNI only: otherwise they are disabled and a line says what to choose.
+  "Dấu câu và viết hoa": two switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
   `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
   typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
   ". . "); the input method replaces the first character only where it can read it just before
@@ -140,6 +146,30 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   history. Text the source charset cannot hold (Unicode taken for TCVN3) is left alone, and so is
   VS Code's whole-line copy without a selection. When nothing is converted a notice in the screen's
   corner says why, drawn by the input method: a taskbar balloon showed nothing on Windows 11.
+- Sao lưu: two cards, each with one button. "Sao lưu…" writes a JSON file with every setting of `keys.tsv`
+  but Log, the macro table, "Chữ của tôi" and the chat abbreviations kept as typed; its line warns that
+  anyone with the file can read it. A setting never changed is null there, and restoring unsets it, so it goes on
+  following the default. When any part cannot be read no file is made: an empty list in its place would
+  clear the user's on restoring. "Khôi phục…" applies the picked file at once: what it holds replaces what
+  is in use, lists included; what it lacks stays. The whole file is checked before anything is written, and a
+  write refused halfway puts everything back, or the message says that it could not and offers Undo for the
+  rest. The message says how much went in and how many entries were
+  skipped, and stays until closed, as Undo is the only way back from replacing whole lists. Undo leaves a
+  value changed again since (by the tray menu, say), puts the others back and says so.
+  A box under the first card's line, "Kèm chữ đã học", not ticked each time the page opens, adds what Đoán dấu
+  learned: its line says the words can show what was typed. The window gets and adds them through the input
+  method's DLL (`NgoSenLearnedText`, `NgoSenTakeInLearned`), never the files itself. Asked for and not to be had
+  (a window run as administrator, an older DLL), no backup is made. A file that holds them asks first whether to
+  add them, as Undo leaves them: each goes in at the larger of its two counts, after the settings; as when
+  learning, many new words make the least learned ones fade. Words kept as typed
+  after being put back, and corrections, stay out, as on Linux.
+  Everything in the file sits under `windows`, because the Linux editions take any file with a top-level `config`,
+  `macros`, `dictionary` or `learned` for their own. Files of the Linux editions restore too (`LinuxBackup.cs`):
+  settings are renamed and the macros replace the ones here, unless the file has none to use. The added words join
+  the ones here, as that file holds the whole spelling dictionary and a newer one has words this version does not
+  know to take out; words from "Your words" turn the switch on, as Linux uses them without one. The message says
+  the file is a Linux one and what of it has no place here. The keyboard switch key is Windows' own, so it is not
+  in the file, and the page says so.
 - Kiểm tra máy: one card with what the installer set up, read each time the page shows (Kiểm tra
   lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
   system's success colour, error circle in its critical colour; shape and words carry the state,
@@ -157,16 +187,16 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 ## Keyboard
 
-- Tab: navigation item, then the page's controls in order (Gõ chữ: Gõ tiếng Việt, Kiểu gõ, Bảng mã, Cách bỏ dấu, Gõ w ra ư,
-  Gõ [ ] ra ơ ư, Gõ nguyên chữ bắt đầu bằng /, Hai dấu cách ra dấu chấm, Hai gạch nối ra gạch dài,
-  Tự viết hoa đầu câu và đầu dòng,
-  Gõ thử;
+- Tab: navigation item, then the page's controls in order (Gõ chữ: Gõ tiếng Việt, Kiểu gõ, Bảng mã, Cách bỏ dấu,
+  Gõ nguyên chữ bắt đầu bằng /, Tự khôi phục từ gõ sai, Chữ của tôi, Gõ thử;
+  Gõ nhanh: Gõ w ra ư, Gõ [ ] ra ơ ư, Âm cuối một phím, Phụ âm đầu một phím, Hai dấu cách ra dấu chấm,
+  Hai gạch nối ra gạch dài, Tự viết hoa đầu câu và đầu dòng, Gõ thử;
   Đoán chữ: the two switches, Học từ chữ bạn gõ, Giữ chữ như đã gõ, Quên
   hết, the expander, Gõ thử;
   Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
   Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
   Xoá; Chuyển mã: Từ bảng mã, Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
-  Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Kiểm tra máy: Kiểm
+  Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Sao lưu: Kèm chữ đã học, Sao lưu, Khôi phục; Kiểm tra máy: Kiểm
   tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
   Báo khi có bản mới, Chép thông tin máy, Mở Messenger, Báo lỗi trên GitHub). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.

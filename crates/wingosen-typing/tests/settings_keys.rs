@@ -78,6 +78,17 @@ fn restore_default_matches_the_core() {
 
 
 #[test]
+fn short_typing_is_off_until_1_as_in_the_core() {
+    let core = TypingSettings::default();
+    for (name, field, on) in [("ShortFinals", "short_finals", core.short_finals), ("ShortOnsets", "short_onsets", core.short_onsets)] {
+        let k = key(name);
+        assert_eq!(k.values, ["1", "0"]);
+        assert_eq!(k.default, if on { "1" } else { "0" });
+        assert!(CONFIG.contains(&format!("settings.{field} = dword_value(&w!(\"{name}\")) == Some(1);")), "{name}");
+    }
+}
+
+#[test]
 fn w_and_bracket_values_are_the_linux_names_with_the_cores_defaults() {
     use wingosen_typing::{BracketMode, W2uMode, bracket_mode, w2u_mode};
     let w = key("W2U");
@@ -143,7 +154,7 @@ fn the_macro_page_checks_the_input_methods_limits() {
     assert_eq!(constant("MaxKey"), wingosen_typing::MAX_WORD_CHARS);
     assert_eq!(constant("MaxText"), wingosen_typing::MAX_TEXT_CHARS);
     assert_eq!(constant("MaxEntries"), wingosen_typing::MAX_ENTRIES);
-    let store = include_str!("../../../settings/Settings.cs");
+    let store = include_str!("../../../settings/WordRules.cs");
     let mark = "public const int MaxDictionaryWords = ";
     let at = store.find(mark).expect("MaxDictionaryWords missing") + mark.len();
     assert_eq!(store[at..at + store[at..].find(';').unwrap()].parse::<usize>().unwrap(), wingosen_typing::MAX_DICTIONARY_WORDS);
@@ -241,8 +252,12 @@ fn the_guess_page_reads_and_writes_what_the_input_method_does() {
     assert!(learned.contains("\"NgoSenLearnedWords\""));
     assert!(lib.contains("extern \"system\" fn NgoSenForgetWord(text: *const u16, len: i32) -> i32"));
     assert!(learned.contains("\"NgoSenForgetWord\""));
+    assert!(lib.contains("extern \"system\" fn NgoSenLearnedText(out: *mut u16, cap: i32) -> i32"));
+    assert!(learned.contains("\"NgoSenLearnedText\""));
+    assert!(lib.contains("extern \"system\" fn NgoSenTakeInLearned(text: *const u16, len: i32) -> i32"));
+    assert!(learned.contains("\"NgoSenTakeInLearned\""));
     // Without it .NET passes the characters as ANSI.
-    for name in ["WordsFn", "ForgetWordFn"] {
+    for name in ["WordsFn", "TextFn"] {
         let declared = learned.split(&format!("delegate int {name}(")).next().unwrap();
         assert!(declared.trim_end().ends_with("CharSet = CharSet.Unicode)]"), "{name}");
     }
@@ -305,5 +320,40 @@ fn output_charsets_are_ones_the_core_knows() {
     let known = wingosen_typing::charsets();
     for c in wingosen_typing::OUTPUT_CHARSETS {
         assert!(known.iter().any(|k| k == c), "{c} is not a core charset name");
+    }
+}
+
+#[test]
+fn a_backup_covers_every_value_the_window_saves() {
+    let store = include_str!("../../../settings/Settings.cs");
+    let backup = include_str!("../../../settings/Backup.cs");
+    // Settings of keys.tsv are all taken but the ones named as left out.
+    assert!(backup.contains("static readonly string[] leftOut = { \"Log\" };"));
+    key("Log");
+    // Values outside keys.tsv are constants of the store. A new one goes into
+    // the backup, or here with the reason it stays out.
+    let not_values = ["CapitalsCommand"];
+    let mut seen = 0;
+    for line in store.lines().filter(|l| l.contains("const string ")) {
+        let (name, value) = line.split_once("const string ").unwrap().1.split_once(" = ").unwrap();
+        let Some(value) = value.strip_prefix('"').and_then(|v| v.split('"').next()) else { continue };
+        if not_values.contains(&name) {
+            continue;
+        }
+        seen += 1;
+        assert!(backup.contains(&format!("= \"{value}\";")), "{name}: the backup lacks {value}");
+    }
+    assert_eq!(seen, 4, "the macro table, the added words and the two capital switches");
+    // The window writes settings nowhere else.
+    for (file, code) in [
+        ("ChatShorthand.cs", include_str!("../../../settings/ChatShorthand.cs")),
+        ("Machine.cs", include_str!("../../../settings/Machine.cs")),
+        ("GuessPage.xaml.cs", include_str!("../../../settings/GuessPage.xaml.cs")),
+        ("MacrosPage.xaml.cs", include_str!("../../../settings/MacrosPage.xaml.cs")),
+        ("TypingPage.xaml.cs", include_str!("../../../settings/TypingPage.xaml.cs")),
+        ("QuickPage.xaml.cs", include_str!("../../../settings/QuickPage.xaml.cs")),
+        ("KeysPage.xaml.cs", include_str!("../../../settings/KeysPage.xaml.cs")),
+    ] {
+        assert!(!code.contains(".SetValue("), "{file} writes the registry itself");
     }
 }

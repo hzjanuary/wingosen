@@ -328,6 +328,34 @@ pub fn new_words(files: StoreFiles) -> Result<String, String> {
     Ok(store.new_words().iter().map(|(word, count)| format!("{word}\t{count}\n")).collect())
 }
 
+/// Everything learned, as its file holds it, for a backup; empty when nothing
+/// was learned. What an app learned and has not saved yet is not there.
+pub fn learned_text(files: StoreFiles) -> Result<String, String> {
+    let learned = files.learned.clone();
+    // Opened first: a file that does not read makes no backup.
+    let store = for_window(files)?;
+    if !learned.exists() {
+        return Ok(String::new());
+    }
+    // Opening goes on without the files' lock; this does not. It finishes a
+    // forget another app began, so what was forgotten is not in the text.
+    store.reload()?;
+    match std::fs::read_to_string(&learned) {
+        // Lines as the core writes them: it reads a file an editor changed too.
+        Ok(text) => Ok(text.lines().flat_map(|line| [line, "\n"]).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("learned words: {e}")),
+    }
+}
+
+/// Adds what a backup holds to what was learned, each run of words at the
+/// larger of its two counts. As when learning, new words past what the core
+/// keeps make the least learned ones fade. A text that does not read changes
+/// nothing.
+pub fn take_in_learned(files: StoreFiles, text: &str) -> Result<(), String> {
+    for_window(files)?.take_in(text)
+}
+
 /// Forgets one learned word, with every run of words that holds it. False
 /// when it was not there.
 pub fn forget_word(files: StoreFiles, word: &str) -> Result<bool, String> {
@@ -487,6 +515,67 @@ mod tests {
         assert_eq!(app.reload_if_changed(), Ok(true));
         assert_eq!(app.new_words(), [("zalopay".to_string(), 3)]);
         assert_eq!(forget_word(files(), "gemini"), Ok(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn learned_words_move_to_another_machine() {
+        let (from, from_dir) = learned_files("from", "timsen-personal 1\n1\t4\tgemini\n1\t3\tzalopay\n2\t2\tgemini\tzalopay\n");
+        let (to, to_dir) = learned_files("to", "timsen-personal 1\n1\t9\tzalopay\n1\t5\tshopee\n");
+        let text = learned_text(from()).unwrap();
+        // Another app has the files open there.
+        let app = crate::guess::open(to()).unwrap();
+        for _ in 0..2 {
+            take_in_learned(to(), &text).unwrap();
+            assert_eq!(new_words(to()).unwrap(), "gemini\t4\nshopee\t5\nzalopay\t9\n");
+        }
+        assert!(learned_text(to()).unwrap().contains("2\t2\tgemini\tzalopay\n"), "runs of words come too");
+        assert_eq!(app.reload_if_changed(), Ok(true));
+        assert_eq!(app.new_words().len(), 3);
+        // Cut short or another file: nothing changes.
+        for bad in ["", "hello", "timsen-personal 1\n1\tx\tgemini\n"] {
+            let before = learned_text(to()).unwrap();
+            let _ = take_in_learned(to(), bad);
+            assert_eq!(learned_text(to()).unwrap(), before, "{bad:?}");
+        }
+        std::fs::remove_dir_all(&from_dir).unwrap();
+        std::fs::remove_dir_all(&to_dir).unwrap();
+    }
+
+    #[test]
+    fn a_backup_has_the_cores_line_ends() {
+        let (files, dir) = learned_files("lines", "timsen-personal 1\r\n1\t4\tgemini\r\n1\t3\tzalopay");
+        assert_eq!(learned_text(files()).unwrap(), "timsen-personal 1\n1\t4\tgemini\n1\t3\tzalopay\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_backup_leaves_out_what_is_being_forgotten() {
+        let text = "timsen-personal 1\n1\t4\tgemini\n";
+        let (files, dir) = learned_files("forgetting", text);
+        std::fs::write(dir.join("learned-diacritics.forgets"), "1 pending\n").unwrap();
+        assert_eq!(learned_text(files()), Ok(String::new()));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // The lock cannot be had: no text, rather than the forgotten one.
+        let (files, dir) = learned_files("forget-locked", text);
+        std::fs::write(dir.join("learned-diacritics.forgets"), "1 pending\n").unwrap();
+        std::fs::create_dir(dir.join("learned-diacritics.lock")).unwrap();
+        assert!(learned_text(files()).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_backup_of_learned_words_needs_a_file_that_reads() {
+        let (files, dir) = learned_files("text", "");
+        std::fs::remove_file(dir.join("learned-diacritics")).unwrap();
+        assert_eq!(learned_text(files()), Ok(String::new()));
+        take_in_learned(files(), "timsen-personal 1\n1\t4\tgemini\n").unwrap();
+        assert_eq!(new_words(files()).unwrap(), "gemini\t4\n");
+        std::fs::write(dir.join("learned-diacritics"), "not a dictionary\n").unwrap();
+        assert!(learned_text(files()).is_err());
+        assert!(take_in_learned(files(), "timsen-personal 1\n1\t4\tgemini\n").is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("learned-diacritics")).unwrap(), "not a dictionary\n");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

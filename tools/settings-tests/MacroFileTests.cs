@@ -23,6 +23,14 @@ static class MacroFileTests
 
     static int Main()
     {
+        // Keys saved, against the totals of the Linux settings' tests.
+        int Saved(string w, string brackets, string finals, string onsets) => KeySavings.Percent(name =>
+            name == "W2U" ? w : name == "BracketTransform" ? brackets : name == "ShortFinals" ? finals : name == "ShortOnsets" ? onsets : null);
+        Check(Saved("disabled", "disabled", "0", "0") == 0 && Saved("disabled", "disabled", "1", "0") == 3 && Saved("disabled", "disabled", "0", "1") == 3, "keys saved alone");
+        Check(Saved("non-start", "disabled", "1", "0") == 4 && Saved("non-start", "disabled", "1", "1") == 6, "keys saved with w");
+        Check(Saved("non-start", "everywhere", "0", "0") == 2 && Saved("disabled", "non-start", "1", "1") == 8, "keys saved with brackets");
+        Check(new[] { "Telex", "VNI", "Telex + VNI", "VIQR", "Microsoft layout" }.Where(KeySavings.HasShortTyping).SequenceEqual(new[] { "Telex", "VNI" }), "short typing methods");
+
         // Keys.
         foreach (var key in new[] { "vn", "đc", ">=", "+-", "g.h", "c/o", "(c)", "a>b", "@gm", "G.H", "1/2" })
             Check(MacroRules.ValidKey(key), "valid key " + key);
@@ -142,6 +150,9 @@ static class MacroFileTests
         Check(WordSearch.Fold("Tủy") == "tuỷ" && WordSearch.Fold("hoàn") == "hoàn", "tone placement");
         Check(!WordSearch.Fold("roé").Contains(WordSearch.Fold("roe")), "marks still count");
         Check(WordSearch.Fold("\uD83D") == "\uD83D", "half a pair");
+
+        BackupTests.Run(Check, "../../settings/keys.tsv");
+        LinuxBackupTests.Run(Check, "../../settings/keys.tsv", "../../crates/wingosen-typing/data/vietnamese.cm.dict");
 
         Console.WriteLine(failed == 0 ? "all passed" : $"{failed} failed");
         return failed == 0 ? 0 : 1;
