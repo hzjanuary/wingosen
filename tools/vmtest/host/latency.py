@@ -169,6 +169,8 @@ def main():
             ap.error(f'--cases end-guess needs GuessDiacritics=1 (DWORD); it would be {will["GuessDiacritics"]}')
         if 'end-fix' in names and (marks or not fixing):
             ap.error(f'--cases end-fix needs marks off and fixing on; it would be {will}')
+        if 'end-shorthand' in names and will['ChatShorthand'] != ('1', 'DWord'):
+            ap.error(f'--cases end-shorthand needs ChatShorthand=1 (DWORD); it would be {will["ChatShorthand"]}')
     if settings:
         ime.settings(**settings)
     run = runlog.new_run(a.topic, f'latency-{a.label or a.state}',

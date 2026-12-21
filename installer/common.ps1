@@ -140,8 +140,11 @@ $SettingsVersion = 1
 # Run after Move-OldSettings and before this install writes the key.
 function Update-SettingsVersion {
     $key = Get-Item $SettingsKey -ErrorAction SilentlyContinue
-    # @($null) counts one: no key must not count as values.
-    $had = (Test-Path $SavedHotkeysKey) -or ($key -and $key.ValueCount -gt 0) -or (Test-Path "$SettingsKey\Macros")
+    # What this step writes is no evidence: an install stopped halfway
+    # through it must decide the same way when run again.
+    $ours = $DefaultOffSettings + 'SettingsVersion'
+    $values = if ($key) { @($key.GetValueNames() | Where-Object { $_ -and $ours -notcontains $_ }) } else { @() }
+    $had = (Test-Path $SavedHotkeysKey) -or $values.Count -gt 0 -or (Test-Path "$SettingsKey\Macros")
     if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
     $item = Get-ItemProperty $SettingsKey
     $from = if ($item.PSObject.Properties['SettingsVersion']) { [int]$item.SettingsVersion } else { 0 }
