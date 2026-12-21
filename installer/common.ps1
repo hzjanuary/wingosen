@@ -126,6 +126,29 @@ $OldRouteSettings = [ordered]@{
     ConsoleProcs = 'alacritty.exe'
 }
 
+# Settings whose default went from on to off in settings version 1. Users of
+# earlier releases keep them on: install writes 1 where they left them unset.
+$DefaultOffSettings = @('ChatShorthand', 'FixTypos')
+$SettingsVersion = 1
+
+# A user of an earlier release has the settings key (an earlier install,
+# or the settings window, wrote it) or the hotkeys every install since
+# Ctrl+Shift moved to Windows saved. Run after Move-OldSettings and before
+# anything else of this install writes the key.
+function Update-SettingsVersion {
+    $had = (Test-Path $SettingsKey) -or (Test-Path $SavedHotkeysKey)
+    if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
+    $item = Get-ItemProperty $SettingsKey
+    $from = if ($item.PSObject.Properties['SettingsVersion']) { [int]$item.SettingsVersion } else { 0 }
+    if ($from -ge $SettingsVersion) { return }
+    if ($had -and $from -lt 1) {
+        foreach ($name in $DefaultOffSettings) {
+            if (-not $item.PSObject.Properties[$name]) { Set-ItemProperty $SettingsKey $name 1 -Type DWord }
+        }
+    }
+    Set-ItemProperty $SettingsKey 'SettingsVersion' $SettingsVersion -Type DWord
+}
+
 function Remove-RetiredSettings([switch]$OldRoutes) {
     if (-not (Test-Path $SettingsKey)) { return }
     foreach ($name in $RetiredSettings) {

@@ -199,14 +199,16 @@ fn guess_settings_mean_what_the_window_says() {
     assert_eq!(marks.values, ["1", "0"]);
     assert_eq!(fix.values, ["1", "0"]);
     let table = guess_options(Some(marks.default.parse().unwrap()), Some(fix.default.parse().unwrap()));
-    // Unset reads as the table's defaults, which are Linux's: marks off,
-    // fixing on, and on means the strongest level (one switch, no level).
+    // Unset reads as the table's defaults, which are Linux's for new
+    // installs: marks off, fixing off.
     assert_eq!(guess_options(None, None), table);
-    assert_eq!(table, GuessOptions::default());
-    assert_eq!(table.fixing, Fixing::Strong);
+    assert_eq!(table, GuessOptions { marks: false, fixing: Fixing::Off });
+    // On means the strongest level (one switch, no level).
+    assert_eq!(guess_options(Some(0), Some(1)), GuessOptions::default());
+    assert_eq!(GuessOptions::default().fixing, Fixing::Strong);
     assert_eq!(guess_options(Some(1), Some(0)), GuessOptions { marks: true, fixing: Fixing::Off });
     // Values the window does not offer read as its defaults.
-    assert_eq!(guess_options(Some(2), Some(2)), GuessOptions::default());
+    assert_eq!(guess_options(Some(2), Some(2)), table);
     // The level is no setting any more.
     assert!(keys().iter().all(|k| k.name != "GuessFixStrength"));
 }
@@ -233,9 +235,9 @@ fn learning_settings_mean_what_the_window_says() {
 fn the_guess_page_reads_and_writes_what_the_input_method_does() {
     let code = include_str!("../../../settings/GuessPage.xaml.cs");
     let xaml = include_str!("../../../settings/GuessPage.xaml");
-    // Only 1 turns marks on and only 0 turns fixing off, as `guess_options`.
+    // Only 1 turns marks or fixing on, as `guess_options`.
     assert!(code.contains(r#"Store.Get("GuessDiacritics") == "1""#));
-    assert!(code.contains(r#"Store.Get("FixTypos") != "0""#));
+    assert!(code.contains(r#"Store.Get("FixTypos") == "1""#));
     // Fixing is one switch: the page offers no level.
     assert!(!code.contains("GuessFixStrength") && !xaml.contains("Strength"));
     // Only 0 turns learning off, as `learn_on`.

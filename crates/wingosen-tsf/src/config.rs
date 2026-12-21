@@ -579,7 +579,7 @@ fn multi_sz(key: windows_core::PCWSTR, value: windows_core::PCWSTR) -> Vec<Strin
 }
 
 /// What Đoán dấu does: GuessDiacritics adds marks to words typed without
-/// them (off when unset), FixTypos fixes mistyped words (on when unset). The
+/// them (off when unset), FixTypos fixes mistyped words (off when unset). The
 /// names and defaults are the Linux addon's. The earlier GuessMarks and
 /// GuessFixStrength are not read.
 pub fn guess_options() -> wingosen_typing::GuessOptions {

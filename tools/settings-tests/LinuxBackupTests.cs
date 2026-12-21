@@ -40,7 +40,7 @@ static class LinuxBackupTests
             ["InputMethod"] = "VNI", ["ModernStyle"] = "0", ["W2U"] = "everywhere", ["BracketTransform"] = "non-start", ["ShortFinals"] = null, ["ShortOnsets"] = null, ["RawWordAfterSlash"] = null,
             ["AutoNonVnRestore"] = null, ["OutputCharset"] = "VNI Windows", ["EnableDictionary"] = "1", ["DoubleSpaceToPeriod"] = "1",
             ["DoubleHyphenToEmDash"] = null, ["AutoCapitalizeAfterPunctuation"] = "1", ["LockWordKey"] = "shift", ["TrayIcon"] = "letters",
-            ["Macros"] = "0", ["CapitalizeMacros"] = null, ["ChatShorthand"] = null, ["GuessDiacritics"] = "1", ["FixTypos"] = null,
+            ["Macros"] = "0", ["CapitalizeMacros"] = null, ["ChatShorthand"] = "1", ["GuessDiacritics"] = "1", ["FixTypos"] = "1",
             ["LearnDiacritics"] = null, ["ConvertFrom"] = "VIQR", ["ConvertTo"] = null, ["ConvertCase"] = "4", ["ConvertStripDiacritics"] = null,
             ["ConvertHotkey"] = "ctrl+shift+f9",
         };
@@ -57,7 +57,7 @@ static class LinuxBackupTests
         var changes = Restore(there, data);
         check(string.Join(" ", (string[])there.Values["DictionaryWords"]) == "gemini khum tbong zalo" && data.Added == 2, "words join the ones here");
         check(((string[])there.Values["Table"]).Length == 3 && there.Kept.SetEquals(new[] { "ko" }), "macros replaced, abbreviations left");
-        check(there.Values["KeepAfter"] is int and 3 && there.Values["Log"] is int and 2 && !there.Values.ContainsKey("ChatShorthand"), "at the default, so unset; what Linux has not stays");
+        check(there.Values["KeepAfter"] is int and 3 && there.Values["Log"] is int and 2 && there.Values["ChatShorthand"] is int and 1, "on there, so on here; what Linux has not stays");
         check(there.Values["AutoCapitalizeAfterPunctuation"] is int and 1 && !there.Values.ContainsKey("CapitalizeStartOfText"), "capitals");
         check(Backup.Summary(data) == "26 cài đặt, 3 gõ tắt, thêm 2 chữ của tôi", Backup.Summary(data));
         check(Backup.Undo(there, changes) == 0 && there.Text() == Mine().Text(), "undone: " + there.Text());
@@ -85,10 +85,11 @@ static class LinuxBackupTests
         check(Kept("[\"zzq\"]") == null, "only unknown ones: nothing to restore");
         check(Refused("{\"kept_shorthand\":\"ko\"}") == Backup.Damaged, "kept abbreviations not a list");
 
-        // IBus always writes the whole dictionary; here nothing was changed.
+        // IBus always writes the whole dictionary; here nothing was changed. Its
+        // defaults had chat abbreviations and typo fixing on, which are off here.
         data = ReadText(File.ReadAllText("samples/linux-ibus-1.10.1.json"));
         check(data.Words == null && data.Macros == null && data.Learned == null && data.Skipped == 0, "IBus as installed: " + data.Skipped);
-        check(data.Settings.Count == 23 && data.Settings.Where(s => s.Value != null).Select(s => s.Key).SequenceEqual(new[] { "AutoCapitalizeAfterPunctuation" }), "IBus settings");
+        check(data.Settings.Count == 23 && data.Settings.Where(s => s.Value != null).Select(s => s.Key).SequenceEqual(new[] { "AutoCapitalizeAfterPunctuation", "ChatShorthand", "FixTypos" }), "IBus settings: " + string.Join(",", data.Settings.Where(s => s.Value != null).Select(s => s.Key + "=" + s.Value)));
         there = Mine();
         Restore(there, data);
         check(((string[])there.Values["DictionaryWords"]).Length == 2 && ((string[])there.Values["Table"]).Length == 1, "IBus leaves the lists here");
@@ -114,14 +115,14 @@ static class LinuxBackupTests
 
         // Settings on their own.
         data = Config("\"InputMethod\":\"Custom\",\"OutputCharset\":\"VIQR\",\"LockWordModifier\":\"Alt\",\"TrayIconKind\":\"vi / en\",\"ConvertCase\":\"0\",\"EmojiSuggestions\":\"True\",\"ModernStyle\":\"maybe\",\"EnableMacro\":false,\"ChatShorthand\":\"1\"");
-        check(data.Skipped == 6 && data.Settings.Count == 2 && data.Settings["Macros"] == "0" && data.Settings["ChatShorthand"] == null, "unknown values: " + data.Skipped);
+        check(data.Skipped == 6 && data.Settings.Count == 2 && data.Settings["Macros"] == "0" && data.Settings["ChatShorthand"] == "1", "unknown values: " + data.Skipped);
         check(Config("\"W2U\":\"Non-Start\",\"LockWordModifier\":\"Disabled\"").Settings["LockWordKey"] == "off", "off is called Disabled");
         foreach (var (key, want) in new[] { ("{}", null), ("\"\"", null), ("{\"0\":\"Control+Alt+F9\"}", "ctrl+alt+f9"), ("\"Control+Shift+F9\"", "ctrl+shift+f9") })
             check(Config("\"ConvertKey\":" + key) is var d && d.Skipped == 0 && d.Settings["ConvertHotkey"] == want, "convert key " + key);
         foreach (var key in new[] { "{\"0\":\"Control+Shift+F6\"}", "{\"0\":\"Control+Shift+F9\",\"1\":\"Control+Alt+F9\"}", "{\"0\":{}}" })
             check(Config("\"W2U\":\"Disabled\",\"ConvertKey\":" + key) is var d && d.Skipped == 1 && !d.Settings.ContainsKey("ConvertHotkey"), "convert key " + key);
         data = Config("\"GuessDiacritics\":\"False\",\"CapitalizeStartOfText\":\"True\",\"AutoCapitalizeAfterPunctuation\":\"False\"");
-        check(data.Settings["FixTypos"] == "0" && data.Settings["GuessDiacritics"] == null && data.Settings["AutoCapitalizeAfterPunctuation"] == "1", "an older file");
+        check(data.Settings["FixTypos"] == null && data.Settings["GuessDiacritics"] == null && data.Settings["AutoCapitalizeAfterPunctuation"] == "1", "an older file");
         check(Config("\"GuessDiacritics\":\"True\",\"FixTypos\":\"False\"").Settings["GuessDiacritics"] == "1", "a newer one");
 
         check(Config("\"KeepAfter\":\"Three times\"").Settings["KeepAfter"] == "3" && Config("\"KeepAfter\":\"Two times\"").Settings["KeepAfter"] == null

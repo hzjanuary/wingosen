@@ -15,10 +15,11 @@ struct Shared {
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared { on: false, path: None, open: None });
 
-/// Whether `ChatShorthand` (a DWORD, unset meaning on, as on Linux) turns
-/// the chat abbreviations on.
+/// Whether `ChatShorthand` (a DWORD, unset meaning off, as on Linux for new
+/// installs) turns the chat abbreviations on. Install writes 1 for users of
+/// earlier releases, who had it on by default.
 pub fn chat_shorthand_on(value: Option<u32>) -> bool {
-    value != Some(0)
+    value == Some(1)
 }
 
 /// Takes up the switch and the file of keys kept as typed (None: none). The
