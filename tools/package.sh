@@ -23,6 +23,8 @@ cp -r "$root/dist/settings" "$out/settings"
 # Installed and removed with the settings window, beside it.
 cp "$root/dist/ngosen-tray.exe" "$out/settings/"
 # Doan dau's table and lists, from the core at the pinned commit; the DLL maps the table.
+# The sayings list left the core; a reused package folder must not ship an old copy.
+rm -f "$out/diacritics.sayings" "$out/diacritics.sayings.license"
 # Copied inside the build container, from the checkout the DLLs were built with.
 docker run --rm --user "$(id -u):$(id -g)" -v "$root:/src" -w /src -v "$out:/out" \
   -v "$HOME/.cache/wingosen-cargo:/cargo-home" -e CARGO_HOME=/cargo-home wingosen-build:1 bash -c '
@@ -32,8 +34,8 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$root:/src" -w /src -v "$out:/out
       grep -o "\"manifest_path\":\"[^\"]*/bamboo-rs/Cargo.toml\"" | head -1 | cut -d\" -f4)
     test -n "$manifest"
     data=$(dirname "$(dirname "$manifest")")/data
-    for f in diacritics.timsen diacritics.names diacritics.sayings; do cp "$data/$f" "$data/$f.license" /out/; done'
-for f in diacritics.timsen diacritics.names diacritics.sayings; do
+    for f in diacritics.timsen diacritics.names; do cp "$data/$f" "$data/$f.license" /out/; done'
+for f in diacritics.timsen diacritics.names; do
   test -s "$out/$f" || { echo "$f missing from the package" >&2; exit 1; }
 done
 # The DLLs embed these word lists; their notices must travel with them.
