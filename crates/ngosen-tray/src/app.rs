@@ -694,6 +694,12 @@ impl App {
         }
     }
 
+    /// No app window came to the front yet, or it closed: right after
+    /// sign-in, when the desktop and the taskbar are what is typed in.
+    fn no_app(&self) -> bool {
+        !unsafe { IsWindow(Some(self.last_app)) }.as_bool() || shell_window(self.last_app)
+    }
+
     /// The field typed in: the focused window's thread in the last app
     /// window (not the taskbar a click just brought forward), and its
     /// keyboard layout.
@@ -702,9 +708,8 @@ impl App {
         // another window of it that was briefly in front (Windows 11 Notepad,
         // whose focus then sits on another thread; seen on the VM).
         let front = unsafe { GetForegroundWindow() };
-        let mut front_pid = 0u32;
-        unsafe { GetWindowThreadProcessId(front, Some(&mut front_pid)) };
-        let fg = if !front.0.is_null() && front_pid == self.fg_pid && !shell_window(front) {
+        let front_pid = typing_process(front);
+        let fg = if !front.0.is_null() && front_pid == self.fg_pid && (!shell_window(front) || self.no_app()) {
             front
         } else if unsafe { IsWindow(Some(self.last_app)) }.as_bool() {
             self.last_app
@@ -716,7 +721,7 @@ impl App {
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         let mut tid = fg_tid;
         if unsafe { GetGUIThreadInfo(fg_tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
-            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
+            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, Some(&mut pid)) };
         }
         let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
         (tid, pid, hkl, fg)
@@ -744,7 +749,7 @@ impl App {
         }
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         if unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
-            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
+            tid = unsafe { GetWindowThreadProcessId(info.hwndFocus, Some(&mut pid)) };
         }
         let hkl = unsafe { GetKeyboardLayout(tid) }.0 as usize as u32;
         Some((tid, pid, hkl))
@@ -846,23 +851,24 @@ impl App {
     /// program ties its input to the other's: the app there reports anyway.
     fn catch_up(&mut self, pid: u32) {
         let front = unsafe { GetForegroundWindow() };
-        if front == self.last_app || front.0.is_null() {
+        if front.0.is_null() || pid == 0 {
             return;
         }
-        let mut theirs = 0u32;
-        unsafe { GetWindowThreadProcessId(front, Some(&mut theirs)) };
-        if pid != 0 && pid == theirs {
+        // Another window, or the same one whose focus has since moved to
+        // this process: a Store app's window belongs to its frame host, and
+        // its field to the app, which may take the focus a little later.
+        if pid == typing_process(front) && (front != self.last_app || pid != self.fg_pid) {
             self.foreground(front);
         }
     }
 
     fn foreground(&mut self, hwnd: HWND) {
-        if hwnd.0.is_null() || shell_window(hwnd) {
-            // The taskbar keeps showing the app it came from.
+        // The taskbar keeps showing the app it came from; right after
+        // sign-in, with no app yet, the desktop is where keys go.
+        if hwnd.0.is_null() || shell_window(hwnd) && !self.no_app() {
             return;
         }
-        let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        let pid = typing_process(hwnd);
         // The lock screen comes to the front before the lock is told.
         if pid == std::process::id() || self.lock.locked() || sys::process_name(pid).is_some_and(|n| n.eq_ignore_ascii_case("LockApp.exe")) {
             return;
@@ -1164,6 +1170,18 @@ fn shell_window(hwnd: HWND) -> bool {
     let skip = ours == theirs;
     sys::log(&format!("tray: front window class {class}, shell {skip}"));
     skip
+}
+
+/// The process typed in through `hwnd`: the one holding the focus in its
+/// thread, which for a Store app is the app, not its frame host.
+fn typing_process(hwnd: HWND) -> u32 {
+    let mut pid = 0u32;
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    if tid != 0 && unsafe { GetGUIThreadInfo(tid, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
+        unsafe { GetWindowThreadProcessId(info.hwndFocus, Some(&mut pid)) };
+    }
+    pid
 }
 
 fn process_of_thread(tid: u32) -> u32 {
