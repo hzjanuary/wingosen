@@ -694,9 +694,10 @@ impl App {
         }
     }
 
-    /// No app window came to the front yet (or it closed): right after sign-in.
+    /// No app window came to the front yet, or it closed: right after
+    /// sign-in, when the desktop and the taskbar are what is typed in.
     fn no_app(&self) -> bool {
-        !unsafe { IsWindow(Some(self.last_app)) }.as_bool()
+        !unsafe { IsWindow(Some(self.last_app)) }.as_bool() || shell_window(self.last_app)
     }
 
     /// The field typed in: the focused window's thread in the last app
@@ -850,12 +851,13 @@ impl App {
     /// program ties its input to the other's: the app there reports anyway.
     fn catch_up(&mut self, pid: u32) {
         let front = unsafe { GetForegroundWindow() };
-        if front.0.is_null() || pid == 0 || pid == self.fg_pid {
+        if front.0.is_null() || pid == 0 {
             return;
         }
-        // A Store app's window belongs to its frame host, and its field to
-        // the app, which may take the focus after the window came forward.
-        if pid == typing_process(front) && (front != self.last_app || !shell_window(front) || self.no_app()) {
+        // Another window, or the same one whose focus has since moved to
+        // this process: a Store app's window belongs to its frame host, and
+        // its field to the app, which may take the focus a little later.
+        if pid == typing_process(front) && (front != self.last_app || pid != self.fg_pid) {
             self.foreground(front);
         }
     }
