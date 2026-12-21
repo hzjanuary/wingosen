@@ -1139,7 +1139,9 @@ function Start-Tray {
     # A new profile may not have the Run key yet.
     if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
     Set-ItemProperty $RunKey $RunValue "`"$exe`"" -Type String
-    if (Test-SignedInUser) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" }
+    # explorer.exe lingers a few seconds after handing the start over; started
+    # from the setup's folder it would keep that folder from being removed.
+    if (Test-SignedInUser) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest }
 }
 
 # The user's own entries: the tray's start at sign-in, the shortcut and what
