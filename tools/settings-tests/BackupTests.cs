@@ -123,6 +123,8 @@ static class BackupTests
         var changes = Restore(there, Read(file));
         check(there.Values["InputMethod"] as string == "VNI" && there.Values["ModernStyle"] is int and 0, "settings restored");
         check(!there.Values.ContainsKey("FixTypos"), "a setting never changed goes back to never changed");
+        // Written out all the same: a reader that knows only the earlier default takes a missing one as on.
+        check(text.Contains("\"FixTypos\": \"0\"") && text.Contains("\"ChatShorthand\": \"0\""), "the file says they are off");
         check(there.Values["Log"] is int and 1 && !text.Contains("\"Log\""), "the log level stays this machine's");
         check((there.Values["Table"] as string[]).SequenceEqual((string[])Mine().Values["Table"]), "macros replaced, text as written");
         check((there.Values["DictionaryWords"] as string[]).SequenceEqual(new[] { "khoai", "đắk" }), "words restored");
@@ -142,7 +144,9 @@ static class BackupTests
                 var one = new FakeStore { Values = { [spec.Name] = spec.Dword ? int.Parse(value) : (object)value } };
                 var to = new FakeStore();
                 Restore(to, Read(File(one)));
-                check(to.Text() == one.Text(), $"{spec.Name} = {value}: {to.Text()}");
+                // Off is written out for these, and unset is the same off.
+                var same = Backup.SpelledOut.Contains(spec.Name) && value == spec.Default ? new FakeStore().Text() : one.Text();
+                check(to.Text() == same, $"{spec.Name} = {value}: {to.Text()}");
             }
 
         // Something changed since the restore stays; the rest goes back.

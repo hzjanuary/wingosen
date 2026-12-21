@@ -136,6 +136,8 @@ namespace NgoSen.Settings
             var data = new BackupData { Settings = new Dictionary<string, string>() };
             foreach (var spec in Covered(specs)) data.Settings[spec.Name] = Stored(spec, store.Read(spec.Name));
             if (store.Read(OldLineStart) is int old && old == 1) data.Settings[Capitals] = "1";
+            foreach (var spec in Covered(specs).Where(s => SpelledOut.Contains(s.Name)))
+                if (data.Settings[spec.Name] == null) data.Settings[spec.Name] = spec.Default;
             var pairs = new List<MacroPair>();
             foreach (var line in Lines(store, Macros).Take(MacroRules.MaxEntries))
             {
@@ -149,6 +151,12 @@ namespace NgoSen.Settings
                 .OrderBy(a => a, StringComparer.Ordinal).ToList();
             return data;
         }
+
+        /// Written out even when unset: their default went from on to off, and
+        /// a reader that knows only the earlier default (Linux 1.20.0, Windows
+        /// 1.3) takes a missing value as on. Read back here, the default is
+        /// unset again.
+        internal static readonly string[] SpelledOut = { "ChatShorthand", "FixTypos" };
 
         /// The value as the input method takes it, null when it would use the default.
         static string Stored(KeySpec spec, object raw)
@@ -305,7 +313,7 @@ namespace NgoSen.Settings
                     var spec = Covered(specs).FirstOrDefault(s => s.Name == e.Name.LocalName);
                     var value = spec == null || Type(e) == "null" ? null : Known(spec, Scalar(e));
                     if (spec == null || value == null && Type(e) != "null") data.Skipped++;
-                    else data.Settings[spec.Name] = value;
+                    else data.Settings[spec.Name] = SpelledOut.Contains(spec.Name) && value == spec.Default ? null : value;
                 }
             }
             if (Items(part, "macros") is List<XElement> macros)
