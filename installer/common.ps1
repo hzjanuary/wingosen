@@ -135,7 +135,7 @@ $SettingsVersion = 1
 
 # A user of an earlier release has the hotkeys every install since Ctrl+Shift
 # moved to Windows saved, or, after an uninstall, values in the settings key
-# or a macro table. The key alone tells nothing: a running Ngo Sen program can
+# or a macro table, or files in the data folder. The key alone tells nothing: a running Ngo Sen program can
 # make it empty. The decision is recorded before the switches are written, so
 # an install stopped halfway decides the same when run again.
 # Run after Move-OldSettings and before this install writes the key.
@@ -148,13 +148,16 @@ function Update-SettingsVersion {
         # since is no evidence.
         $had = [int]$key.GetValue('SettingsEarlierUser') -eq 1
     } else {
-        $had = (Test-Path $SavedHotkeysKey) -or $names.Count -gt 0 -or (Test-Path "$SettingsKey\Macros")
+        $had = (Test-Path $SavedHotkeysKey) -or $names.Count -gt 0 -or (Test-Path "$SettingsKey\Macros") -or
+            @(Get-ChildItem -LiteralPath $DataDir, $OldDataDir -Force -ErrorAction SilentlyContinue).Count -gt 0
         if (-not $key) { New-Item $SettingsKey -Force | Out-Null }
         Set-ItemProperty $SettingsKey 'SettingsEarlierUser' ([int]$had) -Type DWord
     }
-    $item = Get-ItemProperty $SettingsKey
+    $key = Get-Item $SettingsKey
     foreach ($name in $DefaultOffSettings) {
-        if (-not $item.PSObject.Properties[$name]) { Set-ItemProperty $SettingsKey $name ([int][bool]$had) -Type DWord }
+        # Input methods read these as DWORDs only; any other kind was unset, so on, to earlier ones.
+        $kept = $key.GetValueNames() -contains $name -and $key.GetValueKind($name) -eq 'DWord'
+        if (-not $kept) { Set-ItemProperty $SettingsKey $name ([int][bool]$had) -Type DWord }
     }
     Set-ItemProperty $SettingsKey 'SettingsVersion' $SettingsVersion -Type DWord
 }
