@@ -136,8 +136,9 @@ $SettingsVersion = 1
 # The key alone tells nothing: a running Ngo Sen program can make it empty.
 # Run after Move-OldSettings and before this install writes the key.
 function Update-SettingsVersion {
-    $values = (Get-Item $SettingsKey -ErrorAction SilentlyContinue).Property
-    $had = (Test-Path $SavedHotkeysKey) -or @($values).Count -gt 0
+    $key = Get-Item $SettingsKey -ErrorAction SilentlyContinue
+    # @($null) counts one: no key must not count as values.
+    $had = (Test-Path $SavedHotkeysKey) -or ($key -and $key.ValueCount -gt 0)
     if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
     $item = Get-ItemProperty $SettingsKey
     $from = if ($item.PSObject.Properties['SettingsVersion']) { [int]$item.SettingsVersion } else { 0 }

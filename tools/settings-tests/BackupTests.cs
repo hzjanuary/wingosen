@@ -131,6 +131,12 @@ static class BackupTests
         // An account no install has marked still has them on.
         var unmarked = Encoding.UTF8.GetString(File(new FakeStore { Unmarked = true }));
         check(unmarked.Contains("\"FixTypos\": \"1\"") && unmarked.Contains("\"ChatShorthand\": \"1\""), "an unmarked account says they are on");
+        var odd = Encoding.UTF8.GetString(File(new FakeStore { Unmarked = true, Values = { ["FixTypos"] = 2 } }));
+        check(odd.Contains("\"FixTypos\": \"0\"") && odd.Contains("\"ChatShorthand\": \"1\""), "a value it does not offer is off there");
+        // Off from a file stays off in an unmarked account, where unset is on.
+        var into = new FakeStore { Unmarked = true };
+        Restore(into, Read(file));
+        check(into.Values.TryGetValue("FixTypos", out var fixOff) && fixOff is int and 0 && into.Values.TryGetValue("ChatShorthand", out var chatOff) && chatOff is int and 0, "off restored as off where unset is on");
         check(there.Values["Log"] is int and 1 && !text.Contains("\"Log\""), "the log level stays this machine's");
         check((there.Values["Table"] as string[]).SequenceEqual((string[])Mine().Values["Table"]), "macros replaced, text as written");
         check((there.Values["DictionaryWords"] as string[]).SequenceEqual(new[] { "khoai", "đắk" }), "words restored");

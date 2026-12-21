@@ -138,8 +138,9 @@ namespace NgoSen.Settings
             if (store.Read(OldLineStart) is int old && old == 1) data.Settings[Capitals] = "1";
             foreach (var spec in Covered(specs).Where(s => SpelledOut.Contains(s.Name)))
                 if (data.Settings[spec.Name] == null)
-                    // An account install has not marked yet still has them on (Store.Get).
-                    data.Settings[spec.Name] = store.Read("SettingsVersion") is int ? spec.Default : "1";
+                    // An account install has not marked yet still has them on
+                    // when unset (Store.Get); a DWORD it does not offer is off.
+                    data.Settings[spec.Name] = store.Read("SettingsVersion") is int || store.Read(spec.Name) is int ? spec.Default : "1";
             var pairs = new List<MacroPair>();
             foreach (var line in Lines(store, Macros).Take(MacroRules.MaxEntries))
             {
@@ -511,6 +512,8 @@ namespace NgoSen.Settings
                 foreach (var spec in Covered(specs))
                 {
                     if (!data.Settings.TryGetValue(spec.Name, out var value)) continue;
+                    // Unset is on there for these, in an account install has not marked.
+                    if (value == null && SpelledOut.Contains(spec.Name) && !(store.Read("SettingsVersion") is int)) value = spec.Default;
                     var change = Change(spec.Name, value == null ? null : spec.Dword ? int.Parse(value) : (object)value);
                     if (spec.Name == Capitals) Want(change, Change(OldLineStart, null, Capitals));
                     else Want(change);
