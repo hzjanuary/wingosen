@@ -131,12 +131,12 @@ $OldRouteSettings = [ordered]@{
 $DefaultOffSettings = @('ChatShorthand', 'FixTypos')
 $SettingsVersion = 1
 
-# A user of an earlier release has the settings key (an earlier install,
-# or the settings window, wrote it) or the hotkeys every install since
-# Ctrl+Shift moved to Windows saved. Run after Move-OldSettings and before
-# anything else of this install writes the key.
+# A user of an earlier release has the hotkeys every install since Ctrl+Shift
+# moved to Windows saved, or, after an uninstall, values in the settings key.
+# The key alone tells nothing: a running Ngo Sen program can make it empty. Run after Move-OldSettings and before this install writes the key.
 function Update-SettingsVersion {
-    $had = (Test-Path $SettingsKey) -or (Test-Path $SavedHotkeysKey)
+    $values = (Get-Item $SettingsKey -ErrorAction SilentlyContinue).Property
+    $had = (Test-Path $SavedHotkeysKey) -or @($values).Count -gt 0
     if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
     $item = Get-ItemProperty $SettingsKey
     $from = if ($item.PSObject.Properties['SettingsVersion']) { [int]$item.SettingsVersion } else { 0 }

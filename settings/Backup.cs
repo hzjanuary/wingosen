@@ -137,7 +137,9 @@ namespace NgoSen.Settings
             foreach (var spec in Covered(specs)) data.Settings[spec.Name] = Stored(spec, store.Read(spec.Name));
             if (store.Read(OldLineStart) is int old && old == 1) data.Settings[Capitals] = "1";
             foreach (var spec in Covered(specs).Where(s => SpelledOut.Contains(s.Name)))
-                if (data.Settings[spec.Name] == null) data.Settings[spec.Name] = spec.Default;
+                if (data.Settings[spec.Name] == null)
+                    // An account install has not marked yet still has them on (Store.Get).
+                    data.Settings[spec.Name] = store.Read("SettingsVersion") is int ? spec.Default : "1";
             var pairs = new List<MacroPair>();
             foreach (var line in Lines(store, Macros).Take(MacroRules.MaxEntries))
             {

@@ -21,10 +21,13 @@ static class BackupTests
         // Refuses a write after it spoiled the file.
         public bool KeptGarbles;
         public int Writes;
+        // An account install marked (settings version 1); not one of Values.
+        public bool Unmarked;
 
         public object Read(string name)
         {
             if (name == Unreadable) throw new IOException("busy");
+            if (name == "SettingsVersion") return Unmarked ? null : (object)1;
             return Values.TryGetValue(name, out var v) ? v : null;
         }
 
@@ -125,6 +128,9 @@ static class BackupTests
         check(!there.Values.ContainsKey("FixTypos"), "a setting never changed goes back to never changed");
         // Written out all the same: a reader that knows only the earlier default takes a missing one as on.
         check(text.Contains("\"FixTypos\": \"0\"") && text.Contains("\"ChatShorthand\": \"0\""), "the file says they are off");
+        // An account no install has marked still has them on.
+        var unmarked = Encoding.UTF8.GetString(File(new FakeStore { Unmarked = true }));
+        check(unmarked.Contains("\"FixTypos\": \"1\"") && unmarked.Contains("\"ChatShorthand\": \"1\""), "an unmarked account says they are on");
         check(there.Values["Log"] is int and 1 && !text.Contains("\"Log\""), "the log level stays this machine's");
         check((there.Values["Table"] as string[]).SequenceEqual((string[])Mine().Values["Table"]), "macros replaced, text as written");
         check((there.Values["DictionaryWords"] as string[]).SequenceEqual(new[] { "khoai", "đắk" }), "words restored");
