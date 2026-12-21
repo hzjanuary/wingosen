@@ -76,7 +76,7 @@ static class BackupTests
     }
 
     static readonly DateTime now = new DateTime(2026, 12, 20, 9, 5, 7);
-    static readonly string[] abbreviations = { "ko", "dc", "K", "đh" };
+    internal static readonly string[] abbreviations = { "ko", "dc", "K", "đh" };
 
     static FakeStore Mine() => new FakeStore
     {
