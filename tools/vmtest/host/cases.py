@@ -176,6 +176,35 @@ VNI_SENTENCES = [
     ('Xin cha2o 123 ca1c ba5n. ', 'Xin chào 123 các bạn. '),
 ]
 
+# Gõ ngắn: one key for a final (g, h, k) and an onset (z, f, j, q).
+def in_consoles(there, elsewhere):
+    """What a case gives in consoles, where the app takes each Backspace."""
+    return {**dict.fromkeys(('terminal', 'alacritty', 'conhost', 'conhost11', 'cmdcon'), there), 'else': elsewhere}
+
+
+SHORT_SENTENCES = [
+    ('Tooi khoog bieets zuowcj ', 'Tôi không biết được '),
+    ('fair saks jos qeen ah ', 'phải sách gió quên anh '),
+    ('Xin khoong sachs dduowcj 123. ', 'Xin không sách được 123. '),
+    ('zalo facebook windows ', 'zalo facebook windows '),
+    # Backspace takes one letter of the word shown, and typing goes on.
+    (['k', 'h', 'o', 'o', 'g', 'BS', 'g', ' '], 'không '),
+    (['f', 'a', 'i', 'r', 'BS', 'i', ' '], 'phải '),
+    (['k', 'h', 'o', 'o', 'g', 'BS', 'BS', 'i', ' '], 'khôi '),
+    # Right after a stray key it brings the word back, except in a terminal.
+    (['f', 'a', 'i', 'r', 'b', 'BS', ' '], in_consoles('fair ', 'phải ')),
+    (['a', ' ', 'z', 'u', 'o', 'w', 'c', 'j', 'b', 'BS', 'BS', 'c', ' '], in_consoles('a zuowcc ', 'a được ')),
+    # Typed in full, the word never lost its marks.
+    (['p', 'h', 'a', 'i', 'r', 'b', 'BS', ' '], 'phải '),
+]
+SHORT_VNI_SENTENCES = [
+    ('To6i kho6g bie6t1 zu7o7c5 ', 'Tôi không biết được '),
+    ('fai3 sak1 jo1 ah ', 'phải sách gió anh '),
+    (['k', 'h', 'o', '6', 'g', 'BS', 'g', ' '], 'không '),
+    (['f', 'a', 'i', '3', '9', 'BS', ' '], in_consoles('fai3 ', 'phải ')),
+    (['c', 'a', '1', 'b', 'BS', 'k', ' '], 'cách '),
+]
+
 # Words with two marks, typed in the orders people use (tone or mark last, w
 # after the vowels). An app that reports its text late gets these wrong first.
 WORDS = [

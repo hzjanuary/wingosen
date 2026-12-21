@@ -124,6 +124,16 @@ pub fn route() -> Route {
 /// turned "té|t" + s into "test" in Notepad.
 const IGNORE_AFTER_CARET_PROCS: &str = "code.exe marktext.exe";
 
+/// Apps listed in SuggestAfterCaretProcs (default searchapp.exe, Windows
+/// 10's Start search) show the rest of a suggestion as text after the caret,
+/// not selected: a letter there means the caret is inside a word only after
+/// a key or a click moved it (`AfterCaret`).
+const SUGGEST_AFTER_CARET_PROCS: &str = "searchapp.exe";
+
+pub fn suggests_after_caret() -> bool {
+    listed(&w!("SuggestAfterCaretProcs"), SUGGEST_AFTER_CARET_PROCS)
+}
+
 /// Apps listed in ConvertInPlaceProcs (default winword.exe) get the
 /// conversion key's letters replaced where they stand, so each keeps its
 /// style, and undone in one step. Elsewhere the key goes through the
@@ -186,12 +196,13 @@ pub fn listed_as_keys() -> bool {
     listed(&w!("AsKeysProcs"), AS_KEYS_PROCS)
 }
 
-/// Apps listed in TypesAllProcs (default systemsettings.exe) get every
-/// letter typed in place by the input method, not only the ones that change
-/// a word. Settings' search box takes a passed letter late, so the next
-/// letter read the word without it ("cascb ạn" at 30 ms a key). Firefox is
-/// not one: it refuses an edit made right after another one.
-const TYPES_ALL_PROCS: &str = "systemsettings.exe";
+/// Apps listed in TypesAllProcs (default systemsettings.exe searchapp.exe)
+/// get every letter typed in place by the input method, not only the ones
+/// that change a word. Settings' search box takes a passed letter late, so
+/// the next letter read the word without it ("cascb ạn" at 30 ms a key).
+/// Windows 10's Start search does the same while it opens ("dduowgnf").
+/// Firefox is not one: it refuses an edit made right after another one.
+const TYPES_ALL_PROCS: &str = "systemsettings.exe searchapp.exe";
 
 pub fn listed_types_all() -> bool {
     listed(&w!("TypesAllProcs"), TYPES_ALL_PROCS)
@@ -308,6 +319,8 @@ fn read_classic_console_remote() -> Option<Option<u32>> {
 /// BracketTransform keep the Linux names and values too (disabled,
 /// non-start, everywhere). AutoNonVnRestore, on unless 0 as on Linux, gives
 /// back the keys of a word that is not Vietnamese (`rose`, `windows`).
+/// ShortFinals and ShortOnsets, off unless 1, type ng nh ch and đ ph gi qu
+/// with one key; the core does so in Telex and VNI only.
 pub fn typing_settings() -> wingosen_typing::TypingSettings {
     let mut settings = wingosen_typing::TypingSettings::default();
     // string_value lowercases; the core wants the name as it lists it.
@@ -336,6 +349,8 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
             None => log("BracketTransform not known, keeping the default"),
         }
     }
+    settings.short_finals = dword_value(&w!("ShortFinals")) == Some(1);
+    settings.short_onsets = dword_value(&w!("ShortOnsets")) == Some(1);
     settings
 }
 

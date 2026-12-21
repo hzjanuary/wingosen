@@ -35,9 +35,18 @@ namespace NgoSen.Settings
             c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || VietnameseLetters.IndexOf(char.ToLowerInvariant(c)) >= 0;
 
         // One line: a line break would run a half-typed command in a terminal.
-        public static bool ValidText(string text) => text.Length >= 1 && CodePoints(text) <= MaxText && !text.Any(BreaksLine);
+        public static bool ValidText(string text) => text.Length >= 1 && CodePoints(text) <= MaxText && !text.Any(BreaksLine) && WholeCharacters(text);
 
         public static bool BreaksLine(char c) => char.IsControl(c) || c == '\u2028' || c == '\u2029';
+
+        // Half of a surrogate pair alone, which a file can hold escaped: the
+        // input method would read another text than the one counted here.
+        static bool WholeCharacters(string s)
+        {
+            for (int i = 0; i < s.Length; i++)
+                if (char.IsSurrogate(s[i]) && !(i + 1 < s.Length && char.IsSurrogatePair(s[i], s[++i]))) return false;
+            return true;
+        }
 
         public static int CodePoints(string s) => s.Count(c => !char.IsLowSurrogate(c));
 

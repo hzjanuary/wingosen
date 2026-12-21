@@ -160,6 +160,31 @@ impl CaretGate {
     }
 }
 
+/// Tells the rest of a suggestion shown after the caret from text the user
+/// put the caret into, in a field that shows both the same way.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AfterCaret {
+    moved: bool,
+    inside: bool,
+}
+
+impl AfterCaret {
+    /// The user put the caret where it is.
+    pub fn moved(&mut self) {
+        self.moved = true;
+    }
+
+    /// Whether the caret is inside a word, given whether a letter follows
+    /// it. That holds from a move that put the caret before a letter until
+    /// none follows; a letter that shows up while typing is a suggestion's.
+    pub fn inside_word(&mut self, letter_follows: bool) -> bool {
+        if std::mem::take(&mut self.moved) || !letter_follows {
+            self.inside = letter_follows;
+        }
+        self.inside
+    }
+}
+
 /// Whether the key with virtual-key code `vk`, with Ctrl and Shift as held,
 /// changes the text at the caret without typing it: Ctrl+V, X, Y, Z,
 /// Shift+Insert and Delete. Text written there is typed, as by a letter.
@@ -182,6 +207,30 @@ pub fn moves_caret(vk: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_suggestion_is_not_a_word_the_caret_is_inside() {
+        let mut after = AfterCaret::default();
+        // A new field: the caret counts as placed, nothing follows it.
+        after.moved();
+        assert!(!after.inside_word(false));
+        // The suggestion shows up while typing, goes and comes back.
+        assert!(!after.inside_word(true));
+        assert!(!after.inside_word(false));
+        assert!(!after.inside_word(true));
+    }
+
+    #[test]
+    fn a_caret_moved_into_a_word_stays_inside_it() {
+        let mut after = AfterCaret::default();
+        after.moved();
+        assert!(after.inside_word(true));
+        assert!(after.inside_word(true), "typing on at the same spot");
+        // Moved to the end, where a suggestion shows up.
+        after.moved();
+        assert!(!after.inside_word(false));
+        assert!(!after.inside_word(true));
+    }
 
     #[test]
     fn a_tone_key_retones_the_word() {

@@ -84,6 +84,14 @@ fn w_and_brackets_follow_their_modes() {
         },
         &[("[ ", "ơ "), ("] ", "ư "), ("m[f ", "mờ "), ("{ ", "Ơ ")],
     );
+    // Typed twice, a bracket is a bracket again and ends the word (ngosen/ngosen#1521).
+    with(
+        TypingSettings {
+            brackets: BracketMode::Everywhere,
+            ..telex.clone()
+        },
+        &[("[[ ", "[ "), ("t[[ ", "t[ "), ("[[toois ", "[tối ")],
+    );
     // VNI takes both too.
     let vni = TypingSettings {
         input_method: "VNI".into(),
