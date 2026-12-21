@@ -127,7 +127,7 @@ namespace NgoSen.Settings
             // Linux writes every setting, changed or not. One at its default
             // goes back to never changed and follows the default.
             data.Settings = Backup.Covered(specs).Where(s => found.ContainsKey(s.Name))
-                .ToDictionary(s => s.Name, s => found[s.Name] == s.Default ? null : found[s.Name]);
+                .ToDictionary(s => s.Name, s => found[s.Name] == s.Default && !Backup.SpelledOut.Contains(s.Name) ? null : found[s.Name]);
         }
 
         static string Value(KeySpec spec, string text)

@@ -180,7 +180,8 @@ def main():
         old_dll = version is None or int(version.group(1)) < 1
         if (set(left) != measured) if old_dll else not set(left) <= measured:
             ap.error(f'--cases {a.cases} runs on the installed routes only; the VM has {left}')
-    if a.cases in ('shorthand', 'enter') and ime.chat_shorthand() != '1':
+    chat = next((v.split('=', 1)[1] for v in reversed(a.set or []) if v.split('=')[0].lower() == 'chatshorthand'), None)
+    if a.cases in ('shorthand', 'enter') and (chat if chat is not None else ime.chat_shorthand()) != '1':
         # Their cases expand chat abbreviations: switched off (unset is off
         # since settings version 1), a working build would fail them.
         ap.error(f'--cases {a.cases} needs ChatShorthand=1 on the VM')

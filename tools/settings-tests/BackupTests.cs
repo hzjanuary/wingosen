@@ -10,7 +10,8 @@ static class BackupTests
 {
     internal sealed class FakeStore : IBackupStore
     {
-        public Dictionary<string, object> Values = new Dictionary<string, object>();
+        // As install leaves an account: these two written out (Backup.SpelledOut).
+        public Dictionary<string, object> Values = new Dictionary<string, object> { ["ChatShorthand"] = 0, ["FixTypos"] = 0 };
         public HashSet<string> Kept = new HashSet<string>();
         public string Unreadable;
         public bool KeptUnreadable;
@@ -92,11 +93,19 @@ static class BackupTests
         Kept = { "ko", "đh" },
     };
 
+    // An account no install has marked: the two switches unset.
+    static FakeStore Unmarked()
+    {
+        var s = new FakeStore { Unmarked = true };
+        s.Values.Clear();
+        return s;
+    }
+
     static FakeStore Other() => new FakeStore
     {
         Values =
         {
-            ["InputMethod"] = "telex + vni", ["FixTypos"] = 0, ["CapitalizeStartOfText"] = 1, ["Log"] = 1,
+            ["InputMethod"] = "telex + vni", ["FixTypos"] = 0, ["GuessDiacritics"] = 1, ["CapitalizeStartOfText"] = 1, ["Log"] = 1,
             ["Table"] = new[] { "hn\tHà Nội" }, ["Elsewhere"] = "mine",
         },
         Kept = { "dc", "old" },
@@ -125,16 +134,17 @@ static class BackupTests
         var there = Other();
         var changes = Restore(there, Read(file));
         check(there.Values["InputMethod"] as string == "VNI" && there.Values["ModernStyle"] is int and 0, "settings restored");
-        check(!there.Values.ContainsKey("FixTypos"), "a setting never changed goes back to never changed");
+        check(!there.Values.ContainsKey("GuessDiacritics"), "a setting never changed goes back to never changed");
         // Written out all the same: a reader that knows only the earlier default takes a missing one as on.
         check(text.Contains("\"FixTypos\": \"0\"") && text.Contains("\"ChatShorthand\": \"0\""), "the file says they are off");
         // An account no install has marked still has them on.
-        var unmarked = Encoding.UTF8.GetString(File(new FakeStore { Unmarked = true }));
+        var unmarked = Encoding.UTF8.GetString(File(Unmarked()));
         check(unmarked.Contains("\"FixTypos\": \"1\"") && unmarked.Contains("\"ChatShorthand\": \"1\""), "an unmarked account says they are on");
-        var odd = Encoding.UTF8.GetString(File(new FakeStore { Unmarked = true, Values = { ["FixTypos"] = 2 } }));
+        var oddStore = Unmarked(); oddStore.Values["FixTypos"] = 2;
+        var odd = Encoding.UTF8.GetString(File(oddStore));
         check(odd.Contains("\"FixTypos\": \"0\"") && odd.Contains("\"ChatShorthand\": \"1\""), "a value it does not offer is off there");
         // Off from a file stays off in an unmarked account, where unset is on.
-        var into = new FakeStore { Unmarked = true };
+        var into = Unmarked();
         Restore(into, Read(file));
         check(into.Values.TryGetValue("FixTypos", out var fixOff) && fixOff is int and 0 && into.Values.TryGetValue("ChatShorthand", out var chatOff) && chatOff is int and 0, "off restored as off where unset is on");
         check(there.Values["Log"] is int and 1 && !text.Contains("\"Log\""), "the log level stays this machine's");
@@ -156,9 +166,7 @@ static class BackupTests
                 var one = new FakeStore { Values = { [spec.Name] = spec.Dword ? int.Parse(value) : (object)value } };
                 var to = new FakeStore();
                 Restore(to, Read(File(one)));
-                // Off is written out for these, and unset is the same off.
-                var same = Backup.SpelledOut.Contains(spec.Name) && value == spec.Default ? new FakeStore().Text() : one.Text();
-                check(to.Text() == same, $"{spec.Name} = {value}: {to.Text()}");
+                check(to.Text() == one.Text(), $"{spec.Name} = {value}: {to.Text()}");
             }
 
         // Something changed since the restore stays; the rest goes back.
@@ -300,6 +308,10 @@ static class BackupTests
         var big = new byte[Backup.MaxBytes + 1];
         try { Read(big); check(false, "too big"); }
         catch (BackupFileException) { }
+
+        // Unset in a file from 1.3 or earlier meant on.
+        var legacy = ReadText(Windows("\"settings\":{\"FixTypos\":null,\"ChatShorthand\":null,\"GuessDiacritics\":null}"));
+        check(legacy.Settings["FixTypos"] == "1" && legacy.Settings["ChatShorthand"] == "1" && legacy.Settings["GuessDiacritics"] == null, "unset in an earlier file is on");
 
         // Parts the file lacks stay; entries this version cannot use are counted.
         there = Other();

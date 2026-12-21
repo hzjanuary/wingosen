@@ -126,27 +126,28 @@ $OldRouteSettings = [ordered]@{
     ConsoleProcs = 'alacritty.exe'
 }
 
-# Settings whose default went from on to off in settings version 1. Users of
-# earlier releases keep them on: install writes 1 where they left them unset.
+# Settings whose default went from on to off in settings version 1. Install
+# writes them out where unset: 1 for users of earlier releases, who keep them
+# on, 0 for others. Never left unset, an app still running an earlier input
+# method reads what the window shows.
 $DefaultOffSettings = @('ChatShorthand', 'FixTypos')
 $SettingsVersion = 1
 
 # A user of an earlier release has the hotkeys every install since Ctrl+Shift
-# moved to Windows saved, or, after an uninstall, values in the settings key.
+# moved to Windows saved, or, after an uninstall, values in the settings key
+# or a macro table.
 # The key alone tells nothing: a running Ngo Sen program can make it empty.
 # Run after Move-OldSettings and before this install writes the key.
 function Update-SettingsVersion {
     $key = Get-Item $SettingsKey -ErrorAction SilentlyContinue
     # @($null) counts one: no key must not count as values.
-    $had = (Test-Path $SavedHotkeysKey) -or ($key -and $key.ValueCount -gt 0)
+    $had = (Test-Path $SavedHotkeysKey) -or ($key -and $key.ValueCount -gt 0) -or (Test-Path "$SettingsKey\Macros")
     if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
     $item = Get-ItemProperty $SettingsKey
     $from = if ($item.PSObject.Properties['SettingsVersion']) { [int]$item.SettingsVersion } else { 0 }
     if ($from -ge $SettingsVersion) { return }
-    if ($had -and $from -lt 1) {
-        foreach ($name in $DefaultOffSettings) {
-            if (-not $item.PSObject.Properties[$name]) { Set-ItemProperty $SettingsKey $name 1 -Type DWord }
-        }
+    foreach ($name in $DefaultOffSettings) {
+        if (-not $item.PSObject.Properties[$name]) { Set-ItemProperty $SettingsKey $name ([int][bool]$had) -Type DWord }
     }
     Set-ItemProperty $SettingsKey 'SettingsVersion' $SettingsVersion -Type DWord
 }

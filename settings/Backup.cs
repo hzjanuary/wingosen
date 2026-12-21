@@ -155,10 +155,11 @@ namespace NgoSen.Settings
             return data;
         }
 
-        /// Written out even when unset: their default went from on to off, and
-        /// a reader that knows only the earlier default (Linux 1.20.0, Windows
-        /// 1.3) takes a missing value as on. Read back here, the default is
-        /// unset again.
+        /// Their default went from on to off. Install writes them out, and a
+        /// backup and a restore always do: a reader that knows only the earlier
+        /// default (Linux 1.20.0, Windows 1.3, an input method still loaded)
+        /// takes a missing value as on. Unset in a file, they come from 1.3 or
+        /// earlier, where that meant on.
         internal static readonly string[] SpelledOut = { "ChatShorthand", "FixTypos" };
 
         /// The value as the input method takes it, null when it would use the default.
@@ -316,7 +317,7 @@ namespace NgoSen.Settings
                     var spec = Covered(specs).FirstOrDefault(s => s.Name == e.Name.LocalName);
                     var value = spec == null || Type(e) == "null" ? null : Known(spec, Scalar(e));
                     if (spec == null || value == null && Type(e) != "null") data.Skipped++;
-                    else data.Settings[spec.Name] = SpelledOut.Contains(spec.Name) && value == spec.Default ? null : value;
+                    else data.Settings[spec.Name] = value == null && SpelledOut.Contains(spec.Name) ? "1" : value;
                 }
             }
             if (Items(part, "macros") is List<XElement> macros)
@@ -512,8 +513,6 @@ namespace NgoSen.Settings
                 foreach (var spec in Covered(specs))
                 {
                     if (!data.Settings.TryGetValue(spec.Name, out var value)) continue;
-                    // Unset is on there for these, in an account install has not marked.
-                    if (value == null && SpelledOut.Contains(spec.Name) && !(store.Read("SettingsVersion") is int)) value = spec.Default;
                     var change = Change(spec.Name, value == null ? null : spec.Dword ? int.Parse(value) : (object)value);
                     if (spec.Name == Capitals) Want(change, Change(OldLineStart, null, Capitals));
                     else Want(change);

@@ -122,7 +122,7 @@ static class LinuxBackupTests
         foreach (var key in new[] { "{\"0\":\"Control+Shift+F6\"}", "{\"0\":\"Control+Shift+F9\",\"1\":\"Control+Alt+F9\"}", "{\"0\":{}}" })
             check(Config("\"W2U\":\"Disabled\",\"ConvertKey\":" + key) is var d && d.Skipped == 1 && !d.Settings.ContainsKey("ConvertHotkey"), "convert key " + key);
         data = Config("\"GuessDiacritics\":\"False\",\"CapitalizeStartOfText\":\"True\",\"AutoCapitalizeAfterPunctuation\":\"False\"");
-        check(data.Settings["FixTypos"] == null && data.Settings["GuessDiacritics"] == null && data.Settings["AutoCapitalizeAfterPunctuation"] == "1", "an older file");
+        check(data.Settings["FixTypos"] == "0" && data.Settings["GuessDiacritics"] == null && data.Settings["AutoCapitalizeAfterPunctuation"] == "1", "an older file");
         check(Config("\"GuessDiacritics\":\"True\",\"FixTypos\":\"False\"").Settings["GuessDiacritics"] == "1", "a newer one");
 
         check(Config("\"KeepAfter\":\"Three times\"").Settings["KeepAfter"] == "3" && Config("\"KeepAfter\":\"Two times\"").Settings["KeepAfter"] == null
