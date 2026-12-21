@@ -133,7 +133,8 @@ $SettingsVersion = 1
 
 # A user of an earlier release has the hotkeys every install since Ctrl+Shift
 # moved to Windows saved, or, after an uninstall, values in the settings key.
-# The key alone tells nothing: a running Ngo Sen program can make it empty. Run after Move-OldSettings and before this install writes the key.
+# The key alone tells nothing: a running Ngo Sen program can make it empty.
+# Run after Move-OldSettings and before this install writes the key.
 function Update-SettingsVersion {
     $values = (Get-Item $SettingsKey -ErrorAction SilentlyContinue).Property
     $had = (Test-Path $SavedHotkeysKey) -or @($values).Count -gt 0
