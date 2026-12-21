@@ -135,20 +135,24 @@ $SettingsVersion = 1
 
 # A user of an earlier release has the hotkeys every install since Ctrl+Shift
 # moved to Windows saved, or, after an uninstall, values in the settings key
-# or a macro table.
-# The key alone tells nothing: a running Ngo Sen program can make it empty.
+# or a macro table. The key alone tells nothing: a running Ngo Sen program can
+# make it empty. The decision is recorded before the switches are written, so
+# an install stopped halfway decides the same when run again.
 # Run after Move-OldSettings and before this install writes the key.
 function Update-SettingsVersion {
     $key = Get-Item $SettingsKey -ErrorAction SilentlyContinue
-    # What this step writes is no evidence: an install stopped halfway
-    # through it must decide the same way when run again.
-    $ours = $DefaultOffSettings + 'SettingsVersion'
-    $values = if ($key) { @($key.GetValueNames() | Where-Object { $_ -and $ours -notcontains $_ }) } else { @() }
-    $had = (Test-Path $SavedHotkeysKey) -or $values.Count -gt 0 -or (Test-Path "$SettingsKey\Macros")
-    if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
+    $names = if ($key) { @($key.GetValueNames() | Where-Object { $_ }) } else { @() }
+    if ($names -contains 'SettingsVersion' -and [int]$key.GetValue('SettingsVersion') -ge $SettingsVersion) { return }
+    if ($names -contains 'SettingsEarlierUser') {
+        # Decided by an install stopped before it finished: what it wrote
+        # since is no evidence.
+        $had = [int]$key.GetValue('SettingsEarlierUser') -eq 1
+    } else {
+        $had = (Test-Path $SavedHotkeysKey) -or $names.Count -gt 0 -or (Test-Path "$SettingsKey\Macros")
+        if (-not $key) { New-Item $SettingsKey -Force | Out-Null }
+        Set-ItemProperty $SettingsKey 'SettingsEarlierUser' ([int]$had) -Type DWord
+    }
     $item = Get-ItemProperty $SettingsKey
-    $from = if ($item.PSObject.Properties['SettingsVersion']) { [int]$item.SettingsVersion } else { 0 }
-    if ($from -ge $SettingsVersion) { return }
     foreach ($name in $DefaultOffSettings) {
         if (-not $item.PSObject.Properties[$name]) { Set-ItemProperty $SettingsKey $name ([int][bool]$had) -Type DWord }
     }
