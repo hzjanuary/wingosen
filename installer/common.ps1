@@ -384,9 +384,12 @@ function Remove-OldFiles {
             Where-Object { $current -notcontains $_.FullName } |
             ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
     }
+    # With the copies an interrupted earlier install may have left beside them.
     foreach ($name in $DroppedFiles) {
-        $path = Join-Path $Dest $name
-        if (Test-Path -LiteralPath $path) { [void](Remove-FileOrLater $path) }
+        foreach ($file in $name, "$name.new", "$name.old") {
+            $path = Join-Path $Dest $file
+            if (Test-Path -LiteralPath $path) { [void](Remove-FileOrLater $path) }
+        }
     }
 }
 
@@ -1048,8 +1051,10 @@ function Remove-DiacriticsFiles {
         if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
     }
     foreach ($name in $DroppedFiles) {
-        $path = Join-Path $Dest $name
-        if ((Test-Path -LiteralPath $path) -and -not (Remove-FileOrLater $path)) { $left++ }
+        foreach ($file in $name, "$name.new", "$name.old") {
+            $path = Join-Path $Dest $file
+            if ((Test-Path -LiteralPath $path) -and -not (Remove-FileOrLater $path)) { $left++ }
+        }
     }
     $left
 }
