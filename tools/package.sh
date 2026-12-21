@@ -23,6 +23,8 @@ cp -r "$root/dist/settings" "$out/settings"
 # Installed and removed with the settings window, beside it.
 cp "$root/dist/ngosen-tray.exe" "$out/settings/"
 # Doan dau's table and lists, from the core at the pinned commit; the DLL maps the table.
+# The sayings list left the core; a reused package folder must not ship an old copy.
+rm -f "$out/diacritics.sayings" "$out/diacritics.sayings.license"
 # Copied inside the build container, from the checkout the DLLs were built with.
 docker run --rm --user "$(id -u):$(id -g)" -v "$root:/src" -w /src -v "$out:/out" \
   -v "$HOME/.cache/wingosen-cargo:/cargo-home" -e CARGO_HOME=/cargo-home wingosen-build:1 bash -c '
