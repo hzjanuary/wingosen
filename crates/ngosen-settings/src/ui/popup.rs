@@ -49,11 +49,12 @@ pub fn open_popup(
             return;
         };
         ReleaseDC(owner, dc);
-        let (w, h) = (w.max(at.right - at.left), item * items.len() as i32 + 2 * gap);
         let mut info: MONITORINFO = std::mem::zeroed();
         info.cbSize = size_of::<MONITORINFO>() as u32;
         GetMonitorInfoW(MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST), &mut info);
         let work = info.rcWork;
+        let seen = items.len().min(((work.bottom - work.top - 2 * gap) / item).max(1) as usize);
+        let (w, h) = (w.max(at.right - at.left), item * seen as i32 + 2 * gap);
         let y = if at.bottom + gap + h <= work.bottom { at.bottom + gap } else { (at.top - gap - h).max(work.top) };
         let x = at.left.min(work.right - w).max(work.left);
         let pop = CreateWindowExW(
@@ -72,7 +73,9 @@ pub fn open_popup(
         );
         // Windows 11 rounds it and draws the shadow; Windows 10 ignores this and keeps the class's shadow.
         DwmSetWindowAttribute(pop, 33, &3i32 as *const _ as _, 4);
-        with(|a| a.popup = Some(Popup { hwnd: pop, act, field, items, at: now, now }));
+        let mut p = Popup { hwnd: pop, act, field, items, at: now, now, top: 0, seen, turned: 0, drag: false };
+        p.show(now.unwrap_or(0));
+        with(|a| a.popup = Some(p));
         ShowWindow(pop, SW_SHOWNOACTIVATE);
     }
 }
@@ -81,6 +84,65 @@ pub fn close_popup() -> bool {
     let Some(Some(p)) = with(|a| a.popup.take()) else { return false };
     unsafe { DestroyWindow(p.hwnd) };
     true
+}
+
+/// Three rows a notch. While a list is open the wheel is its own: the page stays.
+pub fn popup_wheel(step: i32) -> bool {
+    let moved = with(|a| {
+        a.popup.as_mut().filter(|p| p.seen < p.items.len()).map(|p| {
+            p.turned += step * 3;
+            let rows = p.turned / WHEEL_DELTA as i32;
+            p.turned -= rows * WHEEL_DELTA as i32;
+            (p.hwnd, p.scroll((p.top as i32 - rows).max(0) as usize))
+        })
+    })
+    .flatten();
+    if let Some((pop, true)) = moved {
+        unsafe { InvalidateRect(pop, null(), 0) };
+    }
+    moved.is_some()
+}
+
+/// The strip at the right with the bar, and the bar in it, of a list longer than its window.
+fn popup_bar(p: &Popup, scale: f32, w: i32, h: i32) -> Option<(RECT, RECT)> {
+    (p.seen < p.items.len()).then(|| {
+        let px = |v: f32| (v * scale).round() as i32;
+        let area = RECT { left: w - px(12.0), top: px(4.0), right: w - px(4.0), bottom: h - px(4.0) };
+        (area, layout::thumb(area, p.items.len() as i32, p.top as i32, p.seen as i32, px(32.0)))
+    })
+}
+
+/// The bar follows the pointer while it is held.
+fn drag_bar(hwnd: HWND, x: i32, y: i32, press: bool) -> bool {
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    unsafe { GetClientRect(hwnd, &mut r) };
+    let held = with(|a| {
+        let scale = a.scale;
+        let p = a.popup.as_mut()?;
+        let (area, bar) = popup_bar(p, scale, r.right, r.bottom)?;
+        if press && x >= area.left {
+            p.drag = true;
+        }
+        if !p.drag {
+            return Some(false);
+        }
+        let (size, rows) = (bar.bottom - bar.top, (p.items.len() - p.seen) as i32);
+        let room = (area.bottom - area.top - size).max(1);
+        let to = (y - area.top - size / 2).clamp(0, room);
+        p.scroll(((to * rows + room / 2) / room) as usize);
+        Some(true)
+    })
+    .flatten()
+        == Some(true);
+    if held {
+        unsafe {
+            if press {
+                SetCapture(hwnd);
+            }
+            InvalidateRect(hwnd, null(), 0);
+        }
+    }
+    held
 }
 
 pub fn popup_choose(hwnd: HWND, n: usize) {
@@ -150,7 +212,8 @@ pub fn popup_key(hwnd: HWND, vk: u16) {
     let Some(to) = to else { return };
     with(|a| {
         if let Some(p) = &mut a.popup {
-            p.at = Some(to)
+            p.at = Some(to);
+            p.show(to);
         }
     });
     unsafe { InvalidateRect(pop, null(), 0) };
@@ -160,11 +223,12 @@ pub fn popup_key(hwnd: HWND, vk: u16) {
 }
 
 pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let y = (lp >> 16) as i16 as i32;
+    let (x, y) = (lp as i16 as i32, (lp >> 16) as i16 as i32);
     let row = |y: i32| {
         with(|a| {
+            let p = a.popup.as_ref()?;
             let (g, h) = ((4.0 * a.scale).round() as i32, (36.0 * a.scale).round() as i32);
-            (y >= g).then(|| ((y - g) / h) as usize).filter(|n| a.popup.as_ref().is_some_and(|p| *n < p.items.len()))
+            (y >= g).then(|| ((y - g) / h) as usize).filter(|n| *n < p.seen).map(|n| n + p.top)
         })
         .flatten()
     };
@@ -172,7 +236,22 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
         match msg {
             WM_MOUSEACTIVATE => MA_NOACTIVATE as _,
             WM_ERASEBKGND => 1,
+            WM_MOUSEWHEEL => {
+                popup_wheel((wp >> 16) as i16 as i32);
+                0
+            }
+            WM_LBUTTONDOWN => {
+                drag_bar(hwnd, x, y, true);
+                0
+            }
+            WM_CAPTURECHANGED => {
+                with(|a| a.popup.as_mut().map(|p| p.drag = false));
+                0
+            }
             WM_MOUSEMOVE => {
+                if drag_bar(hwnd, x, y, false) {
+                    return 0;
+                }
                 let to = row(y);
                 if to.is_some()
                     && with(|a| a.popup.as_mut().is_some_and(|p| std::mem::replace(&mut p.at, to) != to)) == Some(true)
@@ -182,7 +261,9 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                 0
             }
             WM_LBUTTONUP => {
-                if let Some(n) = row(y) {
+                if with(|a| a.popup.as_ref().is_some_and(|p| p.drag)) == Some(true) {
+                    ReleaseCapture();
+                } else if let Some(n) = row(y) {
                     popup_choose(GetWindow(hwnd, GW_OWNER), n);
                 }
                 0
@@ -199,9 +280,14 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                     let Some(mut c) = Canvas::new(dc, r.right, r.bottom) else { return };
                     c.fill(r, 0, k.field);
                     c.stroke(r, 0, px(1.0).max(1), if k.dark || a.hc { k.edge } else { k.hair });
-                    for (n, (s, _, enabled)) in p.items.iter().enumerate() {
-                        let top = px(4.0) + n as i32 * px(36.0);
-                        let row = RECT { left: px(4.0), top, right: r.right - px(4.0), bottom: top + px(36.0) };
+                    let bar = popup_bar(p, a.scale, r.right, r.bottom).map(|b| b.1);
+                    let right = r.right - if bar.is_some() { px(12.0) } else { 0 };
+                    if let Some(b) = bar {
+                        c.fill(b, px(4.0), k.edge);
+                    }
+                    for (n, (s, _, enabled)) in p.items.iter().enumerate().skip(p.top).take(p.seen) {
+                        let top = px(4.0) + (n - p.top) as i32 * px(36.0);
+                        let row = RECT { left: px(4.0), top, right: right - px(4.0), bottom: top + px(36.0) };
                         let on = p.at == Some(n) && *enabled;
                         if on {
                             c.fill(row, px(4.0), if a.hc { k.on } else { k.tint });
@@ -219,13 +305,13 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                             a.draw_choice_icon(&c, i, x, mid - px(10.0), px(20.0), ink);
                             x += px(28.0);
                         }
-                        c.line(s, a.fonts.body, ink, x, mid, r.right - px(24.0) - x);
+                        c.line(s, a.fonts.body, ink, x, mid, right - px(24.0) - x);
                         if p.now == Some(n) {
                             c.line(
                                 "\u{E73E}",
                                 a.fonts.icon,
                                 if a.hc { ink } else { k.accent },
-                                r.right - px(32.0),
+                                right - px(32.0),
                                 mid,
                                 px(24.0),
                             );

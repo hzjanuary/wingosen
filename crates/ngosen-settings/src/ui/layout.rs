@@ -654,7 +654,7 @@ pub fn push(id: Id) -> Act {
 }
 
 /// Where a scroll bar's thumb sits in `r`.
-fn thumb(r: RECT, all: i32, at: i32, seen: i32, least: i32) -> RECT {
+pub fn thumb(r: RECT, all: i32, at: i32, seen: i32, least: i32) -> RECT {
     let room = r.bottom - r.top;
     let size = (room * seen / all.max(1)).max(least).min(room);
     let top = r.top + (room - size) * at / (all - seen).max(1);
