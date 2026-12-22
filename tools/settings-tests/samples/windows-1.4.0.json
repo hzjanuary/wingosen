@@ -1,0 +1,63 @@
+{
+  "meta": {
+    "app": "ngosen",
+    "edition": "windows",
+    "version": 1,
+    "program": "1.2.0",
+    "made": "2026-12-20T09:05:07"
+  },
+  "windows": {
+    "settings": {
+      "InputMethod": "VNI",
+      "ModernStyle": "0",
+      "W2U": null,
+      "BracketTransform": null,
+      "ShortFinals": null,
+      "ShortOnsets": null,
+      "RawWordAfterSlash": null,
+      "AutoNonVnRestore": null,
+      "OutputCharset": null,
+      "EnableDictionary": null,
+      "DoubleSpaceToPeriod": null,
+      "DoubleHyphenToEmDash": null,
+      "AutoCapitalizeAfterPunctuation": "1",
+      "LockWordKey": null,
+      "TrayIcon": null,
+      "Macros": null,
+      "CapitalizeMacros": null,
+      "ChatShorthand": "0",
+      "GuessDiacritics": null,
+      "FixTypos": "0",
+      "LearnDiacritics": null,
+      "KeepAfter": null,
+      "ConvertFrom": null,
+      "ConvertTo": null,
+      "ConvertCase": null,
+      "ConvertStripDiacritics": null,
+      "ConvertHotkey": null,
+      "UpdateCheck": null
+    },
+    "macros": [
+      {
+        "key": "vn",
+        "text": "Việt Nam"
+      },
+      {
+        "key": "g.h",
+        "text": "GitHub \"\/\\\" \ud83d\ude00"
+      },
+      {
+        "key": ">=",
+        "text": "≥"
+      }
+    ],
+    "words": [
+      "khoai",
+      "đắk"
+    ],
+    "keptAbbreviations": [
+      "ko",
+      "đh"
+    ]
+  }
+}

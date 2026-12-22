@@ -35,6 +35,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ngosen-settings"
+version = "1.4.0"
+dependencies = [
+ "windows",
+ "windows-core",
+ "windows-sys",
+ "wingosen-typing",
+]
+
+[[package]]
 name = "ngosen-tray"
 version = "1.4.0"
 dependencies = [
@@ -268,6 +278,15 @@ name = "windows-strings"
 version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3301e29c2a308301e0e84fe4242684b1310864f3e15aba65b4ae41f1a44f7f95"
+dependencies = [
+ "windows-link",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
 dependencies = [
  "windows-link",
 ]

@@ -27,6 +27,8 @@ for t in "${targets[@]}"; do
     "$image" bash -c "set -e; cargo build --release -p wingosen-tsf --target $t; cp /build/$t/release/wingosen_tsf.dll /src/dist/wingosen-$t.dll
       # set -e skips a failure on the left of &&: steps are separate commands.
       # The tray program runs on 64-bit Windows only, like the installer.
-      if [ $t = x86_64-pc-windows-gnullvm ]; then cargo build --release -p ngosen-tray --target $t; cp /build/$t/release/ngosen-tray.exe /src/dist/; fi"
+      if [ $t = x86_64-pc-windows-gnullvm ]; then cargo build --release -p ngosen-tray --target $t; cp /build/$t/release/ngosen-tray.exe /src/dist/
+        # The settings window in Rust: built so it keeps building, not packaged yet.
+        cargo build --release -p ngosen-settings --target $t; cp /build/$t/release/ngosen-settings.exe /src/dist/; fi"
 done
 ls -l "$root/dist"

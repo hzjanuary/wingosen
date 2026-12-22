@@ -1,0 +1,1017 @@
+//! What each page holds, from top to bottom, for the settings as they are. ui::layout draws it;
+//! here it can be checked without Windows.
+
+use crate::machine::{self, Check};
+use crate::update::{self, Version};
+use crate::words::{count, lock_example, method_example};
+use crate::{chat, keys, macros, mine, savings};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub type Id = &'static str;
+
+/// The settings as shown, and what is open.
+#[derive(Default)]
+pub struct State {
+    pub values: BTreeMap<Id, &'static str>,
+    pub open: BTreeSet<Id>,
+    /// None while the tray program, which does the switching, is not there.
+    pub vietnamese: Option<bool>,
+    pub windows10: bool,
+    /// What is typed in the fields.
+    pub texts: BTreeMap<Id, String>,
+    /// The entries of the lists, and which of them the search shows.
+    pub entries: BTreeMap<Id, Vec<(String, String)>>,
+    pub shown: BTreeMap<Id, Vec<usize>>,
+    /// Why the learned words are not there; empty while they are being read.
+    pub learned_problem: Option<&'static str>,
+    /// Everything learned is being forgotten.
+    pub forgetting: bool,
+    /// The box to put what was learned in a backup; never saved.
+    pub with_learned: bool,
+    /// A backup is waiting for the learned words.
+    pub busy: bool,
+    /// The machine as last looked at; Windows is changing its keyboard list.
+    pub checks: Vec<Check>,
+    pub fixing: bool,
+    /// The line on the log folder, and whether there is one.
+    pub log_folder: String,
+    pub has_log_folder: bool,
+    /// How the last conversion went.
+    pub convert_status: String,
+    /// The installed version as the page says it, a newer release, and whether an administrator turned
+    /// the check for one off.
+    pub version: String,
+    pub update: Option<Version>,
+    pub update_off: bool,
+    /// The macro whose line is being changed.
+    pub editing: Option<String>,
+    /// A file's macros for keys the user has with another text, offered until the table changes.
+    pub offer: Vec<macros::Pair>,
+    /// The chat abbreviations kept as typed; None when that cannot be read.
+    pub kept: Option<BTreeSet<String>>,
+    /// Why what was pasted for a word was refused.
+    pub refused_paste: Option<&'static str>,
+}
+
+/// The switch of the keyboard in use: not a saved setting.
+pub const VIETNAMESE: Id = "vietnamese";
+
+impl State {
+    pub fn value(&self, id: &str) -> &'static str {
+        self.values.get(id).copied().unwrap_or("")
+    }
+    pub fn is_on(&self, id: &str) -> bool {
+        match id {
+            VIETNAMESE => self.vietnamese == Some(true),
+            "with-learned" => self.with_learned,
+            "UpdateCheck" => !self.update_off && self.value(id) == "1",
+            // 1, set by hand, logs events only.
+            "Log" => self.value(id) != "0",
+            _ => self.value(id) == "1",
+        }
+    }
+    /// Which of its choices a setting is at.
+    pub fn picked(&self, id: &str) -> usize {
+        keys::spec(id).and_then(|s| s.values.iter().position(|v| *v == self.value(id))).unwrap_or(0)
+    }
+    pub fn enabled(&self, id: &str) -> bool {
+        match id {
+            VIETNAMESE => self.vietnamese.is_some(),
+            // Nothing learns while nothing guesses, and the count matters only while something learns.
+            "LearnDiacritics" => self.guesses(),
+            "KeepAfter" => self.guesses() && self.is_on("LearnDiacritics"),
+            "mine-add" => self.candidate().is_ok(),
+            "forget" => !self.forgetting,
+            "keyboard-add" | "keyboard-remove" => !self.fixing,
+            "UpdateCheck" => !self.update_off,
+            "copy-result" => !self.text("result").is_empty(),
+            "open-folder" => self.has_log_folder,
+            "backup-file" | "restore-file" | "with-learned" => !self.busy,
+            // The Microsoft layout types ư ơ on [ ] whatever the setting says.
+            "BracketTransform" => self.value("InputMethod") != "Microsoft layout",
+            "ShortFinals" | "ShortOnsets" => savings::has_short_typing(self.value("InputMethod")),
+            "macro-add" => self.edit().usable,
+            "export" => !self.entries("macros").is_empty(),
+            _ => true,
+        }
+    }
+    pub fn text(&self, id: &str) -> &str {
+        self.texts.get(id).map_or("", String::as_str)
+    }
+    pub fn entries(&self, list: &str) -> &[(String, String)] {
+        self.entries.get(list).map_or(&[], Vec::as_slice)
+    }
+    /// The entries a list shows, by their places.
+    pub fn shown(&self, list: &str) -> &[usize] {
+        self.shown.get(list).map_or(&[], Vec::as_slice)
+    }
+    pub fn mine(&self) -> Vec<String> {
+        self.entries("mine").iter().map(|e| e.0.clone()).collect()
+    }
+    /// What the two fields over the macro table hold now.
+    pub fn edit(&self) -> macros::Edit {
+        macros::edit(self.entries("macros"), self.editing.as_deref(), self.text("macro-key"), self.text("macro-text"))
+    }
+    pub fn is_kept(&self, key: &str) -> bool {
+        self.kept.as_ref().is_some_and(|k| k.contains(&key.to_lowercase()))
+    }
+    /// The macros a file for Unikey cannot hold.
+    pub fn left_out(&self) -> usize {
+        self.entries("macros").len() - macros::unikey_rows(self.entries("macros")).len()
+    }
+    pub fn candidate(&self) -> Result<String, String> {
+        mine::candidate(self.text("mine-word"), &self.mine())
+    }
+    /// Gives a list its entries.
+    pub fn fill(&mut self, list: Id, entries: Vec<(String, String)>) {
+        self.entries.insert(list, entries);
+        self.search(list);
+    }
+    /// Finds again what the list shows, after a change of it or of what is looked for.
+    pub fn search(&mut self, list: Id) {
+        if list == "macros" {
+            let found = macros::search(self.entries(list), self.text("macro-find"));
+            self.shown.insert(list, found);
+            return;
+        }
+        let wanted = if list == "learned" { mine::fold(self.text("find-word")) } else { String::new() };
+        let all = self.entries(list);
+        let found = (0..all.len()).filter(|&i| wanted.is_empty() || mine::fold(&all[i].0).contains(&wanted)).collect();
+        self.shown.insert(list, found);
+    }
+    fn guesses(&self) -> bool {
+        self.is_on("FixTypos") || self.is_on("GuessDiacritics")
+    }
+}
+
+/// What stands on the right of a row.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Side {
+    None,
+    Toggle(Id),
+    Choice(Id),
+    Keys(&'static str),
+    Push(Id, &'static str),
+    /// The page's main button.
+    Main(Id, &'static str),
+    /// A button, then a switch.
+    Both(Id, &'static str, Id),
+}
+
+pub enum Block {
+    Row {
+        label: &'static str,
+        help: String,
+        example: String,
+        side: Side,
+        boxed: bool,
+        line: bool,
+    },
+    Group {
+        id: Id,
+        label: &'static str,
+        help: String,
+        open: bool,
+    },
+    Field(Id),
+    /// A field and the button that takes what is in it.
+    Entry(Id, Id, &'static str),
+    List(Id),
+    /// A box to tick, its label and a line under it.
+    Check(Id, &'static str, &'static str),
+    /// A tinted box: a line made up here, what it means, and its button.
+    Card(String, String, Side),
+    /// One check of the machine.
+    Machine {
+        ok: bool,
+        title: &'static str,
+        detail: String,
+        side: Side,
+        line: bool,
+    },
+    /// Two choices with a button between that swaps them.
+    Swap([(Id, &'static str); 2]),
+    /// Two tall fields side by side, each under its name.
+    Pair(Id, Id),
+    /// Buttons in a row, the main one named; at the right edge or the left.
+    Buttons {
+        all: Vec<(Id, &'static str)>,
+        main: Option<Id>,
+        right: bool,
+    },
+    /// The icon beside the name, the version and what this is.
+    Mark(String),
+    Heading(&'static str),
+    /// The two fields of a macro, their button, and one to stop changing a line.
+    Macro {
+        title: String,
+        button: &'static str,
+        cancel: bool,
+    },
+    /// The search over the macro table, with the buttons for files.
+    MacroFind,
+    /// A line and the button it offers.
+    Offer(String, Id, &'static str),
+    /// A line in the weight of a label.
+    Line(String),
+    Note(String),
+    Gap(i32),
+}
+
+fn row(label: &'static str, help: &str, example: &str, side: Side) -> Block {
+    Block::Row { label, help: help.into(), example: example.into(), side, boxed: false, line: true }
+}
+
+impl Block {
+    /// The last row before a gap has no line under it.
+    fn last(mut self) -> Block {
+        if let Block::Row { line, .. } = &mut self {
+            *line = false;
+        }
+        self
+    }
+    fn boxed(mut self) -> Block {
+        if let Block::Row { boxed, line, .. } = &mut self {
+            (*boxed, *line) = (true, false);
+        }
+        self
+    }
+}
+
+/// The page, or the list opened from it.
+pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
+    match (sub, page) {
+        (None, 0) => typing(s),
+        (None, 1) => quick(s),
+        (None, 2) => advanced(s),
+        (None, 3) => convert(s),
+        (None, 4) => backup(),
+        (None, 5) => check(s),
+        (Some("learned"), _) => learned(s),
+        (Some(_), _) => my_words(s),
+        _ => about(s),
+    }
+}
+
+/// The page's stops for Tab, in order.
+#[cfg(test)]
+fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
+    let all = blocks.iter().flat_map(|b| match b {
+        Block::Row { side, .. } | Block::Card(_, _, side) | Block::Machine { side, .. } => match side {
+            Side::Toggle(id) | Side::Choice(id) | Side::Push(id, _) | Side::Main(id, _) => vec![*id],
+            Side::Both(id, _, toggle) => vec![*id, *toggle],
+            Side::None | Side::Keys(_) => vec![],
+        },
+        Block::Group { id, .. } | Block::Field(id) => vec![*id],
+        Block::List(id) if !s.shown(id).is_empty() => vec![*id],
+        Block::Entry(field, button, _) => vec![*field, *button],
+        Block::Macro { cancel, .. } => {
+            let all = ["macro-key", "macro-text", "macro-add", "macro-cancel"];
+            all[..if *cancel { 4 } else { 3 }].to_vec()
+        }
+        Block::Swap([(from, _), (to, _)]) => vec![*from, "swap", *to],
+        Block::Pair(a, b) => vec![*a, *b],
+        Block::Buttons { all, .. } => all.iter().map(|b| b.0).collect(),
+        Block::MacroFind => vec!["macro-find", "import", "export"],
+        Block::Offer(_, id, _) | Block::Check(id, ..) => vec![*id],
+        _ => vec![],
+    });
+    all.filter(|id| s.enabled(id)).collect()
+}
+
+fn typing(s: &State) -> Vec<Block> {
+    let on = if s.vietnamese.is_some() {
+        "Đổi như khi bấm biểu tượng V / E cạnh đồng hồ."
+    } else {
+        "Chương trình nền của Ngó Sen chưa chạy nên chưa đổi được ở đây. Đóng cửa sổ này rồi mở lại Ngó Sen từ menu Start."
+    };
+    let mut switch_keys = "Windows lo việc đổi này, nên phím dùng được trong mọi app. Win+Space cũng được.".to_string();
+    if s.windows10 {
+        // Windows 10 lists the keyboard under Vietnamese as its own entry beside Ngó Sen; Windows 11 hides it.
+        switch_keys += "\nTrên Windows 10, Win+Space có thể dừng ở mục “Vietnamese – US keyboard”, không có Ngó Sen. Ngó Sen tự đưa về ngay sau đó.";
+    }
+    let learn = if s.enabled("LearnDiacritics") {
+        "Để đoán và sửa đúng hơn, Ngó Sen lưu những chữ có dấu bạn gõ, ngay trên máy này. Không gửi đi đâu."
+    } else {
+        "Chỉ học khi bật Sửa chữ gõ sai ở trên, hoặc Đoán dấu ở trang Nâng cao."
+    };
+    vec![
+        row("Gõ tiếng Việt", on, "", Side::Toggle(VIETNAMESE)).boxed(),
+        Block::Gap(16),
+        row("Kiểu gõ", "", method_example(s.value("InputMethod")), Side::Choice("InputMethod")),
+        row("Phím đổi Anh / Việt", &switch_keys, "", Side::Keys("Ctrl+Shift")),
+        row("Gõ thử", "Ô này gõ bằng chính Ngó Sen đang chạy, với cài đặt đang chọn.", "", Side::None).last(),
+        Block::Field("try"),
+        row(
+            "Sửa chữ gõ sai",
+            "Sửa chữ gõ trượt phím. Gõ Telex thì sửa cả chữ trượt hai, ba phím: rhyws thành thứ. Thỉnh thoảng đổi cả chữ vốn đúng, như env thành ven: bấm Backspace ngay sau dấu cách thì trả lại chữ như đã gõ. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
+            "xem phmi → xem phim",
+            Side::Toggle("FixTypos"),
+        ),
+        row("Học từ chữ bạn gõ", learn, "", Side::Both("learned", "Xem chữ đã học", "LearnDiacritics")).last(),
+    ]
+}
+
+/// The groups of Nâng cao; the first is open when the window opens.
+pub const FIRST_GROUP: Id = "group-fix";
+
+fn advanced(s: &State) -> Vec<Block> {
+    let mut all = vec![];
+    let mut group = |id: Id, label, help: &str, rows: Vec<Block>| {
+        let open = s.open.contains(id);
+        all.push(Block::Group { id, label, help: help.into(), open });
+        if open {
+            all.extend(rows);
+            all.push(Block::Gap(20));
+        }
+    };
+    let keep = if s.enabled("KeepAfter") {
+        "Chữ Đoán dấu đã đổi mà bạn bấm Backspace trả lại đủ số lần này thì từ đó về sau giữ nguyên như gõ."
+    } else {
+        "Chỉ dùng khi bật Đoán dấu, và Học từ chữ bạn gõ ở trang Gõ chữ."
+    };
+    group(
+        FIRST_GROUP,
+        "Sửa chữ",
+        "Đoán dấu, tự khôi phục từ gõ sai, phím chốt chữ",
+        vec![
+            row(
+                "Thêm dấu cho chữ gõ không dấu (Đoán dấu)",
+                "Nó cũng đổi cả chữ bạn cố ý gõ không dấu, như mac, nên được tắt sẵn. Bấm Backspace ngay sau dấu cách thì trả lại chữ như đã gõ. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
+                "toi di hoc → toi đi học",
+                Side::Toggle("GuessDiacritics"),
+            ),
+            row("Giữ chữ như đã gõ khi trả về", keep, "", Side::Choice("KeepAfter")),
+            row(
+                "Tự khôi phục từ gõ sai",
+                "Chữ không phải tiếng Việt trả về đúng các phím đã gõ. Khi bật Đoán dấu, chữ tiếng Anh vẫn có thể được giữ theo câu dù tắt mục này.",
+                "windows → windows    rose → rose",
+                Side::Toggle("AutoNonVnRestore"),
+            ),
+            row(
+                "Phím chốt chữ",
+                "Nhấp riêng phím này: chữ đang gõ giữ y như đang thấy.",
+                &lock_example(s.value("InputMethod"), s.value("LockWordKey")),
+                Side::Choice("LockWordKey"),
+            )
+            .last(),
+        ],
+    );
+    // In the group's own line, so a legacy charset left on is seen while it is closed.
+    let style = if s.is_on("ModernStyle") { "mới" } else { "cũ" };
+    group(
+        "group-charset",
+        "Bảng mã và cách bỏ dấu",
+        &format!("Đang dùng {}, bỏ dấu kiểu {style}", s.value("OutputCharset")),
+        vec![
+            row(
+                "Bảng mã",
+                "Unicode cho mọi việc. Chỉ chọn TCVN3 (ABC) hay VNI Windows khi soạn văn bản dùng font cũ như .VnTime, VNI-Times: ở nơi khác chữ sẽ ra ký tự lạ. Cửa sổ dòng lệnh luôn gõ Unicode.",
+                "",
+                Side::Choice("OutputCharset"),
+            ),
+            row("Cách bỏ dấu", "Dấu nằm ở đâu khi chữ có hai nguyên âm.", "", Side::Choice("ModernStyle")).last(),
+        ],
+    );
+    group(
+        "group-mine",
+        "Chữ của tôi",
+        "Những chữ Ngó Sen luôn coi là đúng",
+        vec![
+            row(
+                "Dùng Chữ của tôi",
+                "Không sửa thành chữ khác, cũng không trả chữ có dấu về phím đã gõ.",
+                "",
+                Side::Both("mine", "Xem và thêm chữ", "EnableDictionary"),
+            )
+            .last(),
+        ],
+    );
+    group(
+        "group-dash",
+        "Dấu câu",
+        "Hai gạch nối ra gạch dài",
+        vec![
+            row(
+                "Hai gạch nối ra gạch dài",
+                "Trong cửa sổ dòng lệnh và ô địa chỉ, -- giữ nguyên.",
+                "a--b → a—b",
+                Side::Toggle("DoubleHyphenToEmDash"),
+            )
+            .last(),
+        ],
+    );
+    let icon = if s.value("TrayIcon") == "hidden" {
+        "Xem ENG/VIE của Windows để biết đang gõ tiếng gì. Mở cài đặt từ menu Start."
+    } else {
+        "Nằm cạnh đồng hồ, cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E)."
+    };
+    group(
+        "group-look",
+        "Giao diện",
+        "Biểu tượng trên thanh tác vụ",
+        vec![row("Biểu tượng trên thanh tác vụ", icon, "", Side::Choice("TrayIcon")).last()],
+    );
+    all
+}
+
+fn note(s: &str) -> Block {
+    Block::Note(s.into())
+}
+
+fn quick(s: &State) -> Vec<Block> {
+    let mut all = vec![];
+    let method = s.value("InputMethod");
+    let works = savings::has_short_typing(method);
+    if works {
+        let on = |name: &str| s.value(name) != "disabled";
+        let percent =
+            savings::percent(on("W2U"), on("BracketTransform"), s.is_on("ShortFinals"), s.is_on("ShortOnsets"));
+        all.push(Block::Note(format!("Đang bớt khoảng {percent}% số phím so với gõ đủ chữ.")));
+    }
+    let table = s.entries("macros");
+    let edit = s.edit();
+    all.extend([
+        Block::Heading("Gõ tắt"),
+        row("Gõ tắt", "Gõ chữ tắt rồi dấu cách hoặc dấu câu: ra cả cụm.", "", Side::Toggle("Macros")),
+        Block::Gap(16),
+        Block::Macro {
+            title: s.editing.as_ref().map_or("Thêm gõ tắt".into(), |key| format!("Sửa gõ tắt “{key}”")),
+            button: edit.button,
+            cancel: s.editing.is_some(),
+        },
+        Block::Note(edit.hint),
+        Block::Gap(12),
+        Block::MacroFind,
+    ]);
+    if !s.offer.is_empty() {
+        let keys = macros::some(&macros::keys(&s.offer));
+        all.push(Block::Offer(format!("Tệp ghi khác ở: {keys}."), "take-file", "Dùng chữ của tệp"));
+    }
+    all.push(if table.is_empty() {
+        note("Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp. Đang dùng UniKey? Nhập tệp gõ tắt của nó (ukmacro.txt).")
+    } else if s.shown("macros").is_empty() {
+        Block::Note(format!("Không có gõ tắt nào khớp “{}”.", s.text("macro-find").trim()))
+    } else {
+        Block::List("macros")
+    });
+    let open = s.open.contains("chat-list");
+    all.extend([
+        Block::Gap(12),
+        note("Gõ tắt không chạy trong ô tìm kiếm của Start và các app chạy cách ly: bảng được giữ riêng, các app đó không đọc được. Đừng lưu mật khẩu vào đây."),
+        row(
+            "Bung chữ viết tắt khi chat",
+            "Danh sách có sẵn. Bung bằng dấu cách thì xoá ngay sau đó sẽ ra lại chữ vừa gõ. Chữ nào muốn luôn để nguyên thì chọn trong danh sách. Không bung trong Terminal, kể cả terminal trong VS Code.",
+            "ko → không    dc → được",
+            Side::Both("chat-view", if open { "Ẩn danh sách" } else { "Xem danh sách" }, "ChatShorthand"),
+        ),
+        Block::Gap(12),
+        Block::Note(kept_line(s)),
+    ]);
+    if open {
+        all.push(Block::List("chat"));
+    }
+    let layout = method == "Microsoft layout";
+    let brackets = if layout {
+        "Kiểu Microsoft tự gõ [ ] ra ư ơ."
+    } else {
+        "{ } ra Ơ Ư. Cần gõ dấu ngoặc thì chọn Không."
+    };
+    let vni = method == "VNI";
+    let short = |help: String| {
+        if works {
+            help
+        } else {
+            "Chưa có tác dụng: chọn Telex hoặc VNI trong Kiểu gõ ở trang Gõ chữ.".into()
+        }
+    };
+    let finals = short(format!(
+        "Cuối chữ, g thay ng, h thay nh, k thay ch. Gõ đủ chữ vẫn ra đúng. {}",
+        if vni {
+            "Vài từ tiếng Anh và mã cũng đổi theo: log ra long, log2 ra lòng."
+        } else {
+            "Vài từ tiếng Anh cũng đổi theo: log ra long."
+        }
+    ));
+    let onsets = short(format!(
+        "Đầu chữ, z thay đ, f thay ph, j thay gi, q thay qu. zalo, facebook vẫn giữ nguyên, nhưng {}",
+        if vni { "fan1 ra phán." } else { "fair ra phải." }
+    ));
+    all.extend([
+        Block::Heading("Bớt phím"),
+        row("Gõ w ra ư", "Với Telex, uw luôn ra ư dù chọn gì.", "", Side::Choice("W2U")),
+        row("Gõ [ ] ra ơ ư", brackets, "", Side::Choice("BracketTransform")),
+        row(
+            "Âm cuối một phím",
+            &finals,
+            if vni { "kho6g → không    ah → anh" } else { "khoog → không    ah → anh" },
+            Side::Toggle("ShortFinals"),
+        ),
+        row(
+            "Phụ âm đầu một phím",
+            &onsets,
+            if vni { "zi → đi    fai3 → phải" } else { "zi → đi    jos → gió" },
+            Side::Toggle("ShortOnsets"),
+        ),
+        row("Hai dấu cách ra dấu chấm", "Gõ hai dấu cách liền nhau để kết câu.", "xong␣␣ → xong. ", Side::Toggle("DoubleSpaceToPeriod")),
+        row(
+            "Tự viết hoa đầu câu và đầu dòng",
+            "Chữ đầu tiên sau . ! ? và dấu cách, sau Enter, hoặc ở đầu ô trống tự viết hoa. Đầu ô chỉ ở ô cho đọc được chữ.",
+            "xong. roi → xong. Roi",
+            Side::Toggle(keys::CAPITALS),
+        )
+        .last(),
+    ]);
+    all
+}
+
+fn backup() -> Vec<Block> {
+    vec![
+        row(
+            "Sao lưu ra tệp",
+            "Mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên. Ai có tệp cũng đọc được: đừng đưa người khác nếu gõ tắt có địa chỉ hay số tài khoản.",
+            "",
+            Side::Main("backup-file", "Sao lưu…"),
+        )
+        .last(),
+        Block::Check(
+            "with-learned",
+            "Kèm chữ đã học",
+            "Chữ đã học có thể cho thấy câu bạn từng gõ. Chỉ kèm khi tệp dành cho chính bạn.",
+        ),
+        row(
+            "Khôi phục từ tệp",
+            "Cài đặt và các bảng trong tệp thay cho những gì đang dùng. Dùng ngay, hoàn tác được. Phím chuyển Anh/Việt là của Windows nên không có trong tệp. Nhận cả tệp của Ngó Sen trên Linux.",
+            "",
+            Side::Push("restore-file", "Khôi phục…"),
+        )
+        .last(),
+    ]
+}
+
+fn convert(s: &State) -> Vec<Block> {
+    vec![
+        row(
+            "Bảng mã",
+            "Chữ gõ bằng font .VnTime hay VNI-Times dùng bảng mã cũ. Chọn bảng mã gốc của chữ.",
+            "",
+            Side::None,
+        )
+        .last(),
+        Block::Swap([("ConvertFrom", "Từ bảng mã"), ("ConvertTo", "Sang bảng mã")]),
+        row("Chữ hoa, chữ thường", "", "", Side::Choice("ConvertCase")),
+        row("Bỏ dấu", "", "Tiếng Việt → Tieng Viet", Side::Toggle("ConvertStripDiacritics")),
+        Block::Gap(16),
+        Block::Pair("source", "result"),
+        Block::Note(s.convert_status.clone()),
+        Block::Buttons {
+            all: vec![("paste", "Dán"), ("clear", "Xoá"), ("copy-result", "Chép kết quả")],
+            main: Some("copy-result"),
+            right: true,
+        },
+        Block::Heading("Chuyển mã ngay trong app"),
+        row(
+            "Phím chuyển mã",
+            "Chọn chữ trong app rồi bấm phím này: Ngó Sen đổi đoạn đó theo bảng mã ở trên. Ctrl+Z trả lại chữ cũ. Thứ bạn đã chép vẫn còn trong clipboard.",
+            "",
+            Side::Choice("ConvertHotkey"),
+        )
+        .last(),
+        note(
+            "Trong Word, chữ nào đậm, nghiêng, màu gì vẫn giữ nguyên. Ở app khác, đoạn có nhiều kiểu chữ sẽ thành một kiểu, theo chữ đầu đoạn: nên chọn từng đoạn cùng kiểu, như chuyển tiêu đề riêng, thân bài riêng.",
+        ),
+    ]
+}
+
+fn about(s: &State) -> Vec<Block> {
+    let mut all = vec![Block::Mark(s.version.clone())];
+    if let Some(v) = s.update.filter(|_| s.is_on("UpdateCheck")) {
+        all.extend([
+            Block::Card(
+                format!("Đã có Ngó Sen {}", update::text(v)),
+                "Cài đè lên bản đang dùng, cài đặt của bạn vẫn giữ nguyên.".into(),
+                Side::Main("download", "Tải về"),
+            ),
+            Block::Gap(8),
+        ]);
+    }
+    let check = if s.update_off {
+        "Quản trị viên đã tắt việc này cho máy này."
+    } else {
+        "Mỗi ngày Ngó Sen hỏi GitHub một lần xem có bản mới không. GitHub chỉ thấy địa chỉ IP, như khi bạn mở trang đó bằng trình duyệt. Không gửi chữ bạn gõ."
+    };
+    all.extend([
+        row("Website", "ngosen.github.io: hướng dẫn và bản mới.", "", Side::Push("website", "Mở website")),
+        row("Báo khi có bản mới", check, "", Side::Toggle("UpdateCheck")),
+        row(
+            "Báo lỗi hoặc góp ý",
+            "Nhắn Ngó Sen qua Messenger hoặc báo trên GitHub. Chép thông tin máy rồi dán kèm để tìm lỗi nhanh hơn.",
+            "",
+            Side::None,
+        )
+        .last(),
+        Block::Buttons {
+            all: vec![
+                ("copy-info", "Chép thông tin máy"),
+                ("messenger", "Mở Messenger"),
+                ("github", "Báo lỗi trên GitHub"),
+            ],
+            main: None,
+            right: false,
+        },
+        Block::Heading("Ghi công"),
+        Block::Gap(14),
+        note("Lõi gõ ngosen-bamboo của Ngó Sen trên Linux (LGPL-2.1), dựa trên bamboo-core (MIT)."),
+        note("Ngó Sen phát hành theo giấy phép GNU GPL phiên bản 3."),
+    ]);
+    all
+}
+
+fn check(s: &State) -> Vec<Block> {
+    let (title, help) = machine::summary(&s.checks);
+    let mut all = vec![Block::Card(title, help.into(), Side::Push("recheck", "Kiểm tra lại")), Block::Gap(8)];
+    all.extend(s.checks.iter().enumerate().map(|(n, c)| Block::Machine {
+        ok: c.ok,
+        title: c.title,
+        detail: c.detail.clone(),
+        side: match (c.addable, c.removable.is_empty()) {
+            (true, _) => Side::Push("keyboard-add", if s.fixing { "Đang thêm…" } else { "Thêm lại" }),
+            (_, false) => Side::Push("keyboard-remove", if s.fixing { "Đang gỡ…" } else { "Gỡ giúp tôi" }),
+            _ => Side::None,
+        },
+        line: n + 1 < s.checks.len(),
+    }));
+    let log = if s.value("Log") == "1" {
+        "Đang ghi sự kiện, chưa ghi từng phím. Tắt rồi bật lại để ghi cả từng phím."
+    } else {
+        "Ghi liên tục vào tệp việc bộ gõ làm ở từng phím, cho lỗi cần theo dõi lâu; thường chỉ cần Lưu nhật ký gõ ở trên. Không ghi chữ đã gõ. Bật lên là bắt đầu nhật ký mới; gửi xong thì tắt."
+    };
+    all.extend([
+        Block::Heading("Gửi lỗi"),
+        row(
+            "Lưu nhật ký gõ",
+            "Ngay sau khi gõ bị lỗi, chọn Lưu nhật ký gõ trong menu Ngó Sen (biểu tượng cạnh đồng hồ hoặc nút V) rồi gửi tệp đó. Tệp ghi việc bộ gõ làm trong khoảng nửa phút vừa qua, không có chữ đã gõ.",
+            "",
+            Side::Push("save-log", "Lưu nhật ký gõ"),
+        ),
+        row("Ghi nhật ký", log, "", Side::Toggle("Log")),
+        row("Thư mục nhật ký", &s.log_folder, "", Side::Push("open-folder", "Mở thư mục")),
+        row(
+            "Thông tin máy",
+            "Phiên bản Windows và Ngó Sen, các cài đặt, kết quả kiểm tra ở trên và cách bộ gõ thấy ô gõ của từng app. Không có chữ đã gõ, không có nội dung gõ tắt.",
+            "",
+            Side::Main("copy-info", "Chép thông tin máy"),
+        )
+        .last(),
+    ]);
+    all
+}
+
+fn kept_line(s: &State) -> String {
+    let Some(kept) = &s.kept else {
+        return "Không đọc được chữ nào đang để nguyên: tệp đang bận hoặc không mở được.".into();
+    };
+    let all: Vec<String> = chat::entries(kept).into_iter().map(|e| e.0).take_while(|k| s.is_kept(k)).collect();
+    if all.is_empty() {
+        "Chưa có chữ nào để nguyên.".into()
+    } else {
+        format!("Đang để nguyên: {}.", all.join(", "))
+    }
+}
+
+fn learned(s: &State) -> Vec<Block> {
+    let words = s.entries.get("learned").map(Vec::len);
+    let line = match (s.learned_problem, words) {
+        (Some(problem), _) => problem.into(),
+        (None, None) => "Đang đọc…".into(),
+        (None, Some(0)) => "Chưa học chữ mới nào.".into(),
+        (None, Some(n)) => format!("Đã học {} chữ mới.", count(n)),
+    };
+    let mut all = vec![
+        note(
+            "Chữ không có trong bảng đoán mà bạn hay gõ, như tên riêng. Ngó Sen học nhầm chữ nào thì bấm Quên chữ đó.",
+        ),
+        Block::Gap(8),
+        Block::Line(line),
+    ];
+    if words.unwrap_or(0) > 0 {
+        all.extend([Block::Gap(6), Block::Field("find-word")]);
+        all.push(if s.shown("learned").is_empty() {
+            note("Không có chữ nào khớp.")
+        } else {
+            Block::List("learned")
+        });
+    }
+    all.push(row(
+        "Những gì Đoán dấu đã học",
+        "Quên hết thì Đoán dấu chỉ đoán theo bảng, như trên máy mới cài.",
+        "",
+        Side::Push("forget", "Quên hết…"),
+    ));
+    let open = s.open.contains("group-how");
+    all.push(Block::Group {
+        id: "group-how",
+        label: "Học thế nào, lưu ở đâu",
+        help: "Học gì, không học ở đâu, và lưu trong tệp nào".into(),
+        open,
+    });
+    if open {
+        all.push(Block::Gap(14));
+        all.extend([
+            "Học những chữ có dấu đã vào ô: chữ bạn tự gõ có dấu, chữ Đoán dấu thêm dấu mà bạn để yên, và chữ bạn bấm Backspace trả lại như đã gõ đủ số lần đã chọn. Chữ bạn hay gõ không dấu và để yên cũng được học, để Đoán dấu thôi thêm dấu vào nó. Không học chữ bung ra từ gõ tắt.",
+            "Lưu các cụm 1, 2 và 3 chữ liền nhau kèm số lần gặp, cả chỗ bắt đầu và kết thúc một đoạn gõ. Ghép các cụm lại có thể đọc ra những câu ngắn bạn đã gõ.",
+            "Học khi một đoạn gõ kết thúc: bạn rời ô, bấm chuột, nhấn Enter, hoặc gõ một đoạn rất dài. Chữ gõ rồi xoá bằng Backspace vẫn có thể đã được học.",
+            "Không học trong ô mật khẩu; trong VS Code và các trình soạn làm từ VS Code (Cursor, Windsurf, Antigravity…), nơi bạn gõ tên biến và lệnh; trong app chạy cách ly như ô tìm kiếm của Start; và ở những app chưa đoán và sửa chữ được. Không học khi tắt cả Đoán dấu lẫn Sửa chữ gõ sai, hoặc khi tắt học; tắt học có hiệu lực ngay. Tắt học thì những gì đã học vẫn được dùng; muốn bỏ thì bấm Quên hết.",
+            r"Lưu ở %LOCALAPPDATA%\NgoSen\learned-diacritics và vài tệp đi kèm, dạng văn bản thường, trong thư mục riêng của tài khoản Windows của bạn. Ghi khi bạn chuyển sang app khác, khi đóng app, và 5 phút một lần khi đang gõ. Không gửi đi đâu. Gỡ Ngó Sen thì các tệp này bị xoá.",
+            "Chữ viết tắt khi chat không được học. Những chữ bạn chọn để nguyên ở trang Gõ nhanh vẫn giữ khi bấm Quên hết.",
+        ].map(note));
+    }
+    all
+}
+
+fn my_words(s: &State) -> Vec<Block> {
+    let mut all = vec![
+        note("Ngó Sen coi những chữ này là đúng: không sửa thành chữ khác, cũng không trả chữ có dấu về phím đã gõ."),
+        note(
+            "Ô thêm chữ cũng gõ bằng Ngó Sen: chữ có dấu bị trả về phím đã gõ thì nhấp phím chốt chữ (mặc định Ctrl) để giữ dấu rồi bấm Thêm, hoặc dán chữ vào.",
+        ),
+        Block::Gap(8),
+        Block::Entry("mine-word", "mine-add", "Thêm"),
+    ];
+    let hint = s.refused_paste.map(String::from).unwrap_or_else(|| s.candidate().err().unwrap_or_default());
+    if !hint.is_empty() {
+        all.push(Block::Note(hint));
+    }
+    // Why the words do less than the page promises, if they do.
+    if !s.is_on("EnableDictionary") {
+        if !s.entries("mine").is_empty() {
+            all.push(note("“Chữ của tôi” đang tắt ở trang Nâng cao nên những chữ bên dưới chưa có tác dụng."));
+        }
+    } else if !s.is_on("AutoNonVnRestore") {
+        all.push(note("“Tự khôi phục từ gõ sai” đang tắt: danh sách này chỉ còn dùng khi đoán và sửa chữ."));
+    }
+    if !s.entries("mine").is_empty() {
+        all.extend([Block::Gap(8), Block::List("mine")]);
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::words::choices;
+
+    fn defaults() -> State {
+        State {
+            values: keys::ALL.iter().map(|s| (s.name, s.default)).collect(),
+            open: [FIRST_GROUP].into(),
+            vietnamese: Some(true),
+            ..State::default()
+        }
+    }
+    fn help(blocks: &[Block], name: &str) -> String {
+        blocks
+            .iter()
+            .find_map(|b| match b {
+                Block::Row { label, help, .. } | Block::Group { label, help, .. } if *label == name => {
+                    Some(help.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {name}"))
+    }
+
+    #[test]
+    fn tab_goes_down_the_page_past_what_is_off() {
+        let mut s = defaults();
+        assert_eq!(stops(&s, &page(&s, 0, None)), [VIETNAMESE, "InputMethod", "try", "FixTypos", "learned"]);
+        s.values.insert("FixTypos", "1");
+        assert_eq!(
+            stops(&s, &page(&s, 0, None)),
+            [VIETNAMESE, "InputMethod", "try", "FixTypos", "learned", "LearnDiacritics"]
+        );
+        s.vietnamese = None;
+        assert_eq!(stops(&s, &page(&s, 0, None))[0], "InputMethod");
+    }
+
+    #[test]
+    fn a_closed_group_is_one_stop() {
+        let mut s = defaults();
+        s.open.clear();
+        let groups = [FIRST_GROUP, "group-charset", "group-mine", "group-dash", "group-look"];
+        assert_eq!(stops(&s, &page(&s, 2, None)), groups);
+        s.open.extend(groups);
+        s.values.insert("GuessDiacritics", "1");
+        assert_eq!(
+            stops(&s, &page(&s, 2, None)),
+            [
+                FIRST_GROUP,
+                "GuessDiacritics",
+                "KeepAfter",
+                "AutoNonVnRestore",
+                "LockWordKey",
+                "group-charset",
+                "OutputCharset",
+                "ModernStyle",
+                "group-mine",
+                "mine",
+                "EnableDictionary",
+                "group-dash",
+                "DoubleHyphenToEmDash",
+                "group-look",
+                "TrayIcon",
+            ]
+        );
+    }
+
+    #[test]
+    fn lines_say_why_a_setting_is_off() {
+        let mut s = defaults();
+        assert!(help(&page(&s, 0, None), "Học từ chữ bạn gõ").starts_with("Chỉ học khi"));
+        assert!(help(&page(&s, 2, None), "Giữ chữ như đã gõ khi trả về").starts_with("Chỉ dùng khi"));
+        s.values.insert("GuessDiacritics", "1");
+        assert!(help(&page(&s, 0, None), "Học từ chữ bạn gõ").starts_with("Để đoán"));
+        assert!(help(&page(&s, 2, None), "Giữ chữ như đã gõ khi trả về").starts_with("Chữ Đoán dấu"));
+        s.values.insert("LearnDiacritics", "0");
+        assert!(help(&page(&s, 2, None), "Giữ chữ như đã gõ khi trả về").starts_with("Chỉ dùng khi"));
+        s.vietnamese = None;
+        assert!(help(&page(&s, 0, None), "Gõ tiếng Việt").contains("chưa chạy"));
+    }
+
+    fn words(list: &[&str]) -> Vec<(String, String)> {
+        list.iter().map(|w| (w.to_string(), String::new())).collect()
+    }
+    fn texts(blocks: &[Block]) -> String {
+        blocks
+            .iter()
+            .filter_map(|b| if let Block::Note(t) | Block::Line(t) = b { Some(t.as_str()) } else { None })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn learned_words_come_with_their_search() {
+        let mut s = defaults();
+        let page_ = |s: &State| page(s, 0, Some("learned"));
+        assert!(texts(&page_(&s)).contains("Đang đọc…"));
+        s.learned_problem = Some("Chưa đọc được.");
+        assert!(texts(&page_(&s)).contains("Chưa đọc được."));
+        s.learned_problem = None;
+        s.fill("learned", vec![]);
+        assert_eq!(stops(&s, &page_(&s)), ["forget", "group-how"]);
+        s.fill("learned", words(&["Đắk", "tuỷ", "roé"]));
+        assert_eq!(stops(&s, &page_(&s)), ["find-word", "learned", "forget", "group-how"]);
+        s.texts.insert("find-word", "tủy".into());
+        s.search("learned");
+        assert_eq!(s.shown("learned"), [1]);
+        s.texts.insert("find-word", "xyz".into());
+        s.search("learned");
+        assert!(texts(&page_(&s)).contains("Không có chữ nào khớp."));
+        s.forgetting = true;
+        assert_eq!(stops(&s, &page_(&s)), ["find-word", "group-how"]);
+    }
+
+    #[test]
+    fn the_quick_page_follows_the_input_method_and_the_table() {
+        let mut s = defaults();
+        s.kept = Some(BTreeSet::new());
+        let page_ = |s: &State| page(s, 1, None);
+        assert!(texts(&page_(&s)).contains("Đang bớt khoảng") && texts(&page_(&s)).contains("Chưa có gõ tắt nào"));
+        let first = ["Macros", "macro-key", "macro-text", "macro-find", "import", "chat-view", "ChatShorthand", "W2U"];
+        assert_eq!(stops(&s, &page_(&s))[..8], first);
+        s.fill("macros", vec![("vn".into(), "Việt Nam".into())]);
+        s.texts.extend([("macro-key", "hn".to_string()), ("macro-text", "Hà Nội".into())]);
+        s.offer = vec![("vn".into(), "Viet Nam".into())];
+        s.editing = Some("vn".into());
+        assert_eq!(
+            stops(&s, &page_(&s))[1..9],
+            ["macro-key", "macro-text", "macro-add", "macro-cancel", "macro-find", "import", "export", "take-file"]
+        );
+        s.texts.insert("macro-find", "xyz".into());
+        s.search("macros");
+        assert!(texts(&page_(&s)).contains("khớp “xyz”"));
+        s.values.insert("InputMethod", "Microsoft layout");
+        let off = stops(&s, &page_(&s));
+        assert!(!["BracketTransform", "ShortFinals", "ShortOnsets"].iter().any(|id| off.contains(id)));
+        assert!(
+            help(&page_(&s), "Âm cuối một phím").starts_with("Chưa có tác dụng")
+                && !texts(&page_(&s)).contains("Đang bớt")
+        );
+        s.values.insert("InputMethod", "VNI");
+        assert!(help(&page_(&s), "Phụ âm đầu một phím").contains("fan1"));
+    }
+
+    #[test]
+    fn the_backup_page_waits_for_the_learned_words() {
+        let mut s = defaults();
+        assert_eq!(stops(&s, &page(&s, 4, None)), ["backup-file", "with-learned", "restore-file"]);
+        assert!(!s.is_on("with-learned"));
+        s.with_learned = true;
+        assert!(s.is_on("with-learned"));
+        s.busy = true;
+        assert!(stops(&s, &page(&s, 4, None)).is_empty());
+    }
+
+    #[test]
+    fn a_check_has_the_button_that_mends_it() {
+        let mut s = defaults();
+        let below = ["save-log", "Log", "copy-info"];
+        s.checks = vec![Check { ok: true, ..Check::default() }];
+        assert_eq!(stops(&s, &page(&s, 5, None)), [&["recheck"], &below[..]].concat());
+        s.checks.push(Check { by_hand: true, removable: vec![machine::PLAIN.into()], ..Check::default() });
+        s.checks.push(Check { by_hand: true, addable: true, ..Check::default() });
+        let all = [&["recheck", "keyboard-remove", "keyboard-add"], &below[..]].concat();
+        assert_eq!(stops(&s, &page(&s, 5, None)), all);
+        s.fixing = true;
+        assert_eq!(stops(&s, &page(&s, 5, None)), [&["recheck"], &below[..]].concat());
+        for (value, on) in [("0", false), ("1", true), ("2", true)] {
+            s.values.insert("Log", value);
+            assert_eq!(s.is_on("Log"), on);
+        }
+    }
+
+    #[test]
+    fn the_convert_page_in_order() {
+        let mut s = defaults();
+        let before =
+            ["ConvertFrom", "swap", "ConvertTo", "ConvertCase", "ConvertStripDiacritics", "source", "result", "paste"];
+        assert_eq!(stops(&s, &page(&s, 3, None)), [&before[..], &["clear", "ConvertHotkey"]].concat());
+        s.texts.insert("result", "x".into());
+        assert_eq!(stops(&s, &page(&s, 3, None)), [&before[..], &["clear", "copy-result", "ConvertHotkey"]].concat());
+    }
+
+    #[test]
+    fn a_newer_release_is_offered_while_the_check_is_on() {
+        let mut s = defaults();
+        let rest = ["website", "UpdateCheck", "copy-info", "messenger", "github"];
+        assert_eq!(stops(&s, &page(&s, 6, None)), rest);
+        s.update = Some([1, 5, 0]);
+        assert_eq!(stops(&s, &page(&s, 6, None)), [&["download"], &rest[..]].concat());
+        s.values.insert("UpdateCheck", "0");
+        assert_eq!(stops(&s, &page(&s, 6, None)), rest);
+        s.values.insert("UpdateCheck", "1");
+        s.update_off = true;
+        assert_eq!(stops(&s, &page(&s, 6, None)), ["website", "copy-info", "messenger", "github"]);
+        assert!(help(&page(&s, 6, None), "Báo khi có bản mới").starts_with("Quản trị viên"));
+    }
+
+    #[test]
+    fn every_setting_has_its_place() {
+        let mut s = defaults();
+        // Everything that can be turned off or folded away is not.
+        s.open = ["group-fix", "group-charset", "group-mine", "group-dash", "group-look"].into();
+        s.values.extend([("FixTypos", "1"), ("LearnDiacritics", "1"), ("InputMethod", "Telex")]);
+        let shown: Vec<Id> = (0..7).flat_map(|n| stops(&s, &page(&s, n, None))).collect();
+        for spec in keys::ALL.iter() {
+            // The first two are kept for backups and the input method; Linux has no switch for them either.
+            let hidden = ["RawWordAfterSlash", "CapitalizeMacros"].contains(&spec.name);
+            let times = shown.iter().filter(|id| **id == spec.name).count();
+            assert_eq!(times, !hidden as usize, "{}", spec.name);
+        }
+    }
+
+    #[test]
+    fn what_is_kept_as_typed_is_named() {
+        let mut s = defaults();
+        assert!(kept_line(&s).starts_with("Không đọc được"));
+        s.kept = Some(["ko".to_string(), "dc".into()].into());
+        assert_eq!(kept_line(&s), "Đang để nguyên: dc, ko.");
+    }
+
+    #[test]
+    fn my_words_say_why_one_is_refused_and_why_they_do_less() {
+        let mut s = defaults();
+        let page_ = |s: &State| page(s, 2, Some("mine"));
+        assert_eq!(stops(&s, &page_(&s)), ["mine-word"]);
+        s.fill("mine", words(&["tbong"]));
+        assert!(texts(&page_(&s)).contains("đang tắt ở trang Nâng cao"));
+        s.values.insert("EnableDictionary", "1");
+        assert!(!texts(&page_(&s)).contains("đang tắt"));
+        s.values.insert("AutoNonVnRestore", "0");
+        assert!(texts(&page_(&s)).contains("chỉ còn dùng khi đoán"));
+        s.texts.insert("mine-word", "Tbong".into());
+        assert!(texts(&page_(&s)).contains("đã có trong danh sách"));
+        s.texts.insert("mine-word", "roé".into());
+        assert_eq!(stops(&s, &page_(&s)), ["mine-word", "mine-add", "mine"]);
+    }
+
+    #[test]
+    fn a_closed_group_names_the_charset_in_use() {
+        let mut s = defaults();
+        s.values.extend([("OutputCharset", "TCVN3 (ABC)"), ("ModernStyle", "0")]);
+        assert_eq!(help(&page(&s, 2, None), "Bảng mã và cách bỏ dấu"), "Đang dùng TCVN3 (ABC), bỏ dấu kiểu cũ");
+    }
+
+    #[test]
+    fn every_choice_has_items() {
+        let mut s = defaults();
+        s.open.extend(["group-charset", "group-mine", "group-dash", "group-look"]);
+        for p in 0..crate::words::PAGES.len() {
+            for b in page(&s, p, None) {
+                if let Block::Row { side: Side::Choice(id), .. } = b {
+                    assert!(s.picked(id) < choices(id).len(), "{id}");
+                }
+            }
+        }
+    }
+}

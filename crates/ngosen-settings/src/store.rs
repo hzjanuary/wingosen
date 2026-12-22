@@ -1,0 +1,326 @@
+//! What a save writes and what Undo puts back. The registry itself is behind a trait, so this is
+//! tested on Linux.
+
+use crate::keys::{self, CAPITALS, OLD_LINE_START};
+use crate::words::CAPITALS_COMMAND;
+use std::io::{Error, ErrorKind, Result};
+
+const SZ: u32 = 1;
+const EXPAND_SZ: u32 = 2;
+const DWORD: u32 = 4;
+const MULTI_SZ: u32 = 7;
+
+/// The key a value lives in.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Area {
+    /// Software\NgoSen
+    Main,
+    /// Software\NgoSen\Macros: its own key, which app containers may not read.
+    Macros,
+}
+
+/// A value as the registry holds it, so Undo puts back exactly what was there.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Value {
+    pub kind: u32,
+    pub data: Vec<u8>,
+}
+
+pub trait Registry {
+    /// None when it is not there; an error when it cannot be read.
+    fn read(&self, area: Area, name: &str) -> Result<Option<Value>>;
+    /// None removes the value.
+    fn write(&mut self, area: Area, name: &str, value: Option<&Value>) -> Result<()>;
+}
+
+impl Value {
+    pub fn dword(n: u32) -> Value {
+        Value { kind: DWORD, data: n.to_le_bytes().into() }
+    }
+    pub fn text(s: &str) -> Value {
+        Value { kind: SZ, data: utf16(s) }
+    }
+    /// An empty string ends such a list for whoever reads it, so none goes in.
+    pub fn list<S: AsRef<str>>(lines: &[S]) -> Value {
+        let kept = lines.iter().map(AsRef::as_ref).filter(|l| !l.is_empty() && !l.contains('\0'));
+        let mut data: Vec<u8> = kept.flat_map(utf16).collect();
+        data.extend([0, 0]);
+        Value { kind: MULTI_SZ, data }
+    }
+    pub fn as_dword(&self) -> Option<u32> {
+        (self.kind == DWORD).then(|| self.data.as_slice().try_into().ok().map(u32::from_le_bytes)).flatten()
+    }
+    pub fn as_text(&self) -> Option<String> {
+        matches!(self.kind, SZ | EXPAND_SZ).then(|| self.strings().next().unwrap_or_default())
+    }
+    pub fn as_list(&self) -> Option<Vec<String>> {
+        (self.kind == MULTI_SZ).then(|| self.strings().take_while(|s| !s.is_empty()).collect())
+    }
+    fn strings(&self) -> impl Iterator<Item = String> {
+        let units: Vec<u16> = self.data.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+        units.split(|u| *u == 0).map(String::from_utf16_lossy).collect::<Vec<_>>().into_iter()
+    }
+}
+
+fn utf16(s: &str) -> Vec<u8> {
+    s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+}
+
+/// One value a save changed.
+#[derive(Clone, Debug)]
+pub struct Change {
+    pub area: Area,
+    pub name: &'static str,
+    pub before: Option<Value>,
+    /// What the save wrote: Undo is offered only while it is still there.
+    pub after: Option<Value>,
+}
+
+/// The setting as one of its values, read as the input method reads it.
+pub fn try_get(reg: &dyn Registry, name: &str) -> Result<&'static str> {
+    let dword = |name: &str| reg.read(Area::Main, name).map(|v| v.and_then(|v| v.as_dword()));
+    let Some(spec) = keys::spec(name) else { return Ok("") };
+    if name == CAPITALS && dword(OLD_LINE_START)? == Some(1) {
+        return Ok("1");
+    }
+    let stored = reg.read(Area::Main, name)?;
+    let stored = stored.and_then(|v| if spec.dword { v.as_dword().map(|n| n.to_string()) } else { v.as_text() });
+    Ok(spec.read(stored.as_deref(), dword(keys::SETTINGS_VERSION)?.is_some()))
+}
+
+/// The same to show: the default when it cannot be read.
+pub fn get(reg: &dyn Registry, name: &str) -> &'static str {
+    try_get(reg, name).unwrap_or_else(|_| keys::spec(name).map_or("", |s| s.default))
+}
+
+fn put(
+    reg: &mut dyn Registry,
+    done: &mut Vec<Change>,
+    area: Area,
+    name: &'static str,
+    after: Option<Value>,
+) -> Result<()> {
+    // Read first: a value that cannot be read could not be put back either.
+    let before = reg.read(area, name)?;
+    reg.write(area, name, after.as_ref())?;
+    done.push(Change { area, name, before, after });
+    Ok(())
+}
+
+/// Saves several settings as one change, leaving out those that already hold the value. When one
+/// cannot be written, those before it are put back.
+pub fn save(reg: &mut dyn Registry, values: &[(&str, &str)]) -> Result<Vec<Change>> {
+    let mut done = vec![];
+    let all = values.iter().try_for_each(|(name, value)| {
+        let known = keys::spec(name).and_then(|s| Some((s, s.values.iter().find(|v| *v == value)?)));
+        let Some((spec, value)) = known else {
+            return Err(Error::new(ErrorKind::InvalidInput, format!("{name}: {value} is not one of its values")));
+        };
+        if try_get(reg, spec.name)? == *value {
+            return Ok(());
+        }
+        // The one switch alone decides from now on. First, so a failure leaves it on, not both off.
+        if spec.name == CAPITALS && reg.read(Area::Main, OLD_LINE_START)?.is_some() {
+            put(reg, &mut done, Area::Main, OLD_LINE_START, None)?;
+        }
+        let new = if spec.dword { Value::dword(value.parse().unwrap_or(0)) } else { Value::text(value) };
+        put(reg, &mut done, Area::Main, spec.name, Some(new))
+    });
+    match all {
+        Ok(()) => Ok(done),
+        Err(e) => {
+            let _ = undo(reg, &done);
+            Err(e)
+        }
+    }
+}
+
+/// Saves a whole list (the macro table, the added words).
+pub fn save_list<S: AsRef<str>>(
+    reg: &mut dyn Registry,
+    area: Area,
+    name: &'static str,
+    lines: &[S],
+) -> Result<Vec<Change>> {
+    let mut done = vec![];
+    put(reg, &mut done, area, name, Some(Value::list(lines)))?;
+    Ok(done)
+}
+
+/// A saved list; empty when there is none.
+pub fn list(reg: &dyn Registry, area: Area, name: &str) -> Vec<String> {
+    reg.read(area, name).ok().flatten().and_then(|v| v.as_list()).unwrap_or_default()
+}
+
+/// Whether every value is still the one the save wrote: the tray menu may have saved since.
+pub fn still_saved(reg: &dyn Registry, changes: &[Change]) -> bool {
+    changes.iter().all(|c| reg.read(c.area, c.name).is_ok_and(|now| now == c.after))
+}
+
+/// Puts back exactly what was there before, unset included.
+pub fn undo(reg: &mut dyn Registry, changes: &[Change]) -> Result<()> {
+    changes.iter().rev().try_for_each(|c| reg.write(c.area, c.name, c.before.as_ref()))
+}
+
+/// A choice from the tray menu: `value` None flips the setting. Returns what changed.
+pub fn menu(reg: &mut dyn Registry, name: &str, value: Option<&str>) -> Result<Vec<Change>> {
+    if value.is_none()
+        && let Some(old) = [CAPITALS, OLD_LINE_START].into_iter().find(|n| *n == name)
+    {
+        // The menu of an input method from before the merge: on only at 1, each its own value.
+        let on = reg.read(Area::Main, old)?.and_then(|v| v.as_dword()) == Some(1);
+        let mut done = vec![];
+        put(reg, &mut done, Area::Main, old, Some(Value::dword(!on as u32)))?;
+        return Ok(done);
+    }
+    let name = if name == CAPITALS_COMMAND { CAPITALS } else { name };
+    let value = match value {
+        Some(v) => v,
+        None if try_get(reg, name)? == "0" => "1",
+        None => "0",
+    };
+    save(reg, &[(name, value)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct Fake {
+        values: BTreeMap<(Area, String), Value>,
+        /// Refuses to write this one.
+        locked: &'static str,
+        /// Refuses to be read.
+        closed: bool,
+    }
+    impl Registry for Fake {
+        fn read(&self, area: Area, name: &str) -> Result<Option<Value>> {
+            if self.closed {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
+            Ok(self.values.get(&(area, name.into())).cloned())
+        }
+        fn write(&mut self, area: Area, name: &str, value: Option<&Value>) -> Result<()> {
+            if name == self.locked {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
+            match value {
+                Some(v) => self.values.insert((area, name.into()), v.clone()),
+                None => self.values.remove(&(area, name.into())),
+            };
+            Ok(())
+        }
+    }
+    fn with(values: &[(&str, Value)]) -> Fake {
+        Fake {
+            values: values.iter().map(|(n, v)| ((Area::Main, n.to_string()), v.clone())).collect(),
+            ..Fake::default()
+        }
+    }
+    fn marked() -> Fake {
+        with(&[(keys::SETTINGS_VERSION, Value::dword(1))])
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_type_counts_as_unset() {
+        let reg = with(&[
+            ("InputMethod", Value::dword(1)),
+            ("ModernStyle", Value::text("0")),
+            ("SettingsVersion", Value::text("1")),
+        ]);
+        assert_eq!(get(&reg, "InputMethod"), "Telex");
+        assert_eq!(get(&reg, "ModernStyle"), "1");
+        // The mark is one only as a DWORD.
+        assert_eq!(get(&reg, "FixTypos"), "1");
+        assert_eq!(get(&marked(), "FixTypos"), "0");
+    }
+
+    #[test]
+    fn undo_puts_back_the_very_bytes_and_unset() {
+        // As another program may write it: no closing zero, another case.
+        let odd = Value { kind: EXPAND_SZ, data: utf16("vni")[..6].to_vec() };
+        let mut reg = with(&[("InputMethod", odd.clone()), ("SettingsVersion", Value::dword(1))]);
+        assert_eq!(get(&reg, "InputMethod"), "VNI");
+        let done = save(&mut reg, &[("InputMethod", "Telex"), ("FixTypos", "1")]).unwrap();
+        assert_eq!((get(&reg, "InputMethod"), get(&reg, "FixTypos")), ("Telex", "1"));
+        assert!(still_saved(&reg, &done));
+        undo(&mut reg, &done).unwrap();
+        assert_eq!(reg.read(Area::Main, "InputMethod").unwrap(), Some(odd));
+        assert_eq!(reg.read(Area::Main, "FixTypos").unwrap(), None);
+        assert!(!still_saved(&reg, &done));
+    }
+
+    #[test]
+    fn saving_the_value_in_use_writes_nothing() {
+        let mut reg = marked();
+        assert!(save(&mut reg, &[("ModernStyle", "1")]).unwrap().is_empty());
+        assert_eq!(reg.values.len(), 1);
+        assert!(save(&mut reg, &[("ModernStyle", "2")]).is_err());
+        assert!(save(&mut reg, &[("Nonsense", "1")]).is_err());
+    }
+
+    #[test]
+    fn a_refused_write_puts_back_the_ones_before_it() {
+        let mut reg = marked();
+        reg.locked = "ConvertTo";
+        assert!(save(&mut reg, &[("ConvertFrom", "VIQR"), ("ConvertTo", "VISCII")]).is_err());
+        assert_eq!(reg.values.len(), 1);
+    }
+
+    #[test]
+    fn a_setting_that_cannot_be_read_is_not_taken_as_saved() {
+        let mut reg = marked();
+        reg.closed = true;
+        assert_eq!(get(&reg, "InputMethod"), "Telex");
+        assert!(save(&mut reg, &[("InputMethod", "Telex")]).is_err());
+        assert!(menu(&mut reg, "Macros", None).is_err());
+    }
+
+    #[test]
+    fn the_one_capital_switch_takes_the_old_value_with_it() {
+        let mut reg = with(&[(OLD_LINE_START, Value::dword(1)), ("SettingsVersion", Value::dword(1))]);
+        assert_eq!(get(&reg, CAPITALS), "1");
+        let done = save(&mut reg, &[(CAPITALS, "0")]).unwrap();
+        assert_eq!(get(&reg, CAPITALS), "0");
+        assert!(still_saved(&reg, &done));
+        // An older menu writes the old value again: Undo is withdrawn.
+        reg.write(Area::Main, OLD_LINE_START, Some(&Value::dword(1))).unwrap();
+        assert!(!still_saved(&reg, &done));
+        undo(&mut reg, &done).unwrap();
+        assert_eq!(reg.read(Area::Main, OLD_LINE_START).unwrap(), Some(Value::dword(1)));
+        assert_eq!(reg.read(Area::Main, CAPITALS).unwrap(), None);
+        assert_eq!(get(&reg, CAPITALS), "1");
+    }
+
+    #[test]
+    fn the_menu_flips_what_is_stored() {
+        let mut reg = marked();
+        menu(&mut reg, "Macros", None).unwrap();
+        assert_eq!(get(&reg, "Macros"), "0");
+        menu(&mut reg, "Macros", None).unwrap();
+        assert_eq!(get(&reg, "Macros"), "1");
+        menu(&mut reg, "InputMethod", Some("VNI")).unwrap();
+        assert_eq!(get(&reg, "InputMethod"), "VNI");
+        assert!(menu(&mut reg, "InputMethod", Some("VNI")).unwrap().is_empty());
+        menu(&mut reg, CAPITALS_COMMAND, None).unwrap();
+        assert_eq!(get(&reg, CAPITALS), "1");
+        // Before the merge each menu item had its own value, and neither touched the other.
+        menu(&mut reg, OLD_LINE_START, None).unwrap();
+        menu(&mut reg, CAPITALS, None).unwrap();
+        assert_eq!(reg.read(Area::Main, CAPITALS).unwrap(), Some(Value::dword(0)));
+        assert_eq!(reg.read(Area::Main, OLD_LINE_START).unwrap(), Some(Value::dword(1)));
+    }
+
+    #[test]
+    fn a_list_reads_back_without_what_would_end_it() {
+        let mut reg = marked();
+        let done = save_list(&mut reg, Area::Macros, "Table", &["vn\tViệt Nam", "", "a\0b", "->\t→"]).unwrap();
+        let read = reg.read(Area::Macros, "Table").unwrap().unwrap();
+        assert_eq!(read.as_list().unwrap(), ["vn\tViệt Nam", "->\t→"]);
+        assert!(still_saved(&reg, &done));
+        save_list(&mut reg, Area::Macros, "Table", &[] as &[&str]).unwrap();
+        assert_eq!(reg.read(Area::Macros, "Table").unwrap().unwrap().as_list().unwrap().len(), 0);
+    }
+}
