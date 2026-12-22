@@ -1,0 +1,188 @@
+//! What the window says: page names, choices, examples and the names messages use.
+
+use crate::keys;
+
+pub const TITLE: &str = "Ngó Sen – Cài đặt";
+pub const PAGES: [&str; 7] = ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
+
+/// Added to a message when running apps could not be told.
+pub const REOPEN: &str = " App đang mở cần mở lại mới dùng cài đặt mới.";
+
+/// The boxes' items, in the order of the setting's values in keys.tsv.
+pub fn choices(id: &str) -> &'static [&'static str] {
+    match id {
+        "KeepAfter" => &["Một lần", "Hai lần", "Ba lần"],
+        "LockWordKey" => &["Ctrl", "Shift", "Tắt"],
+        "ModernStyle" => &["Kiểu mới: hoà, thuý", "Kiểu cũ: hòa, thúy"],
+        "TrayIcon" => &["Biểu tượng màu", "Chữ một màu", "Không hiện"],
+        "W2U" => &["Không: nhw → nhw", "Trừ đầu chữ: nhw → như", "Cả đầu chữ: w → ư"],
+        "BracketTransform" => &["Không", "Trừ đầu chữ: ch]a → chưa", "Cả đầu chữ: [ → ơ"],
+        "ConvertCase" => &["Giữ nguyên", "CHỮ HOA", "chữ thường", "Hoa đầu câu", "Hoa Mỗi Chữ"],
+        "ConvertHotkey" => &["Không dùng", "Ctrl+Shift+F9", "Ctrl+Alt+F9"],
+        _ => keys::spec(id).map_or(&[], |s| s.values.as_slice()),
+    }
+}
+
+/// What messages call a setting ("Đã lưu “…”.").
+pub fn label(name: &str) -> &str {
+    match name {
+        "InputMethod" => "Kiểu gõ",
+        "OutputCharset" => "Bảng mã",
+        "ModernStyle" => "Cách bỏ dấu",
+        "FixTypos" => "Sửa chữ gõ sai",
+        "LearnDiacritics" => "Học từ chữ bạn gõ",
+        "GuessDiacritics" => "Thêm dấu cho chữ gõ không dấu",
+        "KeepAfter" => "Giữ chữ như đã gõ khi trả về",
+        "AutoNonVnRestore" => "Tự khôi phục từ gõ sai",
+        "LockWordKey" => "Phím chốt chữ",
+        "EnableDictionary" => "Chữ của tôi",
+        "DoubleHyphenToEmDash" => "Hai gạch nối ra gạch dài",
+        "TrayIcon" => "Biểu tượng trên thanh tác vụ",
+        "Macros" => "Gõ tắt",
+        "CapitalizeMacros" => "Viết hoa theo chữ tắt",
+        CAPITALS_COMMAND => "Tự viết hoa",
+        keys::CAPITALS => "Viết hoa sau dấu câu",
+        keys::OLD_LINE_START => "Viết hoa đầu dòng",
+        _ => name,
+    }
+}
+
+/// The menu command for the one capital switch. The two setting names are the commands of an input
+/// method from before the merge, still loaded in apps opened before an upgrade: its menu shows two
+/// items, so each flips its own value.
+pub const CAPITALS_COMMAND: &str = "Capitals";
+
+/// What each input method's keys look like for "việt".
+pub fn method_example(method: &str) -> &'static str {
+    match method {
+        "Telex" => "vieetj → việt",
+        "VNI" => "vie6t5 → việt",
+        "Telex + VNI" => "vieetj, vie6t5 → việt",
+        "Telex + VNI + VIQR" => "vieetj, vie6t5, vie^.t → việt",
+        "VIQR" => "vie^.t → việt",
+        "Microsoft layout" => "vi3t9 → việt",
+        _ => "",
+    }
+}
+
+/// Per input method: the first key, the key after the tap of the lock key, and what they stay as.
+/// Without the tap they combine (đ, á). crates/wingosen-typing/tests/lock_examples.rs types each one.
+pub const LOCK_EXAMPLES: [(&str, &str, &str, &str); 6] = [
+    ("Telex", "d", "d", "dd"),
+    ("VNI", "d", "9", "d9"),
+    ("Telex + VNI", "d", "d", "dd"),
+    ("Telex + VNI + VIQR", "d", "d", "dd"),
+    ("VIQR", "d", "d", "dd"),
+    ("Microsoft layout", "a", "8", "a8"),
+];
+
+/// Two keys the lock key keeps apart under the chosen input method; empty while it is off.
+pub fn lock_example(method: &str, lock: &str) -> String {
+    let key = match lock {
+        "ctrl" => "Ctrl",
+        "shift" => "Shift",
+        _ => return String::new(),
+    };
+    LOCK_EXAMPLES
+        .iter()
+        .find(|e| e.0 == method)
+        .map_or(String::new(), |e| format!("{}, nhấp {key}, {} → {}", e.1, e.2, e.3))
+}
+
+/// The buttons a row of a list has: id, what it shows, whether that is an icon.
+pub fn row_buttons(list: &str) -> &'static [(&'static str, &'static str, bool)] {
+    match list {
+        "macros" => &[("macro-edit", "\u{E70F}", true), ("macro-delete", "\u{E74D}", true)],
+        "learned" => &[("word-forget", "Quên", false)],
+        "mine" => &[("mine-delete", "Xoá", false)],
+        "chat" => &[("chat-keep", "Để nguyên", false)],
+        _ => &[],
+    }
+}
+pub fn list_of(button: &str) -> Option<&'static str> {
+    ["macros", "learned", "mine", "chat"].into_iter().find(|l| row_buttons(l).iter().any(|b| b.0 == button))
+}
+pub fn list_name(list: &str) -> &'static str {
+    match list {
+        "macros" => "Bảng gõ tắt",
+        "learned" => "Chữ mới đã học",
+        "mine" => "Chữ của tôi",
+        _ => "Chữ viết tắt khi chat",
+    }
+}
+/// What a row's button says to a screen reader.
+pub fn button_name(id: &str, key: &str) -> String {
+    match id {
+        "macro-edit" => format!("Sửa gõ tắt {key}"),
+        "macro-delete" => format!("Xoá gõ tắt {key}"),
+        "word-forget" => format!("Quên “{key}”"),
+        "mine-delete" => format!("Xoá “{key}”"),
+        _ => format!("Để nguyên “{key}”"),
+    }
+}
+/// A question's title, text and the button that goes ahead.
+pub fn dialog(_id: &str) -> (&'static str, &'static str, &'static str) {
+    (
+        "Quên những gì Đoán dấu đã học?",
+        "Đoán dấu sẽ chỉ đoán theo bảng, như trên máy mới cài. “Chữ của tôi” ở trang Nâng cao vẫn giữ. Việc này không hoàn tác được.",
+        "Quên hết",
+    )
+}
+
+/// A field's name and its hint.
+pub fn field_name(id: &str) -> (&'static str, &'static str) {
+    match id {
+        "try" => ("Gõ thử", "Gõ thử ở đây"),
+        _ => ("", ""),
+    }
+}
+
+/// The icon a choice shows beside its name: the
+/// taskbar's own. The one-colour letter follows the text's colour.
+pub fn choice_icon(id: &str, row: usize) -> Option<Icon> {
+    match (id, row) {
+        ("TrayIcon", 0) => Some(Icon::Colour),
+        ("TrayIcon", 1) => Some(Icon::Letter),
+        _ => None,
+    }
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Icon {
+    Colour,
+    Letter,
+}
+
+/// The title of a list opened from a page.
+pub fn sub_title(sub: &str) -> &'static str {
+    if sub == "learned" { "Chữ đã học" } else { "Chữ của tôi" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_value_has_its_item() {
+        for s in keys::ALL.iter() {
+            assert_eq!(choices(s.name).len(), s.values.len(), "{}", s.name);
+        }
+        let at = |name: &str, value: &str| {
+            choices(name)[keys::spec(name).unwrap().values.iter().position(|v| *v == value).unwrap()]
+        };
+        assert!(at("ModernStyle", "1").starts_with("Kiểu mới"));
+        assert_eq!(at("TrayIcon", "hidden"), "Không hiện");
+        assert_eq!(at("LockWordKey", "off"), "Tắt");
+        assert!(at("W2U", "disabled").starts_with("Không"));
+        assert!(at("BracketTransform", "everywhere").starts_with("Cả đầu chữ"));
+    }
+
+    #[test]
+    fn every_input_method_has_its_examples() {
+        for m in &keys::spec("InputMethod").unwrap().values {
+            assert_ne!(method_example(m), "", "{m}");
+            assert_ne!(lock_example(m, "ctrl"), "", "{m}");
+        }
+        assert_eq!(lock_example("VNI", "shift"), "d, nhấp Shift, 9 → d9");
+        assert_eq!(lock_example("Telex", "off"), "");
+    }
+}

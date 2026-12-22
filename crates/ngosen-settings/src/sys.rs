@@ -1,0 +1,146 @@
+//! Windows itself: this account, names shared between its processes, messages and the tray program.
+
+use std::path::PathBuf;
+use std::ptr::{null, null_mut};
+use std::sync::LazyLock;
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::w;
+
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+/// The text a pointer from Windows leads to, up to its closing zero.
+///
+/// # Safety
+/// `at` must be such a pointer.
+pub unsafe fn text_at(at: *const u16) -> String {
+    let len = (0..).take_while(|&i| unsafe { *at.add(i) } != 0).count();
+    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(at, len) })
+}
+
+/// This account's SID, for names shared between its processes and for the macro key's rules.
+pub static USER: LazyLock<String> = LazyLock::new(|| unsafe {
+    let (mut token, mut sid, mut n) = (null_mut(), null_mut(), 0);
+    // A token's user fits well within this; u64 for its alignment.
+    let mut info = [0u64; 32];
+    if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+        return String::new();
+    }
+    let got = GetTokenInformation(token, TokenUser, info.as_mut_ptr().cast(), size_of_val(&info) as u32, &mut n);
+    CloseHandle(token);
+    if got == 0 || ConvertSidToStringSidW((*info.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut sid) == 0 {
+        return String::new();
+    }
+    let text = text_at(sid);
+    LocalFree(sid.cast());
+    text
+});
+
+/// One window for each account and session.
+pub fn single_name() -> String {
+    format!(r"Local\NgoSen.Settings-{}", *USER)
+}
+/// Held by a save from the tray menu.
+pub fn save_name() -> String {
+    format!(r"Local\NgoSen.MenuSave-{}", *USER)
+}
+/// Set by a save from the tray menu, so an open settings window shows it.
+pub fn changed_name() -> String {
+    format!(r"Local\NgoSen.SettingsChanged-{}", *USER)
+}
+/// Set by a window started with --check while another is open: that one goes to the check page.
+pub fn check_name() -> String {
+    format!(r"Local\NgoSen.SettingsCheck-{}", *USER)
+}
+
+/// A kernel object, closed with this.
+pub struct Handle(pub HANDLE);
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// An event other processes of this account signal; None when it cannot be made.
+pub fn event(name: &str) -> Option<Handle> {
+    let h = unsafe { CreateEventW(null(), 0, 0, wide(name).as_ptr()) };
+    (!h.is_null()).then_some(Handle(h))
+}
+
+/// Signals an open window, if there is one.
+pub fn signal(name: &str) {
+    unsafe {
+        let h = OpenEventW(EVENT_MODIFY_STATE, 0, wide(name).as_ptr());
+        if !h.is_null() {
+            SetEvent(h);
+            CloseHandle(h);
+        }
+    }
+}
+
+/// Runs `work` while no other save does; None when the turn did not come in time.
+pub fn in_turn<T>(wait: u32, work: impl FnOnce() -> T) -> Option<T> {
+    unsafe {
+        let lock = Handle(CreateMutexW(null(), 0, wide(&save_name()).as_ptr()));
+        if lock.0.is_null() || !matches!(WaitForSingleObject(lock.0, wait), WAIT_OBJECT_0 | WAIT_ABANDONED) {
+            return None;
+        }
+        let done = work();
+        ReleaseMutex(lock.0);
+        Some(done)
+    }
+}
+
+/// Whether this runs with a packaged app's identity: what it writes to the registry would then go to
+/// that package's own copy.
+pub fn has_package() -> bool {
+    let mut n = 0;
+    unsafe { GetCurrentPackageFullName(&mut n, null_mut()) != APPMODEL_ERROR_NO_PACKAGE }
+}
+
+/// A message with no window to own it, in front of the app the tray menu was opened from.
+pub fn say(text: &str, error: bool) {
+    let icon = if error { MB_ICONWARNING } else { MB_ICONINFORMATION };
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), w!("Ngó Sen"), MB_OK | icon | MB_DEFAULT_DESKTOP_ONLY) };
+}
+
+/// The tray program's hidden window, null when it is not running in this session. The name must
+/// match WINDOW_CLASS in crates/ngosen-tray/src/app.rs.
+pub fn tray_window() -> HWND {
+    unsafe { FindWindowW(w!("NgoSenTray"), null()) }
+}
+
+/// Opening Ngó Sen brings its icon back after "Thoát Ngó Sen". The window works without it.
+pub fn start_tray() {
+    let Some(exe) = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("ngosen-tray.exe"))) else {
+        return;
+    };
+    if !tray_window().is_null() || !exe.exists() {
+        return;
+    }
+    // From Explorer, so it gets the user's rights even when an elevated program opened this window.
+    let explorer =
+        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("explorer.exe");
+    let _ = std::process::Command::new(explorer).arg(exe).spawn();
+}
+
+/// Where learned words and logs are kept. Another account than the installer's has no such folder,
+/// and its apps would learn nothing.
+pub fn ensure_folder() {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let _ = std::fs::create_dir_all(PathBuf::from(local).join("NgoSen"));
+    }
+}
+
+pub fn windows10() -> bool {
+    // GetVersionEx tells a program without a manifest entry an older version; the registry does not.
+    crate::registry::machine_text(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber")
+        .and_then(|b| b.parse::<u32>().ok())
+        .is_some_and(|b| b < 22000)
+}

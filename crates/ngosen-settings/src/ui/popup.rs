@@ -1,0 +1,242 @@
+//! The list a choice opens, and a text field's menu: a window of our own that never takes the focus.
+//! Windows' menu stays light in the dark theme.
+use super::*;
+use crate::words::{choice_icon, choices};
+
+/// The choices of `act` in a list of our own: Windows' menu stays light in the dark theme.
+pub fn open_choice(hwnd: HWND, act: Act) {
+    let Some(Some((r, now))) = with(|a| a.hits.iter().find(|h| h.act == act).map(|h| (h.rect, a.state.picked(act.id))))
+    else {
+        return;
+    };
+    let items = choices(act.id).iter().enumerate().map(|(n, s)| (s.to_string(), n as u32, true)).collect();
+    let mut at = [POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom }];
+    unsafe { MapWindowPoints(hwnd, null_mut(), at.as_mut_ptr(), 2) };
+    open_popup(
+        hwnd,
+        RECT { left: at[0].x, top: at[0].y, right: at[1].x, bottom: at[1].y },
+        items,
+        Some(now),
+        Some(act),
+        null_mut(),
+    );
+    access::opened(hwnd, act, Act { kind: Kind::Option, id: act.id, row: now as u32 });
+}
+
+pub fn open_popup(
+    owner: HWND,
+    at: RECT,
+    items: Vec<(String, u32, bool)>,
+    now: Option<usize>,
+    act: Option<Act>,
+    field: HWND,
+) {
+    close_popup();
+    unsafe {
+        let dc = GetDC(owner);
+        let Some((w, item, gap)) = with(|a| {
+            let c = Canvas::new(dc, 1, 1)?;
+            let px = |v: f32| (v * a.scale).round() as i32;
+            let icon = if act.is_some_and(|x| choice_icon(x.id, 0).is_some()) { px(28.0) } else { 0 };
+            Some((
+                items.iter().map(|i| c.width(&i.0, a.fonts.body)).max().unwrap_or(0) + icon + px(56.0),
+                px(36.0),
+                px(4.0),
+            ))
+        })
+        .flatten() else {
+            ReleaseDC(owner, dc);
+            return;
+        };
+        ReleaseDC(owner, dc);
+        let (w, h) = (w.max(at.right - at.left), item * items.len() as i32 + 2 * gap);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST), &mut info);
+        let work = info.rcWork;
+        let y = if at.bottom + gap + h <= work.bottom { at.bottom + gap } else { (at.top - gap - h).max(work.top) };
+        let x = at.left.min(work.right - w).max(work.left);
+        let pop = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            w!("NgoSenSettingsList"),
+            null(),
+            WS_POPUP,
+            x,
+            y,
+            w,
+            h,
+            owner,
+            null_mut(),
+            GetModuleHandleW(null()) as _,
+            null(),
+        );
+        // Windows 11 rounds it and draws the shadow; Windows 10 ignores this and keeps the class's shadow.
+        DwmSetWindowAttribute(pop, 33, &3i32 as *const _ as _, 4);
+        with(|a| a.popup = Some(Popup { hwnd: pop, act, field, items, at: now, now }));
+        ShowWindow(pop, SW_SHOWNOACTIVATE);
+    }
+}
+
+pub fn close_popup() -> bool {
+    let Some(Some(p)) = with(|a| a.popup.take()) else { return false };
+    unsafe { DestroyWindow(p.hwnd) };
+    true
+}
+
+pub fn popup_choose(hwnd: HWND, n: usize) {
+    let Some(Some((of, field, cmd, enabled))) =
+        with(|a| a.popup.as_ref().and_then(|p| p.items.get(n).map(|i| (p.act, p.field, i.1, i.2))))
+    else {
+        return;
+    };
+    if !enabled {
+        return;
+    }
+    match of {
+        Some(c) => act(hwnd, Act { kind: Kind::Option, id: c.id, row: n as u32 }),
+        None => {
+            close_popup();
+            unsafe {
+                if cmd == EM_SETSEL {
+                    SendMessageW(field, EM_SETSEL, 0, -1);
+                } else {
+                    SendMessageW(field, cmd, 0, 0);
+                }
+            }
+        }
+    }
+}
+
+/// Keys while a list is open; the focus stays where it was.
+pub fn popup_key(hwnd: HWND, vk: u16) {
+    let Some(Some((at, items, of, pop))) = with(|a| a.popup.as_ref().map(|p| (p.at, p.items.clone(), p.act, p.hwnd)))
+    else {
+        return;
+    };
+    let n = items.len();
+    let to = match vk {
+        VK_ESCAPE | VK_TAB => {
+            close_popup();
+            if let Some(o) = of {
+                access::picked(hwnd, o);
+            }
+            return;
+        }
+        VK_RETURN | VK_SPACE => {
+            match at {
+                Some(i) => popup_choose(hwnd, i),
+                None => {
+                    close_popup();
+                }
+            }
+            return;
+        }
+        VK_DOWN => Some(at.map_or(0, |i| (i + 1).min(n - 1))),
+        VK_UP => Some(at.map_or(n - 1, |i| i.saturating_sub(1))),
+        VK_HOME => Some(0),
+        VK_END => Some(n - 1),
+        _ => {
+            let first = |i: usize| {
+                items[i].0.chars().next().map(|c| match c {
+                    'Đ' => 'D',
+                    'Ừ' | 'Ư' => 'U',
+                    c => c.to_ascii_uppercase(),
+                })
+            };
+            let from = at.map_or(0, |i| i + 1);
+            (0..n).map(|i| (from + i) % n).find(|&i| first(i) == char::from_u32(vk as u32))
+        }
+    };
+    let Some(to) = to else { return };
+    with(|a| {
+        if let Some(p) = &mut a.popup {
+            p.at = Some(to)
+        }
+    });
+    unsafe { InvalidateRect(pop, null(), 0) };
+    if let Some(o) = of {
+        access::focused(hwnd, Node::Item(Act { kind: Kind::Option, id: o.id, row: to as u32 }));
+    }
+}
+
+pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let y = (lp >> 16) as i16 as i32;
+    let row = |y: i32| {
+        with(|a| {
+            let (g, h) = ((4.0 * a.scale).round() as i32, (36.0 * a.scale).round() as i32);
+            (y >= g).then(|| ((y - g) / h) as usize).filter(|n| a.popup.as_ref().is_some_and(|p| *n < p.items.len()))
+        })
+        .flatten()
+    };
+    unsafe {
+        match msg {
+            WM_MOUSEACTIVATE => MA_NOACTIVATE as _,
+            WM_ERASEBKGND => 1,
+            WM_MOUSEMOVE => {
+                let to = row(y);
+                if to.is_some()
+                    && with(|a| a.popup.as_mut().is_some_and(|p| std::mem::replace(&mut p.at, to) != to)) == Some(true)
+                {
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                0
+            }
+            WM_LBUTTONUP => {
+                if let Some(n) = row(y) {
+                    popup_choose(GetWindow(hwnd, GW_OWNER), n);
+                }
+                0
+            }
+            WM_PAINT => {
+                let mut ps: PAINTSTRUCT = std::mem::zeroed();
+                let dc = BeginPaint(hwnd, &mut ps);
+                let mut r: RECT = std::mem::zeroed();
+                GetClientRect(hwnd, &mut r);
+                with(|a| {
+                    let Some(p) = &a.popup else { return };
+                    let k = a.look;
+                    let px = |v: f32| (v * a.scale).round() as i32;
+                    let Some(mut c) = Canvas::new(dc, r.right, r.bottom) else { return };
+                    c.fill(r, 0, k.field);
+                    c.stroke(r, 0, px(1.0).max(1), if k.dark || a.hc { k.edge } else { k.hair });
+                    for (n, (s, _, enabled)) in p.items.iter().enumerate() {
+                        let top = px(4.0) + n as i32 * px(36.0);
+                        let row = RECT { left: px(4.0), top, right: r.right - px(4.0), bottom: top + px(36.0) };
+                        let on = p.at == Some(n) && *enabled;
+                        if on {
+                            c.fill(row, px(4.0), if a.hc { k.on } else { k.tint });
+                        }
+                        let ink = if on && a.hc {
+                            k.on_ink
+                        } else if *enabled {
+                            k.ink
+                        } else {
+                            k.edge
+                        };
+                        let mid = (row.top + row.bottom) / 2;
+                        let mut x = px(12.0);
+                        if let Some(i) = p.act.and_then(|act| choice_icon(act.id, n)) {
+                            a.draw_choice_icon(&c, i, x, mid - px(10.0), px(20.0), ink);
+                            x += px(28.0);
+                        }
+                        c.line(s, a.fonts.body, ink, x, mid, r.right - px(24.0) - x);
+                        if p.now == Some(n) {
+                            c.line(
+                                "\u{E73E}",
+                                a.fonts.icon,
+                                if a.hc { ink } else { k.accent },
+                                r.right - px(32.0),
+                                mid,
+                                px(24.0),
+                            );
+                        }
+                    }
+                    BitBlt(dc, 0, 0, r.right, r.bottom, c.dc, 0, 0, SRCCOPY);
+                });
+                EndPaint(hwnd, &ps);
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+}
