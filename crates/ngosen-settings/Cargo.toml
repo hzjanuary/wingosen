@@ -10,6 +10,10 @@ description = "Ngó Sen's settings window on plain Windows calls. Not packaged y
 name = "ngosen-settings"
 path = "src/main.rs"
 
+[dependencies]
+# The input method's own rules for words.
+wingosen-typing = { path = "../wingosen-typing" }
+
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.101"
 windows = { version = "0.101", features = [
@@ -23,6 +27,7 @@ windows = { version = "0.101", features = [
 ] }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
@@ -31,6 +36,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

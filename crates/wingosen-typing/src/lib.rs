@@ -28,7 +28,7 @@ pub use convert::{
 pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, forget_word, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, new_words, reload_soon, save_and_wait, save_if_due, save_now, set_learning, learned_text, take_in_learned};
 pub use lists::{
-    MAX_DICTIONARY_WORD_CHARS, MAX_DICTIONARY_WORDS, dictionary_word, dictionary_words, lists, lists_generation, preload_lists, set_dictionary_words,
+    MAX_DICTIONARY_WORD_CHARS, MAX_DICTIONARY_WORDS, composed_lowercase, dictionary_word, dictionary_words, lists, lists_generation, preload_lists, set_dictionary_words,
     set_dictionary_words_from,
 };
 pub use macros::{

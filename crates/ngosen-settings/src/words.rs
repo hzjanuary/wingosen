@@ -133,6 +133,8 @@ pub fn dialog(_id: &str) -> (&'static str, &'static str, &'static str) {
 pub fn field_name(id: &str) -> (&'static str, &'static str) {
     match id {
         "try" => ("Gõ thử", "Gõ thử ở đây"),
+        "find-word" => ("Tìm chữ đã học", "Tìm chữ"),
+        "mine-word" => ("Chữ cần thêm vào Chữ của tôi", "Chữ cần thêm, vd. tbong, roé"),
         _ => ("", ""),
     }
 }
@@ -150,6 +152,19 @@ pub fn choice_icon(id: &str, row: usize) -> Option<Icon> {
 pub enum Icon {
     Colour,
     Letter,
+}
+
+/// 12345 as "12.345".
+pub fn count(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The title of a list opened from a page.
@@ -174,6 +189,11 @@ mod tests {
         assert_eq!(at("LockWordKey", "off"), "Tắt");
         assert!(at("W2U", "disabled").starts_with("Không"));
         assert!(at("BracketTransform", "everywhere").starts_with("Cả đầu chữ"));
+    }
+
+    #[test]
+    fn counts_have_their_dots() {
+        assert_eq!([0, 999, 1000, 1234567].map(count), ["0", "999", "1.000", "1.234.567"]);
     }
 
     #[test]

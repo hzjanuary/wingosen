@@ -7,6 +7,8 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
@@ -129,6 +131,27 @@ pub fn start_tray() {
         PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("explorer.exe");
     let _ = std::process::Command::new(explorer).arg(exe).spawn();
 }
+
+/// The text in the clipboard.
+pub fn clipboard_text(hwnd: HWND) -> Option<String> {
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return None;
+        }
+        let data = GetClipboardData(CF_UNICODETEXT);
+        let at = if data.is_null() { null_mut() } else { GlobalLock(data) };
+        let text = (!at.is_null()).then(|| {
+            // Held to the size of the block: whoever put it there may have left out the closing zero.
+            let units = std::slice::from_raw_parts(at.cast::<u16>(), GlobalSize(data) / 2);
+            let text = String::from_utf16_lossy(units.split(|u| *u == 0).next().unwrap_or(&[]));
+            GlobalUnlock(data);
+            text
+        });
+        CloseClipboard();
+        text
+    }
+}
+const CF_UNICODETEXT: u32 = 13;
 
 /// Where learned words and logs are kept. Another account than the installer's has no such folder,
 /// and its apps would learn nothing.

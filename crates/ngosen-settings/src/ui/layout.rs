@@ -69,14 +69,15 @@ impl Pen<'_> {
         let r = RECT { left: x, top: mid - h / 2, right: x + w, bottom: mid - h / 2 + h };
         if self.paint {
             let hot = self.app.hover == Some(act);
-            if primary {
+            let usable = self.app.state.enabled(act.id);
+            if primary && usable {
                 self.boxed(r, if hot { k.pane_on } else { k.act }, k.act)
             } else if !icon || hot {
                 self.boxed(r, if hot { k.tint } else { k.field }, k.edge)
             }
             let font = if icon { self.app.fonts.icon } else { self.app.fonts.body };
             let tw = self.c.width(label, font);
-            self.c.line(label, font, if primary { k.act_ink } else { k.ink }, x + (w - tw) / 2, mid, w);
+            self.c.line(label, font, if !usable { k.edge } else if primary { k.act_ink } else { k.ink }, x + (w - tw) / 2, mid, w);
         }
         self.hit(r, act, name, "");
         w
@@ -328,9 +329,9 @@ impl Pen<'_> {
         self.rule(if open { k.edge } else { k.hair });
     }
     /// A long list in its own box: every row has a place, only those in sight are drawn.
-    fn list(&mut self, id: Id, find: &str) {
+    fn list(&mut self, id: Id) {
         let k = self.app.look;
-        let shown = self.app.matching(id, find);
+        let shown = self.app.state.shown(id).to_vec();
         let two = matches!(id, "macros" | "chat");
         let (body, tx) = (self.app.fonts.body, self.px(12));
         let kw = if two { self.px(150).min(self.w / 3) } else { 0 };
@@ -435,6 +436,19 @@ impl Pen<'_> {
                     self.field(id, r, false);
                     self.y = r.bottom + self.px(20);
                     self.rule(self.app.look.hair);
+                }
+                Block::Entry(id, button, label) => {
+                    let (h, w) = (self.px(36), self.button_width(label));
+                    let right = self.x + self.w;
+                    let r = RECT { left: self.x, top: self.y, right: right - w - self.px(8), bottom: self.y + h };
+                    self.field(id, r, false);
+                    self.button(push(button), label, label, false, true, right - w, self.y + h / 2);
+                    self.y = r.bottom + self.px(8);
+                }
+                Block::List(id) => self.list(id),
+                Block::Line(s) => {
+                    let (f, k) = (self.app.fonts.label, self.app.look.ink);
+                    self.y += self.say(&s, f, k, self.x, self.y, self.w) + self.px(10);
                 }
                 Block::Note(s) => self.small(&s, 8),
                 Block::Gap(h) => self.y += self.px(h),

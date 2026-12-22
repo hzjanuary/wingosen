@@ -147,6 +147,11 @@ pub fn save_list<S: AsRef<str>>(
     Ok(done)
 }
 
+/// A saved list; empty when there is none.
+pub fn list(reg: &dyn Registry, area: Area, name: &str) -> Vec<String> {
+    reg.read(area, name).ok().flatten().and_then(|v| v.as_list()).unwrap_or_default()
+}
+
 /// Whether every value is still the one the save wrote: the tray menu may have saved since.
 pub fn still_saved(reg: &dyn Registry, changes: &[Change]) -> bool {
     changes.iter().all(|c| reg.read(c.area, c.name).is_ok_and(|now| now == c.after))

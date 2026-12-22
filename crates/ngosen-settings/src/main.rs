@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 mod keys;
+mod mine;
 mod pages;
 mod store;
 mod theme;
@@ -14,6 +15,8 @@ mod words;
 
 #[cfg(windows)]
 mod commands;
+#[cfg(windows)]
+mod dll;
 #[cfg(windows)]
 mod registry;
 #[cfg(windows)]

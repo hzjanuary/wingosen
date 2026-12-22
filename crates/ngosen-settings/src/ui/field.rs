@@ -34,6 +34,10 @@ pub fn new_field(hwnd: HWND, id: &'static str, multi: bool) -> HWND {
     }
 }
 
+fn field_id(field: HWND) -> Id {
+    with(|a| a.fields.iter().find(|f| f.1 == field).map(|f| f.0)).flatten().unwrap_or("")
+}
+
 /// A text field: its hint in the page's own colour, a menu of our own, and the wheel passed on.
 unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
     unsafe {
@@ -46,6 +50,19 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             {
                 return 0;
             }
+            // A word is added by Enter. Escape empties the field first, then leaves the page.
+            WM_KEYDOWN if wp as u16 == VK_RETURN && field_id(hwnd) == "mine-word" => {
+                act(parent, push("mine-add"));
+                return 0;
+            }
+            WM_KEYDOWN if wp as u16 == VK_ESCAPE && matches!(field_id(hwnd), "mine-word" | "find-word") => {
+                if lists::clear_field(field_id(hwnd)) {
+                    return 0;
+                }
+                SendMessageW(parent, msg, wp, lp);
+                return 0;
+            }
+            WM_PASTE if field_id(hwnd) == "mine-word" && lists::paste_word(parent, hwnd) => return 0,
             WM_KEYDOWN if wp as u16 == VK_ESCAPE => {
                 SendMessageW(parent, msg, wp, lp);
                 return 0;

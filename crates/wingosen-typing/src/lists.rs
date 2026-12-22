@@ -57,10 +57,15 @@ pub fn dictionary_word(raw: &str) -> Option<String> {
     if raw.is_empty() {
         return None;
     }
-    let word = convert_text(&compose_vowel_marks(raw), "Unicode tổ hợp", "Unicode", LetterCase::Lower, false)
-        .unwrap_or_else(|| raw.to_lowercase());
+    let word = composed_lowercase(raw);
     let letter = |c: char| c.is_ascii_lowercase() || crate::VIETNAMESE_LETTERS.contains(c);
     (word.chars().count() <= MAX_DICTIONARY_WORD_CHARS && word.chars().all(letter)).then_some(word)
+}
+
+/// Vietnamese text in lowercase with each letter in one piece, however its marks were typed.
+pub fn composed_lowercase(text: &str) -> String {
+    convert_text(&compose_vowel_marks(text), "Unicode tổ hợp", "Unicode", LetterCase::Lower, false)
+        .unwrap_or_else(|| text.to_lowercase())
 }
 
 /// Joins a vowel with a following combining circumflex, breve or horn

@@ -1,8 +1,8 @@
 //! What each page holds, from top to bottom, for the settings as they are. ui::layout draws it;
 //! here it can be checked without Windows.
 
-use crate::keys;
-use crate::words::{lock_example, method_example};
+use crate::words::{count, lock_example, method_example};
+use crate::{keys, mine};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type Id = &'static str;
@@ -15,6 +15,17 @@ pub struct State {
     /// None while the tray program, which does the switching, is not there.
     pub vietnamese: Option<bool>,
     pub windows10: bool,
+    /// What is typed in the fields.
+    pub texts: BTreeMap<Id, String>,
+    /// The entries of the lists, and which of them the search shows.
+    pub entries: BTreeMap<Id, Vec<(String, String)>>,
+    pub shown: BTreeMap<Id, Vec<usize>>,
+    /// Why the learned words are not there; empty while they are being read.
+    pub learned_problem: Option<&'static str>,
+    /// Everything learned is being forgotten.
+    pub forgetting: bool,
+    /// Why what was pasted for a word was refused.
+    pub refused_paste: Option<&'static str>,
 }
 
 /// The switch of the keyboard in use: not a saved setting.
@@ -37,8 +48,38 @@ impl State {
             // Nothing learns while nothing guesses, and the count matters only while something learns.
             "LearnDiacritics" => self.guesses(),
             "KeepAfter" => self.guesses() && self.is_on("LearnDiacritics"),
+            "mine-add" => self.candidate().is_ok(),
+            "forget" => !self.forgetting,
             _ => true,
         }
+    }
+    pub fn text(&self, id: &str) -> &str {
+        self.texts.get(id).map_or("", String::as_str)
+    }
+    pub fn entries(&self, list: &str) -> &[(String, String)] {
+        self.entries.get(list).map_or(&[], Vec::as_slice)
+    }
+    /// The entries a list shows, by their places.
+    pub fn shown(&self, list: &str) -> &[usize] {
+        self.shown.get(list).map_or(&[], Vec::as_slice)
+    }
+    pub fn mine(&self) -> Vec<String> {
+        self.entries("mine").iter().map(|e| e.0.clone()).collect()
+    }
+    pub fn candidate(&self) -> Result<String, String> {
+        mine::candidate(self.text("mine-word"), &self.mine())
+    }
+    /// Gives a list its entries.
+    pub fn fill(&mut self, list: Id, entries: Vec<(String, String)>) {
+        self.entries.insert(list, entries);
+        self.search(list);
+    }
+    /// Finds again what the list shows, after a change of it or of what is looked for.
+    pub fn search(&mut self, list: Id) {
+        let wanted = if list == "learned" { mine::fold(self.text("find-word")) } else { String::new() };
+        let all = self.entries(list);
+        let found = (0..all.len()).filter(|&i| wanted.is_empty() || mine::fold(&all[i].0).contains(&wanted)).collect();
+        self.shown.insert(list, found);
     }
     fn guesses(&self) -> bool {
         self.is_on("FixTypos") || self.is_on("GuessDiacritics")
@@ -58,9 +99,26 @@ pub enum Side {
 }
 
 pub enum Block {
-    Row { label: &'static str, help: String, example: String, side: Side, boxed: bool, line: bool },
-    Group { id: Id, label: &'static str, help: String, open: bool },
+    Row {
+        label: &'static str,
+        help: String,
+        example: String,
+        side: Side,
+        boxed: bool,
+        line: bool,
+    },
+    Group {
+        id: Id,
+        label: &'static str,
+        help: String,
+        open: bool,
+    },
     Field(Id),
+    /// A field and the button that takes what is in it.
+    Entry(Id, Id, &'static str),
+    List(Id),
+    /// A line in the weight of a label.
+    Line(String),
     Note(String),
     Gap(i32),
 }
@@ -90,6 +148,8 @@ pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
     match (sub, page) {
         (None, 0) => typing(s),
         (None, 2) => advanced(s),
+        (Some("learned"), _) => learned(s),
+        (Some(_), _) => my_words(s),
         _ => vec![Block::Note("Trang này chưa có trong cửa sổ mới.".into())],
     }
 }
@@ -100,6 +160,8 @@ pub fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
         Block::Row { side: Side::Toggle(id) | Side::Choice(id) | Side::Push(id, _), .. } => vec![*id],
         Block::Row { side: Side::Both(id, _, toggle), .. } => vec![*id, *toggle],
         Block::Group { id, .. } | Block::Field(id) => vec![*id],
+        Block::List(id) if !s.shown(id).is_empty() => vec![*id],
+        Block::Entry(field, button, _) => vec![*field, *button],
         _ => vec![],
     });
     all.filter(|id| s.enabled(id)).collect()
@@ -241,6 +303,85 @@ fn advanced(s: &State) -> Vec<Block> {
     all
 }
 
+fn note(s: &str) -> Block {
+    Block::Note(s.into())
+}
+
+fn learned(s: &State) -> Vec<Block> {
+    let words = s.entries.get("learned").map(Vec::len);
+    let line = match (s.learned_problem, words) {
+        (Some(problem), _) => problem.into(),
+        (None, None) => "Đang đọc…".into(),
+        (None, Some(0)) => "Chưa học chữ mới nào.".into(),
+        (None, Some(n)) => format!("Đã học {} chữ mới.", count(n)),
+    };
+    let mut all = vec![
+        note(
+            "Chữ không có trong bảng đoán mà bạn hay gõ, như tên riêng. Ngó Sen học nhầm chữ nào thì bấm Quên chữ đó.",
+        ),
+        Block::Gap(8),
+        Block::Line(line),
+    ];
+    if words.unwrap_or(0) > 0 {
+        all.extend([Block::Gap(6), Block::Field("find-word")]);
+        all.push(if s.shown("learned").is_empty() {
+            note("Không có chữ nào khớp.")
+        } else {
+            Block::List("learned")
+        });
+    }
+    all.push(row(
+        "Những gì Đoán dấu đã học",
+        "Quên hết thì Đoán dấu chỉ đoán theo bảng, như trên máy mới cài.",
+        "",
+        Side::Push("forget", "Quên hết…"),
+    ));
+    let open = s.open.contains("group-how");
+    all.push(Block::Group {
+        id: "group-how",
+        label: "Học thế nào, lưu ở đâu",
+        help: "Học gì, không học ở đâu, và lưu trong tệp nào".into(),
+        open,
+    });
+    if open {
+        all.push(Block::Gap(14));
+        all.extend([
+            "Học những chữ có dấu đã vào ô: chữ bạn tự gõ có dấu, chữ Đoán dấu thêm dấu mà bạn để yên, và chữ bạn bấm Backspace trả lại như đã gõ đủ số lần đã chọn. Chữ bạn hay gõ không dấu và để yên cũng được học, để Đoán dấu thôi thêm dấu vào nó. Không học chữ bung ra từ gõ tắt.",
+            "Lưu các cụm 1, 2 và 3 chữ liền nhau kèm số lần gặp, cả chỗ bắt đầu và kết thúc một đoạn gõ. Ghép các cụm lại có thể đọc ra những câu ngắn bạn đã gõ.",
+            "Học khi một đoạn gõ kết thúc: bạn rời ô, bấm chuột, nhấn Enter, hoặc gõ một đoạn rất dài. Chữ gõ rồi xoá bằng Backspace vẫn có thể đã được học.",
+            "Không học trong ô mật khẩu; trong VS Code và các trình soạn làm từ VS Code (Cursor, Windsurf, Antigravity…), nơi bạn gõ tên biến và lệnh; trong app chạy cách ly như ô tìm kiếm của Start; và ở những app chưa đoán và sửa chữ được. Không học khi tắt cả Đoán dấu lẫn Sửa chữ gõ sai, hoặc khi tắt học; tắt học có hiệu lực ngay. Tắt học thì những gì đã học vẫn được dùng; muốn bỏ thì bấm Quên hết.",
+            r"Lưu ở %LOCALAPPDATA%\NgoSen\learned-diacritics và vài tệp đi kèm, dạng văn bản thường, trong thư mục riêng của tài khoản Windows của bạn. Ghi khi bạn chuyển sang app khác, khi đóng app, và 5 phút một lần khi đang gõ. Không gửi đi đâu. Gỡ Ngó Sen thì các tệp này bị xoá.",
+            "Chữ viết tắt khi chat không được học. Những chữ bạn chọn để nguyên ở trang Gõ nhanh vẫn giữ khi bấm Quên hết.",
+        ].map(note));
+    }
+    all
+}
+
+fn my_words(s: &State) -> Vec<Block> {
+    let mut all = vec![
+        note("Ngó Sen coi những chữ này là đúng: không sửa thành chữ khác, cũng không trả chữ có dấu về phím đã gõ."),
+        note(
+            "Ô thêm chữ cũng gõ bằng Ngó Sen: chữ có dấu bị trả về phím đã gõ thì nhấp phím chốt chữ (mặc định Ctrl) để giữ dấu rồi bấm Thêm, hoặc dán chữ vào.",
+        ),
+        Block::Gap(8),
+        Block::Entry("mine-word", "mine-add", "Thêm"),
+    ];
+    let hint = s.refused_paste.map(String::from).unwrap_or_else(|| s.candidate().err().unwrap_or_default());
+    if !hint.is_empty() {
+        all.push(Block::Note(hint));
+    }
+    // Why the words do less than the page promises, if they do.
+    if !s.is_on("EnableDictionary") {
+        if !s.entries("mine").is_empty() {
+            all.push(note("“Chữ của tôi” đang tắt ở trang Nâng cao nên những chữ bên dưới chưa có tác dụng."));
+        }
+    } else if !s.is_on("AutoNonVnRestore") {
+        all.push(note("“Tự khôi phục từ gõ sai” đang tắt: danh sách này chỉ còn dùng khi đoán và sửa chữ."));
+    }
+    all.extend([Block::Gap(8), Block::List("mine")]);
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,7 +392,7 @@ mod tests {
             values: keys::ALL.iter().map(|s| (s.name, s.default)).collect(),
             open: [FIRST_GROUP].into(),
             vietnamese: Some(true),
-            windows10: false,
+            ..State::default()
         }
     }
     fn help(blocks: &[Block], name: &str) -> String {
@@ -321,6 +462,56 @@ mod tests {
         assert!(help(&page(&s, 2, None), "Giữ chữ như đã gõ khi trả về").starts_with("Chỉ dùng khi"));
         s.vietnamese = None;
         assert!(help(&page(&s, 0, None), "Gõ tiếng Việt").contains("chưa chạy"));
+    }
+
+    fn words(list: &[&str]) -> Vec<(String, String)> {
+        list.iter().map(|w| (w.to_string(), String::new())).collect()
+    }
+    fn texts(blocks: &[Block]) -> String {
+        blocks
+            .iter()
+            .filter_map(|b| if let Block::Note(t) | Block::Line(t) = b { Some(t.as_str()) } else { None })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn learned_words_come_with_their_search() {
+        let mut s = defaults();
+        let page_ = |s: &State| page(s, 0, Some("learned"));
+        assert!(texts(&page_(&s)).contains("Đang đọc…"));
+        s.learned_problem = Some("Chưa đọc được.");
+        assert!(texts(&page_(&s)).contains("Chưa đọc được."));
+        s.learned_problem = None;
+        s.fill("learned", vec![]);
+        assert_eq!(stops(&s, &page_(&s)), ["forget", "group-how"]);
+        s.fill("learned", words(&["Đắk", "tuỷ", "roé"]));
+        assert_eq!(stops(&s, &page_(&s)), ["find-word", "learned", "forget", "group-how"]);
+        s.texts.insert("find-word", "tủy".into());
+        s.search("learned");
+        assert_eq!(s.shown("learned"), [1]);
+        s.texts.insert("find-word", "xyz".into());
+        s.search("learned");
+        assert!(texts(&page_(&s)).contains("Không có chữ nào khớp."));
+        s.forgetting = true;
+        assert_eq!(stops(&s, &page_(&s)), ["find-word", "group-how"]);
+    }
+
+    #[test]
+    fn my_words_say_why_one_is_refused_and_why_they_do_less() {
+        let mut s = defaults();
+        let page_ = |s: &State| page(s, 2, Some("mine"));
+        assert_eq!(stops(&s, &page_(&s)), ["mine-word"]);
+        s.fill("mine", words(&["tbong"]));
+        assert!(texts(&page_(&s)).contains("đang tắt ở trang Nâng cao"));
+        s.values.insert("EnableDictionary", "1");
+        assert!(!texts(&page_(&s)).contains("đang tắt"));
+        s.values.insert("AutoNonVnRestore", "0");
+        assert!(texts(&page_(&s)).contains("chỉ còn dùng khi đoán"));
+        s.texts.insert("mine-word", "Tbong".into());
+        assert!(texts(&page_(&s)).contains("đã có trong danh sách"));
+        s.texts.insert("mine-word", "roé".into());
+        assert_eq!(stops(&s, &page_(&s)), ["mine-word", "mine-add", "mine"]);
     }
 
     #[test]

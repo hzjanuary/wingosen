@@ -3,6 +3,7 @@ mod access;
 mod draw;
 mod field;
 mod layout;
+mod lists;
 mod popup;
 mod typing;
 
@@ -41,6 +42,8 @@ const LATER: u32 = WM_APP + 1;
 /// A save from the tray menu; a second start with --check.
 const CHANGED: u32 = WM_APP + 2;
 const CHECK: u32 = WM_APP + 3;
+/// Work done aside (ui::lists), with a boxed result.
+const DONE: u32 = WM_APP + 4;
 const CHECK_PAGE: usize = 5;
 
 const TIMER_TOAST: usize = 1;
@@ -215,8 +218,9 @@ struct App {
     scroll: i32,
     height: i32,
     view: RECT,
-    /// The entries of the lists on the page.
-    entries: BTreeMap<Id, Vec<(String, String)>>,
+    /// The last read of the learned words asked for.
+    reading: u32,
+    forgetting_word: bool,
     hits: Vec<Hit>,
     places: Vec<Place>,
     bars: Vec<ScrollBar>,
@@ -251,14 +255,11 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 
 impl App {
     fn entry(&self, list: &str, i: usize) -> (String, String) {
-        self.entries.get(list).and_then(|l| l.get(i)).cloned().unwrap_or_default()
+        self.state.entries(list).get(i).cloned().unwrap_or_default()
     }
-    fn matching(&self, list: &str, find: &str) -> Vec<usize> {
-        let find = if find.is_empty() { String::new() } else { self.field_text(find).to_lowercase() };
-        let has = |s: &str| s.to_lowercase().contains(&find);
-        self.entries
-            .get(list)
-            .map_or(vec![], |l| (0..l.len()).filter(|&i| find.is_empty() || has(&l[i].0) || has(&l[i].1)).collect())
+    /// What the row of a list is about.
+    fn row_key(&self, list: &str, row: u32) -> String {
+        self.state.shown(list).get(row as usize).map(|&i| self.entry(list, i).0).unwrap_or_default()
     }
     fn field(&self, id: &str) -> Option<HWND> {
         self.fields.iter().find(|f| f.0 == id).map(|f| f.1)
@@ -457,6 +458,7 @@ fn focus(hwnd: HWND, act: Act, ring: bool) {
 fn reload(hwnd: HWND) {
     let values: BTreeMap<Id, &'static str> = keys::ALL.iter().map(|s| (s.name, store::get(&User, s.name))).collect();
     let was = with(|a| std::mem::replace(&mut a.state.values, values.clone()));
+    lists::read_mine();
     refresh(hwnd);
     // A switch or a box on the page may have moved with it.
     let shown: Vec<Act> = with(|a| a.hits.iter().map(|h| h.act).collect()).unwrap_or_default();
@@ -486,6 +488,9 @@ fn show_stored(hwnd: HWND) {
         lost_focus(hwnd);
     }
     reload(hwnd);
+    if with(|a| a.sub == Some("learned")) == Some(true) {
+        lists::read_learned(hwnd, false);
+    }
 }
 
 /// The button that had the focus went away with the message: back to the page's name.
@@ -504,19 +509,28 @@ fn in_turn<T>(work: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
 /// Saves a change and says so with Undo, or why not.
 fn change(hwnd: HWND, name: &str, value: &str) {
     let label = words::label(name);
-    match in_turn(|| store::save(&mut User, &[(name, value)])) {
+    let saved = in_turn(|| store::save(&mut User, &[(name, value)]));
+    let refused = format!("Không lưu được “{label}”: Windows không cho ghi cài đặt.");
+    show_saved(hwnd, saved, &format!("Đã lưu “{label}”."), &refused);
+}
+
+/// Tells apps of what was saved and shows it with Undo; or says it was refused. True when saved.
+fn show_saved(hwnd: HWND, saved: std::io::Result<Vec<Change>>, done: &str, refused: &str) -> bool {
+    let ok = saved.is_ok();
+    match saved {
         Ok(changes) if changes.is_empty() => {}
         Ok(changes) => {
             let told = tsf::settings_changed();
             with(|a| a.undo = Some(changes));
-            message(hwnd, &format!("Đã lưu “{label}”.{}", if told { "" } else { REOPEN }), true);
+            message(hwnd, &format!("{done}{}", if told { "" } else { REOPEN }), true);
         }
         Err(_) => {
             let undo = with(|a| a.undo.is_some()).unwrap_or(false);
-            message(hwnd, &format!("Không lưu được “{label}”: Windows không cho ghi cài đặt."), undo);
+            message(hwnd, refused, undo);
         }
     }
     reload(hwnd);
+    ok
 }
 
 /// Says something over the bottom of the page for a while; `undo`: with the button for it.
@@ -592,6 +606,9 @@ fn open_page(hwnd: HWND, page: usize, sub: Option<Id>) {
     if from_field == Some(true) {
         unsafe { SetFocus(hwnd) };
     }
+    if sub == Some("learned") {
+        lists::read_learned(hwnd, false);
+    }
     reload(hwnd);
     access::changed(hwnd);
     typing::follow(hwnd, page == 0 && sub.is_none());
@@ -640,19 +657,41 @@ fn act(hwnd: HWND, act: Act) {
 
 fn pushed(hwnd: HWND, act: Act) {
     match act.id {
-        "learned" => {
-            open_page(hwnd, 0, Some("learned"));
-            focus(hwnd, push("back"), true);
-        }
-        "mine" => {
-            open_page(hwnd, 2, Some("mine"));
-            focus(hwnd, push("back"), true);
-        }
+        "learned" => open_sub(hwnd, 0, "learned"),
+        "mine" => open_sub(hwnd, 2, "mine"),
         "back" => back(hwnd),
         "undo" => undo(hwnd),
         "close-message" => close_message(hwnd),
+        "word-forget" => lists::forget_word(hwnd, act.row),
+        "mine-delete" => lists::delete_mine(hwnd, act.row),
+        "mine-add" => lists::add_mine(hwnd),
+        "forget" => ask(hwnd, "forget", true),
+        "dialog-ok" => {
+            let what = with(|a| a.dialog).flatten();
+            ask(hwnd, "forget", false);
+            if what == Some("forget") {
+                lists::forget_all(hwnd);
+            }
+        }
+        "dialog-cancel" => ask(hwnd, "forget", false),
         _ => {}
     }
+}
+
+fn open_sub(hwnd: HWND, page: usize, sub: Id) {
+    // Empty fields each time, as a page newly opened.
+    lists::clear_field("find-word");
+    lists::clear_field("mine-word");
+    open_page(hwnd, page, Some(sub));
+    focus(hwnd, push("back"), true);
+}
+
+/// Opens the question a button asks first, on Huỷ; or closes it, back to that button.
+fn ask(hwnd: HWND, button: Id, open: bool) {
+    with(|a| a.dialog = open.then_some(button));
+    refresh(hwnd);
+    access::changed(hwnd);
+    focus(hwnd, push(if open { "dialog-cancel" } else { button }), true);
 }
 
 fn back(hwnd: HWND) {
@@ -911,6 +950,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 show_stored(hwnd);
                 0
             }
+            DONE => {
+                lists::done(hwnd, lp);
+                0
+            }
             CHECK => {
                 open_page(hwnd, CHECK_PAGE, None);
                 0
@@ -1082,7 +1125,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         EN_KILLFOCUS => {
                             InvalidateRect(hwnd, null(), 0);
                         }
-                        EN_CHANGE | EN_VSCROLL => refresh(hwnd),
+                        EN_CHANGE => {
+                            lists::typed(id);
+                            refresh(hwnd);
+                        }
+                        EN_VSCROLL => refresh(hwnd),
                         _ => {}
                     }
                 }
@@ -1221,7 +1268,8 @@ pub fn open(check: bool) {
                 scroll: 0,
                 height: 0,
                 view: zero,
-                entries: BTreeMap::new(),
+                reading: 0,
+                forgetting_word: false,
                 hits: vec![],
                 places: vec![],
                 bars: vec![],
