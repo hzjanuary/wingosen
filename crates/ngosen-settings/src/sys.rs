@@ -155,6 +155,9 @@ const CF_UNICODETEXT: u32 = 13;
 
 /// Where learned words and logs are kept. Another account than the installer's has no such folder,
 /// and its apps would learn nothing.
+pub fn data_file(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("NgoSen").join(name)
+}
 pub fn ensure_folder() {
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         let _ = std::fs::create_dir_all(PathBuf::from(local).join("NgoSen"));

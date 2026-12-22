@@ -2,7 +2,7 @@
 //! What screen readers and the test scripts see: UI Automation over the drawn controls.
 //! The text fields are real Windows fields and answer for themselves.
 use super::*;
-use crate::words::{TITLE, button_name, choices, dialog, list_name, list_of, row_buttons, sub_title};
+use crate::words::{TITLE, button_name, choices, list_name, list_of, question, row_buttons, sub_title};
 use windows::Win32::Foundation::{HWND as Wnd, LPARAM as L, WPARAM as W};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, SAFEARRAY,
@@ -106,7 +106,7 @@ fn name(a: &App, n: Node) -> String {
         Node::Root => TITLE.into(),
         Node::Nav => "Các trang".into(),
         Node::Body => a.sub.map_or(PAGES[a.page], sub_title).into(),
-        Node::Dialog => a.dialog.map_or("", |d| dialog(d).0).into(),
+        Node::Dialog => a.dialog.map_or("", |d| question(d, 0).title).into(),
         Node::Text(i) => a.texts.get(i as usize).map(|t| t.1.clone()).unwrap_or_default(),
         Node::List(id) => list_name(id).into(),
         Node::Row(id, r) => {
@@ -116,7 +116,10 @@ fn name(a: &App, n: Node) -> String {
         Node::Item(x) if x.kind == Kind::Option => choices(x.id)[x.row as usize].into(),
         Node::Item(x) if x.kind == Kind::Page => PAGES[x.row as usize].into(),
         Node::Item(x) => match list_of(x.id) {
-            Some(l) => button_name(x.id, &row_name(a, l, x.row).0),
+            Some(l) => {
+                let key = row_name(a, l, x.row).0;
+                button_name(x.id, &key, a.state.is_kept(&key))
+            }
             None => hit(a, x).map(|h| h.name.clone()).unwrap_or_default(),
         },
     }

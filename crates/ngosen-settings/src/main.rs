@@ -6,9 +6,12 @@
 // The pages still to come use the rest of the frame.
 #![allow(dead_code)]
 
+mod chat;
 mod keys;
+mod macros;
 mod mine;
 mod pages;
+mod savings;
 mod store;
 mod theme;
 mod words;

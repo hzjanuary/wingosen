@@ -98,7 +98,7 @@ fn show_learned(hwnd: HWND, words: Result<Vec<String>, Problem>, quiet: bool) {
         match words {
             Ok(words) => {
                 a.state.learned_problem = None;
-                fill(a, "learned", words);
+                fill(a, "learned", alone(words));
             }
             Err(why) => {
                 a.state.learned_problem = Some(match why {
@@ -127,10 +127,14 @@ fn show_learned(hwnd: HWND, words: Result<Vec<String>, Problem>, quiet: bool) {
     }
 }
 
+fn alone(words: Vec<String>) -> Vec<(String, String)> {
+    words.into_iter().map(|w| (w, String::new())).collect()
+}
+
 /// Gives a list its words. The row that has the focus stays on its word, or on the one now in its place.
-fn fill(a: &mut App, list: Id, words: Vec<String>) {
+pub fn fill(a: &mut App, list: Id, entries: Vec<(String, String)>) {
     let on = a.focus.filter(|f| list_of(f.id) == Some(list)).map(|f| (f, a.row_key(list, f.row)));
-    a.state.fill(list, words.into_iter().map(|w| (w, String::new())).collect());
+    a.state.fill(list, entries);
     a.measured.remove(list);
     if let Some((f, word)) = on {
         let same = a.state.shown(list).iter().position(|&i| a.state.entries(list)[i].0 == word);
@@ -139,14 +143,20 @@ fn fill(a: &mut App, list: Id, words: Vec<String>) {
 }
 
 /// After a list changed: a focus past its end goes to the last row, or out of it when nothing is left.
-fn keep_focus(hwnd: HWND, list: Id) {
+pub fn keep_focus(hwnd: HWND, list: Id) {
     let to = with(|a| {
         let f = a.focus.filter(|f| list_of(f.id) == Some(list))?;
         let rows = a.state.shown(list).len() as u32;
-        let field = if list == "learned" { "find-word" } else { "mine-word" };
+        let empty = a.state.entries(list).is_empty();
+        let field = match list {
+            "learned" => "find-word",
+            "mine" => "mine-word",
+            _ if empty => "macro-key",
+            _ => "macro-find",
+        };
         Some(if rows > 0 {
             Act { row: f.row.min(rows - 1), ..f }
-        } else if list == "mine" || !a.state.entries(list).is_empty() {
+        } else if list != "learned" || !empty {
             Act { kind: Kind::Edit, id: field, row: 0 }
         } else {
             push("forget")
@@ -163,7 +173,7 @@ pub fn read_mine() {
     let words = store::list(&User, Area::Main, mine::NAME);
     with(|a| {
         if a.state.mine() != words {
-            fill(a, "mine", words)
+            fill(a, "mine", alone(words))
         }
     });
 }
@@ -178,6 +188,11 @@ pub fn typed(id: Id) {
                 a.state.search("learned");
                 a.lists_at.remove("learned");
                 a.rows_at.remove("learned");
+            }
+            "macro-find" => {
+                a.state.search("macros");
+                a.lists_at.remove("macros");
+                a.rows_at.remove("macros");
             }
             "mine-word" => a.state.refused_paste = None,
             _ => {}

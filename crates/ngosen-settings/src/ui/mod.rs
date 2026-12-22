@@ -4,6 +4,7 @@ mod draw;
 mod field;
 mod layout;
 mod lists;
+mod macros_page;
 mod popup;
 mod typing;
 
@@ -459,6 +460,9 @@ fn reload(hwnd: HWND) {
     let values: BTreeMap<Id, &'static str> = keys::ALL.iter().map(|s| (s.name, store::get(&User, s.name))).collect();
     let was = with(|a| std::mem::replace(&mut a.state.values, values.clone()));
     lists::read_mine();
+    if with(|a| a.page) == Some(1) {
+        macros_page::read();
+    }
     refresh(hwnd);
     // A switch or a box on the page may have moved with it.
     let shown: Vec<Act> = with(|a| a.hits.iter().map(|h| h.act).collect()).unwrap_or_default();
@@ -665,15 +669,26 @@ fn pushed(hwnd: HWND, act: Act) {
         "word-forget" => lists::forget_word(hwnd, act.row),
         "mine-delete" => lists::delete_mine(hwnd, act.row),
         "mine-add" => lists::add_mine(hwnd),
-        "forget" => ask(hwnd, "forget", true),
-        "dialog-ok" => {
+        "macro-add" => macros_page::save(hwnd),
+        "macro-cancel" => macros_page::stop(hwnd),
+        "macro-edit" => macros_page::edit(hwnd, act.row),
+        "macro-delete" => macros_page::delete(hwnd, act.row),
+        "import" => macros_page::import(hwnd),
+        "export" => macros_page::export(hwnd, None),
+        "take-file" => macros_page::take_from_file(hwnd),
+        "chat-view" => macros_page::toggle_chat(hwnd),
+        "chat-keep" => macros_page::keep_or_expand(hwnd, act.row),
+        "forget" => ask(hwnd, Some("forget")),
+        "dialog-ok" | "dialog-second" => {
             let what = with(|a| a.dialog).flatten();
-            ask(hwnd, "forget", false);
-            if what == Some("forget") {
-                lists::forget_all(hwnd);
+            ask(hwnd, None);
+            match what {
+                Some("forget") => lists::forget_all(hwnd),
+                Some("export") => macros_page::export(hwnd, Some(act.id == "dialog-ok")),
+                _ => {}
             }
         }
-        "dialog-cancel" => ask(hwnd, "forget", false),
+        "dialog-cancel" => ask(hwnd, None),
         _ => {}
     }
 }
@@ -687,11 +702,13 @@ fn open_sub(hwnd: HWND, page: usize, sub: Id) {
 }
 
 /// Opens the question a button asks first, on Huỷ; or closes it, back to that button.
-fn ask(hwnd: HWND, button: Id, open: bool) {
-    with(|a| a.dialog = open.then_some(button));
+fn ask(hwnd: HWND, about: Option<Id>) {
+    let was = with(|a| std::mem::replace(&mut a.dialog, about)).flatten();
     refresh(hwnd);
     access::changed(hwnd);
-    focus(hwnd, push(if open { "dialog-cancel" } else { button }), true);
+    if let Some(button) = about.map(|_| "dialog-cancel").or(was) {
+        focus(hwnd, push(button), true);
+    }
 }
 
 fn back(hwnd: HWND) {

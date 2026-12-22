@@ -1,7 +1,10 @@
 //! Lays out and draws the window in one pass: the pane, the page's blocks, the message, a question.
 use super::*;
 use crate::pages::{self, Block, Side};
-use crate::words::{PAGES, button_name, choice_icon, choices, dialog, field_name, list_of, row_buttons, sub_title};
+use crate::words::{
+    PAGES, Question, button_name, choice_icon, choices, field_name, keep_button, list_of, question, row_buttons,
+    sub_title,
+};
 
 const NAV: i32 = 236;
 
@@ -77,7 +80,20 @@ impl Pen<'_> {
             }
             let font = if icon { self.app.fonts.icon } else { self.app.fonts.body };
             let tw = self.c.width(label, font);
-            self.c.line(label, font, if !usable { k.edge } else if primary { k.act_ink } else { k.ink }, x + (w - tw) / 2, mid, w);
+            self.c.line(
+                label,
+                font,
+                if !usable {
+                    k.edge
+                } else if primary {
+                    k.act_ink
+                } else {
+                    k.ink
+                },
+                x + (w - tw) / 2,
+                mid,
+                w,
+            );
         }
         self.hit(r, act, name, "");
         w
@@ -299,6 +315,60 @@ impl Pen<'_> {
             self.rule(k.hair);
         }
     }
+    fn heading(&mut self, s: &str) {
+        self.y += self.px(28);
+        let (f, k) = (self.app.fonts.group, self.app.look);
+        self.y += self.say(s, f, k.ink, self.x, self.y, self.w) + self.px(10);
+        self.rule(k.edge);
+    }
+    fn macro_fields(&mut self, title: &str, label: &'static str, cancel: bool) {
+        let (f, k) = (self.app.fonts.label, self.app.look.ink);
+        self.y += self.say(title, f, k, self.x, self.y, self.w) + self.px(8);
+        let (h, gap) = (self.px(36), self.px(8));
+        let add = self.button_width(label);
+        let stop = if cancel { self.button_width("Huỷ") + gap } else { 0 };
+        let kw = self.px(170).min((self.w - add - stop) / 3);
+        let (x, y, right) = (self.x, self.y, self.x + self.w);
+        self.field("macro-key", RECT { left: x, top: y, right: x + kw, bottom: y + h }, false);
+        let end = right - add - stop - gap;
+        self.field("macro-text", RECT { left: x + kw + gap, top: y, right: end, bottom: y + h }, false);
+        self.button(push("macro-add"), label, label, false, true, end + gap, y + h / 2);
+        if cancel {
+            self.button(push("macro-cancel"), "Huỷ", "Huỷ", false, false, end + 2 * gap + add, y + h / 2);
+        }
+        self.y += h + gap;
+    }
+    fn macro_find(&mut self) {
+        let (import, export) = ("Nhập từ tệp…", "Lưu ra tệp…");
+        let (h, gap) = (self.px(36), self.px(8));
+        let (a, b) = (self.button_width(import), self.button_width(export));
+        let beside = self.w - a - b - 2 * gap;
+        let narrow = beside < self.px(160);
+        let r = RECT {
+            left: self.x,
+            top: self.y,
+            right: self.x + if narrow { self.w } else { beside },
+            bottom: self.y + h,
+        };
+        self.field("macro-find", r, false);
+        if narrow {
+            self.y += h + gap;
+        }
+        let (x, mid) = (if narrow { self.x } else { r.right + gap }, self.y + h / 2);
+        self.button(push("import"), import, import, false, false, x, mid);
+        self.button(push("export"), export, export, false, false, x + a + gap, mid);
+        self.y += h + self.px(12);
+    }
+    fn offer(&mut self, text: &str, id: Id, label: &'static str) {
+        let (f, k) = (self.app.fonts.help, self.app.look.soft);
+        let (w, h) = (self.button_width(label), self.px(36));
+        let tw = self.w - w - self.px(12);
+        let th = self.c.text(text, f, 0, 0, 0, tw, false);
+        let all = h.max(th);
+        self.say(text, f, k, self.x, self.y + (all - th) / 2, tw);
+        self.button(push(id), label, label, false, false, self.x + self.w - w, self.y + all / 2);
+        self.y += all + self.px(8);
+    }
     fn small(&mut self, s: &str, after: i32) {
         let (f, k) = (self.app.fonts.help, self.app.look.soft);
         self.y += self.say(s, f, k, self.x, self.y, self.w) + self.px(after);
@@ -385,11 +455,13 @@ impl Pen<'_> {
                 }
             }
             let mut x = r.right - btns + self.px(4);
+            let kept = self.app.state.is_kept(&a);
             for (bid, label, icon) in row_buttons(id) {
+                let label = if *bid == "chat-keep" { keep_button(kept) } else { *label };
                 x += self.button(
                     Act { kind: Kind::Push, id: bid, row: n as u32 },
                     label,
-                    &button_name(bid, &a),
+                    &button_name(bid, &a, kept),
                     *icon,
                     false,
                     x,
@@ -446,6 +518,10 @@ impl Pen<'_> {
                     self.y = r.bottom + self.px(8);
                 }
                 Block::List(id) => self.list(id),
+                Block::Heading(s) => self.heading(s),
+                Block::Macro { title, button, cancel } => self.macro_fields(&title, button, cancel),
+                Block::MacroFind => self.macro_find(),
+                Block::Offer(s, id, label) => self.offer(&s, id, label),
                 Block::Line(s) => {
                     let (f, k) = (self.app.fonts.label, self.app.look.ink);
                     self.y += self.say(&s, f, k, self.x, self.y, self.w) + self.px(10);
@@ -604,7 +680,9 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
     p.app.dialog_laying = true;
     p.app.hits.clear();
     p.app.bars.clear();
-    let (title, text, ok) = dialog(id);
+    let left_out = if id == "export" { p.app.state.left_out() } else { 0 };
+    let Question { title, text, ok, second } = question(id, left_out);
+    let text = &text;
     let m = p.px(24);
     let dw = p.px(460).min(w - 2 * m);
     let (f, b, tw) = (p.app.fonts.group, p.app.fonts.body, dw - 2 * m);
@@ -622,6 +700,10 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
     p.say(text, b, k.ink, r.left + m, below, tw);
     let mid = r.bottom - m - p.px(18);
     let (a, z, gap) = (p.button_width(ok), p.button_width("Huỷ"), p.px(8));
-    p.button(push("dialog-ok"), ok, ok, false, true, r.right - m - z - gap - a, mid);
+    let s = second.map_or(0, |s| p.button_width(s) + gap);
+    p.button(push("dialog-ok"), ok, ok, false, true, r.right - m - z - gap - s - a, mid);
+    if let Some(label) = second {
+        p.button(push("dialog-second"), label, label, false, false, r.right - m - z - s, mid);
+    }
     p.button(push("dialog-cancel"), "Huỷ", "Huỷ", false, false, r.right - m - z, mid);
 }

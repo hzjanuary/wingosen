@@ -1,6 +1,7 @@
 //! What the window says: page names, choices, examples and the names messages use.
 
 use crate::keys;
+use crate::macros::UNIKEY_MAX_KEY;
 
 pub const TITLE: &str = "Ngó Sen – Cài đặt";
 pub const PAGES: [&str; 7] = ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
@@ -110,29 +111,55 @@ pub fn list_name(list: &str) -> &'static str {
         _ => "Chữ viết tắt khi chat",
     }
 }
+/// The button of a chat abbreviation: what it changes to.
+pub fn keep_button(kept: bool) -> &'static str {
+    if kept { "Bung lại" } else { "Để nguyên" }
+}
 /// What a row's button says to a screen reader.
-pub fn button_name(id: &str, key: &str) -> String {
+pub fn button_name(id: &str, key: &str, kept: bool) -> String {
     match id {
         "macro-edit" => format!("Sửa gõ tắt {key}"),
         "macro-delete" => format!("Xoá gõ tắt {key}"),
         "word-forget" => format!("Quên “{key}”"),
         "mine-delete" => format!("Xoá “{key}”"),
-        _ => format!("Để nguyên “{key}”"),
+        _ => format!("{} “{key}”", keep_button(kept)),
     }
 }
-/// A question's title, text and the button that goes ahead.
-pub fn dialog(_id: &str) -> (&'static str, &'static str, &'static str) {
-    (
-        "Quên những gì Đoán dấu đã học?",
-        "Đoán dấu sẽ chỉ đoán theo bảng, như trên máy mới cài. “Chữ của tôi” ở trang Nâng cao vẫn giữ. Việc này không hoàn tác được.",
-        "Quên hết",
-    )
+/// A question asked before something is done.
+pub struct Question {
+    pub title: &'static str,
+    pub text: String,
+    /// The button that goes ahead, and another way to go ahead.
+    pub ok: &'static str,
+    pub second: Option<&'static str>,
+}
+/// `left_out`: the macros a file for Unikey cannot hold.
+pub fn question(id: &str, left_out: usize) -> Question {
+    match id {
+        "export" => Question {
+            title: "UniKey không đọc đủ bảng này",
+            text: format!(
+                "{left_out} gõ tắt không vào được tệp UniKey: chữ tắt quá {UNIKEY_MAX_KEY} ký tự, dòng quá dài, có biểu tượng cảm xúc, hoặc bảng quá lớn. Lưu dạng Tab (*.tsv) thì giữ đủ."
+            ),
+            ok: "Lưu dạng Tab",
+            second: Some("Vẫn lưu cho UniKey"),
+        },
+        _ => Question {
+            title: "Quên những gì Đoán dấu đã học?",
+            text: "Đoán dấu sẽ chỉ đoán theo bảng, như trên máy mới cài. “Chữ của tôi” ở trang Nâng cao vẫn giữ. Việc này không hoàn tác được.".into(),
+            ok: "Quên hết",
+            second: None,
+        },
+    }
 }
 
 /// A field's name and its hint.
 pub fn field_name(id: &str) -> (&'static str, &'static str) {
     match id {
         "try" => ("Gõ thử", "Gõ thử ở đây"),
+        "macro-key" => ("Chữ tắt", "Chữ tắt, ví dụ vn"),
+        "macro-text" => ("Thay bằng", "Thay bằng, ví dụ Việt Nam"),
+        "macro-find" => ("Tìm gõ tắt", "Tìm gõ tắt"),
         "find-word" => ("Tìm chữ đã học", "Tìm chữ"),
         "mine-word" => ("Chữ cần thêm vào Chữ của tôi", "Chữ cần thêm, vd. tbong, roé"),
         _ => ("", ""),

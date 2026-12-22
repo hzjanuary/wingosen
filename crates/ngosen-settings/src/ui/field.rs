@@ -55,7 +55,19 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 act(parent, push("mine-add"));
                 return 0;
             }
-            WM_KEYDOWN if wp as u16 == VK_ESCAPE && matches!(field_id(hwnd), "mine-word" | "find-word") => {
+            WM_KEYDOWN if wp as u16 == VK_RETURN && matches!(field_id(hwnd), "macro-key" | "macro-text") => {
+                act(parent, push("macro-add"));
+                return 0;
+            }
+            WM_KEYDOWN if wp as u16 == VK_ESCAPE && matches!(field_id(hwnd), "macro-key" | "macro-text") => {
+                if with(|a| a.state.editing.is_some()) == Some(true) {
+                    act(parent, push("macro-cancel"));
+                }
+                return 0;
+            }
+            WM_KEYDOWN
+                if wp as u16 == VK_ESCAPE && matches!(field_id(hwnd), "mine-word" | "find-word" | "macro-find") =>
+            {
                 if lists::clear_field(field_id(hwnd)) {
                     return 0;
                 }

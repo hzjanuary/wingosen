@@ -2,7 +2,7 @@
 //! here it can be checked without Windows.
 
 use crate::words::{count, lock_example, method_example};
-use crate::{keys, mine};
+use crate::{chat, keys, macros, mine, savings};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type Id = &'static str;
@@ -24,6 +24,12 @@ pub struct State {
     pub learned_problem: Option<&'static str>,
     /// Everything learned is being forgotten.
     pub forgetting: bool,
+    /// The macro whose line is being changed.
+    pub editing: Option<String>,
+    /// A file's macros for keys the user has with another text, offered until the table changes.
+    pub offer: Vec<macros::Pair>,
+    /// The chat abbreviations kept as typed; None when that cannot be read.
+    pub kept: Option<BTreeSet<String>>,
     /// Why what was pasted for a word was refused.
     pub refused_paste: Option<&'static str>,
 }
@@ -50,6 +56,11 @@ impl State {
             "KeepAfter" => self.guesses() && self.is_on("LearnDiacritics"),
             "mine-add" => self.candidate().is_ok(),
             "forget" => !self.forgetting,
+            // The Microsoft layout types ư ơ on [ ] whatever the setting says.
+            "BracketTransform" => self.value("InputMethod") != "Microsoft layout",
+            "ShortFinals" | "ShortOnsets" => savings::has_short_typing(self.value("InputMethod")),
+            "macro-add" => self.edit().usable,
+            "export" => !self.entries("macros").is_empty(),
             _ => true,
         }
     }
@@ -66,6 +77,17 @@ impl State {
     pub fn mine(&self) -> Vec<String> {
         self.entries("mine").iter().map(|e| e.0.clone()).collect()
     }
+    /// What the two fields over the macro table hold now.
+    pub fn edit(&self) -> macros::Edit {
+        macros::edit(self.entries("macros"), self.editing.as_deref(), self.text("macro-key"), self.text("macro-text"))
+    }
+    pub fn is_kept(&self, key: &str) -> bool {
+        self.kept.as_ref().is_some_and(|k| k.contains(&key.to_lowercase()))
+    }
+    /// The macros a file for Unikey cannot hold.
+    pub fn left_out(&self) -> usize {
+        self.entries("macros").len() - macros::unikey_rows(self.entries("macros")).len()
+    }
     pub fn candidate(&self) -> Result<String, String> {
         mine::candidate(self.text("mine-word"), &self.mine())
     }
@@ -76,6 +98,11 @@ impl State {
     }
     /// Finds again what the list shows, after a change of it or of what is looked for.
     pub fn search(&mut self, list: Id) {
+        if list == "macros" {
+            let found = macros::search(self.entries(list), self.text("macro-find"));
+            self.shown.insert(list, found);
+            return;
+        }
         let wanted = if list == "learned" { mine::fold(self.text("find-word")) } else { String::new() };
         let all = self.entries(list);
         let found = (0..all.len()).filter(|&i| wanted.is_empty() || mine::fold(&all[i].0).contains(&wanted)).collect();
@@ -117,6 +144,17 @@ pub enum Block {
     /// A field and the button that takes what is in it.
     Entry(Id, Id, &'static str),
     List(Id),
+    Heading(&'static str),
+    /// The two fields of a macro, their button, and one to stop changing a line.
+    Macro {
+        title: String,
+        button: &'static str,
+        cancel: bool,
+    },
+    /// The search over the macro table, with the buttons for files.
+    MacroFind,
+    /// A line and the button it offers.
+    Offer(String, Id, &'static str),
     /// A line in the weight of a label.
     Line(String),
     Note(String),
@@ -147,6 +185,7 @@ impl Block {
 pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
     match (sub, page) {
         (None, 0) => typing(s),
+        (None, 1) => quick(s),
         (None, 2) => advanced(s),
         (Some("learned"), _) => learned(s),
         (Some(_), _) => my_words(s),
@@ -162,6 +201,12 @@ pub fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
         Block::Group { id, .. } | Block::Field(id) => vec![*id],
         Block::List(id) if !s.shown(id).is_empty() => vec![*id],
         Block::Entry(field, button, _) => vec![*field, *button],
+        Block::Macro { cancel, .. } => {
+            let all = ["macro-key", "macro-text", "macro-add", "macro-cancel"];
+            all[..if *cancel { 4 } else { 3 }].to_vec()
+        }
+        Block::MacroFind => vec!["macro-find", "import", "export"],
+        Block::Offer(_, id, _) => vec![*id],
         _ => vec![],
     });
     all.filter(|id| s.enabled(id)).collect()
@@ -307,6 +352,124 @@ fn note(s: &str) -> Block {
     Block::Note(s.into())
 }
 
+fn quick(s: &State) -> Vec<Block> {
+    let mut all = vec![];
+    let method = s.value("InputMethod");
+    let works = savings::has_short_typing(method);
+    if works {
+        let on = |name: &str| s.value(name) != "disabled";
+        let percent =
+            savings::percent(on("W2U"), on("BracketTransform"), s.is_on("ShortFinals"), s.is_on("ShortOnsets"));
+        all.push(Block::Note(format!("Đang bớt khoảng {percent}% số phím so với gõ đủ chữ.")));
+    }
+    let table = s.entries("macros");
+    let edit = s.edit();
+    all.extend([
+        Block::Heading("Gõ tắt"),
+        row("Gõ tắt", "Gõ chữ tắt rồi dấu cách hoặc dấu câu: ra cả cụm.", "", Side::Toggle("Macros")),
+        Block::Gap(16),
+        Block::Macro {
+            title: s.editing.as_ref().map_or("Thêm gõ tắt".into(), |key| format!("Sửa gõ tắt “{key}”")),
+            button: edit.button,
+            cancel: s.editing.is_some(),
+        },
+        Block::Note(edit.hint),
+        Block::Gap(12),
+        Block::MacroFind,
+    ]);
+    if !s.offer.is_empty() {
+        let keys = macros::some(&macros::keys(&s.offer));
+        all.push(Block::Offer(format!("Tệp ghi khác ở: {keys}."), "take-file", "Dùng chữ của tệp"));
+    }
+    all.push(if table.is_empty() {
+        note("Chưa có gõ tắt nào. Thêm ở trên, hoặc nhập từ tệp. Đang dùng UniKey? Nhập tệp gõ tắt của nó (ukmacro.txt).")
+    } else if s.shown("macros").is_empty() {
+        Block::Note(format!("Không có gõ tắt nào khớp “{}”.", s.text("macro-find").trim()))
+    } else {
+        Block::List("macros")
+    });
+    let open = s.open.contains("chat-list");
+    all.extend([
+        Block::Gap(12),
+        note("Gõ tắt không chạy trong ô tìm kiếm của Start và các app chạy cách ly: bảng được giữ riêng, các app đó không đọc được. Đừng lưu mật khẩu vào đây."),
+        row(
+            "Bung chữ viết tắt khi chat",
+            "Danh sách có sẵn. Bung bằng dấu cách thì xoá ngay sau đó sẽ ra lại chữ vừa gõ. Chữ nào muốn luôn để nguyên thì chọn trong danh sách. Không bung trong Terminal, kể cả terminal trong VS Code.",
+            "ko → không    dc → được",
+            Side::Both("chat-view", if open { "Ẩn danh sách" } else { "Xem danh sách" }, "ChatShorthand"),
+        ),
+        Block::Gap(12),
+        Block::Note(kept_line(s)),
+    ]);
+    if open {
+        all.push(Block::List("chat"));
+    }
+    let layout = method == "Microsoft layout";
+    let brackets = if layout {
+        "Kiểu Microsoft tự gõ [ ] ra ư ơ."
+    } else {
+        "{ } ra Ơ Ư. Cần gõ dấu ngoặc thì chọn Không."
+    };
+    let vni = method == "VNI";
+    let short = |help: String| {
+        if works {
+            help
+        } else {
+            "Chưa có tác dụng: chọn Telex hoặc VNI trong Kiểu gõ ở trang Gõ chữ.".into()
+        }
+    };
+    let finals = short(format!(
+        "Cuối chữ, g thay ng, h thay nh, k thay ch. Gõ đủ chữ vẫn ra đúng. {}",
+        if vni {
+            "Vài từ tiếng Anh và mã cũng đổi theo: log ra long, log2 ra lòng."
+        } else {
+            "Vài từ tiếng Anh cũng đổi theo: log ra long."
+        }
+    ));
+    let onsets = short(format!(
+        "Đầu chữ, z thay đ, f thay ph, j thay gi, q thay qu. zalo, facebook vẫn giữ nguyên, nhưng {}",
+        if vni { "fan1 ra phán." } else { "fair ra phải." }
+    ));
+    all.extend([
+        Block::Heading("Bớt phím"),
+        row("Gõ w ra ư", "Với Telex, uw luôn ra ư dù chọn gì.", "", Side::Choice("W2U")),
+        row("Gõ [ ] ra ơ ư", brackets, "", Side::Choice("BracketTransform")),
+        row(
+            "Âm cuối một phím",
+            &finals,
+            if vni { "kho6g → không    ah → anh" } else { "khoog → không    ah → anh" },
+            Side::Toggle("ShortFinals"),
+        ),
+        row(
+            "Phụ âm đầu một phím",
+            &onsets,
+            if vni { "zi → đi    fai3 → phải" } else { "zi → đi    jos → gió" },
+            Side::Toggle("ShortOnsets"),
+        ),
+        row("Hai dấu cách ra dấu chấm", "Gõ hai dấu cách liền nhau để kết câu.", "xong␣␣ → xong. ", Side::Toggle("DoubleSpaceToPeriod")),
+        row(
+            "Tự viết hoa đầu câu và đầu dòng",
+            "Chữ đầu tiên sau . ! ? và dấu cách, sau Enter, hoặc ở đầu ô trống tự viết hoa. Đầu ô chỉ ở ô cho đọc được chữ.",
+            "xong. roi → xong. Roi",
+            Side::Toggle(keys::CAPITALS),
+        )
+        .last(),
+    ]);
+    all
+}
+
+fn kept_line(s: &State) -> String {
+    let Some(kept) = &s.kept else {
+        return "Không đọc được chữ nào đang để nguyên: tệp đang bận hoặc không mở được.".into();
+    };
+    let all: Vec<String> = chat::entries(kept).into_iter().map(|e| e.0).take_while(|k| s.is_kept(k)).collect();
+    if all.is_empty() {
+        "Chưa có chữ nào để nguyên.".into()
+    } else {
+        format!("Đang để nguyên: {}.", all.join(", "))
+    }
+}
+
 fn learned(s: &State) -> Vec<Block> {
     let words = s.entries.get("learned").map(Vec::len);
     let line = match (s.learned_problem, words) {
@@ -378,7 +541,9 @@ fn my_words(s: &State) -> Vec<Block> {
     } else if !s.is_on("AutoNonVnRestore") {
         all.push(note("“Tự khôi phục từ gõ sai” đang tắt: danh sách này chỉ còn dùng khi đoán và sửa chữ."));
     }
-    all.extend([Block::Gap(8), Block::List("mine")]);
+    if !s.entries("mine").is_empty() {
+        all.extend([Block::Gap(8), Block::List("mine")]);
+    }
     all
 }
 
@@ -495,6 +660,44 @@ mod tests {
         assert!(texts(&page_(&s)).contains("Không có chữ nào khớp."));
         s.forgetting = true;
         assert_eq!(stops(&s, &page_(&s)), ["find-word", "group-how"]);
+    }
+
+    #[test]
+    fn the_quick_page_follows_the_input_method_and_the_table() {
+        let mut s = defaults();
+        s.kept = Some(BTreeSet::new());
+        let page_ = |s: &State| page(s, 1, None);
+        assert!(texts(&page_(&s)).contains("Đang bớt khoảng") && texts(&page_(&s)).contains("Chưa có gõ tắt nào"));
+        let first = ["Macros", "macro-key", "macro-text", "macro-find", "import", "chat-view", "ChatShorthand", "W2U"];
+        assert_eq!(stops(&s, &page_(&s))[..8], first);
+        s.fill("macros", vec![("vn".into(), "Việt Nam".into())]);
+        s.texts.extend([("macro-key", "hn".to_string()), ("macro-text", "Hà Nội".into())]);
+        s.offer = vec![("vn".into(), "Viet Nam".into())];
+        s.editing = Some("vn".into());
+        assert_eq!(
+            stops(&s, &page_(&s))[1..9],
+            ["macro-key", "macro-text", "macro-add", "macro-cancel", "macro-find", "import", "export", "take-file"]
+        );
+        s.texts.insert("macro-find", "xyz".into());
+        s.search("macros");
+        assert!(texts(&page_(&s)).contains("khớp “xyz”"));
+        s.values.insert("InputMethod", "Microsoft layout");
+        let off = stops(&s, &page_(&s));
+        assert!(!["BracketTransform", "ShortFinals", "ShortOnsets"].iter().any(|id| off.contains(id)));
+        assert!(
+            help(&page_(&s), "Âm cuối một phím").starts_with("Chưa có tác dụng")
+                && !texts(&page_(&s)).contains("Đang bớt")
+        );
+        s.values.insert("InputMethod", "VNI");
+        assert!(help(&page_(&s), "Phụ âm đầu một phím").contains("fan1"));
+    }
+
+    #[test]
+    fn what_is_kept_as_typed_is_named() {
+        let mut s = defaults();
+        assert!(kept_line(&s).starts_with("Không đọc được"));
+        s.kept = Some(["ko".to_string(), "dc".into()].into());
+        assert_eq!(kept_line(&s), "Đang để nguyên: dc, ko.");
     }
 
     #[test]
