@@ -88,7 +88,7 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 > - **Đổi Anh/Việt:** `Ctrl+Shift` hoặc `Win+Space`.
 > - **Tránh xung đột:** các bàn phím tiếng Việt khác đã có (Telex, Number Key, bố cục tiếng Việt của Windows hay bộ gõ khác) được bỏ khỏi danh sách để `Win+Space` không nhảy nhầm; nếu một trong số đó từng là mặc định, Ngó Sen trở thành mặc định. Chương trình tự móc bàn phím như UniKey hay EVKey thì không tắt theo cách này được: Ngó Sen cảnh báo khi có một chương trình như vậy đang chạy.
 > - **Windows 10:** `Win+Space` có thể dừng ở mục "Vietnamese – US keyboard" không có Ngó Sen; chương trình nền tự đưa về Ngó Sen ngay sau đó.
-> - **Máy chưa từng có tiếng Việt:** hãy khởi động lại (hoặc đăng xuất rồi đăng nhập lại) một lần sau khi cài, nếu không hàng phím số sẽ gõ ra chữ cái tiếng Việt.
+> - **Hàng phím số gõ ra chữ ă â ê ô:** Windows còn giữ bàn phím tiếng Việt cũ của nó. Khởi động lại (hoặc đăng xuất rồi đăng nhập lại) một lần là hết; bộ cài và trang Kiểm tra máy sẽ báo khi cần.
 > - **Cài lại ngay sau khi gỡ:** lần cài tiếp theo sẽ chờ khởi động lại máy để xoá các tệp mà DLL cũ còn giữ mở.
 
 <a id="cua-so-cai-dat"></a>
@@ -102,7 +102,7 @@ Mở **"Ngó Sen"** từ Start menu, hoặc nhấp chuột phải vào biểu t�
 - **Nâng cao:** Đoán dấu, số lần trả lại trước khi giữ nguyên một chữ như đã gõ, tự khôi phục từ gõ sai, phím chốt chữ, bảng mã, cách bỏ dấu, Chữ của tôi, `--` thành `—`, biểu tượng có màu, chữ `V` / `E` đơn giản cạnh đồng hồ, hoặc không hiện.
 - **Chuyển mã:** đổi đoạn chữ dán vào giữa các bảng mã tiếng Việt (`TCVN3`, `VNI Windows`, `VISCII`… sang `Unicode` hoặc ngược lại), đổi chữ hoa/thường, bỏ dấu rồi sao chép kết quả. Phím tắt `Ctrl+Shift+F9` hoặc `Ctrl+Alt+F9` (tắt sẵn) đổi thẳng đoạn chữ đang chọn trong app: trong Word đổi từng chữ cái một để giữ định dạng của từng chữ; ở nơi khác đổi qua clipboard rồi trả lại clipboard.
 - **Sao lưu:** lưu mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên ra một tệp, có thể kèm chữ đã học, rồi khôi phục trên máy này hoặc máy khác. Khôi phục thay cho những gì đang dùng và hoàn tác được. Nhận cả tệp sao lưu của Ngó Sen trên Linux.
-- **Kiểm tra máy:** kiểm tra những gì trình cài đặt đã thiết lập, cảnh báo khi còn bàn phím tiếng Việt khác hoặc có chương trình gõ tiếng Việt đang chạy (UniKey, EVKey, OpenKey, GoTiengViet), bật/tắt ghi nhật ký (`Log`) và sao chép báo cáo.
+- **Kiểm tra máy:** kiểm tra những gì trình cài đặt đã thiết lập, cảnh báo khi còn bàn phím tiếng Việt khác hoặc có bộ gõ khác chạy nền ghi đè phím (UniKey, EVKey, OpenKey, GoTiengViet), bật/tắt ghi nhật ký (`Log`) và sao chép báo cáo.
 - **Giới thiệu:** phiên bản, trang web, nơi báo lỗi và ghi công. Công tắc **Báo khi có bản mới** bật sẵn để chương trình nền nhỏ giữ biểu tượng `V` / `E` hỏi GitHub tối đa một lần mỗi ngày (GitHub chỉ thấy địa chỉ IP như khi mở trang bằng trình duyệt và không nhận chữ đã gõ). Khi có bản mới, biểu tượng báo một lần cho mỗi bản (nhấp vào thông báo để mở trang tải bản đó), menu chuột phải có **"Đã có bản \<version>, tải về…"** ở đầu và trang này hiện **"Đã có Ngó Sen \<version>"** cùng nút **Tải về** để bạn tự tải và cài.
 
 <details>
