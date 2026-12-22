@@ -174,7 +174,9 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   lại reads again): a summary line, then a row per check with a filled icon (checkmark in the
   system's success colour, error circle in its critical colour; shape and words carry the state,
   not colour alone) and one line on what the user sees. A failed check says to run the installer
-  again. One has a button: "Gỡ giúp tôi" takes other Vietnamese keyboards off Windows' list, kept
+  again. While Windows still needs a restart or sign-in after the install added Vietnamese, a row on
+  top says so, and the summary too when nothing else is wrong; the row is not there otherwise, and has
+  no restart button, as other apps may hold unsaved work. One has a button: "Gỡ giúp tôi" takes other Vietnamese keyboards off Windows' list, kept
   for the uninstaller to put back; never done without the click, as some users want both. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
   its size, and "Chép thông tin máy" (the one primary button on the page).
 - Giới thiệu: icon at 64px beside the wordmark, version with the build day, one line on what it

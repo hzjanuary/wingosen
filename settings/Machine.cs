@@ -13,21 +13,6 @@ using Microsoft.Win32;
 
 namespace NgoSen.Settings
 {
-    /// One thing the installer set up, as it stands now.
-    sealed class Check
-    {
-        public string Title;
-        public bool Ok;
-        // One line on what the user sees, right or wrong.
-        public string Detail;
-        // The same for the copied report, in English.
-        public string Report;
-        // Whether running the installer again fixes it; otherwise Detail says what to do.
-        public bool InstallerFixes = true;
-        // Keyboards the row's button takes off the list; none, no button.
-        public List<string> Removable = new List<string>();
-    }
-
     /// What the check page and the copied report say about this machine.
     /// Nothing here reads typed text: the log lines taken are the input
     /// method's own focus events, matched to a fixed shape.
@@ -89,7 +74,16 @@ namespace NgoSen.Settings
             checks.Add(AppContainersRead());
             checks.Add(NoOtherVietnameseKeyboard(checks[0].Ok && checks[1].Ok));
             checks.Add(NoOtherVietnameseApp());
+            if (SignInPending()) checks.Insert(0, Check.SignIn());
             return checks;
+        }
+
+        /// The installer's note that it added Vietnamese (Set-SignInPending in
+        /// installer/common.ps1), in a volatile key that goes at sign-out.
+        static bool SignInPending()
+        {
+            using (var pending = Registry.CurrentUser.OpenSubKey(@"Software\NgoSen\SignInPending"))
+                return pending != null;
         }
 
         /// Other Vietnamese keyboards in the user's list (Windows' own Telex or
@@ -446,9 +440,6 @@ namespace NgoSen.Settings
             s.AppendLine(WindowsLine());
             s.AppendLine("[Checks]");
             foreach (var c in Checks()) s.AppendLine($"  {(c.Ok ? "ok" : "FAIL")}: {c.Report}");
-            // Until then the number row types Vietnamese letters (installer/install.ps1).
-            using (var pending = Registry.CurrentUser.OpenSubKey(@"Software\NgoSen\SignInPending"))
-                if (pending != null) s.AppendLine("  Vietnamese just added: sign-in still needed");
             s.AppendLine("[Settings]");
             foreach (var name in Store.Names()) s.AppendLine($"  {name}: {Store.Get(name)}");
             string count;
