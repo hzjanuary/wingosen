@@ -13,21 +13,6 @@ using Microsoft.Win32;
 
 namespace NgoSen.Settings
 {
-    /// One thing the installer set up, as it stands now.
-    sealed class Check
-    {
-        public string Title;
-        public bool Ok;
-        // One line on what the user sees, right or wrong.
-        public string Detail;
-        // The same for the copied report, in English.
-        public string Report;
-        // Whether running the installer again fixes it; otherwise Detail says what to do.
-        public bool InstallerFixes = true;
-        // Keyboards the row's button takes off the list; none, no button.
-        public List<string> Removable = new List<string>();
-    }
-
     /// What the check page and the copied report say about this machine.
     /// Nothing here reads typed text: the log lines taken are the input
     /// method's own focus events, matched to a fixed shape.
@@ -83,14 +68,43 @@ namespace NgoSen.Settings
 
         public static List<Check> Checks()
         {
-            var checks = new List<Check> { Registered(), InKeyboardList() };
+            var registered = Registered();
+            var checks = new List<Check> { registered, InKeyboardList(registered.Ok) };
             checks.Add(CtrlShiftSwitches());
             checks.Add(TrayRunning());
             checks.Add(AppContainersRead());
             checks.Add(NoOtherVietnameseKeyboard(checks[0].Ok && checks[1].Ok));
             checks.Add(NoOtherVietnameseApp());
+            if (SignInPending()) checks.Insert(0, Check.SignIn());
             return checks;
         }
+
+        /// The installer's note that Windows' own Vietnamese layout is still
+        /// loaded (Update-SignInPending in installer/common.ps1), in a volatile
+        /// key that goes at sign-out.
+        static bool SignInPending()
+        {
+            using (var pending = Registry.CurrentUser.OpenSubKey(SignInKey))
+                return pending != null;
+        }
+
+        /// The same note, for a Vietnamese added from this window.
+        internal static void SetSignInPending() =>
+            Registry.CurrentUser.CreateSubKey(SignInKey, true, RegistryOptions.Volatile).Dispose();
+
+        /// Whether the session has Windows' own Vietnamese layout, whose number
+        /// row types Vietnamese letters.
+        internal static bool StockLayoutLoaded()
+        {
+            var layouts = new IntPtr[64];
+            var count = GetKeyboardLayoutList(layouts.Length, layouts);
+            return layouts.Take(count).Any(l => (uint)l.ToInt64() == 0x042A042A);
+        }
+
+        [DllImport("user32.dll")]
+        static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
+
+        const string SignInKey = @"Software\NgoSen\SignInPending";
 
         /// Other Vietnamese keyboards in the user's list (Windows' own Telex or
         /// Number Key, its Vietnamese layout): the installer takes them off, but
@@ -126,8 +140,8 @@ namespace NgoSen.Settings
             };
         }
 
-        // Vietnamese typing programs that hook every key: with Ngo Sen on,
-        // a word gets its marks twice. File names without ".exe".
+        // Vietnamese typing programs that hook every key and rewrite words
+        // over Ngo Sen. File names without ".exe".
         static readonly string[] VietnameseApps =
             { "UniKeyNT", "UniKey", "EVKey64", "EVKey32", "EVKey", "OpenKey64", "OpenKey32", "OpenKey", "GoTiengViet", "GoTiengViet64" };
 
@@ -146,17 +160,7 @@ namespace NgoSen.Settings
                     if (hit != null && !running.Contains(hit)) running.Add(hit);
                 }
             }
-            var names = string.Join(", ", running.Select(n => n + ".exe"));
-            return new Check
-            {
-                Title = "Không có bộ gõ tiếng Việt khác đang chạy",
-                InstallerFixes = false,
-                Ok = running.Count == 0,
-                Detail = running.Count == 0
-                    ? "Không thấy UniKey, EVKey, OpenKey hay GoTiengViet."
-                    : $"Đang chạy {names}: chữ có thể bị thêm dấu hai lần. Tắt nó (và bỏ khởi động cùng Windows) khi dùng Ngó Sen.",
-                Report = running.Count == 0 ? "no other Vietnamese typing app" : $"running: {names}",
-            };
+            return Check.OtherApps(running);
         }
 
         static Check Registered()
@@ -184,18 +188,24 @@ namespace NgoSen.Settings
             return check;
         }
 
-        static Check InKeyboardList()
+        /// `installed`: the input method is registered, so adding it to the list
+        /// is all that is missing.
+        static Check InKeyboardList(bool installed)
         {
             var check = new Check { Title = "Ngó Sen có trong danh sách bàn phím" };
             // The list Settings shows, and TSF's flag for the profile: an
             // install that failed halfway can leave one without the other.
             bool? enabled = ProfileEnabled();
-            bool? on = !InUserList() || enabled == false ? false : enabled;
+            var listed = InUserList();
+            bool? on = !listed || enabled == false ? false : enabled;
             check.Ok = on == true;
+            check.Addable = installed && !listed;
+            check.InstallerFixes = !check.Addable;
             check.Detail = on switch
             {
                 true => "Chọn được bằng Win+Space hoặc ở thanh tác vụ.",
-                false => "Đã bị gỡ khỏi danh sách bàn phím của Windows, nên không chọn được.",
+                false when !listed => "Đã bị gỡ khỏi danh sách bàn phím của Windows, nên không chọn được. Mục Vietnamese của Windows chứa cả Ngó Sen: bỏ mục đó là mất Ngó Sen.",
+                false => "Windows đang tắt Ngó Sen trong danh sách bàn phím, nên không chọn được.",
                 _ => "Windows không cho biết.",
             };
             check.Report = on switch { true => "in the keyboard list", false => "not in the keyboard list", _ => "keyboard list unknown" };
@@ -204,7 +214,7 @@ namespace NgoSen.Settings
 
         /// Whether a language in the user's list (what Settings and
         /// Get-WinUserLanguageList show) holds the tip.
-        static bool InUserList()
+        internal static bool InUserList()
         {
             var tip = $"{Vietnamese:X4}:{Clsid}{ProfileId}";
             using (var profile = Registry.CurrentUser.OpenSubKey(@"Control Panel\International\User Profile"))
@@ -446,9 +456,6 @@ namespace NgoSen.Settings
             s.AppendLine(WindowsLine());
             s.AppendLine("[Checks]");
             foreach (var c in Checks()) s.AppendLine($"  {(c.Ok ? "ok" : "FAIL")}: {c.Report}");
-            // Until then the number row types Vietnamese letters (installer/install.ps1).
-            using (var pending = Registry.CurrentUser.OpenSubKey(@"Software\NgoSen\SignInPending"))
-                if (pending != null) s.AppendLine("  Vietnamese just added: sign-in still needed");
             s.AppendLine("[Settings]");
             foreach (var name in Store.Names()) s.AppendLine($"  {name}: {Store.Get(name)}");
             string count;

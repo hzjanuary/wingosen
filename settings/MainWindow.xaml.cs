@@ -17,7 +17,7 @@ namespace NgoSen.Settings
 
         bool HasUndo => undo != null || restored != null;
 
-        public MainWindow()
+        public MainWindow(Type first)
         {
             InitializeComponent();
             // At large scaling a small screen's work area is below the minimum.
@@ -43,20 +43,26 @@ namespace NgoSen.Settings
             {
                 SystemThemeWatcher.Watch(this, WindowBackdropType.Mica, updateAccents: false);
                 PaintSavedBar();
-                Nav.Navigate(typeof(TypingPage));
+                Nav.Navigate(first);
             };
             ApplicationThemeManager.Changed += (_, _) => PaintSavedBar();
             // The tray menu may have changed a setting: it says so when it
             // saves, and activation covers a save from before this window.
             Activated += (_, _) => ShowStored();
+            OnEvent(Store.ChangedEvent, ShowStored);
+            OnEvent(Store.CheckEvent, () => Nav.Navigate(typeof(CheckPage)));
+        }
+
+        void OnEvent(string name, Action act)
+        {
             try
             {
-                var changed = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, Store.ChangedEvent);
-                var wait = System.Threading.ThreadPool.RegisterWaitForSingleObject(changed,
-                    (_, _) => Dispatcher.BeginInvoke(new Action(ShowStored)), null, -1, false);
-                Closed += (_, _) => { wait.Unregister(null); changed.Dispose(); };
+                var signal = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, name);
+                var wait = System.Threading.ThreadPool.RegisterWaitForSingleObject(signal,
+                    (_, _) => Dispatcher.BeginInvoke(act), null, -1, false);
+                Closed += (_, _) => { wait.Unregister(null); signal.Dispose(); };
             }
-            // Without it the window still catches up when activated.
+            // Without it the window still shows new values when activated.
             catch (Exception) { }
         }
 
@@ -71,6 +77,27 @@ namespace NgoSen.Settings
                 hide.Stop();
                 SavedBar.Visibility = Visibility.Collapsed;
             }
+        }
+
+        /// Opens a page of its own from a page of the pane, whose item stays lit.
+        internal static void Open(Type page) => (Application.Current.MainWindow as MainWindow)?.Nav.NavigateWithHierarchy(page);
+
+        static bool cameBack;
+
+        internal static void GoBack(Type page)
+        {
+            if (Application.Current.MainWindow is not MainWindow w) return;
+            cameBack = true;
+            // By the history, so the mouse's Back button does not open the page left again.
+            if (!w.Nav.GoBack()) w.Nav.Navigate(page);
+        }
+
+        /// Once after GoBack: the page puts the focus on the button that led away.
+        internal static bool CameBack()
+        {
+            var was = cameBack;
+            cameBack = false;
+            return was;
         }
 
         // Below this width the pane folds to its icons and the page margins

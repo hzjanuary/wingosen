@@ -12,7 +12,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
+    GetAsyncKeyState, GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, ToUnicodeEx,
+    VK_BACK, VK_CAPITAL, VK_PACKET,
     VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
@@ -34,7 +35,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun, 
-    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, CLICKS_UNKNOWN, CaretGate, Clicks, ModifierTap, Retoned, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
+    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, CLICKS_UNKNOWN, CaretGate, Clicks, ModifierTap, Overwrite, OverwriteKey, Retoned, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
 
@@ -176,9 +177,10 @@ fn caret_is_at(ctx: &ITfContext, ec: u32, at: &ITfRange) -> bool {
     })
 }
 
-/// The word the caret `sel` is inside and the characters of it before the
-/// caret; None at either end of a word.
-fn read_word_around(sel: &ITfRange, ec: u32) -> Result<Option<(String, usize)>> {
+/// The word the caret `sel` is inside, the characters of it before the
+/// caret and the characters on either side of it; None at either end of a
+/// word.
+fn read_word_around(sel: &ITfRange, ec: u32) -> Result<Option<(String, usize, Option<char>, Option<char>)>> {
     let read = (MAX_WORD_CHARS + 1) * 2;
     let after_text = edit::text_after(sel, ec, read)?;
     let Some(after) = leading_word(&after_text).filter(|w| !w.is_empty()) else { return Ok(None) };
@@ -187,11 +189,12 @@ fn read_word_around(sel: &ITfRange, ec: u32) -> Result<Option<(String, usize)>> 
     // A combining mark next to the word belongs to its letters, which are
     // then not one character each.
     let joins = |c: Option<char>| c.is_some_and(wingosen_typing::joins_word);
-    if joins(before_text[..before_text.len() - before.len()].chars().next_back()) || joins(after_text[after.len()..].chars().next()) {
+    let (prev, next) = (before_text[..before_text.len() - before.len()].chars().next_back(), after_text[after.len()..].chars().next());
+    if joins(prev) || joins(next) {
         return Ok(None);
     }
     let word = format!("{before}{after}");
-    Ok((word.chars().count() <= MAX_WORD_CHARS).then(|| (word, before.chars().count())))
+    Ok((word.chars().count() <= MAX_WORD_CHARS).then(|| (word, before.chars().count(), prev, next)))
 }
 
 /// The run of letters `text` starts with, None when longer than the engine
@@ -338,6 +341,7 @@ struct Inner {
     /// Ctrl or Shift tapped alone, for the lock key. Ctrl+Shift belongs to
     /// Windows, which switches between its keyboards with it.
     tap: ModifierTap,
+    overwrite: Overwrite,
     /// The key whose tap alone keeps the word as shown, see
     /// `config::lock_word_key`.
     lock_key: Option<TapKey>,
@@ -532,6 +536,7 @@ impl TextService {
                 types_all: config::listed_types_all(),
                 comp_started: None,
                 tap: ModifierTap::new(),
+                overwrite: Overwrite::default(),
                 lock_key: Some(TapKey::Ctrl),
                 convert_key: None,
                 convert_preserved: None,
@@ -626,6 +631,11 @@ fn word_end_char(vk: usize) -> Option<char> {
 }
 
 fn typed_char(vk: usize) -> Option<char> {
+    // The number row gives digits whichever layout Windows uses, or VNI's
+    // tone digits and the ends of words would be lost with its own.
+    if let Some(c) = replaced_char(vk) {
+        return Some(c);
+    }
     let mut state = [0u8; 256];
     unsafe { GetKeyboardState(&mut state) }.ok()?;
     let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) };
@@ -636,6 +646,23 @@ fn typed_char(vk: usize) -> Option<char> {
         return None;
     }
     char::from_u32(buf[0] as u32).filter(|c| !c.is_control())
+}
+
+/// The US character for a key Windows would type with its own Vietnamese
+/// layout. That layout stays loaded from when Vietnamese is added until the
+/// next sign-in, in place of the US one the profile asks for.
+fn replaced_char(vk: usize) -> Option<char> {
+    let c = wingosen_typing::us_char(vk, key_down(VK_SHIFT.0))?;
+    stock_layout().then_some(c)
+}
+
+fn stock_layout() -> bool {
+    let layout = unsafe { GetKeyboardLayout(0) };
+    let mut buf = [0u16; 4];
+    // The `1` key with nothing held. Flag 4 as in `typed_char`.
+    let n = unsafe { ToUnicodeEx(0x31, 0x02, &[0; 256], &mut buf, 4, Some(layout)) };
+    let one = if n == 1 { char::from_u32(buf[0] as u32) } else { None };
+    wingosen_typing::is_stock_vietnamese(layout.0 as usize as u16, one)
 }
 
 fn modifier_down() -> bool {
@@ -1318,6 +1345,7 @@ impl TextService_Impl {
             // A Unicode control that scrolls: a code page may not hold the
             // text, and one that cannot grow may refuse it.
             if !feed.is_edit_control()
+                || feed.has_selection()
                 || !imm::edit_takes_back(hwnd)
                 || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
             {
@@ -1458,6 +1486,7 @@ impl TextService_Impl {
         let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
         let Some(feed) = imm::document_feed(hwnd) else { return false };
         if !feed.is_edit_control()
+            || feed.has_selection()
             || !imm::edit_takes_back(hwnd)
             || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
         {
@@ -1533,7 +1562,7 @@ impl TextService_Impl {
             }
             let hwnd = imm::focus()?;
             let feed = imm::document_feed(hwnd)?;
-            if !feed.is_edit_control() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
+            if !feed.is_edit_control() || feed.has_selection() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
                 return None;
             }
             return Some(Plan::WindowQuick(edit, hwnd.0 as usize));
@@ -1584,7 +1613,7 @@ impl TextService_Impl {
         // Checked again: the focus may have moved since the plan.
         let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
         let Some(feed) = imm::document_feed(hwnd) else { return false };
-        if !feed.is_edit_control() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
+        if !feed.is_edit_control() || feed.has_selection() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
             return false;
         }
         let done = imm::replace_in_edit(hwnd, &feed, edit.from.encode_utf16().count(), edit.to);
@@ -1920,6 +1949,46 @@ impl TextService_Impl {
                 plan => plan,
             },
         }
+    }
+
+    /// The character to type in place of a key left to the app, which would
+    /// type it with Windows' own Vietnamese layout. Only where text goes:
+    /// a game or a page that turned the keyboard off reads the key itself,
+    /// unlike a password field, which turns it off too.
+    fn replaced_key(&self, ctx: &ITfContext, vk: usize) -> Option<char> {
+        if modifier_down() {
+            return None;
+        }
+        let c = replaced_char(vk)?;
+        if read_only(ctx) || (self.inner.borrow().keyboard_off && self.field_has_scope(ctx, &PRIVATE_SCOPES) != Some(true)) {
+            return None;
+        }
+        Some(c)
+    }
+
+    /// Types `replaced_key`; false leaves the key to the app.
+    fn type_replaced(&self, ctx: &ITfContext, vk: usize) -> bool {
+        let Some(c) = self.replaced_key(ctx, vk) else { return false };
+        // Nothing about a password's keys, not even that one is a digit.
+        if !self.inner.borrow().keyboard_off {
+            config::detail("key: typed by us, Windows still uses its own Vietnamese layout");
+        }
+        // By the route letters take there where it writes at once: a queued
+        // character arrives behind a key typed right after this one.
+        if self.console_on() {
+            return self.commit_text(ctx, &c.to_string());
+        }
+        let (as_keys, off, verified) = {
+            let inner = self.inner.borrow();
+            (inner.as_keys, inner.keyboard_off, inner.verified.contains(&ctx_id(ctx)))
+        };
+        if (as_keys || self.wants_window(ctx))
+            && let Some(hwnd) = imm::focus()
+        {
+            imm::send_chars(hwnd, &c.to_string());
+            return true;
+        }
+        (!off && verified && !self.uses_composition(ctx) && self.type_plain(ctx, c)) || imm::send_typed(c)
     }
 
     /// Backspace in a context that takes in-place edits, right after a Space
@@ -2457,7 +2526,10 @@ impl TextService_Impl {
             if !edit::is_empty(&sel, ec)? {
                 return Ok(());
             }
-            let Some((read, caret)) = read_word_around(&sel, ec)? else { return Ok(()) };
+            let Some((read, caret, prev, next)) = read_word_around(&sel, ec)? else { return Ok(()) };
+            if wingosen_typing::digit_beside_digits(ch, prev, next) {
+                return Ok(());
+            }
             let mut word = read.clone();
             {
                 let inner = this.inner.borrow();
@@ -4036,6 +4108,12 @@ impl TextService_Impl {
             inner.set_lock_boundary(false);
             inner.seed_next = None;
         }
+        if self.inner.borrow().composition.is_none()
+            && is_imm_emulated(ctx)
+            && let Some(hwnd) = imm::focus()
+        {
+            imm::clear_edit_selection(hwnd);
+        }
         let ran = self.edit(ctx, true, move |ec| {
             let comp = this.inner.borrow().composition.clone();
             let comp = match comp {
@@ -4958,13 +5036,13 @@ fn imm_edit_rewrites() -> bool {
 }
 
 fn imm_end_safe(inner: &Inner, feed: &imm::Feed, hwnd: HWND) -> bool {
-    // An Edit control (Notepad before Windows 11) has one caret and no
-    // selection here (`edit_control_feed`); one that filters what is typed
+    // An Edit control (Notepad before Windows 11) has one caret, and a
+    // selection in it is the app's to replace; one that filters what is typed
     // is left out, as EM_REPLACESEL would get past the filter. Otherwise
     // messagechars only for Scintilla, which can say there is one plain
     // caret; other windows could select, overtype or hold several carets.
     let plain = if feed.is_edit_control() {
-        imm::edit_takes_rewrites(hwnd)
+        !feed.has_selection() && imm::edit_takes_rewrites(hwnd)
     } else {
         inner.transitory == Transitory::MessageChars && imm::scintilla_plain_caret(hwnd)
     };
@@ -5376,6 +5454,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyDown", || {
+            if imm::is_ours(wparam.0) {
+                return Ok(false.into());
+            }
+            self.watch_overwrite(wparam.0);
             self.tap_down(wparam.0);
             if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
                 config::log(&format!("first key after focus, context {}", yes_no(pic.is_some())));
@@ -5387,7 +5469,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(false.into());
             };
             if self.keyboard_off(ctx) {
-                return Ok(false.into());
+                return Ok(self.replaced_key(ctx, wparam.0).is_some().into());
             }
             if self.confirm_vanished(ctx, wparam.0) {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
@@ -5400,17 +5482,22 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if plan == Plan::Pass && self.console_on() {
                 self.console_pass(wparam.0);
             }
-            Ok((plan != Plan::Pass).into())
+            Ok((plan != Plan::Pass || self.replaced_key(ctx, wparam.0).is_some()).into())
         })
     }
 
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
+            if imm::is_ours(wparam.0) {
+                return Ok(false.into());
+            }
+            // Not every app tests a key first; seen twice, a key counts once.
+            self.watch_overwrite(wparam.0);
             // Ctrl and Shift come here without OnTestKeyDown.
             self.tap_down(wparam.0);
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
             if self.keyboard_off(ctx) {
-                return Ok(false.into());
+                return Ok(self.type_replaced(ctx, wparam.0).into());
             }
             if self.inner.borrow_mut().swallow.take() == Some(wparam.0) {
                 return Ok(true.into());
@@ -5567,12 +5654,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     sent
                 }
             };
-            Ok(eaten.into())
+            Ok((eaten || self.type_replaced(ctx, wparam.0)).into())
         })
     }
 
     fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyUp", || {
+            if w.0 == VK_BACK.0 as usize {
+                self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
+            }
             self.tap_up(pic.as_ref(), w.0);
             Ok(false.into())
         })
@@ -5580,6 +5670,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnKeyUp", || {
+            if w.0 == VK_BACK.0 as usize {
+                self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
+            }
             self.tap_up(pic.as_ref(), w.0);
             Ok(false.into())
         })
@@ -5837,6 +5930,7 @@ impl TextService_Impl {
         if let Some(button) = button {
             button.redraw_icon();
         }
+        self.fit_button();
         config::log("settings: read again");
     }
 
@@ -5846,8 +5940,10 @@ impl TextService_Impl {
     /// stands in, as it does after the user closed the icon. On Windows 10
     /// it is left out wherever the icon is: coming and going with V/E, it moved
     /// the icon, and the window behind the arrow, from under a second click.
+    /// Never there when the user hid the icon.
     fn fit_button(&self) {
-        let wanted = if config::windows_10() { !crate::tray::icon_shown() } else { !config::tray_icon_placed() };
+        let wanted = !config::tray_hidden()
+            && if config::windows_10() { !crate::tray::icon_shown() } else { !config::tray_icon_placed() };
         let (shown, tm) = {
             // Called back while a key holds the state: left to the next focus change.
             let Ok(inner) = self.inner.try_borrow_mut() else { return };
@@ -5904,6 +6000,23 @@ impl TextService_Impl {
             }
         } else if !ending {
             button.detach();
+        }
+    }
+
+    /// Tells the background program when UniKey, EVKey or OpenKey rewrites
+    /// the word being typed. Only what kind of key came is looked at.
+    fn watch_overwrite(&self, vk: usize) {
+        let key = match vk {
+            // VNI types its marks with digits.
+            0x41..=0x5A | 0x30..=0x39 => OverwriteKey::Letter,
+            _ if vk == VK_BACK.0 as usize => OverwriteKey::Backspace,
+            _ if vk == VK_PACKET.0 as usize => OverwriteKey::Foreign,
+            _ if is_toggle_or_shift(vk) => return,
+            _ => OverwriteKey::Other,
+        };
+        if self.inner.borrow_mut().overwrite.key(key, now_ms()) {
+            config::log("keys: another program rewrote the word");
+            crate::tray::tell_overwritten();
         }
     }
 
@@ -6159,6 +6272,7 @@ impl TextService_Impl {
         if self.wants_window(ctx)
             && let Some(hwnd) = imm::focus()
             && let Some(feed) = imm::document_feed(hwnd)
+            && !feed.has_selection()
         {
             let mut inner = self.inner.borrow_mut();
             // As the next key will check it: a lock on a line or document not

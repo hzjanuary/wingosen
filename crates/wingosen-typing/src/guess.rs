@@ -38,14 +38,15 @@ impl GuessOptions {
     }
 }
 
-/// The options the settings give: GuessDiacritics (on only at 1) and
-/// FixTypos (off only at 0). A value the window does not offer reads as the
-/// default, as the window reads it. GuessFixStrength, an earlier choice of
-/// level, is not read.
+/// The options the settings give: GuessDiacritics and FixTypos, each on only
+/// at 1, as on Linux for new installs. Install writes FixTypos 1 for users of
+/// earlier releases, who had it on by default. A value the window does not
+/// offer reads as the default, as the window reads it. GuessFixStrength, an
+/// earlier choice of level, is not read.
 pub fn guess_options(marks: Option<u32>, fix: Option<u32>) -> GuessOptions {
     GuessOptions {
         marks: marks == Some(1),
-        fixing: if fix == Some(0) { Fixing::Off } else { GuessOptions::default().fixing },
+        fixing: if fix == Some(1) { GuessOptions::default().fixing } else { Fixing::Off },
     }
 }
 

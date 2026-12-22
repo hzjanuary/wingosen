@@ -42,6 +42,10 @@ static V_BLACK_LEGACY: [&[u8]; 6] = icon_set!("v-black-legacy");
 static E_COLOUR: [&[u8]; 6] = icon_set!("e");
 static E_WHITE: [&[u8]; 6] = icon_set!("e-white");
 static E_BLACK: [&[u8]; 6] = icon_set!("e-black");
+// Faded: Ngo Sen is off Windows' keyboard list.
+static OFF_COLOUR: [&[u8]; 6] = icon_set!("off");
+static OFF_WHITE: [&[u8]; 6] = icon_set!("off-white");
+static OFF_BLACK: [&[u8]; 6] = icon_set!("off-black");
 
 /// What the icons are drawn for: TrayIcon=letters, a light taskbar and the
 /// small icon size, which follows the screen's scale.
@@ -65,14 +69,15 @@ impl Look {
     }
 }
 
-/// The pair of icons for one look; destroyed when dropped.
-pub struct Pair {
+/// The icons for one look; destroyed when dropped.
+pub struct Icons {
     pub look: Look,
     pub v: HICON,
     pub e: HICON,
+    pub off: HICON,
 }
 
-impl Pair {
+impl Icons {
     pub fn new(look: Look) -> Self {
         let (v, e) = match (look.letters, look.light, look.charset != "Unicode") {
             (false, _, false) => (&V_COLOUR, &E_COLOUR),
@@ -82,18 +87,23 @@ impl Pair {
             (true, true, false) => (&V_BLACK, &E_BLACK),
             (true, true, true) => (&V_BLACK_LEGACY, &E_BLACK),
         };
+        let off = match (look.letters, look.light) {
+            (false, _) => &OFF_COLOUR,
+            (true, false) => &OFF_WHITE,
+            (true, true) => &OFF_BLACK,
+        };
         let i = SIZES.iter().position(|&s| s >= look.size).unwrap_or(SIZES.len() - 1);
         let make = |set: &[&[u8]; 6]| unsafe {
             CreateIconFromResourceEx(set[i], true, 0x0003_0000, look.size, look.size, LR_DEFAULTCOLOR)
                 .unwrap_or_default()
         };
-        Pair { look, v: make(v), e: make(e) }
+        Icons { look, v: make(v), e: make(e), off: make(off) }
     }
 }
 
-impl Drop for Pair {
+impl Drop for Icons {
     fn drop(&mut self) {
-        for icon in [self.v, self.e] {
+        for icon in [self.v, self.e, self.off] {
             if !icon.is_invalid() {
                 let _ = unsafe { DestroyIcon(icon) };
             }

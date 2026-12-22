@@ -61,16 +61,16 @@ function Install-MachinePart {
 function Install-UserPart {
     Move-OldSettings
     Move-OldData
+    Update-SettingsVersion
     Remove-RetiredSettings
     Grant-AppPackagesRead
     Remove-DataFile $ModeFile
     New-ShorthandFile
     Remove-LegacyLogs
 
-    $hadVietnamese = @(Get-WinUserLanguageList | Where-Object { $_.LanguageTag -eq 'vi' }).Count -gt 0
     Add-TipToUser
     # Recorded at once: a later step that fails must not hide the sign-in.
-    if (-not $hadVietnamese) { Set-SignInPending }
+    Update-SignInPending
     # Last, so a failed install never leaves the toggle keys half changed.
     $hotkeys = Get-HotkeyValues
     try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
@@ -78,12 +78,12 @@ function Install-UserPart {
     New-SettingsShortcut
     Start-Tray
     Write-Host "$AppName installed for $env:USERNAME."
-    if ($hadVietnamese -and -not (Test-SignInPending)) {
+    if (-not (Test-SignInPending)) {
         Write-Host 'Ctrl+Shift (or Win+Space) switches between English and Vietnamese. Apps that were already open may need a restart.'
         return $ExitDone
     }
-    # Windows keeps the keyboard layout it loaded when Vietnamese was added
-    # until the next sign-in; until then the number row types Vietnamese letters.
+    # Windows kept its own Vietnamese layout loaded; until the next sign-in the
+    # number row can type Vietnamese letters.
     Write-Host 'Vietnamese was added to your languages. Restart Windows (or sign out and in) once,' -ForegroundColor Yellow
     Write-Host 'then Ctrl+Shift (or Win+Space) switches between English and Vietnamese.' -ForegroundColor Yellow
     $ExitRestart

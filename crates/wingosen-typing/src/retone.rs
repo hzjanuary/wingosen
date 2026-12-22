@@ -24,14 +24,16 @@ fn without_tone(word: &str) -> String {
 }
 
 /// The word `key` gives typed onto `word`, when that changes only its tone
-/// mark: `nhanh` and `s` give `nhánh`, `nhánh` and `z` give `nhanh`. None
+/// mark: `nhanh` and `s` give `nhánh`, `nhánh` and `z` give `nhanh`, and
+/// in VNI `nhanh` and `1` give `nhánh`. A key is a letter or a digit the
+/// input method types with; VIQR's punctuation marks stay as typed. None
 /// for a key the word takes as a letter, a word the engine does not read as
 /// written, and output in a legacy charset, whose letters are not one
 /// character each. The word is typed in an engine of its own, with no
 /// abbreviations or learning, and ended with Space, so a word that Space
 /// restores to its keys is not taken either.
 pub fn retone_in_word(word: &str, key: char) -> Option<String> {
-    if word.is_empty() || word.chars().count() > MAX_WORD_CHARS || !key.is_ascii_alphabetic() {
+    if word.is_empty() || word.chars().count() > MAX_WORD_CHARS || !(key.is_ascii_alphabetic() || key.is_ascii_digit()) {
         return None;
     }
     let settings = settings();
@@ -39,6 +41,9 @@ pub fn retone_in_word(word: &str, key: char) -> Option<String> {
         return None;
     }
     let mut t = Typing::new(&settings, &lists::lists());
+    if key.is_ascii_digit() && !t.composes_with(Key::Char(key)) {
+        return None;
+    }
     t.rebuild(word);
     // The engine may move the tone mark to the placement set (`hòa` as
     // `hoà`), but not change a letter.
@@ -55,6 +60,13 @@ pub fn retone_in_word(word: &str, key: char) -> Option<String> {
         out = t.preedit().to_owned();
     }
     (out != word && out.chars().count() == word.chars().count() && without_tone(&out) == without_tone(word)).then_some(out)
+}
+
+/// Whether a digit `key` goes into a word that touches digits, `before` and
+/// `after` being the characters next to it: a code such as `TAN01`, where
+/// the user means the digit, not a tone.
+pub fn digit_beside_digits(key: char, before: Option<char>, after: Option<char>) -> bool {
+    key.is_ascii_digit() && (before.is_some_and(|c| c.is_ascii_digit()) || after.is_some_and(|c| c.is_ascii_digit()))
 }
 
 /// A word retoned in place, kept so that the same key again takes it back
@@ -274,6 +286,14 @@ mod tests {
     fn non_letters_never_retone() {
         assert_eq!(retone_in_word("nhanh", '1'), None);
         assert_eq!(retone_in_word("", 's'), None);
+    }
+
+    #[test]
+    fn a_digit_into_a_code_stays_a_digit() {
+        assert!(digit_beside_digits('2', None, Some('0')));
+        assert!(digit_beside_digits('1', Some('9'), Some(' ')));
+        assert!(!digit_beside_digits('1', Some(' '), None));
+        assert!(!digit_beside_digits('s', None, Some('0')));
     }
 
     #[test]

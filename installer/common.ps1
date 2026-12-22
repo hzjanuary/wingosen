@@ -126,6 +126,46 @@ $OldRouteSettings = [ordered]@{
     ConsoleProcs = 'alacritty.exe'
 }
 
+# Settings whose default went from on to off in settings version 1. Install
+# writes them out where unset: 1 for users of earlier releases, who keep them
+# on, 0 for others. Never left unset, an app still running an earlier input
+# method reads what the window shows.
+$DefaultOffSettings = @('ChatShorthand', 'FixTypos')
+$SettingsVersion = 1
+# Files in the data folder that only typing fills.
+$LearnedFiles = @('learned-diacritics', 'kept-chat-shorthand')
+
+# A user of an earlier release has the hotkeys every install since Ctrl+Shift
+# moved to Windows saved, or, after an uninstall, values in the settings key
+# or a macro table, or words learned from typing. An empty key or another file
+# in the data folder tells nothing: a running Ngo Sen program can make them.
+# The decision is recorded before the switches are written, so an install
+# stopped halfway decides the same when run again.
+# Run after Move-OldSettings and before this install writes the key.
+function Update-SettingsVersion {
+    $key = Get-Item $SettingsKey -ErrorAction SilentlyContinue
+    $names = if ($key) { @($key.GetValueNames() | Where-Object { $_ }) } else { @() }
+    if ($names -contains 'SettingsVersion' -and [int]$key.GetValue('SettingsVersion') -ge $SettingsVersion) { return }
+    if ($names -contains 'SettingsEarlierUser') {
+        # Decided by an install stopped before it finished: what it wrote
+        # since is no evidence.
+        $had = [int]$key.GetValue('SettingsEarlierUser') -eq 1
+    } else {
+        $had = (Test-Path $SavedHotkeysKey) -or $names.Count -gt 0 -or (Test-Path "$SettingsKey\Macros") -or
+            @($LearnedFiles | ForEach-Object { Get-Item -LiteralPath (Join-Path $DataDir $_) -Force -ErrorAction SilentlyContinue } |
+                Where-Object { $_.Length -gt 0 }).Count -gt 0
+        if (-not $key) { New-Item $SettingsKey -Force | Out-Null }
+        Set-ItemProperty $SettingsKey 'SettingsEarlierUser' ([int]$had) -Type DWord
+    }
+    $key = Get-Item $SettingsKey
+    foreach ($name in $DefaultOffSettings) {
+        # Input methods read these as DWORDs only; any other kind was unset, so on, to earlier ones.
+        $kept = $key.GetValueNames() -contains $name -and $key.GetValueKind($name) -eq 'DWord'
+        if (-not $kept) { Set-ItemProperty $SettingsKey $name ([int][bool]$had) -Type DWord }
+    }
+    Set-ItemProperty $SettingsKey 'SettingsVersion' $SettingsVersion -Type DWord
+}
+
 function Remove-RetiredSettings([switch]$OldRoutes) {
     if (-not (Test-Path $SettingsKey)) { return }
     foreach ($name in $RetiredSettings) {
@@ -239,6 +279,69 @@ function Test-SignedInUser {
     }
 }
 
+# Ngo Sen types on the US layout, and Windows hides the "Vietnamese - US" entry
+# that comes with it by naming that layout here.
+$HiddenLayoutsKey = 'HKCU:\Software\Microsoft\CTF\HiddenDummyLayouts'
+
+# For accounts where an earlier install left the wrong layout named: the entry
+# shows beside Ngo Sen, and setting the language list again does not correct
+# it. Seen from the next sign-in on.
+function Repair-HiddenLayout {
+    $tips = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips })
+    if (($tips -inotcontains $Tip) -or ($tips -icontains '042A:00000409')) { return }
+    $layouts = 'HKCU:\Keyboard Layout'
+    $substitutes = Get-Item "$layouts\Substitutes" -ErrorAction SilentlyContinue
+    if (-not $substitutes -or $substitutes.GetValue('0000042a') -ne '00000409') { return }
+    if (-not (Test-Path $HiddenLayoutsKey)) { New-Item $HiddenLayoutsKey -Force | Out-Null }
+    if ((Get-Item $HiddenLayoutsKey).GetValue('0000042a') -eq '00000409') { return }
+    Set-ItemProperty $HiddenLayoutsKey '0000042a' '00000409' -Type String
+    if ($tips -icontains '042A:0000042A') { return }
+    # The Vietnamese layout came along without being in the language list.
+    $preload = Get-Item "$layouts\Preload"
+    $names = @($preload.GetValueNames() | Where-Object { $_ -match '^\d+$' } | Sort-Object { [int]$_ })
+    $all = @($names | ForEach-Object { $preload.GetValue($_) })
+    $keep = @($all | Where-Object { -not ($_ -match '^d...042a$' -and $substitutes.GetValue($_) -eq '0000042a') })
+    if ($keep.Count -eq $all.Count) { return }
+    # Windows reads the numbers up to the first gap.
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        if ($i -lt $keep.Count) { Set-ItemProperty "$layouts\Preload" $names[$i] $keep[$i] -Type String }
+        else { Remove-ItemProperty "$layouts\Preload" $names[$i] }
+    }
+    foreach ($gone in $all | Where-Object { $keep -inotcontains $_ }) { Remove-ItemProperty "$layouts\Substitutes" $gone }
+}
+
+# Adding Vietnamese can load Windows' own Vietnamese layout beside the US one
+# the profile asks for: the number row then types Vietnamese letters, in
+# password boxes too, until the next sign-in. Windows unloads only layouts
+# that leave the language list, so that one is listed and taken off again.
+$StockVietnamese = 0x042A042A
+function Test-StockLayoutLoaded {
+    Add-Type -Namespace NgoSen -Name Layouts -MemberDefinition @'
+[DllImport("user32.dll")]
+public static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
+'@ -ErrorAction SilentlyContinue
+    $layouts = New-Object IntPtr[] 64
+    $count = [NgoSen.Layouts]::GetKeyboardLayoutList($layouts.Length, $layouts)
+    for ($i = 0; $i -lt $count; $i++) {
+        if (($layouts[$i].ToInt64() -band 0xFFFFFFFFL) -eq $StockVietnamese) { return $true }
+    }
+    $false
+}
+
+function Repair-LoadedLayout {
+    $stock = '042A:0000042A'
+    $list = Get-WinUserLanguageList
+    $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
+    # One the user keeps in the list stays loaded.
+    if (-not $vi -or ($vi.InputMethodTips -icontains $stock) -or -not (Test-StockLayoutLoaded)) { return }
+    $vi.InputMethodTips.Add($stock)
+    try { Set-WinUserLanguageList $list -Force }
+    finally {
+        [void]$vi.InputMethodTips.Remove($stock)
+        Set-WinUserLanguageList $list -Force
+    }
+}
+
 function Add-TipToUser {
     # Set-WinUserLanguageList is what persists the list on Windows 10/11;
     # InstallLayoutOrTip only changes the running session.
@@ -255,6 +358,9 @@ function Add-TipToUser {
         $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
         # A new language comes with the Windows Vietnamese keyboard; keep only ours.
         $vi.InputMethodTips.Clear()
+        # Registering the 32-bit DLL makes Windows name the Vietnamese layout
+        # here, and it keeps a value it finds.
+        Remove-ItemProperty $HiddenLayoutsKey '0000042a' -ErrorAction SilentlyContinue
     } elseif ($signedIn) {
         $others = @($vi.InputMethodTips | Where-Object { $_ -ine $Tip })
     } else {
@@ -284,6 +390,8 @@ function Add-TipToUser {
         Write-Host 'English (US keyboard) was added to your languages, to type English with Ctrl+Shift.'
     }
     Set-WinUserLanguageList $list -Force
+    Repair-HiddenLayout
+    if ($signedIn) { Repair-LoadedLayout }
     # A default that is one of the removed keyboards becomes Ngo Sen, also
     # when an earlier install removed it but failed before this step.
     if ($signedIn -and $default -and (@(Get-SavedInputMethods) -icontains $default)) { Set-WinDefaultInputMethodOverride -InputTip $Tip }
@@ -383,6 +491,13 @@ function Remove-OldFiles {
         Get-ChildItem $dir -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
             Where-Object { $current -notcontains $_.FullName } |
             ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
+    }
+    # With the copies an interrupted earlier install may have left beside them.
+    foreach ($name in $DroppedFiles) {
+        foreach ($file in $name, "$name.new", "$name.old") {
+            $path = Join-Path $Dest $file
+            if (Test-Path -LiteralPath $path) { [void](Remove-FileOrLater $path) }
+        }
     }
 }
 
@@ -777,13 +892,18 @@ function Remove-OldInstall {
     $later
 }
 
-# Set when an install added Vietnamese, in a volatile key: Windows drops it
-# at sign-out, which is what the new keyboard needs. A second install before
-# then still asks for the sign-in.
+# Set while Windows' own Vietnamese layout is loaded, in a volatile key:
+# Windows drops it at sign-out, which unloads the layout too. A second install
+# before then still asks for the sign-in, unless it got the layout out.
 $SignInKey = 'Software\NgoSen\SignInPending'
-function Set-SignInPending {
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($SignInKey, $true, [Microsoft.Win32.RegistryOptions]::Volatile)
-    $key.Close()
+function Update-SignInPending {
+    $listed = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips }) -icontains '042A:0000042A'
+    if (-not $listed -and (Test-StockLayoutLoaded)) {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($SignInKey, $true, [Microsoft.Win32.RegistryOptions]::Volatile)
+        $key.Close()
+    } else {
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($SignInKey, $false)
+    }
 }
 function Test-SignInPending {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($SignInKey)
@@ -972,7 +1092,9 @@ function Test-SettingsWindowReady([string]$from) {
 # copied in its place. Copying over it in place would fail.
 # The table goes last: an app checks it still maps the installed table after
 # reading the lists, so lists and table always come from one release.
-$DiacriticsFiles = @('diacritics.names', 'diacritics.sayings', 'diacritics.timsen')
+$DiacriticsFiles = @('diacritics.names', 'diacritics.timsen')
+# Shipped by earlier releases and no longer: removed on install and uninstall.
+$DroppedFiles = @('diacritics.sayings')
 
 # Every new file is staged first, then the swaps run back to back; an app that
 # opens the files in between fails and tries again at its next activation.
@@ -1040,6 +1162,12 @@ function Remove-DiacriticsFiles {
         if (-not (Remove-FileOrLater (Join-Path $Dest "$name.old"))) { $left++ }
         $path = Join-Path $Dest $name
         if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
+    }
+    foreach ($name in $DroppedFiles) {
+        foreach ($file in $name, "$name.new", "$name.old") {
+            $path = Join-Path $Dest $file
+            if ((Test-Path -LiteralPath $path) -and -not (Remove-FileOrLater $path)) { $left++ }
+        }
     }
     $left
 }
@@ -1148,7 +1276,7 @@ function Start-Tray {
 # the update check remembers. Settings, UpdateCheck among them, stay.
 function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
-    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced') {
+    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold') {
         Remove-ItemProperty 'HKCU:\Software\NgoSen' $name -ErrorAction SilentlyContinue
     }
     $shortcut = Get-ShortcutPath

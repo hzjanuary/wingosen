@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -27,11 +26,17 @@ namespace NgoSen.Settings
         {
             InitializeComponent();
             Method.ItemsSource = Store.Spec("InputMethod").Values;
-            Charset.ItemsSource = Store.Spec("OutputCharset").Values;
             VietnameseHelp.Text = VietnameseLine;
             typing = new TypingState(ShowVietnamese);
             Pages.Attach(this);
-            Loaded += (_, _) => typing.Start(Window.GetWindow(this));
+            // Windows 10 lists the keyboard under Vietnamese as its own entry
+            // beside Ngo Sen (Windows 11 hides it).
+            Win10Note.Visibility = System.Environment.OSVersion.Version.Build < 22000 ? Visibility.Visible : Visibility.Collapsed;
+            Loaded += (_, _) =>
+            {
+                typing.Start(Window.GetWindow(this));
+                if (MainWindow.CameBack()) ShowLearned.Focus();
+            };
             Unloaded += (_, _) => typing.Stop();
             Reload();
         }
@@ -41,14 +46,10 @@ namespace NgoSen.Settings
         {
             loading = true;
             Method.SelectedItem = Store.Get("InputMethod");
-            Charset.SelectedItem = Store.Get("OutputCharset");
             Example.Text = examples.TryGetValue(Store.Get("InputMethod"), out var ex) ? ex : "";
-            var tone = Store.Get("ModernStyle");
-            Tone.SelectedItem = Tone.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == tone);
-            Slash.IsChecked = Store.Get("RawWordAfterSlash") == "1";
-            Restore.IsChecked = Store.Get("AutoNonVnRestore") == "1";
-            Dict.IsChecked = Store.Get("EnableDictionary") == "1";
-            ShowDict(Store.GetDictionaryWords());
+            Fix.IsChecked = Store.Get("FixTypos") == "1";
+            Learn.IsChecked = Store.Get("LearnDiacritics") != "0";
+            ShowLearn();
             loading = false;
             typing.Refresh();
         }
@@ -92,132 +93,27 @@ namespace NgoSen.Settings
             }
         }
 
-        void OnCharset(object sender, SelectionChangedEventArgs e)
+        // Nothing learns while nothing guesses. What was learned can be seen
+        // and forgotten all the same.
+        void ShowLearn()
         {
-            if (Charset.SelectedItem is string name) Save("OutputCharset", name, "Bảng mã");
+            var guessing = Fix.IsChecked == true || Store.Get("GuessDiacritics") == "1";
+            Learn.IsEnabled = guessing;
+            LearnHelp.Text = guessing
+                ? "Để đoán và sửa đúng hơn, Ngó Sen lưu những chữ có dấu bạn gõ, ngay trên máy này. Không gửi đi đâu."
+                : "Chỉ học khi bật Sửa chữ gõ sai ở trên, hoặc Đoán dấu ở trang Nâng cao.";
         }
 
-        void OnTone(object sender, SelectionChangedEventArgs e)
+        void OnFix(object sender, RoutedEventArgs e)
         {
-            if (Tone.SelectedItem is ComboBoxItem item) Save("ModernStyle", (string)item.Tag, "Cách bỏ dấu");
+            if (loading) return;
+            ShowLearn();
+            Save("FixTypos", Fix.IsChecked == true ? "1" : "0", "Sửa chữ gõ sai");
         }
 
-        void OnSlash(object sender, RoutedEventArgs e) =>
-            Save("RawWordAfterSlash", Slash.IsChecked == true ? "1" : "0", "Gõ nguyên chữ bắt đầu bằng /");
+        void OnLearn(object sender, RoutedEventArgs e) =>
+            Save("LearnDiacritics", Learn.IsChecked == true ? "1" : "0", "Học từ chữ bạn gõ");
 
-        void OnRestore(object sender, RoutedEventArgs e)
-        {
-            ShowDictNote();
-            Save("AutoNonVnRestore", Restore.IsChecked == true ? "1" : "0", "Tự khôi phục từ gõ sai");
-        }
-
-        void OnDict(object sender, RoutedEventArgs e)
-        {
-            ShowDictNote();
-            Save("EnableDictionary", Dict.IsChecked == true ? "1" : "0", "Chữ của tôi");
-        }
-
-        /// Says why the words do less than the card promises, if they do.
-        void ShowDictNote()
-        {
-            var note = Dict.IsChecked != true
-                ? (DictList.Items.Count > 0 ? "Công tắc này đang tắt nên những chữ bên dưới chưa có tác dụng." : null)
-                : Restore.IsChecked != true ? "“Tự khôi phục từ gõ sai” đang tắt: danh sách này chỉ còn dùng khi đoán và sửa chữ."
-                : null;
-            DictNote.Text = note ?? "";
-            DictNote.Visibility = note == null ? Visibility.Collapsed : Visibility.Visible;
-        }
-
-        public sealed class DictEntry
-        {
-            public DictEntry(string word) { Word = word; }
-            public string Word { get; }
-            public string DeleteName => $"Xoá “{Word}”";
-        }
-
-        void ShowDict(string[] words)
-        {
-            DictList.ItemsSource = words.Select(w => new DictEntry(w)).ToArray();
-            ShowDictNote();
-            // The saved list decides whether the draft is new: check it again.
-            OnDictWordChanged(null, null);
-        }
-
-        /// The word in the box, made ready to store, or null with why not.
-        /// Composed as the input method composes it: a pasted e plus U+0301 is é.
-        string DictCandidate(out string why)
-        {
-            why = null;
-            if (DictWord.Text.Trim().Length == 0) return null;
-            var word = WordRules.DictionaryWord(DictWord.Text);
-            if (word == null) { why = $"Chỉ một chữ tiếng Việt, tối đa {WordRules.MaxDictionaryWordChars} chữ cái: không dấu cách, số hay dấu câu."; return null; }
-            var saved = Store.GetDictionaryWords();
-            if (saved.Contains(word)) { why = $"“{word}” đã có trong danh sách."; return null; }
-            if (saved.Length >= WordRules.MaxDictionaryWords) { why = $"Danh sách đã đủ {WordRules.MaxDictionaryWords:N0} chữ: hãy xoá bớt trước."; return null; }
-            return word;
-        }
-
-        void OnDictWordChanged(object sender, TextChangedEventArgs e)
-        {
-            var word = DictCandidate(out var why);
-            DictAdd.IsEnabled = word != null;
-            DictHint.Text = why ?? "";
-            DictHint.Visibility = why == null ? Visibility.Collapsed : Visibility.Visible;
-        }
-
-        // The box keeps one line of a paste and drops the rest: a paste of
-        // several lines is refused whole instead.
-        void OnDictPaste(object sender, DataObjectPastingEventArgs e)
-        {
-            if (!(e.DataObject.GetData(DataFormats.UnicodeText) is string text) || text.IndexOfAny(new[] { '\r', '\n' }) < 0) return;
-            e.CancelCommand();
-            var line = text.Trim();
-            if (line.IndexOfAny(new[] { '\r', '\n' }) >= 0)
-            {
-                DictHint.Text = "Chỉ dán một chữ mỗi lần.";
-                DictHint.Visibility = Visibility.Visible;
-                return;
-            }
-            // A word copied with its line break: the word alone goes in.
-            DictWord.SelectedText = line;
-            DictWord.CaretIndex = DictWord.SelectionStart + line.Length;
-            DictWord.SelectionLength = 0;
-        }
-
-        void OnDictWheel(object sender, System.Windows.Input.MouseWheelEventArgs e) => Pages.PassWheel(DictList, e);
-
-        void OnDictWordKey(object sender, System.Windows.Input.KeyEventArgs e)
-        {
-            if (e.Key == System.Windows.Input.Key.Enter && DictAdd.IsEnabled) { OnDictAdd(sender, e); e.Handled = true; }
-            else if (e.Key == System.Windows.Input.Key.Escape) { DictWord.Text = ""; e.Handled = true; }
-        }
-
-        void OnDictAdd(object sender, RoutedEventArgs e)
-        {
-            var word = DictCandidate(out _);
-            if (word == null) return;
-            var next = Store.GetDictionaryWords().Append(word).OrderBy(w => w, System.StringComparer.Ordinal).ToArray();
-            if (SaveDict(next, $"Đã thêm “{word}” vào Chữ của tôi.")) DictWord.Text = "";
-        }
-
-        void OnDictDelete(object sender, RoutedEventArgs e)
-        {
-            if (((FrameworkElement)sender).DataContext is not DictEntry entry) return;
-            SaveDict(Store.GetDictionaryWords().Where(w => w != entry.Word).ToArray(), $"Đã xoá “{entry.Word}” khỏi Chữ của tôi.");
-        }
-
-        bool SaveDict(string[] words, string done)
-        {
-            Saved saved;
-            try { saved = Store.SetDictionaryWords(words); }
-            catch (System.Exception ex) when (Store.IsWriteError(ex))
-            {
-                MainWindow.ShowError("Không lưu được Chữ của tôi: Windows không cho ghi cài đặt.");
-                return false;
-            }
-            ShowDict(words);
-            MainWindow.ShowDone(done, saved);
-            return true;
-        }
+        void OnShowLearned(object sender, RoutedEventArgs e) => MainWindow.Open(typeof(LearnedPage));
     }
 }

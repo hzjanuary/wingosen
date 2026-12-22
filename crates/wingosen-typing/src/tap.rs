@@ -31,6 +31,12 @@ pub fn tray_letters(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.eq_ignore_ascii_case("letters"))
 }
 
+/// TrayIcon=hidden shows no icon and no V button: Windows' own ENG/VIE tells
+/// the language.
+pub fn tray_hidden(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.eq_ignore_ascii_case("hidden"))
+}
+
 /// What a release completed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tap {

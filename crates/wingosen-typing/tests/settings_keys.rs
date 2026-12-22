@@ -133,19 +133,25 @@ fn lock_word_key_values_mean_what_the_window_says() {
 
 #[test]
 fn tray_icon_values_mean_what_the_window_says() {
-    use wingosen_typing::tray_letters;
+    use wingosen_typing::{tray_hidden, tray_letters};
     let k = key("TrayIcon");
-    assert_eq!(k.values, ["colour", "letters"]);
+    assert_eq!(k.values, ["colour", "letters", "hidden"]);
     assert!(!tray_letters(Some("colour")));
     assert!(tray_letters(Some("letters")));
     assert!(tray_letters(Some("Letters")));
     assert_eq!(tray_letters(None), tray_letters(Some(&k.default)));
+    assert!(!tray_letters(Some("hidden")));
+    assert!(tray_hidden(Some("hidden")));
+    assert!(tray_hidden(Some("Hidden")));
+    assert!(!tray_hidden(Some("colour")));
+    assert!(!tray_hidden(Some("letters")));
+    assert_eq!(tray_hidden(None), tray_hidden(Some(&k.default)));
 }
 
 #[test]
 fn the_macro_page_checks_the_input_methods_limits() {
     let code = include_str!("../../../settings/MacroFile.cs");
-    let xaml = include_str!("../../../settings/MacrosPage.xaml");
+    let xaml = include_str!("../../../settings/MacrosPart.xaml");
     let constant = |name: &str| -> usize {
         let at = code.find(&format!("public const int {name} = ")).unwrap_or_else(|| panic!("{name} missing"));
         let rest = &code[at..];
@@ -199,14 +205,16 @@ fn guess_settings_mean_what_the_window_says() {
     assert_eq!(marks.values, ["1", "0"]);
     assert_eq!(fix.values, ["1", "0"]);
     let table = guess_options(Some(marks.default.parse().unwrap()), Some(fix.default.parse().unwrap()));
-    // Unset reads as the table's defaults, which are Linux's: marks off,
-    // fixing on, and on means the strongest level (one switch, no level).
+    // Unset reads as the table's defaults, which are Linux's for new
+    // installs: marks off, fixing off.
     assert_eq!(guess_options(None, None), table);
-    assert_eq!(table, GuessOptions::default());
-    assert_eq!(table.fixing, Fixing::Strong);
+    assert_eq!(table, GuessOptions { marks: false, fixing: Fixing::Off });
+    // On means the strongest level (one switch, no level).
+    assert_eq!(guess_options(Some(0), Some(1)), GuessOptions::default());
+    assert_eq!(GuessOptions::default().fixing, Fixing::Strong);
     assert_eq!(guess_options(Some(1), Some(0)), GuessOptions { marks: true, fixing: Fixing::Off });
     // Values the window does not offer read as its defaults.
-    assert_eq!(guess_options(Some(2), Some(2)), GuessOptions::default());
+    assert_eq!(guess_options(Some(2), Some(2)), table);
     // The level is no setting any more.
     assert!(keys().iter().all(|k| k.name != "GuessFixStrength"));
 }
@@ -230,16 +238,17 @@ fn learning_settings_mean_what_the_window_says() {
 }
 
 #[test]
-fn the_guess_page_reads_and_writes_what_the_input_method_does() {
-    let code = include_str!("../../../settings/GuessPage.xaml.cs");
-    let xaml = include_str!("../../../settings/GuessPage.xaml");
-    // Only 1 turns marks on and only 0 turns fixing off, as `guess_options`.
+fn the_guess_settings_read_and_write_what_the_input_method_does() {
+    let code = include_str!("../../../settings/AdvancedPage.xaml.cs");
+    let xaml = include_str!("../../../settings/AdvancedPage.xaml");
+    let typing = include_str!("../../../settings/TypingPage.xaml.cs");
+    // Only 1 turns marks or fixing on, as `guess_options`.
     assert!(code.contains(r#"Store.Get("GuessDiacritics") == "1""#));
-    assert!(code.contains(r#"Store.Get("FixTypos") != "0""#));
+    assert!(typing.contains(r#"Store.Get("FixTypos") == "1""#));
     // Fixing is one switch: the page offers no level.
     assert!(!code.contains("GuessFixStrength") && !xaml.contains("Strength"));
     // Only 0 turns learning off, as `learn_on`.
-    assert!(code.contains(r#"Store.Get("LearnDiacritics") != "0""#));
+    assert!(typing.contains(r#"Store.Get("LearnDiacritics") != "0""#));
     for value in key("KeepAfter").values {
         assert!(xaml.contains(&format!("Tag=\"{value}\"")), "the count list offers {value}");
     }
@@ -345,15 +354,40 @@ fn a_backup_covers_every_value_the_window_saves() {
     }
     assert_eq!(seen, 4, "the macro table, the added words and the two capital switches");
     // The window writes settings nowhere else.
-    for (file, code) in [
+    for (file, code) in PAGES.iter().copied().chain([
         ("ChatShorthand.cs", include_str!("../../../settings/ChatShorthand.cs")),
         ("Machine.cs", include_str!("../../../settings/Machine.cs")),
-        ("GuessPage.xaml.cs", include_str!("../../../settings/GuessPage.xaml.cs")),
-        ("MacrosPage.xaml.cs", include_str!("../../../settings/MacrosPage.xaml.cs")),
-        ("TypingPage.xaml.cs", include_str!("../../../settings/TypingPage.xaml.cs")),
-        ("QuickPage.xaml.cs", include_str!("../../../settings/QuickPage.xaml.cs")),
-        ("KeysPage.xaml.cs", include_str!("../../../settings/KeysPage.xaml.cs")),
-    ] {
+    ]) {
         assert!(!code.contains(".SetValue("), "{file} writes the registry itself");
+    }
+}
+
+/// The code of every page, and part of one, that saves settings.
+const PAGES: &[(&str, &str)] = &[
+    ("TypingPage.xaml.cs", include_str!("../../../settings/TypingPage.xaml.cs")),
+    ("LearnedPage.xaml.cs", include_str!("../../../settings/LearnedPage.xaml.cs")),
+    ("QuickPage.xaml.cs", include_str!("../../../settings/QuickPage.xaml.cs")),
+    ("MacrosPart.xaml.cs", include_str!("../../../settings/MacrosPart.xaml.cs")),
+    ("AdvancedPage.xaml.cs", include_str!("../../../settings/AdvancedPage.xaml.cs")),
+    ("DictionaryPage.xaml.cs", include_str!("../../../settings/DictionaryPage.xaml.cs")),
+    ("ConvertPage.xaml.cs", include_str!("../../../settings/ConvertPage.xaml.cs")),
+    ("CheckPage.xaml.cs", include_str!("../../../settings/CheckPage.xaml.cs")),
+    ("AboutPage.xaml.cs", include_str!("../../../settings/AboutPage.xaml.cs")),
+];
+
+#[test]
+fn every_setting_is_on_one_page_or_left_out_on_purpose() {
+    // Left out of the window as on Linux: whoever changed one keeps it.
+    let hidden = ["RawWordAfterSlash", "CapitalizeMacros"];
+    for k in keys() {
+        // The capital switch goes by the store's constant.
+        let name = if k.name == "AutoCapitalizeAfterPunctuation" { "Store.Capitals".into() } else { format!("\"{}\"", k.name) };
+        let on: Vec<&str> = PAGES
+            .iter()
+            .filter(|(_, code)| ["Save(", "Save(this, ", "Changed("].iter().any(|call| code.contains(&format!("{call}{name}, "))))
+            .map(|(file, _)| *file)
+            .collect();
+        let expected = if hidden.contains(&k.name.as_str()) { 0 } else { 1 };
+        assert_eq!(on.len(), expected, "{} is saved on {on:?}", k.name);
     }
 }

@@ -14,7 +14,7 @@ namespace NgoSen.Settings
         static readonly string[] names =
         {
             "config", "macros", "keymaps", "rules", "switches", "emoji_words", "emoji_apps",
-            "teencode_apps", "suggest_apps", "latex_apps", "dictionary", "dictionary_added", "learned",
+            "teencode_apps", "suggest_apps", "latex_apps", "dictionary", "dictionary_added", "learned", "kept_shorthand",
         };
 
         // Windows name, Linux name; the others are the same in both.
@@ -62,7 +62,7 @@ namespace NgoSen.Settings
         }
 
         /// Null when the file is not a backup of a Linux edition.
-        public static BackupData Read(XElement root, IEnumerable<KeySpec> specs, Func<IEnumerable<string>> bundled)
+        public static BackupData Read(XElement root, IEnumerable<KeySpec> specs, IEnumerable<string> abbreviations, Func<IEnumerable<string>> bundled)
         {
             if (!names.Any(n => Backup.Part(root, n) != null)) return null;
             if (Backup.Part(root, "meta") is XElement meta)
@@ -80,7 +80,11 @@ namespace NgoSen.Settings
             if (Part(root, "config", "object") is XElement config) ReadSettings(config, specs, data);
             if (Part(root, "macros", "array") is XElement macros) ReadMacros(macros, data);
             ReadWords(root, bundled, data);
-            if (data.Settings == null && data.Macros == null && data.Words == null && data.Learned == null)
+            // The chat abbreviations turned off there. A file without them
+            // leaves the ones here.
+            if (Part(root, "kept_shorthand", "array") is XElement kept)
+                Backup.TakeKept(kept.Elements().Select(e => Backup.Scalar(e) ?? throw Damaged()).ToList(), abbreviations, data);
+            if (data.Settings == null && data.Macros == null && data.Words == null && data.Kept == null && data.Learned == null)
                 throw new BackupFileException("Tệp này của Ngó Sen trên Linux, không có gì bản Windows dùng được. Chưa đổi gì.");
             return data;
         }
@@ -123,7 +127,7 @@ namespace NgoSen.Settings
             // Linux writes every setting, changed or not. One at its default
             // goes back to never changed and follows the default.
             data.Settings = Backup.Covered(specs).Where(s => found.ContainsKey(s.Name))
-                .ToDictionary(s => s.Name, s => found[s.Name] == s.Default ? null : found[s.Name]);
+                .ToDictionary(s => s.Name, s => found[s.Name] == s.Default && !Backup.SpelledOut.Contains(s.Name) ? null : found[s.Name]);
         }
 
         static string Value(KeySpec spec, string text)

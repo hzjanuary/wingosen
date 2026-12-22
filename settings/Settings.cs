@@ -63,6 +63,8 @@ namespace NgoSen.Settings
                 raw = k?.GetValue(name);
             if (spec.Dword ? !(raw is int) : !(raw is string)) raw = null;
             var text = raw == null ? null : Convert.ToString(raw);
+            // As the input method reads them (config::default_was_on).
+            if (text == null && Backup.SpelledOut.Contains(name) && !(Raw(KeyPath, "SettingsVersion") is int)) return "1";
             return spec.Values.FirstOrDefault(v => string.Equals(v, text, StringComparison.OrdinalIgnoreCase)) ?? spec.Default;
         }
 
@@ -275,6 +277,10 @@ namespace NgoSen.Settings
 
         /// Set by a save from the tray menu, so an open settings window shows it.
         public static string ChangedEvent => @"Local\NgoSen.SettingsChanged-" + User;
+
+        /// Set by a window started with --check while another is open: that one
+        /// goes to the check page.
+        public static string CheckEvent => @"Local\NgoSen.SettingsCheck-" + User;
 
         /// Whether the value is still the one the save wrote: the tray menu
         /// may have saved another since.

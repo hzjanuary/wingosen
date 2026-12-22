@@ -20,7 +20,8 @@ namespace NgoSen.Settings
         public string DeleteName => $"Xoá gõ tắt {Key}";
     }
 
-    public partial class MacrosPage : Page, ISettingsPage
+    /// Gõ tắt, at the top of Gõ nhanh, which reloads it.
+    public partial class MacrosPart : UserControl, ISettingsPage
     {
         // A full table at its longest lines, with room: a larger file is
         // not a macro table.
@@ -36,11 +37,9 @@ namespace NgoSen.Settings
         string editing;
         bool loading;
 
-        public MacrosPage()
+        public MacrosPart()
         {
             InitializeComponent();
-            Pages.Attach(this);
-            Reload();
             // Apps keep abbreviations while the window is in the background:
             // show them on coming back.
             Window window = null;
@@ -61,7 +60,6 @@ namespace NgoSen.Settings
         {
             loading = true;
             On.IsChecked = Store.Get("Macros") == "1";
-            Capitalize.IsChecked = Store.Get("CapitalizeMacros") == "1";
             ChatOn.IsChecked = Store.Get("ChatShorthand") == "1";
             var stored = Parse(Store.GetMacroLines());
             // Coming back to the window reloads: an offer stays while the
@@ -70,7 +68,6 @@ namespace NgoSen.Settings
                 ShowFileDiffers(null);
             entries = stored;
             if (editing != null && Find(editing) < 0) StopEditing();
-            ShowExample();
             ShowList();
             ShowEditState();
             ShowChat();
@@ -126,7 +123,10 @@ namespace NgoSen.Settings
             ShowChat();
         }
 
-        public void SetNarrow(bool narrow) => Pages.Fit(Body, narrow);
+        // The page around it has the margins.
+        public void SetNarrow(bool narrow) { }
+
+        void OnListWheel(object sender, MouseWheelEventArgs e) => Pages.PassWheel((ItemsControl)sender, e);
 
         /// The usable lines, as the input method reads them: keys match
         /// without case and the later line wins, in the earlier one's place.
@@ -153,13 +153,6 @@ namespace NgoSen.Settings
         }
 
         int Find(string key) => entries.FindIndex(e => SameKey(e.Key, key));
-
-        void ShowExample()
-        {
-            CapitalizeExample.Text = Capitalize.IsChecked == true
-                ? "vn, Vn → Việt Nam    VN → VIỆT NAM"
-                : "vn, Vn, VN → Việt Nam";
-        }
 
         void ShowList()
         {
@@ -205,10 +198,8 @@ namespace NgoSen.Settings
 
         void OnSwitch(object sender, RoutedEventArgs e)
         {
-            if (sender == Capitalize) ShowExample();
             if (loading) return;
             if (sender == On) Pages.Save(this, "Macros", On.IsChecked == true ? "1" : "0", "Gõ tắt");
-            else if (sender == Capitalize) Pages.Save(this, "CapitalizeMacros", Capitalize.IsChecked == true ? "1" : "0", "Viết hoa theo chữ tắt");
             else Pages.Save(this, "ChatShorthand", ChatOn.IsChecked == true ? "1" : "0", "Bung chữ viết tắt khi chat");
         }
 

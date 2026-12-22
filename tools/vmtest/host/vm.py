@@ -208,13 +208,15 @@ def gget(path):
 
 
 # The script is dot-sourced into the agent's scope, so the agent's own names
-# must not collide with the script's variables.
+# must not collide with the script's variables. It remembers the call it did
+# last instead of deleting the file: a delete could take the next call with it.
 _AGENT = r'''
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
+$AgentLast=''
 while($true){ if(Test-Path C:\t\go){ $AgentOut=''; try{ $AgentOut=[IO.File]::ReadAllText('C:\t\go').Trim() }catch{}
- if($AgentOut){ Remove-Item C:\t\go
+ if($AgentOut -and $AgentOut -ne $AgentLast){ $AgentLast=$AgentOut
  try{ $AgentRes = (. ([scriptblock]::Create([IO.File]::ReadAllText('C:\t\in.ps1'))) 2>&1 | Out-String) }catch{ $AgentRes="EXC $_" }
- [IO.File]::WriteAllText("$AgentOut.tmp",$AgentRes); Move-Item -Force "$AgentOut.tmp" $AgentOut } }
+ [IO.File]::WriteAllText("$AgentOut.tmp",$AgentRes); for($AgentTry=0; $AgentTry -lt 100; $AgentTry++){ try{ Move-Item -Force "$AgentOut.tmp" $AgentOut -ErrorAction Stop; break }catch{ Start-Sleep -Milliseconds 20 } } } }
  Start-Sleep -Milliseconds 20 }'''
 
 
@@ -235,6 +237,9 @@ Stop-ScheduledTask probe -ea 0
 # Stopping the task ends its conhost, not always the agent under it; an old
 # agent left running would answer calls meant for the new one.
 Get-CimInstance Win32_Process | ? { $_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*-File C:\t\agent.ps1*' } | % { Stop-Process -Id $_.ProcessId -Force -ea 0 }
+# Not by the agent itself: it could take the first new call.
+for($n=0; (Test-Path C:\t\go) -and $n -lt 100; $n++){ Remove-Item C:\t\go -ea 0; Start-Sleep -Milliseconds 50 }
+if(Test-Path C:\t\go){ throw 'the last call is still held' }
 Register-ScheduledTask -Force -TaskName probe -Action $a -Principal $p -Settings $s|Out-Null; Start-ScheduledTask probe; (Get-ScheduledTask probe).State''')
 
 
@@ -257,7 +262,15 @@ def u(script, timeout=60):
     _seq[0] += 1
     out = r'C:\t\o%d-%d.txt' % (os.getpid(), _seq[0])
     gput(r'C:\t\in.ps1', b'\xef\xbb\xbf' + script.encode())
-    gput(r'C:\t\go', out.encode())
+    for attempt in range(50):
+        try:
+            gput(r'C:\t\go', out.encode())
+            break
+        except libvirt.libvirtError as e:
+            # The agent is looking at it.
+            if 'used by another' not in str(e) or attempt == 49:
+                raise
+            time.sleep(0.02)
     end = time.time() + timeout
     while time.time() < end:
         time.sleep(0.06)

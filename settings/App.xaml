@@ -44,6 +44,31 @@
           </Setter.Value>
         </Setter>
       </Style>
+      <!-- A group that opens, and a setting inside it, its text under the group's title. -->
+      <Style x:Key="Group" TargetType="ui:CardExpander" BasedOn="{StaticResource {x:Type ui:CardExpander}}">
+        <Setter Property="Padding" Value="16,12" />
+        <Setter Property="ContentPadding" Value="0" />
+        <Setter Property="Margin" Value="0,0,0,4" />
+      </Style>
+      <Style x:Key="GroupRow" TargetType="HeaderedContentControl">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="HeaderedContentControl">
+              <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" Padding="54,12,16,12">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <ContentPresenter ContentSource="Header" VerticalAlignment="Center" Margin="0,0,16,0" />
+                  <ContentPresenter Grid.Column="1" VerticalAlignment="Center" />
+                </Grid>
+              </Border>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
     </ResourceDictionary>
   </Application.Resources>
 </Application>

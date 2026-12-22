@@ -136,6 +136,11 @@ namespace NgoSen.Settings
             var data = new BackupData { Settings = new Dictionary<string, string>() };
             foreach (var spec in Covered(specs)) data.Settings[spec.Name] = Stored(spec, store.Read(spec.Name));
             if (store.Read(OldLineStart) is int old && old == 1) data.Settings[Capitals] = "1";
+            foreach (var spec in Covered(specs).Where(s => SpelledOut.Contains(s.Name)))
+                if (data.Settings[spec.Name] == null)
+                    // An account install has not marked yet still has them on
+                    // when unset (Store.Get); a DWORD it does not offer is off.
+                    data.Settings[spec.Name] = store.Read("SettingsVersion") is int || store.Read(spec.Name) is int ? spec.Default : "1";
             var pairs = new List<MacroPair>();
             foreach (var line in Lines(store, Macros).Take(MacroRules.MaxEntries))
             {
@@ -149,6 +154,13 @@ namespace NgoSen.Settings
                 .OrderBy(a => a, StringComparer.Ordinal).ToList();
             return data;
         }
+
+        /// Their default went from on to off. Install writes them out, and a
+        /// backup and a restore always do: a reader that knows only the earlier
+        /// default (Linux 1.20.0, Windows 1.3, an input method still loaded)
+        /// takes a missing value as on. Unset in a file, they come from 1.3 or
+        /// earlier, where that meant on.
+        internal static readonly string[] SpelledOut = { "ChatShorthand", "FixTypos" };
 
         /// The value as the input method takes it, null when it would use the default.
         static string Stored(KeySpec spec, object raw)
@@ -288,7 +300,7 @@ namespace NgoSen.Settings
             if (Type(root) != "object") throw new BackupFileException(notOne);
             var meta = Part(root, "meta");
             var part = Part(root, "windows");
-            if (part == null) return LinuxBackup.Read(root, specs, bundled) ?? throw new BackupFileException(notOne);
+            if (part == null) return LinuxBackup.Read(root, specs, abbreviations, bundled) ?? throw new BackupFileException(notOne);
             if (Type(part) != "object" || meta == null || Type(meta) != "object"
                 || !int.TryParse(Scalar(Part(meta, "version")), out var version) || version < 1)
                 throw new BackupFileException(damaged);
@@ -305,7 +317,7 @@ namespace NgoSen.Settings
                     var spec = Covered(specs).FirstOrDefault(s => s.Name == e.Name.LocalName);
                     var value = spec == null || Type(e) == "null" ? null : Known(spec, Scalar(e));
                     if (spec == null || value == null && Type(e) != "null") data.Skipped++;
-                    else data.Settings[spec.Name] = value;
+                    else data.Settings[spec.Name] = value == null && SpelledOut.Contains(spec.Name) ? "1" : value;
                 }
             }
             if (Items(part, "macros") is List<XElement> macros)
@@ -323,14 +335,7 @@ namespace NgoSen.Settings
                 if (words.Count > 0 && data.Words.Count == 0) throw new BackupFileException(damaged);
                 data.Skipped += skipped;
             }
-            if (Texts(part, "keptAbbreviations") is List<string> kept)
-            {
-                var known = new HashSet<string>(abbreviations.Select(a => a.ToLowerInvariant()));
-                data.Kept = kept.Select(k => k.ToLowerInvariant()).Where(known.Contains).Distinct().ToList();
-                data.Skipped += kept.Count(k => !known.Contains(k.ToLowerInvariant()));
-                // None this version expands: nothing to put in place of the user's.
-                if (kept.Count > 0 && data.Kept.Count == 0) data.Kept = null;
-            }
+            if (Texts(part, "keptAbbreviations") is List<string> kept) TakeKept(kept, abbreviations, data);
             if (Part(part, "learned") is XElement learned)
             {
                 if (Type(learned) != "string" || learned.Value.Length > 0 && !IsLearned(learned.Value))
@@ -355,6 +360,17 @@ namespace NgoSen.Settings
                 if (found != null && found.Contains(null)) throw new BackupFileException(damaged);
                 return found;
             }
+        }
+
+        /// The chat abbreviations a file keeps as typed, those this version
+        /// expands, into `data`.
+        internal static void TakeKept(List<string> kept, IEnumerable<string> abbreviations, BackupData data)
+        {
+            var known = new HashSet<string>(abbreviations.Select(a => a.ToLowerInvariant()));
+            data.Kept = kept.Select(k => k.ToLowerInvariant()).Where(known.Contains).Distinct().ToList();
+            data.Skipped += kept.Count(k => !known.Contains(k.ToLowerInvariant()));
+            // None this version expands: nothing to put in place of the user's.
+            if (kept.Count > 0 && data.Kept.Count == 0) data.Kept = null;
         }
 
         /// Whether the bytes from `i` on are one JSON value and nothing else.
