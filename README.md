@@ -25,7 +25,7 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 - **Gõ tự nhiên hơn:** ở nơi app cho phép (như Notepad), chữ hiện và sửa thẳng tại chỗ, không gạch chân.
 - **Hợp với từng app:** bộ gõ tự chọn cách sửa chữ cho Notepad, Word, trình duyệt, Zalo, WPS Office (cả bản 32-bit), VS Code hay Windows Terminal.
 - **Đổi Anh/Việt như mọi bộ gõ của Windows:** `Ctrl+Shift` hoặc `Win+Space` đổi giữa bàn phím tiếng Anh (ENG) và Ngó Sen (VIE), dùng được trong mọi app.
-- **Nhẹ:** bộ gõ viết bằng Rust; cửa sổ cài đặt là ứng dụng Windows gốc (WPF trên .NET Framework 4.8, có sẵn trong Windows).
+- **Nhẹ:** bộ gõ và cửa sổ cài đặt đều viết bằng Rust, gọi thẳng các hàm có sẵn của Windows.
 
 ### Những tiện ích đáng chú ý
 
@@ -151,11 +151,11 @@ Gỡ Ngó Sen trong **`Settings > Apps`** (hoặc chạy `uninstall.cmd`). Trìn
 
 ### Cách build
 
-Cần Docker để biên dịch chéo các DLL và build cửa sổ cài đặt.
+Cần Docker để biên dịch chéo các DLL, chương trình khay và cửa sổ cài đặt.
 
 ```sh
-cargo test -p wingosen-typing   # chạy test trên Linux
-tools/build/build.sh x64        # chỉ build DLL: x64, x86 hoặc all, vào dist/
+cargo test -p wingosen-typing -p ngosen-tray -p ngosen-settings   # chạy test trên Linux
+tools/build/build.sh x64        # build DLL x64, x86 hoặc all, vào dist/; x64 kèm chương trình khay và cửa sổ cài đặt
 tools/package.sh                # cả hai DLL, cửa sổ cài đặt và script trong dist/ngosen-<version>-<stamp>/,
                                 # và tạo dist/NgoSen-Setup-<version>.exe từ thư mục đó
 ```
@@ -167,9 +167,10 @@ tools/package.sh                # cả hai DLL, cửa sổ cài đặt và scrip
 - `crates/wingosen-typing`: theo dõi từ, gõ tắt và quy tắc cài đặt độc lập nền tảng; test trên Linux.
 - `crates/wingosen-tsf`: DLL TSF (chỉ cho Windows).
 - `crates/ngosen-tray`: chương trình nền nhỏ giữ biểu tượng `V` / `E`, đưa Windows 10 về Ngó Sen và cảnh báo bộ gõ khác đang chạy.
-- `settings/`: cửa sổ cài đặt (WPF, .NET Framework 4.8).
+- `crates/ngosen-settings`: cửa sổ cài đặt, gọi thẳng hàm Windows; phần không vẽ hình test trên Linux.
+- `settings/`: bảng cài đặt `keys.tsv` dùng chung cho bộ gõ và cửa sổ, tài liệu thiết kế, biểu tượng.
 - `installer/`: các script cài đặt/gỡ cài đặt.
-- `tools/build/`: các container biên dịch chéo DLL bằng llvm-mingw và build cửa sổ cài đặt bằng .NET SDK.
+- `tools/build/`: các container biên dịch chéo DLL và các chương trình bằng llvm-mingw.
 - `tools/vmtest/`, `crates/vmtest-probe`: bộ đo kiểm cho máy ảo Windows.
 
 <a id="giay-phep"></a>

@@ -60,7 +60,7 @@ const MSG_ENDED: u32 = WM_APP + 0x102;
 /// wParam, and is then told each state: wParam 1 on, 0 off, lParam 0, or for a
 /// switch it asked for 1 when Windows refused and 2 when the window in front
 /// did not follow. To switch: wParam 1 on, 0 off, lParam its
-/// window. Must match settings/TypingState.cs.
+/// window. Must match ngosen-settings/src/ui/typing.rs.
 const MSG_ASK_TYPING: u32 = WM_APP + 0x103;
 const MSG_TYPING: u32 = WM_APP + 0x104;
 const MSG_SET_TYPING: u32 = WM_APP + 0x105;
@@ -136,7 +136,7 @@ const PLACED: PCWSTR = w!("TrayIconPlaced");
 /// PLACED from "Thoát Ngó Sen" until the program starts again: not 1, so the
 /// DLL shows its own button, one loaded before an upgrade included.
 const PLACED_BUT_EXITED: u32 = 2;
-/// 1 for that same time. Must match settings/Machine.cs.
+/// 1 for that same time. Must match ngosen-settings/src/checks.rs.
 const EXITED: PCWSTR = w!("TrayExited");
 /// After an "off" report: a thread that ended by then was closing, not
 /// switching, and its report no longer counts for the app.

@@ -1,4 +1,4 @@
-//! The settings window (C#) and the input method (Rust) share
+//! The settings window and the input method share
 //! `settings/keys.tsv`. These checks keep the Rust side in step with it:
 //! every key is read, and the defaults match the core's.
 
@@ -149,40 +149,6 @@ fn tray_icon_values_mean_what_the_window_says() {
 }
 
 #[test]
-fn the_macro_page_checks_the_input_methods_limits() {
-    let code = include_str!("../../../settings/MacroFile.cs");
-    let xaml = include_str!("../../../settings/MacrosPart.xaml");
-    let constant = |name: &str| -> usize {
-        let at = code.find(&format!("public const int {name} = ")).unwrap_or_else(|| panic!("{name} missing"));
-        let rest = &code[at..];
-        rest[rest.find('=').unwrap() + 1..rest.find(';').unwrap()].trim().parse().unwrap()
-    };
-    assert_eq!(constant("MaxKey"), wingosen_typing::MAX_WORD_CHARS);
-    assert_eq!(constant("MaxText"), wingosen_typing::MAX_TEXT_CHARS);
-    assert_eq!(constant("MaxEntries"), wingosen_typing::MAX_ENTRIES);
-    let store = include_str!("../../../settings/WordRules.cs");
-    let mark = "public const int MaxDictionaryWords = ";
-    let at = store.find(mark).expect("MaxDictionaryWords missing") + mark.len();
-    assert_eq!(store[at..at + store[at..].find(';').unwrap()].parse::<usize>().unwrap(), wingosen_typing::MAX_DICTIONARY_WORDS);
-    let mark = "public const int MaxDictionaryWordChars = ";
-    let at = store.find(mark).expect("MaxDictionaryWordChars missing") + mark.len();
-    assert_eq!(store[at..at + store[at..].find(';').unwrap()].parse::<usize>().unwrap(), wingosen_typing::MAX_DICTIONARY_WORD_CHARS);
-    let mark = "public const string VietnameseLetters = \"";
-    let letters = code.find(mark).expect("VietnameseLetters missing") + mark.len();
-    let letters = &code[letters..];
-    assert_eq!(&letters[..letters.find('"').unwrap()], wingosen_typing::VIETNAMESE_LETTERS);
-    // C# and Rust escape the same way: the literals match as written.
-    let mark = "public const string KeySymbols = \"";
-    let symbols = &code[code.find(mark).expect("KeySymbols missing") + mark.len()..];
-    let written = &symbols[..symbols.find("\";").unwrap()];
-    assert_eq!(written.replace("\\\\", "\\").replace("\\\"", "\""), wingosen_typing::KEY_SYMBOLS);
-    // The key field stops at the same length; the text field is checked
-    // in characters by the page, as the input method counts them.
-    assert!(xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_WORD_CHARS)));
-    assert!(!xaml.contains(&format!("MaxLength=\"{}\"", wingosen_typing::MAX_TEXT_CHARS)));
-}
-
-#[test]
 fn macro_switches_mean_what_the_window_says() {
     use wingosen_typing::{capitalize_macros, chat_shorthand_on, macros_on};
     let switches: [(&str, fn(Option<u32>) -> bool); 3] =
@@ -238,48 +204,32 @@ fn learning_settings_mean_what_the_window_says() {
 }
 
 #[test]
-fn the_guess_settings_read_and_write_what_the_input_method_does() {
-    let code = include_str!("../../../settings/AdvancedPage.xaml.cs");
-    let xaml = include_str!("../../../settings/AdvancedPage.xaml");
-    let typing = include_str!("../../../settings/TypingPage.xaml.cs");
-    // Only 1 turns marks or fixing on, as `guess_options`.
-    assert!(code.contains(r#"Store.Get("GuessDiacritics") == "1""#));
-    assert!(typing.contains(r#"Store.Get("FixTypos") == "1""#));
-    // Fixing is one switch: the page offers no level.
-    assert!(!code.contains("GuessFixStrength") && !xaml.contains("Strength"));
-    // Only 0 turns learning off, as `learn_on`.
-    assert!(typing.contains(r#"Store.Get("LearnDiacritics") != "0""#));
-    for value in key("KeepAfter").values {
-        assert!(xaml.contains(&format!("Tag=\"{value}\"")), "the count list offers {value}");
-    }
-    // The window forgets through the DLL's export, not by writing the files.
+fn the_window_calls_the_functions_the_dll_exports() {
+    // Forgetting and converting go through the DLL, which holds the files' lock.
     let lib = include_str!("../../wingosen-tsf/src/lib.rs");
-    let learned = include_str!("../../../settings/Learned.cs");
-    assert!(lib.contains("extern \"system\" fn NgoSenForgetLearned() -> i32"));
-    assert!(learned.contains("\"NgoSenForgetLearned\""));
-    assert!(lib.contains("extern \"system\" fn NgoSenLearnedWords(out: *mut u16, cap: i32) -> i32"));
-    assert!(learned.contains("\"NgoSenLearnedWords\""));
-    assert!(lib.contains("extern \"system\" fn NgoSenForgetWord(text: *const u16, len: i32) -> i32"));
-    assert!(learned.contains("\"NgoSenForgetWord\""));
-    assert!(lib.contains("extern \"system\" fn NgoSenLearnedText(out: *mut u16, cap: i32) -> i32"));
-    assert!(learned.contains("\"NgoSenLearnedText\""));
-    assert!(lib.contains("extern \"system\" fn NgoSenTakeInLearned(text: *const u16, len: i32) -> i32"));
-    assert!(learned.contains("\"NgoSenTakeInLearned\""));
-    // Without it .NET passes the characters as ANSI.
-    for name in ["WordsFn", "TextFn"] {
-        let declared = learned.split(&format!("delegate int {name}(")).next().unwrap();
-        assert!(declared.trim_end().ends_with("CharSet = CharSet.Unicode)]"), "{name}");
+    let window = include_str!("../../ngosen-settings/src/dll.rs");
+    for (name, args) in [
+        ("NgoSenForgetLearned", ""),
+        ("NgoSenLearnedWords", "out: *mut u16, cap: i32"),
+        ("NgoSenForgetWord", "text: *const u16, len: i32"),
+        ("NgoSenLearnedText", "out: *mut u16, cap: i32"),
+        ("NgoSenTakeInLearned", "text: *const u16, len: i32"),
+    ] {
+        assert!(lib.contains(&format!("extern \"system\" fn {name}({args}) -> i32")), "{name}");
+        assert!(window.contains(&format!("s!(\"{name}\")")), "{name}");
     }
+    assert!(lib.contains("extern \"system\" fn NgoSenConvertText("));
+    assert!(window.contains("s!(\"NgoSenConvertText\")"));
 }
 
 #[test]
 fn the_check_page_reads_the_focus_line_the_input_method_writes() {
-    // settings/Machine.cs takes each app's last "focus: document yes|no, ..."
+    // ngosen-settings takes each app's last "focus: document yes|no, ..."
     // line from the log for the copied report.
     let service = include_str!("../../wingosen-tsf/src/service.rs");
-    let page = include_str!("../../../settings/Machine.cs");
+    let page = include_str!("../../ngosen-settings/src/machine.rs");
     assert!(service.contains("\"focus: document {}, context {}, "), "the focus line changed");
-    assert!(page.contains("focus: document (?<doc>yes|no), "), "Machine.cs no longer matches the focus line");
+    assert!(page.contains("\"focus: document yes, context yes,\""), "machine.rs no longer matches the focus line");
     assert!(service.contains("fn yes_no(b: bool) -> &'static str"), "yes_no writes yes|no");
 }
 
@@ -329,65 +279,5 @@ fn output_charsets_are_ones_the_core_knows() {
     let known = wingosen_typing::charsets();
     for c in wingosen_typing::OUTPUT_CHARSETS {
         assert!(known.iter().any(|k| k == c), "{c} is not a core charset name");
-    }
-}
-
-#[test]
-fn a_backup_covers_every_value_the_window_saves() {
-    let store = include_str!("../../../settings/Settings.cs");
-    let backup = include_str!("../../../settings/Backup.cs");
-    // Settings of keys.tsv are all taken but the ones named as left out.
-    assert!(backup.contains("static readonly string[] leftOut = { \"Log\" };"));
-    key("Log");
-    // Values outside keys.tsv are constants of the store. A new one goes into
-    // the backup, or here with the reason it stays out.
-    let not_values = ["CapitalsCommand"];
-    let mut seen = 0;
-    for line in store.lines().filter(|l| l.contains("const string ")) {
-        let (name, value) = line.split_once("const string ").unwrap().1.split_once(" = ").unwrap();
-        let Some(value) = value.strip_prefix('"').and_then(|v| v.split('"').next()) else { continue };
-        if not_values.contains(&name) {
-            continue;
-        }
-        seen += 1;
-        assert!(backup.contains(&format!("= \"{value}\";")), "{name}: the backup lacks {value}");
-    }
-    assert_eq!(seen, 4, "the macro table, the added words and the two capital switches");
-    // The window writes settings nowhere else.
-    for (file, code) in PAGES.iter().copied().chain([
-        ("ChatShorthand.cs", include_str!("../../../settings/ChatShorthand.cs")),
-        ("Machine.cs", include_str!("../../../settings/Machine.cs")),
-    ]) {
-        assert!(!code.contains(".SetValue("), "{file} writes the registry itself");
-    }
-}
-
-/// The code of every page, and part of one, that saves settings.
-const PAGES: &[(&str, &str)] = &[
-    ("TypingPage.xaml.cs", include_str!("../../../settings/TypingPage.xaml.cs")),
-    ("LearnedPage.xaml.cs", include_str!("../../../settings/LearnedPage.xaml.cs")),
-    ("QuickPage.xaml.cs", include_str!("../../../settings/QuickPage.xaml.cs")),
-    ("MacrosPart.xaml.cs", include_str!("../../../settings/MacrosPart.xaml.cs")),
-    ("AdvancedPage.xaml.cs", include_str!("../../../settings/AdvancedPage.xaml.cs")),
-    ("DictionaryPage.xaml.cs", include_str!("../../../settings/DictionaryPage.xaml.cs")),
-    ("ConvertPage.xaml.cs", include_str!("../../../settings/ConvertPage.xaml.cs")),
-    ("CheckPage.xaml.cs", include_str!("../../../settings/CheckPage.xaml.cs")),
-    ("AboutPage.xaml.cs", include_str!("../../../settings/AboutPage.xaml.cs")),
-];
-
-#[test]
-fn every_setting_is_on_one_page_or_left_out_on_purpose() {
-    // Left out of the window as on Linux: whoever changed one keeps it.
-    let hidden = ["RawWordAfterSlash", "CapitalizeMacros"];
-    for k in keys() {
-        // The capital switch goes by the store's constant.
-        let name = if k.name == "AutoCapitalizeAfterPunctuation" { "Store.Capitals".into() } else { format!("\"{}\"", k.name) };
-        let on: Vec<&str> = PAGES
-            .iter()
-            .filter(|(_, code)| ["Save(", "Save(this, ", "Changed("].iter().any(|call| code.contains(&format!("{call}{name}, "))))
-            .map(|(file, _)| *file)
-            .collect();
-        let expected = if hidden.contains(&k.name.as_str()) { 0 } else { 1 };
-        assert_eq!(on.len(), expected, "{} is saved on {on:?}", k.name);
     }
 }

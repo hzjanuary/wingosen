@@ -34,8 +34,15 @@ pub fn all() -> Vec<Check> {
     let registered = registered();
     let listed = in_keyboard_list(registered.ok);
     let works = registered.ok && listed.ok;
-    let mut all =
-        vec![registered, listed, ctrl_shift(), tray(), app_containers(), no_other_keyboard(works), no_other_app()];
+    let mut all = vec![
+        registered,
+        listed,
+        ctrl_shift(),
+        tray(),
+        app_containers(),
+        no_other_keyboard(works),
+        Check::other_apps(&typing_apps()),
+    ];
     if registry::user_key_exists(SIGN_IN) {
         all.insert(0, Check::sign_in());
     }
@@ -181,21 +188,6 @@ const TYPING_APPS: [&str; 10] = [
     "GoTiengViet.exe",
     "GoTiengViet64.exe",
 ];
-
-fn no_other_app() -> Check {
-    let running = typing_apps().join(", ");
-    let title = "Không có bộ gõ tiếng Việt khác đang chạy";
-    let check = if running.is_empty() {
-        let detail = "Không thấy UniKey, EVKey, OpenKey hay GoTiengViet.";
-        Check::new(title, true, detail, "no other Vietnamese typing app")
-    } else {
-        let detail = format!(
-            "Đang chạy {running}: chữ có thể bị thêm dấu hai lần. Tắt nó (và bỏ khởi động cùng Windows) khi dùng Ngó Sen."
-        );
-        Check::new(title, false, detail, format!("running: {running}"))
-    };
-    Check { by_hand: true, ..check }
-}
 
 /// Only this session's: a hook in another user's session cannot reach it.
 fn typing_apps() -> Vec<&'static str> {
