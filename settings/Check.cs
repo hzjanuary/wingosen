@@ -16,6 +16,8 @@ namespace NgoSen.Settings
         public bool InstallerFixes = true;
         // Keyboards the row's button takes off the list; none, no button.
         public List<string> Removable = new List<string>();
+        // Ngó Sen is off the keyboard list, and the row's button puts it back.
+        public bool Addable;
         // Windows needs a sign-in, or a restart, before the rest counts.
         public bool NeedsSignIn;
 
@@ -41,6 +43,8 @@ namespace NgoSen.Settings
                 ? "Chạy lại bộ cài Ngó Sen (install.cmd) để sửa, rồi bấm Kiểm tra lại."
                 : failed.Count == 1 && failed[0].Removable.Count > 0
                 ? "Bấm Gỡ giúp tôi ở dòng bị lỗi."
+                : failed.Count == 1 && failed[0].Addable
+                ? "Bấm Thêm lại ở dòng bị lỗi."
                 : byInstaller == 0
                 ? "Làm theo hướng dẫn ở dòng bị lỗi, rồi bấm Kiểm tra lại."
                 : "Làm theo hướng dẫn ở dòng có hướng dẫn riêng, chạy lại bộ cài Ngó Sen (install.cmd) cho các dòng còn lại, rồi bấm Kiểm tra lại.";

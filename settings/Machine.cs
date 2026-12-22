@@ -68,7 +68,8 @@ namespace NgoSen.Settings
 
         public static List<Check> Checks()
         {
-            var checks = new List<Check> { Registered(), InKeyboardList() };
+            var registered = Registered();
+            var checks = new List<Check> { registered, InKeyboardList(registered.Ok) };
             checks.Add(CtrlShiftSwitches());
             checks.Add(TrayRunning());
             checks.Add(AppContainersRead());
@@ -82,9 +83,15 @@ namespace NgoSen.Settings
         /// installer/common.ps1), in a volatile key that goes at sign-out.
         static bool SignInPending()
         {
-            using (var pending = Registry.CurrentUser.OpenSubKey(@"Software\NgoSen\SignInPending"))
+            using (var pending = Registry.CurrentUser.OpenSubKey(SignInKey))
                 return pending != null;
         }
+
+        /// The same note, for a Vietnamese added from this window.
+        internal static void SetSignInPending() =>
+            Registry.CurrentUser.CreateSubKey(SignInKey, true, RegistryOptions.Volatile).Dispose();
+
+        const string SignInKey = @"Software\NgoSen\SignInPending";
 
         /// Other Vietnamese keyboards in the user's list (Windows' own Telex or
         /// Number Key, its Vietnamese layout): the installer takes them off, but
@@ -178,18 +185,24 @@ namespace NgoSen.Settings
             return check;
         }
 
-        static Check InKeyboardList()
+        /// `installed`: the input method is registered, so adding it to the list
+        /// is all that is missing.
+        static Check InKeyboardList(bool installed)
         {
             var check = new Check { Title = "Ngó Sen có trong danh sách bàn phím" };
             // The list Settings shows, and TSF's flag for the profile: an
             // install that failed halfway can leave one without the other.
             bool? enabled = ProfileEnabled();
-            bool? on = !InUserList() || enabled == false ? false : enabled;
+            var listed = InUserList();
+            bool? on = !listed || enabled == false ? false : enabled;
             check.Ok = on == true;
+            check.Addable = installed && !listed;
+            check.InstallerFixes = !check.Addable;
             check.Detail = on switch
             {
                 true => "Chọn được bằng Win+Space hoặc ở thanh tác vụ.",
-                false => "Đã bị gỡ khỏi danh sách bàn phím của Windows, nên không chọn được.",
+                false when !listed => "Đã bị gỡ khỏi danh sách bàn phím của Windows, nên không chọn được. Mục Vietnamese của Windows chứa cả Ngó Sen: bỏ mục đó là mất Ngó Sen.",
+                false => "Windows đang tắt Ngó Sen trong danh sách bàn phím, nên không chọn được.",
                 _ => "Windows không cho biết.",
             };
             check.Report = on switch { true => "in the keyboard list", false => "not in the keyboard list", _ => "keyboard list unknown" };
@@ -198,7 +211,7 @@ namespace NgoSen.Settings
 
         /// Whether a language in the user's list (what Settings and
         /// Get-WinUserLanguageList show) holds the tip.
-        static bool InUserList()
+        internal static bool InUserList()
         {
             var tip = $"{Vietnamese:X4}:{Clsid}{ProfileId}";
             using (var profile = Registry.CurrentUser.OpenSubKey(@"Control Panel\International\User Profile"))

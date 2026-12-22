@@ -23,6 +23,9 @@ static class CheckTests
         Says("Có 1 việc cần sửa", "Chạy lại bộ cài", "installer", good, installer);
         Says("Có 1 việc cần sửa", "Gỡ giúp tôi", "keyboard", good, keyboard);
         Says("Có 1 việc cần sửa", "Làm theo hướng dẫn ở dòng bị lỗi", "by hand", good, byHand);
+        var missing = new Check { InstallerFixes = false, Addable = true };
+        Says("Có 1 việc cần sửa", "Bấm Thêm lại", "off the list", good, missing);
+        Says("Có 2 việc cần sửa", "Làm theo hướng dẫn ở dòng bị lỗi", "off the list and by hand", missing, byHand);
         // Installing again does not replace the sign-in.
         Says("Có 2 việc cần sửa", "Làm theo hướng dẫn ở dòng bị lỗi", "sign-in and keyboard", Check.SignIn(), keyboard);
         Says("Có 2 việc cần sửa", "cho các dòng còn lại", "sign-in and installer", Check.SignIn(), installer);

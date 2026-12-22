@@ -176,7 +176,9 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   not colour alone) and one line on what the user sees. A failed check says to run the installer
   again. While Windows still needs a restart or sign-in after the install added Vietnamese, a row on
   top says so, and the summary too when nothing else is wrong; the row is not there otherwise, and has
-  no restart button, as other apps may hold unsaved work. One has a button: "Gỡ giúp tôi" takes other Vietnamese keyboards off Windows' list, kept
+  no restart button, as other apps may hold unsaved work. Two have a button. "Thêm lại" puts Ngó Sen back on
+  Windows' list and nothing else, when it was taken off (removing Vietnamese in Windows' Settings does it); if that adds
+  Vietnamese, the restart row follows. "Gỡ giúp tôi" takes other Vietnamese keyboards off Windows' list, kept
   for the uninstaller to put back; never done without the click, as some users want both. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
   its size, and "Chép thông tin máy" (the one primary button on the page).
 - Giới thiệu: icon at 64px beside the wordmark, version with the build day, one line on what it
@@ -222,6 +224,10 @@ A double-click on the tray icon opens the window and leaves the keyboard as it w
 still switches at once. On Windows 10 the input method's own V button is left out while the tray
 program runs: coming and going with V/E, it moved the icon, and the window behind the arrow, from
 under the second click.
+
+While Ngó Sen is off Windows' keyboard list the icon is faded, its tip says so, and a click or
+double-click opens the check page (`--check`) instead of switching. A notification says it once per removal,
+kept as KeyboardRemovalTold beside the settings; it does not add Ngó Sen back by itself, as some take it off on purpose.
 
 "Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
 window starts it again, as does the next sign-in. Ngó Sen stays in Windows' keyboard list; chosen from
