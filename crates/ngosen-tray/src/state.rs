@@ -417,6 +417,11 @@ mod tests {
         assert_eq!(t.latest(10, 1), Some(Report { on: true, own: true }));
         assert_eq!(t.latest(11, 1), Some(Report { on: true, own: false }));
         assert_eq!(t.latest(10, 0), Some(Report { on: true, own: true }));
+        // The taskbar's own report stands when another thread of the shell
+        // tells an older state after it.
+        t.set(10, 1, false);
+        t.set(11, 1, true);
+        assert_eq!(t.latest(10, 0), Some(Report { on: false, own: true }));
     }
 
     #[test]
