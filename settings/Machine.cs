@@ -79,8 +79,9 @@ namespace NgoSen.Settings
             return checks;
         }
 
-        /// The installer's note that it added Vietnamese (Set-SignInPending in
-        /// installer/common.ps1), in a volatile key that goes at sign-out.
+        /// The installer's note that Windows' own Vietnamese layout is still
+        /// loaded (Update-SignInPending in installer/common.ps1), in a volatile
+        /// key that goes at sign-out.
         static bool SignInPending()
         {
             using (var pending = Registry.CurrentUser.OpenSubKey(SignInKey))
@@ -90,6 +91,18 @@ namespace NgoSen.Settings
         /// The same note, for a Vietnamese added from this window.
         internal static void SetSignInPending() =>
             Registry.CurrentUser.CreateSubKey(SignInKey, true, RegistryOptions.Volatile).Dispose();
+
+        /// Whether the session has Windows' own Vietnamese layout, whose number
+        /// row types Vietnamese letters.
+        internal static bool StockLayoutLoaded()
+        {
+            var layouts = new IntPtr[64];
+            var count = GetKeyboardLayoutList(layouts.Length, layouts);
+            return layouts.Take(count).Any(l => (uint)l.ToInt64() == 0x042A042A);
+        }
+
+        [DllImport("user32.dll")]
+        static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
 
         const string SignInKey = @"Software\NgoSen\SignInPending";
 
@@ -127,8 +140,8 @@ namespace NgoSen.Settings
             };
         }
 
-        // Vietnamese typing programs that hook every key: with Ngo Sen on,
-        // a word gets its marks twice. File names without ".exe".
+        // Vietnamese typing programs that hook every key and rewrite words
+        // over Ngo Sen. File names without ".exe".
         static readonly string[] VietnameseApps =
             { "UniKeyNT", "UniKey", "EVKey64", "EVKey32", "EVKey", "OpenKey64", "OpenKey32", "OpenKey", "GoTiengViet", "GoTiengViet64" };
 
@@ -147,17 +160,7 @@ namespace NgoSen.Settings
                     if (hit != null && !running.Contains(hit)) running.Add(hit);
                 }
             }
-            var names = string.Join(", ", running.Select(n => n + ".exe"));
-            return new Check
-            {
-                Title = "Không có bộ gõ tiếng Việt khác đang chạy",
-                InstallerFixes = false,
-                Ok = running.Count == 0,
-                Detail = running.Count == 0
-                    ? "Không thấy UniKey, EVKey, OpenKey hay GoTiengViet."
-                    : $"Đang chạy {names}: chữ có thể bị thêm dấu hai lần. Tắt nó (và bỏ khởi động cùng Windows) khi dùng Ngó Sen.",
-                Report = running.Count == 0 ? "no other Vietnamese typing app" : $"running: {names}",
-            };
+            return Check.OtherApps(running);
         }
 
         static Check Registered()

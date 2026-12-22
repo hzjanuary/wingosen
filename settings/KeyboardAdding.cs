@@ -8,8 +8,9 @@ namespace NgoSen.Settings
 
         // As Add-TipToUser in installer/common.ps1 where Vietnamese is gone: the
         // keyboards saved for the uninstaller went with it, and a new language
-        // comes with Windows' own keyboard. No double quotes: it goes on a
-        // command line.
+        // comes with Windows' own keyboard. That one is listed and taken off
+        // again, as in Repair-LoadedLayout, or it could stay loaded. No double
+        // quotes: it goes on a command line.
         const string Script = @"
 $ErrorActionPreference = 'Stop'
 try {
@@ -26,6 +27,11 @@ try {
         $code = 3
     }
     if ($vi.InputMethodTips -inotcontains $ours) { $vi.InputMethodTips.Add($ours) }
+    if ($code -eq 3) {
+        $vi.InputMethodTips.Add('042A:0000042A')
+        try { Set-WinUserLanguageList $list -Force }
+        finally { [void]$vi.InputMethodTips.Remove('042A:0000042A') }
+    }
     Set-WinUserLanguageList $list -Force
     exit $code
 } catch { exit 1 }";
@@ -36,7 +42,7 @@ try {
         {
             var code = KeyboardRemoval.RunScript(Script);
             // At once: whatever fails later must not hide the restart.
-            if (code == AddedVietnamese) Machine.SetSignInPending();
+            if (code == AddedVietnamese && Machine.StockLayoutLoaded()) Machine.SetSignInPending();
             // Windows' own record, not the script's word.
             return (code == 0 || code == AddedVietnamese) && Machine.InUserList();
         }

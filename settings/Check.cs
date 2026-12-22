@@ -32,6 +32,33 @@ namespace NgoSen.Settings
             NeedsSignIn = true,
         };
 
+        /// Other Vietnamese typing programs running, by file name without ".exe".
+        /// It asks to quit them, not to switch them to English: OpenKey keeps
+        /// that choice per app by default, so it would go on in the others.
+        public static Check OtherApps(IReadOnlyCollection<string> running)
+        {
+            if (running.Count == 0)
+                return new Check
+                {
+                    Title = "Không có bộ gõ khác ghi đè phím",
+                    Ok = true,
+                    Detail = "Không thấy UniKey, EVKey, OpenKey hay GoTiengViet đang chạy.",
+                    Report = "no other Vietnamese typing app",
+                    InstallerFixes = false,
+                };
+            // The name people know: UniKeyNT and OpenKey64 are file names.
+            var names = string.Join(", ", running.Select(n => n.Replace("NT", "").Replace("64", "").Replace("32", "")).Distinct());
+            return new Check
+            {
+                Title = $"Có bộ gõ khác đang ghi đè phím: {names}",
+                Detail = $"{names} đang chạy nền và cùng sửa chữ với Ngó Sen, nên chữ có thể bị mất, bị lặp hoặc sai dấu. "
+                    + $"Cách tắt: bấm chuột phải vào biểu tượng {names} cạnh đồng hồ rồi chọn thoát. "
+                    + $"Nhớ tắt cả mục khởi động cùng Windows trong {names}, không thì mở máy lại bị tiếp.",
+                Report = "running: " + string.Join(", ", running.Select(n => n + ".exe")),
+                InstallerFixes = false,
+            };
+        }
+
         /// The line above the rows and the one under it, saying what to do.
         public static (string Title, string Help) Summary(IReadOnlyCollection<Check> checks)
         {
