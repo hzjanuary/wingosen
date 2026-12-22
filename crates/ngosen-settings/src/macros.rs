@@ -3,7 +3,9 @@
 //! What a key and a text may be are the input method's own rules.
 
 use std::collections::HashMap;
-use wingosen_typing::{MAX_ENTRIES, MAX_TEXT_CHARS, parse_table, symbol_key, valid_abbreviation, valid_text};
+use wingosen_typing::{
+    MAX_ENTRIES, MAX_TEXT_CHARS, MAX_WORD_CHARS, parse_table, symbol_key, valid_abbreviation, valid_text,
+};
 
 pub const NAME: &str = "Table";
 pub type Pair = (String, String);
@@ -12,7 +14,7 @@ pub type Pair = (String, String);
 const HEADER: &str = ";DO NOT DELETE THIS LINE*** version=1 ***";
 pub const FILE_NAME: &str = "ngosen-macros.txt";
 /// A full table at its longest lines, with room: a larger file is not a macro table.
-pub const MAX_IMPORT_BYTES: u64 = 4 * 1024 * 1024;
+pub const MAX_IMPORT_BYTES: u64 = (MAX_ENTRIES * (4 * (MAX_WORD_CHARS + MAX_TEXT_CHARS) + 3) + 64 * 1024) as u64;
 
 pub fn same_key(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
@@ -271,6 +273,18 @@ mod tests {
     fn parse(text: &str) -> Vec<Pair> {
         parse_file(text).0
     }
+    #[test]
+    fn the_longest_table_can_be_read_back() {
+        let letters = ['ẩ', 'ẫ', 'ậ', 'ẳ', 'ẵ', 'ặ', 'ể', 'ễ', 'ệ', 'ổ'];
+        let key = |n: usize| -> String {
+            (0..MAX_WORD_CHARS as u32).map(|i| letters[n / 10usize.pow(i.min(3)) % 10]).collect()
+        };
+        let table: Vec<Pair> = (0..MAX_ENTRIES).map(|n| (key(n), "😀".repeat(MAX_TEXT_CHARS))).collect();
+        let file = tabs_file(&table);
+        assert!(file.len() > 4 * 1024 * 1024 && file.len() as u64 <= MAX_IMPORT_BYTES);
+        assert_eq!(parse(&file), table);
+    }
+
     fn pairs(list: &[Pair]) -> String {
         list.iter().map(|p| format!("{}={}", p.0, p.1)).collect::<Vec<_>>().join("|")
     }

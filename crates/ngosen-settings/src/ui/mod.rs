@@ -48,7 +48,7 @@ const LATER: u32 = WM_APP + 1;
 /// A save from the tray menu; a second start with --check.
 const CHANGED: u32 = WM_APP + 2;
 const CHECK: u32 = WM_APP + 3;
-/// Work done aside (ui::lists), with a boxed result.
+/// Work done aside (ui::lists), whose result waits there.
 const DONE: u32 = WM_APP + 4;
 const CHECK_PAGE: usize = 5;
 
@@ -227,6 +227,8 @@ struct App {
     /// The last read of the learned words asked for.
     reading: u32,
     forgetting_word: bool,
+    /// What a screen reader asked for with LATER, and what its row held then.
+    later: Vec<(Act, String)>,
     hits: Vec<Hit>,
     places: Vec<Place>,
     bars: Vec<ScrollBar>,
@@ -274,6 +276,10 @@ impl App {
     /// What the row of a list is about.
     fn row_key(&self, list: &str, row: u32) -> String {
         self.state.shown(list).get(row as usize).map(|&i| self.entry(list, i).0).unwrap_or_default()
+    }
+    /// What an action's row is about; empty for one outside the lists.
+    fn key_of(&self, act: Act) -> String {
+        list_of(act.id).map(|l| self.row_key(l, act.row)).unwrap_or_default()
     }
     fn field(&self, id: &str) -> Option<HWND> {
         self.fields.iter().find(|f| f.0 == id).map(|f| f.1)
@@ -980,9 +986,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_ERASEBKGND => 1,
             WM_GETOBJECT => access::answer(hwnd, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
             LATER => {
+                // Only what was asked for here, and not when its row holds something else by now.
                 let a = with(|a| {
-                    let n = wp;
-                    a.hits.iter().map(|h| h.act).find(|h| access::number(Node::Item(*h)) == n as i32)
+                    let (act, key) = (!a.later.is_empty()).then(|| a.later.remove(0))?;
+                    let there = a.hits.iter().any(|h| h.act == act);
+                    (there && a.key_of(act) == key).then_some(act)
                 })
                 .flatten();
                 if let Some(a) = a {
@@ -1019,7 +1027,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 0
             }
             DONE => {
-                lists::done(hwnd, lp);
+                lists::done(hwnd);
                 0
             }
             CHECK => {
@@ -1343,6 +1351,7 @@ pub fn open(check: bool) {
                 view: zero,
                 reading: 0,
                 forgetting_word: false,
+                later: vec![],
                 hits: vec![],
                 places: vec![],
                 bars: vec![],

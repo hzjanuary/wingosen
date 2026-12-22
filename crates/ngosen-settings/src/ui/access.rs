@@ -469,7 +469,11 @@ impl IInvokeProvider_Impl for El_Impl {
         let i = self.usable()?;
         reveal(i);
         refresh(self.hwnd());
-        unsafe { PostMessageW(self.hwnd(), LATER, number(Node::Item(i)) as usize, 0) };
+        with(|a| {
+            let key = a.key_of(i);
+            a.later.push((i, key));
+        });
+        unsafe { PostMessageW(self.hwnd(), LATER, 0, 0) };
         Ok(())
     }
 }

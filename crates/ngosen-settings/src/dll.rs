@@ -152,7 +152,7 @@ pub fn forget_word(word: &str) -> Result<(), Problem> {
 /// Forgets what every app learned. Waits while an app is saving.
 pub fn forget_all() -> Result<(), Problem> {
     ensure_folder();
-    let forget = function(s!("NgoSenForgetLearned"))?;
-    // It returns an i32: the rest of the register means nothing.
-    if unsafe { forget() } as i32 == 0 { Ok(()) } else { Err(Problem::Failed) }
+    let forget: unsafe extern "system" fn() -> i32 =
+        unsafe { std::mem::transmute(function(s!("NgoSenForgetLearned"))?) };
+    if unsafe { forget() } == 0 { Ok(()) } else { Err(Problem::Failed) }
 }
