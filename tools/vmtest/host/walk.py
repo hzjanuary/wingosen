@@ -195,7 +195,7 @@ def save():
     check('no undo over a newer value', u('Val AutoNonVnRestore'), '1')
 
 
-CHAT = r"$F=\"$env:LOCALAPPDATA\NgoSen\kept-chat-shorthand\"; "
+CHAT = r"$F=$env:LOCALAPPDATA+'\NgoSen\kept-chat-shorthand'; "
 SET = "function Put($n,$t){ (Pat $n $V).SetValue($t); Start-Sleep -m 150 } function Press($n){ (Pat $n $I).Invoke(); Start-Sleep -m 400 } "
 
 
@@ -228,6 +228,7 @@ def words():
 def quick():
     """Macros, chat abbreviations and the short typing settings."""
     kept = vm.u(CHAT + "if(Test-Path $F){ [Convert]::ToBase64String([IO.File]::ReadAllBytes($F)) }else{ 'none' }").strip()
+    vm.u(CHAT + 'Remove-Item $F -ea 0')
     reset()
     start()
     table = "((Get-ItemProperty $K\\Macros).Table -replace \"`t\",'=') -join '|'"
@@ -305,14 +306,14 @@ def convert():
 def backup():
     """A backup made, everything changed, and the backup restored; then undone."""
     reset(InputMethod='VNI', ModernStyle=0)
-    vm.u(r"$k='HKCU:\Software\NgoSen'; New-Item $k\Macros -ea 0 | Out-Null; Set-ItemProperty $k\Macros Table ([string[]]@(\"vn`tViệt Nam\",\"g.h`tGit 😀\")) -Type MultiString; "
-         "Set-ItemProperty $k DictionaryWords ([string[]]@('khum')) -Type MultiString".replace('\\"', '"'))
+    vm.u(r"$k='HKCU:\Software\NgoSen'; New-Item $k\Macros -ea 0 | Out-Null; Set-ItemProperty $k\Macros Table ([string[]]@(('vn'+[char]9+'Việt Nam'),('g.h'+[char]9+'Git 😀'))) -Type MultiString; "
+         "Set-ItemProperty $k DictionaryWords ([string[]]@('khum')) -Type MultiString")
     start()
     u("Go 'Sao lưu'")
     shot('sao-luu')
     now = ("\"$(Val InputMethod) $(Val ModernStyle) $(Val W2U) $((Get-ItemProperty $K\\Macros).Table.Count) $((Get-ItemProperty $K).DictionaryWords -join ',')\"")
     change = ("Set-ItemProperty $K InputMethod Telex; Remove-ItemProperty $K ModernStyle; Set-ItemProperty $K W2U disabled; "
-              "Set-ItemProperty $K\\Macros Table ([string[]]@('a`tb')) -Type MultiString; Remove-ItemProperty $K DictionaryWords; ")
+              "Set-ItemProperty $K\\Macros Table ([string[]]@('a'+[char]9+'b')) -Type MultiString; Remove-ItemProperty $K DictionaryWords; ")
     for name, tick in (('plain', ''), ('learned', "(Pat 'Kèm chữ đã học' $T).Toggle(); ")):
         file = DIR + rf'\{name}.json'
         u(f"Remove-Item '{file}' -ea 0; {tick}(Pat 'Sao lưu…' $I).Invoke()")
@@ -323,22 +324,23 @@ def backup():
         u(change)
         u("(Pat 'Khôi phục…' $I).Invoke()")
         pick(file)
-        if tick:
+        # The question comes only for a file that holds some.
+        if tick and u(f"([IO.File]::ReadAllText('{file}') | ConvertFrom-Json).windows.learned.Length -gt 0") == 'True':
             check('the learned words are asked about', u(SET + "$a=Foc; Press 'Cả chữ đã học'; Start-Sleep 2; $a"), 'Huỷ [Button]')
         shot(f'khoi-phuc-{name}')
         check(f'{name}: restored', u(now), 'VNI 0 unset 2 khum')
         time.sleep(6)
         check(f'{name}: the message stays', u("\"$(Told 'Hoàn tác') $(Told 'Đóng')\""), '1 1')
-        check(f'{name}: a later change is kept by undo', u(SET + "Set-ItemProperty $K InputMethod VIQR; Press 'Hoàn tác'; " + now), 'VIQR unset disabled 1 ')
+        check(f'{name}: a later change is kept by undo', u(SET + "Set-ItemProperty $K InputMethod VIQR; Press 'Hoàn tác'; " + now), 'VIQR unset disabled 1')
         u("Set-ItemProperty $K InputMethod VNI; Set-ItemProperty $K ModernStyle 0 -Type DWord; Remove-ItemProperty $K W2U; "
-          "Set-ItemProperty $K\\Macros Table ([string[]]@('a`tb','c`td')) -Type MultiString; Set-ItemProperty $K DictionaryWords ([string[]]@('khum')) -Type MultiString")
+          "Set-ItemProperty $K\\Macros Table ([string[]]@(('a'+[char]9+'b'),('c'+[char]9+'d'))) -Type MultiString; Set-ItemProperty $K DictionaryWords ([string[]]@('khum')) -Type MultiString")
     vm.gput(DIR + r'\bad.json', b'{"windows":{"words":["a"')
     u("(Pat 'Khôi phục…' $I).Invoke()")
     pick(DIR + r'\bad.json')
     check('a damaged file changes nothing', u(f"\"$(Told 'Đây không phải tệp sao lưu của Ngó Sen, hoặc tệp đã hỏng. Chưa đổi gì.') $({now})\""), '1 VNI 0 unset 2 khum')
 
 
-INSTALLED = r"(Get-ChildItem \"$env:ProgramFiles\NgoSen\" -Recurse -Filter NgoSen.Settings.exe | Select -First 1).FullName"
+INSTALLED = r"(Get-ChildItem ($env:ProgramFiles+'\NgoSen') -Recurse -Filter NgoSen.Settings.exe | Select -First 1).FullName"
 
 
 def machine():
@@ -356,14 +358,17 @@ def machine():
                                       "$d=Compare-Object (Get-Content $a -Encoding UTF8) (Get-Content $b -Encoding UTF8); "
                                       "\"$($c.ExitCode) $((Get-Content $a).Count -gt 20) $(($d | % { $_.SideIndicator + $_.InputObject }) -join ' / ')\"").rstrip(), '0 True')
     check('copied', u(SET + "Press 'Chép thông tin máy'; (Get-Clipboard)[0] -match '^Ngó Sen for Windows [0-9.]+ \\(build'"), 'True')
-    log = "\"$env:LOCALAPPDATA\\NgoSen\\ime.log\""
-    kept = vm.u(f"if(Test-Path {log}){{ Copy-Item {log} '{DIR}\\ime.log'; 'kept' }}").strip()
+    log = r"($env:LOCALAPPDATA+'\NgoSen\ime.log')"
+    # Turning the log on starts all of them afresh, the Store apps' own too.
+    logs = r"Get-ChildItem ($env:LOCALAPPDATA+'\NgoSen'),($env:LOCALAPPDATA+'\Packages\*\LocalCache\Local\NgoSen'),($env:LOCALAPPDATA+'\Packages\*\LocalState\NgoSen') -File -ea 0 | ? { $_.Name -in 'ime.log','ime.old.log' }"
+    kept = DIR + r'\logs'
+    vm.u(f"Remove-Item '{kept}' -Recurse -ea 0; [void](mkdir '{kept}'); $n=0; $l=@({logs} | % {{ Copy-Item $_.FullName '{kept}\\'$n; $_.FullName; $n++ }}); "
+         f"[IO.File]::WriteAllLines('{kept}\\names',[string[]]$l)".replace("'" + kept + "\\'$n", f"('{kept}\\'+$n)"))
     try:
         check('the log switch', u(f"(Pat 'Ghi nhật ký' $T).Toggle(); Start-Sleep -m 500; $a=\"$(Val Log) $(Test-Path {log})\"; "
                                   "(Pat 'Ghi nhật ký' $T).Toggle(); Start-Sleep -m 300; \"$a $(Val Log)\""), '2 True 0')
     finally:
-        if kept:
-            vm.u(f"Copy-Item '{DIR}\\ime.log' {log} -Force")
+        vm.u(f"$n=0; foreach($f in [IO.File]::ReadAllLines('{kept}\\names')){{ Copy-Item ('{kept}\\'+$n) $f -Force; $n++ }}")
 
 
 def about():

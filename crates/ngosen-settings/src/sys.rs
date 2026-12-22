@@ -1,6 +1,6 @@
 //! Windows itself: this account, names shared between its processes, messages and the tray program.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::LazyLock;
 use windows_sys::Win32::Foundation::*;
@@ -231,4 +231,22 @@ pub fn windows10() -> bool {
     crate::registry::machine_text(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber")
         .and_then(|b| b.parse::<u32>().ok())
         .is_some_and(|b| b < 22000)
+}
+
+/// Moves a finished file over `to`. One already there keeps who may read it.
+pub fn put_in_place(from: &Path, to: &Path) -> std::io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+    if !to.exists() {
+        return std::fs::rename(from, to);
+    }
+    let (from, to) = (wide_path(from), wide_path(to));
+    match unsafe { ReplaceFileW(to.as_ptr(), from.as_ptr(), null(), 0, null(), null()) } {
+        0 => Err(std::io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+fn wide_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str().encode_wide().chain([0]).collect()
 }
