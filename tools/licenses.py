@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the licenses of the Rust crates built into the DLL and the tray.
+"""Copy the licenses of the Rust crates built into the DLL, the tray and the settings window.
 
 Usage: licenses.py METADATA.json OUT_DIR CARGO_HOME SRC_ROOT RUST_DOCS RUSTC_VERSION
 
@@ -19,8 +19,8 @@ import os
 import shutil
 import sys
 
-ROOTS = ('wingosen-tsf', 'ngosen-tray')
-OURS = ('wingosen-tsf', 'ngosen-tray', 'wingosen-typing')
+ROOTS = ('wingosen-tsf', 'ngosen-tray', 'ngosen-settings')
+OURS = ('wingosen-tsf', 'ngosen-tray', 'ngosen-settings', 'wingosen-typing')
 LICENSE_PREFIXES = ('licen', 'copying', 'notice', 'unlicense')
 # Folders, from the root of the crate's git checkout, holding data the crate
 # builds into the binary; their notices are *.license and LICENSE.* files.

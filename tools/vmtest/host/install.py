@@ -5,8 +5,10 @@
   python3 tools/vmtest/host/install.py uninstall
 """
 import argparse
+import io
 import os
 import sys
+import tarfile
 import time
 
 from vm import VM_USER, gput, start_agent, sysps
@@ -20,15 +22,18 @@ def put_package(folder):
     # Checked before the guest's staging folder is cleared.
     if not os.path.isdir(folder):
         raise SystemExit(f'not a package folder: {folder}')
-    sysps(r'Remove-Item C:\t\pkg -Recurse -Force -ea 0; mkdir C:\t\pkg -Force | Out-Null')
-    for top, _, files in os.walk(folder, onerror=raise_error):
-        rel = os.path.relpath(top, folder)
-        dest = 'C:\\t\\pkg' + ('' if rel == '.' else '\\' + rel.replace('/', '\\'))
-        if rel != '.':
-            sysps("[void][IO.Directory]::CreateDirectory('%s')" % dest.replace("'", "''"))
-        for name in sorted(files):
-            with open(os.path.join(top, name), 'rb') as f:
-                gput(dest + '\\' + name, f.read())
+    # One archive: with a call for each file, some calls got lost.
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w:gz') as tar:
+        tar.add(folder, arcname='.')
+    sysps(r'mkdir C:\t -Force | Out-Null')
+    gput(r'C:\t\pkg.tgz', data.getvalue())
+    left = sysps(r'Remove-Item C:\t\pkg -Recurse -Force -ea 0; for($n=0; (Test-Path C:\t\pkg) -and $n -lt 100; $n++){ sleep -m 100 }; '
+                 r'if (Test-Path C:\t\pkg) { "locked"; return }; [void](mkdir C:\t\pkg); tar -xf C:\t\pkg.tgz -C C:\t\pkg; '
+                 r'if ($LASTEXITCODE) { "tar: $LASTEXITCODE"; return }; "files $(@(Get-ChildItem C:\t\pkg -Recurse -File).Count)"')
+    want = sum(len(files) for _, _, files in os.walk(folder, onerror=raise_error))
+    if left.split()[-2:] != ['files', str(want)]:
+        raise SystemExit(f'the package did not arrive whole: {left.strip()} of {want} files')
 
 
 def run_script(which, elevated=True):

@@ -30,7 +30,7 @@ Var Stage
 
 ; Sets $Machine to 1 for "/machine", the elevated run a script asks for, and
 ; makes that run silent. Otherwise refuses 32-bit Windows before anything
-; changes (the scripts check the rest: ARM64, the Windows version, .NET).
+; changes (the scripts check the rest: ARM64, the Windows version).
 ; The /machine run skips that check: RunningX64 loads a plugin, and the
 ; scripts refuse 32-bit Windows too.
 !macro StartMode

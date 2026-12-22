@@ -153,18 +153,23 @@ fn place(a: &App, n: Node) -> Option<(RECT, RECT)> {
     }
 }
 fn out_of_sight(a: &App, n: Node) -> bool {
+    if let Node::Item(Act { kind: Kind::Option, row, .. }) = n {
+        return a.popup.as_ref().is_some_and(|p| !(p.top..p.top + p.seen).contains(&(row as usize)));
+    }
     place(a, n).is_some_and(|(r, clip)| r.bottom <= clip.top || r.top >= clip.bottom)
 }
 
 fn rect(h: HWND, n: Node) -> UiaRect {
     let zero = UiaRect::default();
     if let Node::Item(Act { kind: Kind::Option, row, .. }) = n {
-        let Some(Some((pop, scale))) = with(|a| a.popup.as_ref().map(|p| (p.hwnd, a.scale))) else { return zero };
+        let Some(Some((pop, scale, top))) = with(|a| a.popup.as_ref().map(|p| (p.hwnd, a.scale, p.top))) else {
+            return zero;
+        };
         let mut r: RECT = unsafe { std::mem::zeroed() };
         unsafe { GetWindowRect(pop, &mut r) };
         return UiaRect {
             left: r.left as f64,
-            top: r.top as f64 + ((4 + 36 * row) as f32 * scale) as f64,
+            top: r.top as f64 + ((4 + 36 * (row as i32 - top as i32)) as f32 * scale) as f64,
             width: (r.right - r.left) as f64,
             height: (36.0 * scale) as f64,
         };
@@ -409,7 +414,7 @@ impl IRawElementProviderSimple_Impl for El_Impl {
             UIA_SelectionItemPatternId => matches!(kind, Some(Kind::Page | Kind::Option)),
             UIA_ValuePatternId => kind == Some(Kind::Choice),
             UIA_ScrollPatternId => self.n == Node::Body,
-            UIA_ScrollItemPatternId => matches!(self.n, Node::Item(_) | Node::Row(..)) && kind != Some(Kind::Option),
+            UIA_ScrollItemPatternId => matches!(self.n, Node::Item(_) | Node::Row(..)),
             _ => false,
         };
         if !has {
@@ -536,6 +541,10 @@ impl ISelectionItemProvider_Impl for El_Impl {
 }
 impl IScrollItemProvider_Impl for El_Impl {
     fn ScrollIntoView(&self) -> Result<()> {
+        if let Node::Item(Act { kind: Kind::Option, row, .. }) = self.n {
+            popup::show_row(row as usize);
+            return Ok(());
+        }
         let to = match self.n {
             Node::Row(l, row) => Act { kind: Kind::Push, id: row_buttons(l)[0].0, row },
             _ => self.item()?,

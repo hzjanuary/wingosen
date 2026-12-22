@@ -252,7 +252,7 @@ mod tests {
     use wingosen_typing::MAX_DICTIONARY_WORDS;
 
     const BUNDLED: &str = include_str!("../../wingosen-typing/data/vietnamese.cm.dict");
-    const SAMPLE: &str = include_str!("../../../tools/settings-tests/samples/linux-fcitx5-1.19.0.json");
+    const SAMPLE: &str = include_str!("../samples/linux-fcitx5-1.19.0.json");
 
     fn read(text: &str) -> Result<Backup, String> {
         Backup::read(text.as_bytes(), &ABBREVIATIONS, BUNDLED)
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn a_file_of_the_ibus_edition_as_installed() {
-        let mut data = read(include_str!("../../../tools/settings-tests/samples/linux-ibus-1.10.1.json")).unwrap();
+        let mut data = read(include_str!("../samples/linux-ibus-1.10.1.json")).unwrap();
         assert!(data.words.is_none() && data.macros.is_none() && data.learned.is_none() && data.skipped == 0);
         let set: Vec<_> = data.settings.as_ref().unwrap().iter().filter(|s| s.1.is_some()).map(|s| *s.0).collect();
         assert_eq!(set, ["AutoCapitalizeAfterPunctuation", "ChatShorthand", "FixTypos"]);

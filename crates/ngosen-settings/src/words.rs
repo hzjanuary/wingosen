@@ -5,6 +5,9 @@ use crate::macros::UNIKEY_MAX_KEY;
 
 pub const TITLE: &str = "Ngó Sen – Cài đặt";
 pub const PAGES: [&str; 7] = ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
+/// Each page's icon in Segoe MDL2 Assets, which Windows 10 and 11 both have:
+/// keyboard, speed, sliders, two arrows, disk, heartbeat, information.
+pub const PAGE_ICONS: [&str; 7] = ["\u{E765}", "\u{EC4A}", "\u{E9E9}", "\u{E8AB}", "\u{E74E}", "\u{E9D9}", "\u{E946}"];
 
 /// Added to a message when running apps could not be told.
 pub const REOPEN: &str = " App đang mở cần mở lại mới dùng cài đặt mới.";
