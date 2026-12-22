@@ -82,6 +82,14 @@ impl Threads {
     }
 }
 
+/// Whether a report that came while the taskbar or the desktop is in front is
+/// a switch made there (Ctrl+Shift). Coming to the front makes it report too,
+/// but then with the keyboard the icon already shows; its other threads may
+/// still tell an older one.
+pub fn switched_in_shell(focused: bool, on: bool, shown: bool) -> bool {
+    focused && on != shown
+}
+
 /// Whether the icon shows V: what the DLL reported, else whether the
 /// keyboard is the layout Ngo Sen runs over (Windows' own Vietnamese
 /// keyboard, 042A042A, is not Ngo Sen). Never on a keyboard of another
@@ -446,6 +454,18 @@ mod tests {
         assert!(!on_plain_vietnamese(Some(false), 0x0409_0409));
         // So is Windows' own Vietnamese keyboard, picked on purpose.
         assert!(!on_plain_vietnamese(Some(false), 0x042A_042A));
+    }
+
+    #[test]
+    fn a_switch_in_the_taskbar_is_told_from_its_coming_forward() {
+        // The taskbar comes forward on the session's keyboard.
+        assert!(!switched_in_shell(true, true, true));
+        assert!(!switched_in_shell(true, false, false));
+        // Ctrl+Shift there, both ways.
+        assert!(switched_in_shell(true, false, true));
+        assert!(switched_in_shell(true, true, false));
+        // Another thread of the shell says nothing about the keyboard.
+        assert!(!switched_in_shell(false, true, false));
     }
 
     #[test]

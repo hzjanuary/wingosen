@@ -187,6 +187,24 @@ pub fn unix_now() -> u32 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0)
 }
 
+/// Whether Windows keeps one keyboard for all windows: the default, unless
+/// "Let me use a different input method for each app window" is on.
+pub fn one_keyboard_for_all() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETTHREADLOCALINPUTSETTINGS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    let mut per_thread = windows_core::BOOL::default();
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETTHREADLOCALINPUTSETTINGS,
+            0,
+            Some((&raw mut per_thread).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    read.is_ok() && !per_thread.as_bool()
+}
+
 /// A DWORD from HKCU\Software\NgoSen, where the settings window saves.
 pub fn dword(name: PCWSTR) -> Option<u32> {
     dword_at(HKEY_CURRENT_USER, OURS, name)

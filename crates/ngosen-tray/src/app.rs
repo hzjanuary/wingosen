@@ -188,6 +188,10 @@ struct App {
     /// click on the icon makes the taskbar the foreground window.
     last_app: HWND,
     fg_pid: u32,
+    /// The taskbar or desktop window the keyboard was switched in while it had
+    /// the focus, when Windows keeps one keyboard for all windows: read in
+    /// place of the last app, which follows only when the user returns to it.
+    switched_in_shell: Option<HWND>,
     /// Whether the Windows 10 fix-up was tried since the field last changed,
     /// so a window Ngo Sen cannot reach is not asked again and again.
     tried: bool,
@@ -324,6 +328,7 @@ pub fn main() {
             shown: None,
             last_app: HWND::default(),
             fg_pid: 0,
+            switched_in_shell: None,
             tried: false,
             on_before_plain: false,
             on: false,
@@ -701,9 +706,14 @@ impl App {
     }
 
     /// The field typed in: the focused window's thread in the last app
-    /// window (not the taskbar a click just brought forward), and its
-    /// keyboard layout.
+    /// window (not the taskbar a click just brought forward, unless the
+    /// keyboard was switched there), and its keyboard layout.
     fn field(&self) -> (u32, u32, u32, HWND) {
+        if let Some(shell) = self.switched_in_shell
+            && let Some((tid, pid, hkl)) = self.keyboard_in(shell)
+        {
+            return (tid, pid, hkl, shell);
+        }
         // The window in front, when it is the app's: the remembered one may be
         // another window of it that was briefly in front (Windows 11 Notepad,
         // whose focus then sits on another thread; seen on the VM).
@@ -727,10 +737,15 @@ impl App {
         (tid, pid, hkl, fg)
     }
 
+    /// What the DLL last reported for the field `field` gave.
+    fn report(&self, tid: u32, pid: u32) -> Option<state::Report> {
+        if pid == self.fg_pid || self.switched_in_shell.is_some() { self.threads.latest(tid, pid) } else { None }
+    }
+
     /// Whether the field is on Ngo Sen now; the icon may lag behind.
     fn typing_on(&self) -> bool {
         let (tid, pid, hkl, _) = self.field();
-        let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
+        let report = self.report(tid, pid);
         types_ngosen(report, hkl)
     }
 
@@ -779,7 +794,7 @@ impl App {
             }
         }
         let (tid, pid, hkl, _) = self.field();
-        let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
+        let report = self.report(tid, pid);
         let known = report.map(|r| r.on);
         let on = state::shows_on(report, hkl);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
@@ -874,6 +889,7 @@ impl App {
             return;
         }
         self.last_app = hwnd;
+        self.switched_in_shell = None;
         if pid != self.fg_pid {
             // Where the user came from counts only within one app.
             self.on_before_plain = false;
@@ -904,7 +920,18 @@ impl App {
         self.threads.set(tid, pid, on);
         sys::log(&format!("tray: thread {tid} of {pid} {}, front {}", if on { "on" } else { "off" }, self.fg_pid));
         self.catch_up(pid);
-        if pid == self.fg_pid {
+        let front = unsafe { GetForegroundWindow() };
+        let in_shell = shell_window(front);
+        if !in_shell && pid == self.fg_pid {
+            // Back in the app, also when Windows did not tell so.
+            self.switched_in_shell = None;
+        } else if in_shell
+            && state::switched_in_shell(self.keyboard_in(front).is_some_and(|(t, ..)| t == tid), on, self.on)
+            && sys::one_keyboard_for_all()
+        {
+            self.switched_in_shell = Some(front);
+        }
+        if pid == self.fg_pid || self.switched_in_shell.is_some_and(|w| self.keyboard_in(w).is_some_and(|(t, ..)| t == tid)) {
             self.tried = false;
             if on == self.on {
                 self.given = None;
@@ -951,7 +978,7 @@ impl App {
     fn locked(&mut self) {
         // Read again: a switch to English is not always reported. Not once the
         // app has closed, which would read the lock screen's keyboard.
-        if unsafe { IsWindow(Some(self.last_app)) }.as_bool() {
+        if unsafe { IsWindow(Some(self.last_app)) }.as_bool() || self.switched_in_shell.is_some() {
             self.show(false);
         }
         // A double-click still waiting: the keyboard before it is the user's.
@@ -985,7 +1012,7 @@ impl App {
             return;
         }
         let (tid, pid, hkl, window) = self.field();
-        let report = if pid == self.fg_pid { self.threads.latest(tid, pid) } else { None };
+        let report = self.report(tid, pid);
         let known = report.map(|r| r.on);
         if !state::on_plain_vietnamese(known, hkl) {
             return;
@@ -1344,6 +1371,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
         // An earlier one from the settings window no longer counts.
         app.asked = None;
         app.back = None;
+        app.switched_in_shell = None;
     });
     // The app first, the keyboard after: switched while the taskbar is still in
     // front, Windows brought another window up in place of the app's (Edge and
