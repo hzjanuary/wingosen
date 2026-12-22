@@ -12,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GW_OWNER, GetMessageExtraInfo, GetWindow, IsWindowUnicode,
-    GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
+    GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_CLEAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
 };
 
@@ -52,7 +52,11 @@ const HEADER: usize = size_of::<ReconvertString>();
 /// The text an app reports around its caret (usually the current line).
 pub struct Feed {
     text: Vec<u16>,
+    /// The start of the selection, where there is one.
     caret: usize,
+    /// UTF-16 units selected after the caret, which typing replaces. Only
+    /// Edit controls report them.
+    selected: usize,
     /// Read from a standard Edit control rather than a document feed.
     edit_control: bool,
 }
@@ -74,7 +78,11 @@ impl Feed {
     /// The character after the caret. Some feeds keep stale text there
     /// (VS Code), so it is only good for leaving a word alone.
     pub fn char_after(&self) -> Option<char> {
-        char::decode_utf16(self.text[self.caret..].iter().copied()).next()?.ok()
+        char::decode_utf16(self.text[self.caret + self.selected..].iter().copied()).next()?.ok()
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.selected > 0
     }
 }
 
@@ -292,7 +300,7 @@ pub fn document_feed(hwnd: HWND) -> Option<Feed> {
     }
     let bytes = unsafe { std::slice::from_raw_parts((rs as *const u8).add(start), len * 2) };
     let text: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
-    Some(Feed { text, caret, edit_control: false })
+    Some(Feed { text, caret, selected: 0, edit_control: false })
 }
 
 /// Whether the window is a standard Edit control.
@@ -304,7 +312,8 @@ pub fn is_edit_class(hwnd: HWND) -> bool {
 
 /// Standard Edit controls (rename boxes, Run, file dialogs) do not answer a
 /// document feed, but in their own process they give their text and caret
-/// when asked. Password fields are left alone, and so is a selection.
+/// when asked. Password fields are left alone. A selection (the old name in
+/// a rename box) reads as a caret at its start: typing replaces it.
 fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
     if !is_edit_class(hwnd) {
         return None;
@@ -331,11 +340,37 @@ fn edit_control_feed(hwnd: HWND) -> Option<Feed> {
             Some(LPARAM(&mut end as *mut u32 as isize)),
         )
     };
-    if start != end || end as usize > text.len() {
+    if start > end || end as usize > text.len() {
         return None;
     }
-    crate::config::detail(&format!("feed: edit control, {} units, caret at {end}", text.len()));
-    Some(Feed { text, caret: end as usize, edit_control: true })
+    let selected = (end - start) as usize;
+    crate::config::detail(&format!("feed: edit control, {} units, caret at {start}, {selected} selected", text.len()));
+    Some(Feed { text, caret: start as usize, selected, edit_control: true })
+}
+
+/// Deletes the selection of a text box built on the Edit control under
+/// another class name (WinForms, Delphi), as typing would. These get a
+/// composition, which Windows draws after the selection until the word ends.
+pub fn clear_edit_selection(hwnd: HWND) {
+    let mut class = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    let class = String::from_utf16_lossy(&class[..n]).to_ascii_lowercase();
+    if !class.contains("edit") || class.contains("richedit") || edit_read_only(hwnd) {
+        return;
+    }
+    let (mut start, mut end) = (0u32, 0u32);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            EM_GETSEL,
+            Some(WPARAM(&mut start as *mut u32 as usize)),
+            Some(LPARAM(&mut end as *mut u32 as isize)),
+        )
+    };
+    if start < end {
+        crate::config::detail("composition: selection deleted first");
+        unsafe { SendMessageW(hwnd, WM_CLEAR, None, None) };
+    }
 }
 
 /// Whether an Edit control takes an edit through EM_REPLACESEL as it would
@@ -367,7 +402,7 @@ pub fn edit_takes_back(hwnd: HWND) -> bool {
 /// control's length limit; past it, EM_REPLACESEL inserts only part.
 pub fn edit_fits(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> bool {
     let limit = unsafe { SendMessageW(hwnd, EM_GETLIMITTEXT, None, None) }.0.max(0) as usize;
-    feed.text.len() - units + text.encode_utf16().count() <= limit
+    feed.text.len() - units - feed.selected + text.encode_utf16().count() <= limit
 }
 
 /// Whether an Edit control is read-only: it ignores typing, but not
@@ -376,8 +411,8 @@ pub fn edit_read_only(hwnd: HWND) -> bool {
     (unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & ES_READONLY) != 0
 }
 
-/// Replaces the `units` UTF-16 units before an Edit control's caret with
-/// `text` in one undoable step. An Edit control deletes on the Backspace
+/// Replaces the `units` UTF-16 units before an Edit control's caret, and its
+/// selection, with `text` in one undoable step. An Edit control deletes on the Backspace
 /// character, not on the key, so `send_backspaces` leaves some (Run) as is.
 pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> bool {
     let Some(start) = feed.caret.checked_sub(units) else { return false };
@@ -389,7 +424,7 @@ pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> boo
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
     unsafe {
-        SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(feed.caret as isize)));
+        SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM((feed.caret + feed.selected) as isize)));
         SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
     }
     true
