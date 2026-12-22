@@ -21,7 +21,7 @@ use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFY_ICON_INFOTIP_FLAGS, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -36,8 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_core::{HSTRING, PCWSTR, w};
 
-use crate::icons::{Look, Pair};
-use crate::state::{self, Clicks, Lock, Selected, Threads};
+use crate::icons::{Icons, Look};
+use crate::state::{self, Clicks, ListNews, Lock, Selected, Threads};
 use crate::update::{self, Version};
 use crate::{fetch, methods, profiles, rivals, savelog, sys};
 
@@ -73,7 +73,12 @@ const MSG_SETTINGS: u32 = WM_APP + 2;
 /// From the `--check-update` copy: wParam major << 16 | minor, lParam
 /// patch + 1; both 0 when the check failed.
 const MSG_UPDATE: u32 = WM_APP + 3;
+/// From the language watch: Windows' keyboard list changed.
+const MSG_LANGUAGES: u32 = WM_APP + 4;
 const ICON_ID: u32 = 1;
+/// Carries a notice while the user hides the icon: Windows shows none without
+/// an icon.
+const NOTICE_ICON_ID: u32 = 2;
 /// NIN_SELECT with NINF_KEY: Space or Enter on the focused icon.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
@@ -89,6 +94,18 @@ const TIMER_WATCH_LOCK: usize = 7;
 const TIMER_EXIT: usize = 8;
 /// A double-click on Windows 10 waits for the settings window (`keep_front`).
 const TIMER_BACK: usize = 9;
+/// The keyboard list changed: read once it is settled.
+const TIMER_LIST: usize = 10;
+/// Windows writes the list in several steps, and an install or this program's
+/// own clean-up takes it apart and puts it together again.
+const LIST_SETTLE_MS: u32 = 3000;
+/// 1 once the user was told that Ngo Sen is off the list, until it is back.
+const REMOVAL_TOLD: PCWSTR = w!("KeyboardRemovalTold");
+/// Takes the notice's icon away again.
+const TIMER_NOTICE_ICON: usize = 11;
+/// Longer than Windows keeps a notice on screen unless told otherwise. The
+/// notice goes with its icon, from the notification centre too.
+const NOTICE_ICON_MS: u32 = 30_000;
 const BACK_EVERY_MS: u32 = 30;
 /// How long an app may take to report a switch made here.
 const GIVEN_WAIT: Duration = Duration::from_millis(1500);
@@ -165,6 +182,7 @@ enum Balloon {
     None,
     Rival,
     Update(Version),
+    Removed,
 }
 
 /// What a click on the icon switched away from.
@@ -183,10 +201,14 @@ struct App {
     /// Looks for the icon's entry so far (TIMER_PLACE).
     place_tries: u32,
     threads: Threads,
-    icons: Option<Pair>,
+    icons: Option<Icons>,
+    /// TrayIcon=hidden: no icon, everything else goes on.
+    hidden: bool,
     /// What the icon shows: V when true, and the charset its tip names.
     /// None until it is added.
     shown: Option<(bool, &'static str)>,
+    /// Ngo Sen is off Windows' keyboard list: no switch can reach it.
+    removed: bool,
     /// The last window typed in, outside the taskbar and this program: a
     /// click on the icon makes the taskbar the foreground window.
     last_app: HWND,
@@ -328,7 +350,9 @@ pub fn main() {
             place_tries: 0,
             threads: Threads::default(),
             icons: None,
+            hidden: icon_hidden(),
             shown: None,
+            removed: sys::ngosen_listed() == Some(false),
             last_app: HWND::default(),
             fg_pid: 0,
             switched_in_shell: None,
@@ -372,7 +396,16 @@ pub fn main() {
     sys::watch_settings(move || {
         let _ = unsafe { PostMessageW(Some(HWND(target as *mut _)), MSG_SETTINGS, WPARAM(0), LPARAM(0)) };
     });
+    sys::watch_languages(move || {
+        let _ = unsafe { PostMessageW(Some(HWND(target as *mut _)), MSG_LANGUAGES, WPARAM(0), LPARAM(0)) };
+    });
     sys::log(&format!("tray: started, windows 10 {win10}, hook {}", !hook.is_invalid()));
+    sys::log(&format!(
+        "tray: Ngo Sen listed {:?}, plain Vietnamese keyboard listed {}, in the session {}",
+        sys::ngosen_listed(),
+        sys::plain_vietnamese_listed(),
+        sys::session_keyboards()
+    ));
     if sys::plain_vietnamese_listed() {
         let started = sys::remove_plain_vietnamese();
         sys::log(&format!("tray: plain Vietnamese keyboard listed, removing it: {started}"));
@@ -521,14 +554,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 // Shown, not only handed over: Windows drops a balloon during
                 // quiet time (NIIF_RESPECT_QUIET_TIME), and it stays due then.
                 NIN_BALLOONSHOW => {
-                    if let Some(Balloon::Update(v)) = with(|app| app.balloon) {
-                        sys::set_string(UPDATE_ANNOUNCED, &v.to_string());
-                        sys::log(&format!("tray: notice for {v} shown"));
+                    match with(|app| app.balloon) {
+                        Some(Balloon::Update(v)) => {
+                            sys::set_string(UPDATE_ANNOUNCED, &v.to_string());
+                            sys::log(&format!("tray: notice for {v} shown"));
+                        }
+                        Some(Balloon::Removed) => {
+                            sys::set_dword(REMOVAL_TOLD, 1);
+                            sys::log("tray: notice of the removal shown");
+                        }
+                        _ => {}
                     }
                 }
                 NIN_BALLOONUSERCLICK => {
-                    if let Some(Balloon::Update(v)) = with(|app| std::mem::replace(&mut app.balloon, Balloon::None)) {
-                        open_release(v);
+                    match with(|app| {
+                        app.end_notice();
+                        std::mem::replace(&mut app.balloon, Balloon::None)
+                    }) {
+                        Some(Balloon::Update(v)) => open_release(v),
+                        // Right whatever happened since: the page reads the
+                        // list again.
+                        Some(Balloon::Removed) => open_check(),
+                        _ => {}
                     }
                 }
                 _ => {}
@@ -612,6 +659,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         }
                     });
                 }
+                TIMER_NOTICE_ICON => {
+                    with(|app| app.end_notice());
+                }
+                TIMER_LIST => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_LIST);
+                    }
+                    with(|app| app.list_changed());
+                }
                 TIMER_RIVALS => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_RIVALS);
@@ -623,7 +679,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         MSG_SETTINGS => {
-            with(|app| app.show(true));
+            with(|app| {
+                app.follow_hidden();
+                app.show(true);
+            });
+            LRESULT(0)
+        }
+        MSG_LANGUAGES => {
+            // Each change starts the wait again.
+            unsafe { SetTimer(Some(hwnd), TIMER_LIST, LIST_SETTLE_MS, None) };
             LRESULT(0)
         }
         MSG_UPDATE => {
@@ -646,7 +710,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_DESTROY => {
-            with(|app| app.remove_icon());
+            with(|app| {
+                app.end_notice();
+                app.remove_icon();
+            });
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
@@ -675,7 +742,16 @@ impl App {
         }
     }
 
+    /// The icon, or none when the user hides it.
     fn add_icon(&mut self) {
+        if self.hidden {
+            // DLLs loaded before an upgrade show their own button while this
+            // is not set.
+            let _ = unsafe { SetPropW(self.hwnd, ICON_SHOWN, Some(HANDLE(1 as *mut _))) };
+            sys::log("tray: icon hidden by the user");
+            self.show(true);
+            return;
+        }
         let mut data = self.data();
         data.uFlags = NIF_MESSAGE;
         data.uCallbackMessage = MSG_ICON;
@@ -698,6 +774,60 @@ impl App {
     fn remove_icon(&mut self) {
         let data = self.data();
         unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+            let _ = KillTimer(Some(self.hwnd), TIMER_PLACE);
+        }
+        self.shown = None;
+    }
+
+    /// Follows TrayIcon as soon as it is saved.
+    fn follow_hidden(&mut self) {
+        let hidden = icon_hidden();
+        if hidden == self.hidden {
+            return;
+        }
+        self.hidden = hidden;
+        if hidden {
+            self.remove_icon();
+        } else {
+            self.end_notice();
+        }
+        self.add_icon();
+    }
+
+    /// Shows a notice from the icon, or from one of its own while that is
+    /// hidden.
+    fn notify(&mut self, title: &str, text: &str, flags: NOTIFY_ICON_INFOTIP_FLAGS) -> bool {
+        let mut data = self.data();
+        if self.hidden {
+            self.end_notice();
+            data.uID = NOTICE_ICON_ID;
+            data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+            data.uCallbackMessage = MSG_ICON;
+            data.hIcon = self.icons.as_ref().map(|i| i.v).unwrap_or_default();
+            sys::fill(&mut data.szTip, "Ngó Sen");
+            if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
+                return false;
+            }
+            data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
+                SetTimer(Some(self.hwnd), TIMER_NOTICE_ICON, NOTICE_ICON_MS, None);
+            }
+        }
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = flags;
+        sys::fill(&mut data.szInfoTitle, title);
+        sys::fill(&mut data.szInfo, text);
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
+    }
+
+    /// Takes the notice's own icon away, if there is one.
+    fn end_notice(&mut self) {
+        let mut data = self.data();
+        data.uID = NOTICE_ICON_ID;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_NOTICE_ICON);
             let _ = Shell_NotifyIconW(NIM_DELETE, &data);
         }
     }
@@ -770,13 +900,13 @@ impl App {
     fn typing_on(&self) -> bool {
         let (tid, pid, hkl, _) = self.field();
         let report = self.report(tid, pid);
-        types_ngosen(report, hkl)
+        types_ngosen(report, hkl, !self.removed)
     }
 
     /// As `typing_on`, for a window that may no longer be in front. A window
     /// that closed types nothing.
     fn typing_on_in(&self, window: HWND) -> bool {
-        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| types_ngosen(self.threads.latest(tid, pid), hkl))
+        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| types_ngosen(self.threads.latest(tid, pid), hkl, !self.removed))
     }
 
     /// The thread, process and layout of a window's field.
@@ -813,14 +943,14 @@ impl App {
         {
             let look = Look::now();
             if self.icons.as_ref().map(|p| p.look) != Some(look) {
-                self.icons = Some(Pair::new(look));
+                self.icons = Some(Icons::new(look));
                 self.shown = None;
             }
         }
         let (tid, pid, hkl, _) = self.field();
         let report = self.report(tid, pid);
         let known = report.map(|r| r.on);
-        let on = state::shows_on(report, hkl);
+        let on = state::shows_on(report, hkl, !self.removed);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.on = on;
         if self.asked.is_some_and(|(window, want, _)| self.followed(window, want)) {
@@ -829,6 +959,9 @@ impl App {
         }
         self.set_icon(on);
         self.tell_settings(0);
+        if self.removed {
+            return;
+        }
         if hkl != 0 && self.lock.give_back(on, hkl) {
             // Windows moved, not the user on the way out (see `fix_up`).
             self.on_before_plain = false;
@@ -861,17 +994,25 @@ impl App {
     }
 
     fn set_icon(&mut self, on: bool) {
-        let Some(pair) = &self.icons else { return };
+        if self.hidden {
+            return;
+        }
+        let Some(icons) = &self.icons else { return };
         // The dot on the V says a legacy charset is on; the tip names the
         // same reading of it.
-        let charset = pair.look.charset;
+        let charset = icons.look.charset;
         if self.shown == Some((on, charset)) {
             return;
         }
         let mut data = self.data();
         data.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
-        data.hIcon = if on { pair.v } else { pair.e };
+        data.hIcon = match (self.removed, on) {
+            (true, _) => icons.off,
+            (false, true) => icons.v,
+            (false, false) => icons.e,
+        };
         let tip = match (on, charset) {
+            _ if self.removed => "Ngó Sen không còn trong danh sách bàn phím\nBấm để xem cách thêm lại".to_string(),
             (true, "Unicode") => "Ngó Sen: gõ tiếng Việt\nBấm để chuyển sang tiếng Anh".to_string(),
             // The saved choice; consoles type Unicode whatever it is.
             (true, legacy) => format!("Ngó Sen: gõ tiếng Việt, bảng mã {legacy} (cửa sổ dòng lệnh vẫn Unicode)\nBấm để chuyển sang tiếng Anh"),
@@ -1033,7 +1174,7 @@ impl App {
     fn fix_up(&mut self) {
         // The user's own default is left alone; locked, a timer set before may
         // still arrive.
-        if self.tried || self.lock.locked() || sys::plain_vietnamese_default() {
+        if self.removed || self.tried || self.lock.locked() || sys::plain_vietnamese_default() {
             return;
         }
         let (tid, pid, hkl, window) = self.field();
@@ -1065,6 +1206,46 @@ impl App {
         }
     }
 
+    /// Reads Windows' keyboard list again.
+    fn list_changed(&mut self) {
+        let told = sys::dword(REMOVAL_TOLD) == Some(1);
+        let news = state::list_news(sys::ngosen_listed(), told);
+        let Some(news) = news else { return };
+        let removed = news != ListNews::Listed;
+        if removed != self.removed {
+            sys::log(&format!("tray: Ngo Sen off the keyboard list {removed}, in the session {}", sys::session_keyboards()));
+            self.removed = removed;
+            self.shown = None;
+            self.tried = false;
+            self.show(true);
+        }
+        match news {
+            ListNews::Listed if told => sys::set_dword(REMOVAL_TOLD, 0),
+            ListNews::Tell => self.tell_removed(),
+            _ => {}
+        }
+    }
+
+    fn tell_removed(&mut self) {
+        if let Some(gap) = self.last_warn.map(|t| t.elapsed()).filter(|&e| e < WARN_GAP)
+            && self.balloon == Balloon::Rival
+        {
+            // A warning still shows: the list is read again once it is over.
+            let wait = (WARN_GAP - gap).as_millis() as u32 + 1;
+            unsafe { SetTimer(Some(self.hwnd), TIMER_LIST, wait, None) };
+            return;
+        }
+        let shown = self.notify(
+            "Ngó Sen đã bị gỡ khỏi danh sách bàn phím",
+            "Mục Vietnamese của Windows chứa cả Ngó Sen. Bấm để xem cách thêm lại.",
+            NIIF_WARNING | NIIF_RESPECT_QUIET_TIME,
+        );
+        sys::log(&format!("tray: told of the removal: {shown}"));
+        if shown {
+            self.balloon = Balloon::Removed;
+        }
+    }
+
     fn check_rivals(&mut self) {
         self.last_scan = Instant::now();
         let running = running_rivals();
@@ -1080,17 +1261,11 @@ impl App {
         }
         let names = new.join(", ");
         sys::log(&format!("tray: warned about {names}"));
-        let mut data = self.data();
-        data.uFlags = NIF_INFO;
-        data.dwInfoFlags = NIIF_WARNING;
-        sys::fill(&mut data.szInfoTitle, &format!("{names} đang chạy cùng Ngó Sen"));
-        sys::fill(
-            &mut data.szInfo,
-            &format!(
-                "Hai bộ gõ cùng bật sẽ thêm dấu hai lần. Hãy thoát {names}, hoặc chuyển {names} sang gõ tiếng Anh (E)."
-            ),
+        let title = format!("{names} đang chạy cùng Ngó Sen");
+        let text = format!(
+            "Hai bộ gõ cùng bật sẽ thêm dấu hai lần. Hãy thoát {names}, hoặc chuyển {names} sang gõ tiếng Anh (E)."
         );
-        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
+        if self.notify(&title, &text, NIIF_WARNING) {
             self.warned.extend(new);
             self.last_warn = Some(Instant::now());
             self.balloon = Balloon::Rival;
@@ -1147,14 +1322,13 @@ impl App {
         if !update_check_on() {
             return;
         }
-        let mut data = self.data();
-        data.uFlags = NIF_INFO;
         // No picture: NIIF_USER would show the tray's current letter, an E
         // while typing English. Held back during presentations and games.
-        data.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME;
-        sys::fill(&mut data.szInfoTitle, &format!("Đã có Ngó Sen {v}"));
-        sys::fill(&mut data.szInfo, "Bấm để xem có gì mới và tải về.");
-        let shown = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool();
+        let shown = self.notify(
+            &format!("Đã có Ngó Sen {v}"),
+            "Bấm để xem có gì mới và tải về.",
+            NIIF_NONE | NIIF_RESPECT_QUIET_TIME,
+        );
         sys::log(&format!("tray: told about {v}: {shown}"));
         if shown {
             // Marked told once Windows shows it (NIN_BALLOONSHOW); the menu
@@ -1162,6 +1336,10 @@ impl App {
             self.balloon = Balloon::Update(v);
         }
     }
+}
+
+fn icon_hidden() -> bool {
+    wingosen_typing::tray_hidden(sys::string(w!("TrayIcon")).as_deref())
 }
 
 /// The version of this program.
@@ -1193,10 +1371,10 @@ fn open_release(v: Version) {
 /// taskbar, the desktop, and the keyboard list Win+Space and Ctrl+Shift pop
 /// up on Windows 10. They take the front for a moment; the icon keeps showing
 /// the app the keys go back to.
-fn types_ngosen(report: Option<state::Report>, hkl: u32) -> bool {
+fn types_ngosen(report: Option<state::Report>, hkl: u32, listed: bool) -> bool {
     // Without a report the layout alone says Ngo Sen, unless the user made the
     // plain Vietnamese keyboard, which has the same one, the default.
-    state::shows_on(report, hkl)
+    state::shows_on(report, hkl, listed)
         && !(state::on_plain_vietnamese(report.map(|r| r.on), hkl) && sys::plain_vietnamese_default())
 }
 
@@ -1290,6 +1468,12 @@ fn running_rivals() -> Vec<&'static str> {
 /// A click on the icon: Ngo Sen off when on, on when off, for the app
 /// typed in last, which then gets the focus back.
 fn toggle() {
+    if with(|app| app.removed).unwrap_or(false) {
+        // Nothing to switch to. Not added back here: the first half of a
+        // double-click lands here too.
+        open_check();
+        return;
+    }
     let Some((last, on)) = with(|app| {
         // A second click puts back what was there, not what the icon said; and
         // while an earlier double-click still waits, what was there before it.
@@ -1724,6 +1908,12 @@ fn save_log() {
 
 fn message(text: &str, icon: MESSAGEBOX_STYLE) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Ngó Sen"), MB_OK | MB_SETFOREGROUND | icon) };
+}
+
+/// The settings window's check page, which can put Ngo Sen back on the list.
+fn open_check() {
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    run_settings(&["--check"]);
 }
 
 /// Starts the settings window installed beside this program, with the

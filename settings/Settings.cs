@@ -278,6 +278,10 @@ namespace NgoSen.Settings
         /// Set by a save from the tray menu, so an open settings window shows it.
         public static string ChangedEvent => @"Local\NgoSen.SettingsChanged-" + User;
 
+        /// Set by a window started with --check while another is open: that one
+        /// goes to the check page.
+        public static string CheckEvent => @"Local\NgoSen.SettingsCheck-" + User;
+
         /// Whether the value is still the one the save wrote: the tray menu
         /// may have saved another since.
         public static bool StillSaved(Saved saved)

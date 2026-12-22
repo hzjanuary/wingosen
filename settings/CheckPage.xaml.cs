@@ -20,16 +20,17 @@ namespace NgoSen.Settings
         public SymbolRegular Symbol => Ok ? SymbolRegular.CheckmarkCircle24 : SymbolRegular.ErrorCircle24;
         public string Spoken => $"{Title}: {Detail}";
         public List<string> Removable { get; set; }
-        public bool CanRemove { get; set; }
-        public string RemoveText => CanRemove ? "Gỡ giúp tôi" : "Đang gỡ…";
-        public Visibility RemoveShown => Removable.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        public bool Addable { get; set; }
+        public bool CanFix { get; set; }
+        public string FixText => Addable ? CanFix ? "Thêm lại" : "Đang thêm…" : CanFix ? "Gỡ giúp tôi" : "Đang gỡ…";
+        public Visibility FixShown => Addable || Removable.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public partial class CheckPage : Page, ISettingsPage
     {
         bool loading;
         // Static: the page can be left and opened again meanwhile.
-        static bool removing;
+        static bool fixing;
 
         public CheckPage()
         {
@@ -62,20 +63,10 @@ namespace NgoSen.Settings
                 Detail = c.Detail,
                 Ok = c.Ok,
                 Removable = c.Removable,
-                CanRemove = !removing,
+                Addable = c.Addable,
+                CanFix = !fixing,
             }).ToList();
-            var failed = checks.Count(c => !c.Ok);
-            Summary.Text = failed == 0 ? "Mọi thứ đã sẵn sàng" : $"Có {failed} việc cần sửa";
-            var byInstaller = checks.Count(c => !c.Ok && c.InstallerFixes);
-            SummaryHelp.Text = failed == 0
-                ? "Bộ cài đã làm đủ các việc dưới đây."
-                : byInstaller == failed
-                    ? "Chạy lại bộ cài Ngó Sen (install.cmd) để sửa, rồi bấm Kiểm tra lại."
-                    : failed == 1 && checks.Any(c => c.Removable.Count > 0)
-                        ? "Bấm Gỡ giúp tôi ở dòng bị lỗi."
-                    : byInstaller == 0
-                        ? "Làm theo hướng dẫn ở dòng bị lỗi, rồi bấm Kiểm tra lại."
-                        : "Làm theo hướng dẫn ở dòng có hướng dẫn riêng, chạy lại bộ cài Ngó Sen (install.cmd) cho các dòng còn lại, rồi bấm Kiểm tra lại.";
+            (Summary.Text, SummaryHelp.Text) = Check.Summary(checks);
         }
 
         void ShowFolder()
@@ -101,16 +92,42 @@ namespace NgoSen.Settings
                 ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
         }
 
-        async void OnRemove(object sender, RoutedEventArgs e)
+        async void OnFix(object sender, RoutedEventArgs e)
         {
-            if (removing) return;
-            // Looked at again: the page may have been open for a while.
-            var tips = Machine.Checks().SelectMany(c => c.Removable).ToList();
-            removing = tips.Count > 0;
+            if (fixing) return;
+            if ((sender as FrameworkElement)?.DataContext is CheckRow { Addable: true }) await Add();
+            else await Remove();
+        }
+
+        async Task Add()
+        {
+            fixing = true;
             ShowChecks();
             // The pressed button went with its row.
             Recheck.Focus();
-            if (!removing) return;
+            var done = false;
+            try
+            {
+                var run = Task.Run(KeyboardAdding.Run);
+                if (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(30))) != run)
+                    MainWindow.ShowNote("Windows thêm lâu hơn thường lệ, hãy đợi thêm.");
+                done = await run;
+            }
+            finally { fixing = false; }
+            (Pages.Current as CheckPage)?.ShowChecks();
+            if (done) MainWindow.ShowNote("Đã thêm lại Ngó Sen vào danh sách bàn phím.");
+            else MainWindow.ShowError("Không thêm được. Chạy lại bộ cài Ngó Sen để thêm.");
+        }
+
+        async Task Remove()
+        {
+            // Looked at again: the page may have been open for a while.
+            var tips = Machine.Checks().SelectMany(c => c.Removable).ToList();
+            fixing = tips.Count > 0;
+            ShowChecks();
+            // The pressed button went with its row.
+            Recheck.Focus();
+            if (!fixing) return;
             var done = false;
             try
             {
@@ -119,7 +136,7 @@ namespace NgoSen.Settings
                     MainWindow.ShowNote("Windows gỡ lâu hơn thường lệ, hãy đợi thêm.");
                 done = await run;
             }
-            finally { removing = false; }
+            finally { fixing = false; }
             (Pages.Current as CheckPage)?.ShowChecks();
             if (done)
                 MainWindow.ShowNote("Đã gỡ bàn phím thừa."

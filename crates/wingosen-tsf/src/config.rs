@@ -600,6 +600,11 @@ pub fn tray_letters() -> bool {
     wingosen_typing::tray_letters(string_value(&w!("TrayIcon")).as_deref())
 }
 
+/// TrayIcon=hidden: neither the background program's icon nor the V button.
+pub fn tray_hidden() -> bool {
+    wingosen_typing::tray_hidden(string_value(&w!("TrayIcon")).as_deref())
+}
+
 /// Where Đoán dấu keeps what it learned, as Linux names it. Packaged apps
 /// write it too: new files in a folder that exists outside the package reach
 /// the real folder, measured on Windows 11 with and without file virtualization.

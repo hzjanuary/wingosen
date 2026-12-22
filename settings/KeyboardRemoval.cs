@@ -48,22 +48,28 @@ try {
         /// leave the default on a keyboard no longer in the list.
         public static bool Run(List<string> tips)
         {
-            var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
-            try
-            {
-                using (var p = Process.Start(new ProcessStartInfo(exe,
-                    "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + Script + "\"")
-                    { UseShellExecute = false, CreateNoWindow = true }))
-                {
-                    p.WaitForExit();
-                    if (p.ExitCode != 0) return false;
-                }
-            }
-            catch (Win32Exception) { return false; }
+            if (RunScript(Script) != 0) return false;
             // Windows' own record, not the script's word.
             var left = Machine.OtherKeyboards().Found.Where(f => string.Equals(f.Language, "vi", StringComparison.OrdinalIgnoreCase)).Select(f => f.Tip);
             var still = left.Append(Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\International\User Profile", "InputMethodOverride", null) as string);
             return !still.Any(t => tips.Contains(t, StringComparer.OrdinalIgnoreCase));
+        }
+
+        /// The script's exit code; null when PowerShell did not start.
+        internal static int? RunScript(string script)
+        {
+            var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+            try
+            {
+                using (var p = Process.Start(new ProcessStartInfo(exe,
+                    "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script + "\"")
+                    { UseShellExecute = false, CreateNoWindow = true }))
+                {
+                    p.WaitForExit();
+                    return p.ExitCode;
+                }
+            }
+            catch (Win32Exception) { return null; }
         }
     }
 }

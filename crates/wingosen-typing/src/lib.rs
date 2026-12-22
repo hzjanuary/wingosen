@@ -42,7 +42,7 @@ pub use retone::{AfterCaret, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned
 pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over};
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
-pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_letters};
+pub use tap::{MAX_TAP_MS, ModifierTap, Tap, TapKey, lock_word_key, tray_hidden, tray_letters};
 pub use terminal::{TERMINAL_READ, TerminalCheck};
 
 static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);
