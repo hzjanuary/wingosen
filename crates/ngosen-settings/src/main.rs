@@ -3,8 +3,7 @@
 //!
 //! What needs no Windows (the table, the words, the colours) is tested on Linux.
 #![cfg_attr(windows, windows_subsystem = "windows")]
-// The pages still to come use the rest of the frame.
-#![allow(dead_code)]
+#![cfg_attr(not(windows), allow(dead_code))]
 
 mod backup;
 mod chat;
@@ -18,6 +17,7 @@ mod pages;
 mod savings;
 mod store;
 mod theme;
+mod update;
 mod words;
 
 #[cfg(windows)]

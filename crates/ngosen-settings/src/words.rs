@@ -39,6 +39,11 @@ pub fn label(name: &str) -> &str {
         "EnableDictionary" => "Chữ của tôi",
         "DoubleHyphenToEmDash" => "Hai gạch nối ra gạch dài",
         "TrayIcon" => "Biểu tượng trên thanh tác vụ",
+        "ConvertFrom" | "ConvertTo" => "Bảng mã",
+        "ConvertCase" => "Chữ hoa, chữ thường",
+        "ConvertStripDiacritics" => "Bỏ dấu",
+        "ConvertHotkey" => "Phím chuyển mã",
+        "UpdateCheck" => "Báo khi có bản mới",
         "Log" => "Ghi nhật ký",
         "Macros" => "Gõ tắt",
         "CapitalizeMacros" => "Viết hoa theo chữ tắt",
@@ -168,6 +173,8 @@ pub fn field_name(id: &str) -> (&'static str, &'static str) {
         "macro-text" => ("Thay bằng", "Thay bằng, ví dụ Việt Nam"),
         "macro-find" => ("Tìm gõ tắt", "Tìm gõ tắt"),
         "find-word" => ("Tìm chữ đã học", "Tìm chữ"),
+        "source" => ("Chữ gốc", "Dán hoặc gõ chữ cần chuyển"),
+        "result" => ("Kết quả", ""),
         "mine-word" => ("Chữ cần thêm vào Chữ của tôi", "Chữ cần thêm, vd. tbong, roé"),
         _ => ("", ""),
     }
@@ -201,6 +208,11 @@ pub fn count(n: usize) -> String {
     out
 }
 
+/// The letters of a text, one with its marks apart counted once, and a line's end once.
+pub fn letters(s: &str) -> usize {
+    s.chars().filter(|c| !matches!(c, '\r' | '\u{300}'..='\u{36f}')).count()
+}
+
 /// The title of a list opened from a page.
 pub fn sub_title(sub: &str) -> &'static str {
     if sub == "learned" { "Chữ đã học" } else { "Chữ của tôi" }
@@ -227,6 +239,7 @@ mod tests {
 
     #[test]
     fn counts_have_their_dots() {
+        assert_eq!(letters("Tiê\u{301}ng\r\nViệt"), 10);
         assert_eq!([0, 999, 1000, 1234567].map(count), ["0", "999", "1.000", "1.234.567"]);
     }
 

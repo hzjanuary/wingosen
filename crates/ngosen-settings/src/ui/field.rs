@@ -28,6 +28,8 @@ pub fn new_field(hwnd: HWND, id: &'static str, multi: bool) -> HWND {
             if id == "try" { a.fonts.field } else { a.fonts.body }
         });
         SendMessageW(h, WM_SETFONT, font.unwrap_or(null_mut()) as _, 0);
+        // Pasted text may be longer than what Windows allows to be typed.
+        SendMessageW(h, EM_SETLIMITTEXT, 0, 0);
         SetWindowSubclass(h, Some(edit_proc), 1, 0);
         access::name_field(h, field_name(id).0);
         h
@@ -75,6 +77,7 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return 0;
             }
             WM_PASTE if field_id(hwnd) == "mine-word" && lists::paste_word(parent, hwnd) => return 0,
+            WM_PASTE if field_id(hwnd) == "source" && convert_page::paste_lines(parent, hwnd) => return 0,
             WM_KEYDOWN if wp as u16 == VK_ESCAPE => {
                 SendMessageW(parent, msg, wp, lp);
                 return 0;

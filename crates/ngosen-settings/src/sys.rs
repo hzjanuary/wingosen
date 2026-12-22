@@ -12,6 +12,8 @@ use windows_sys::Win32::System::DataExchange::{
 };
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 
@@ -167,6 +169,29 @@ pub fn set_clipboard_text(hwnd: HWND, text: &str) -> bool {
         CloseClipboard();
         done
     }
+}
+
+pub fn open_url(hwnd: HWND, url: &str) -> bool {
+    // Above 32 means it worked.
+    unsafe { ShellExecuteW(hwnd, w!("open"), wide(url).as_ptr(), null(), null(), SW_SHOWNORMAL) as usize > 32 }
+}
+
+/// The day of a build stamp (UTC yyyyMMddHHmm) where the user is, as 22/12/2026.
+pub fn local_day(stamp: &str) -> Option<String> {
+    let part = |from: usize, to: usize| stamp.get(from..to)?.parse::<u16>().ok();
+    let utc = SYSTEMTIME {
+        wYear: part(0, 4)?,
+        wMonth: part(4, 6)?,
+        wDayOfWeek: 0,
+        wDay: part(6, 8)?,
+        wHour: part(8, 10)?,
+        wMinute: part(10, 12)?,
+        wSecond: 0,
+        wMilliseconds: 0,
+    };
+    let mut day = utc;
+    let known = unsafe { SystemTimeToTzSpecificLocalTime(null(), &utc, &mut day) } != 0;
+    known.then(|| format!("{:02}/{:02}/{}", day.wDay, day.wMonth, day.wYear))
 }
 
 /// The text in the clipboard.

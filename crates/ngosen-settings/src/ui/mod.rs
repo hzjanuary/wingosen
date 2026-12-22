@@ -1,7 +1,9 @@
 //! The window: its state, what keys and the mouse do, and what a change saves.
+mod about_page;
 mod access;
 mod backup_page;
 mod check_page;
+mod convert_page;
 mod draw;
 mod field;
 mod layout;
@@ -138,14 +140,13 @@ enum Node {
     Row(Id, u32),
 }
 
-/// Something to click: where it is, the part of the window it is seen in, and whether it works now.
+/// Something to click: where it is and the part of the window it is seen in.
 struct Hit {
     rect: RECT,
     clip: RECT,
     act: Act,
     name: String,
     help: String,
-    on: bool,
 }
 struct Place {
     id: Id,
@@ -296,6 +297,14 @@ impl App {
             Icon::Letter => 2,
         };
         unsafe { DrawIconEx(c.dc, x, y, self.icons[n], size, size, 0, null_mut(), DI_NORMAL) };
+    }
+    /// Ngó Sen's own icon.
+    fn draw_mark(&self, c: &Canvas, x: i32, y: i32, size: i32) {
+        unsafe {
+            let icon = LoadImageW(GetModuleHandleW(null()) as _, 1 as _, IMAGE_ICON, size, size, 0) as HICON;
+            DrawIconEx(c.dc, x, y, icon, size, size, 0, null_mut(), DI_NORMAL);
+            DestroyIcon(icon);
+        }
     }
     fn list_with(&self, act: Act) -> Option<&ListBox> {
         let id = list_of(act.id)?;
@@ -474,7 +483,9 @@ fn reload(hwnd: HWND) {
     lists::read_mine();
     match with(|a| a.page) {
         Some(1) => macros_page::read(),
+        Some(3) => convert_page::run(),
         Some(CHECK_PAGE) => check_page::read(),
+        Some(6) => about_page::read(),
         _ => {}
     }
     refresh(hwnd);
@@ -712,6 +723,11 @@ fn pushed(hwnd: HWND, act: Act) {
         "save-log" => check_page::save_log(hwnd),
         "open-folder" => check_page::open_folder(hwnd),
         "copy-info" => check_page::copy_report(hwnd),
+        "swap" => convert_page::swap(hwnd),
+        "paste" => convert_page::paste(hwnd),
+        "clear" => convert_page::clear(hwnd),
+        "copy-result" => convert_page::copy(hwnd),
+        "download" | "website" | "messenger" | "github" => about_page::open(hwnd, act.id),
         "forget" => ask(hwnd, Some("forget")),
         "dialog-ok" | "dialog-second" => {
             let what = with(|a| a.dialog).flatten();
@@ -1181,6 +1197,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         }
                         EN_CHANGE => {
                             lists::typed(id);
+                            if id == "source" {
+                                convert_page::run();
+                            }
                             refresh(hwnd);
                         }
                         EN_VSCROLL => refresh(hwnd),

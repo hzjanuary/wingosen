@@ -2,6 +2,7 @@
 //! here it can be checked without Windows.
 
 use crate::machine::{self, Check};
+use crate::update::{self, Version};
 use crate::words::{count, lock_example, method_example};
 use crate::{chat, keys, macros, mine, savings};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,6 +36,13 @@ pub struct State {
     /// The line on the log folder, and whether there is one.
     pub log_folder: String,
     pub has_log_folder: bool,
+    /// How the last conversion went.
+    pub convert_status: String,
+    /// The installed version as the page says it, a newer release, and whether an administrator turned
+    /// the check for one off.
+    pub version: String,
+    pub update: Option<Version>,
+    pub update_off: bool,
     /// The macro whose line is being changed.
     pub editing: Option<String>,
     /// A file's macros for keys the user has with another text, offered until the table changes.
@@ -56,6 +64,7 @@ impl State {
         match id {
             VIETNAMESE => self.vietnamese == Some(true),
             "with-learned" => self.with_learned,
+            "UpdateCheck" => !self.update_off && self.value(id) == "1",
             // 1, set by hand, logs events only.
             "Log" => self.value(id) != "0",
             _ => self.value(id) == "1",
@@ -74,6 +83,8 @@ impl State {
             "mine-add" => self.candidate().is_ok(),
             "forget" => !self.forgetting,
             "keyboard-add" | "keyboard-remove" => !self.fixing,
+            "UpdateCheck" => !self.update_off,
+            "copy-result" => !self.text("result").is_empty(),
             "open-folder" => self.has_log_folder,
             "backup-file" | "restore-file" | "with-learned" => !self.busy,
             // The Microsoft layout types ư ơ on [ ] whatever the setting says.
@@ -178,6 +189,18 @@ pub enum Block {
         side: Side,
         line: bool,
     },
+    /// Two choices with a button between that swaps them.
+    Swap([(Id, &'static str); 2]),
+    /// Two tall fields side by side, each under its name.
+    Pair(Id, Id),
+    /// Buttons in a row, the main one named; at the right edge or the left.
+    Buttons {
+        all: Vec<(Id, &'static str)>,
+        main: Option<Id>,
+        right: bool,
+    },
+    /// The icon beside the name, the version and what this is.
+    Mark(String),
     Heading(&'static str),
     /// The two fields of a macro, their button, and one to stop changing a line.
     Macro {
@@ -221,16 +244,18 @@ pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
         (None, 0) => typing(s),
         (None, 1) => quick(s),
         (None, 2) => advanced(s),
+        (None, 3) => convert(s),
         (None, 4) => backup(),
         (None, 5) => check(s),
         (Some("learned"), _) => learned(s),
         (Some(_), _) => my_words(s),
-        _ => vec![Block::Note("Trang này chưa có trong cửa sổ mới.".into())],
+        _ => about(s),
     }
 }
 
 /// The page's stops for Tab, in order.
-pub fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
+#[cfg(test)]
+fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
     let all = blocks.iter().flat_map(|b| match b {
         Block::Row { side, .. } | Block::Card(_, _, side) | Block::Machine { side, .. } => match side {
             Side::Toggle(id) | Side::Choice(id) | Side::Push(id, _) | Side::Main(id, _) => vec![*id],
@@ -244,6 +269,9 @@ pub fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
             let all = ["macro-key", "macro-text", "macro-add", "macro-cancel"];
             all[..if *cancel { 4 } else { 3 }].to_vec()
         }
+        Block::Swap([(from, _), (to, _)]) => vec![*from, "swap", *to],
+        Block::Pair(a, b) => vec![*a, *b],
+        Block::Buttons { all, .. } => all.iter().map(|b| b.0).collect(),
         Block::MacroFind => vec!["macro-find", "import", "export"],
         Block::Offer(_, id, _) | Block::Check(id, ..) => vec![*id],
         _ => vec![],
@@ -519,6 +547,84 @@ fn backup() -> Vec<Block> {
         )
         .last(),
     ]
+}
+
+fn convert(s: &State) -> Vec<Block> {
+    vec![
+        row(
+            "Bảng mã",
+            "Chữ gõ bằng font .VnTime hay VNI-Times dùng bảng mã cũ. Chọn bảng mã gốc của chữ.",
+            "",
+            Side::None,
+        )
+        .last(),
+        Block::Swap([("ConvertFrom", "Từ bảng mã"), ("ConvertTo", "Sang bảng mã")]),
+        row("Chữ hoa, chữ thường", "", "", Side::Choice("ConvertCase")),
+        row("Bỏ dấu", "", "Tiếng Việt → Tieng Viet", Side::Toggle("ConvertStripDiacritics")),
+        Block::Gap(16),
+        Block::Pair("source", "result"),
+        Block::Note(s.convert_status.clone()),
+        Block::Buttons {
+            all: vec![("paste", "Dán"), ("clear", "Xoá"), ("copy-result", "Chép kết quả")],
+            main: Some("copy-result"),
+            right: true,
+        },
+        Block::Heading("Chuyển mã ngay trong app"),
+        row(
+            "Phím chuyển mã",
+            "Chọn chữ trong app rồi bấm phím này: Ngó Sen đổi đoạn đó theo bảng mã ở trên. Ctrl+Z trả lại chữ cũ. Thứ bạn đã chép vẫn còn trong clipboard.",
+            "",
+            Side::Choice("ConvertHotkey"),
+        )
+        .last(),
+        note(
+            "Trong Word, chữ nào đậm, nghiêng, màu gì vẫn giữ nguyên. Ở app khác, đoạn có nhiều kiểu chữ sẽ thành một kiểu, theo chữ đầu đoạn: nên chọn từng đoạn cùng kiểu, như chuyển tiêu đề riêng, thân bài riêng.",
+        ),
+    ]
+}
+
+fn about(s: &State) -> Vec<Block> {
+    let mut all = vec![Block::Mark(s.version.clone())];
+    if let Some(v) = s.update.filter(|_| s.is_on("UpdateCheck")) {
+        all.extend([
+            Block::Card(
+                format!("Đã có Ngó Sen {}", update::text(v)),
+                "Cài đè lên bản đang dùng, cài đặt của bạn vẫn giữ nguyên.".into(),
+                Side::Main("download", "Tải về"),
+            ),
+            Block::Gap(8),
+        ]);
+    }
+    let check = if s.update_off {
+        "Quản trị viên đã tắt việc này cho máy này."
+    } else {
+        "Mỗi ngày Ngó Sen hỏi GitHub một lần xem có bản mới không. GitHub chỉ thấy địa chỉ IP, như khi bạn mở trang đó bằng trình duyệt. Không gửi chữ bạn gõ."
+    };
+    all.extend([
+        row("Website", "ngosen.github.io: hướng dẫn và bản mới.", "", Side::Push("website", "Mở website")),
+        row("Báo khi có bản mới", check, "", Side::Toggle("UpdateCheck")),
+        row(
+            "Báo lỗi hoặc góp ý",
+            "Nhắn Ngó Sen qua Messenger hoặc báo trên GitHub. Chép thông tin máy rồi dán kèm để tìm lỗi nhanh hơn.",
+            "",
+            Side::None,
+        )
+        .last(),
+        Block::Buttons {
+            all: vec![
+                ("copy-info", "Chép thông tin máy"),
+                ("messenger", "Mở Messenger"),
+                ("github", "Báo lỗi trên GitHub"),
+            ],
+            main: None,
+            right: false,
+        },
+        Block::Heading("Ghi công"),
+        Block::Gap(14),
+        note("Lõi gõ ngosen-bamboo của Ngó Sen trên Linux (LGPL-2.1), dựa trên bamboo-core (MIT)."),
+        note("Ngó Sen phát hành theo giấy phép GNU GPL phiên bản 3."),
+    ]);
+    all
 }
 
 fn check(s: &State) -> Vec<Block> {
@@ -821,6 +927,46 @@ mod tests {
         for (value, on) in [("0", false), ("1", true), ("2", true)] {
             s.values.insert("Log", value);
             assert_eq!(s.is_on("Log"), on);
+        }
+    }
+
+    #[test]
+    fn the_convert_page_in_order() {
+        let mut s = defaults();
+        let before =
+            ["ConvertFrom", "swap", "ConvertTo", "ConvertCase", "ConvertStripDiacritics", "source", "result", "paste"];
+        assert_eq!(stops(&s, &page(&s, 3, None)), [&before[..], &["clear", "ConvertHotkey"]].concat());
+        s.texts.insert("result", "x".into());
+        assert_eq!(stops(&s, &page(&s, 3, None)), [&before[..], &["clear", "copy-result", "ConvertHotkey"]].concat());
+    }
+
+    #[test]
+    fn a_newer_release_is_offered_while_the_check_is_on() {
+        let mut s = defaults();
+        let rest = ["website", "UpdateCheck", "copy-info", "messenger", "github"];
+        assert_eq!(stops(&s, &page(&s, 6, None)), rest);
+        s.update = Some([1, 5, 0]);
+        assert_eq!(stops(&s, &page(&s, 6, None)), [&["download"], &rest[..]].concat());
+        s.values.insert("UpdateCheck", "0");
+        assert_eq!(stops(&s, &page(&s, 6, None)), rest);
+        s.values.insert("UpdateCheck", "1");
+        s.update_off = true;
+        assert_eq!(stops(&s, &page(&s, 6, None)), ["website", "copy-info", "messenger", "github"]);
+        assert!(help(&page(&s, 6, None), "Báo khi có bản mới").starts_with("Quản trị viên"));
+    }
+
+    #[test]
+    fn every_setting_has_its_place() {
+        let mut s = defaults();
+        // Everything that can be turned off or folded away is not.
+        s.open = ["group-fix", "group-charset", "group-mine", "group-dash", "group-look"].into();
+        s.values.extend([("FixTypos", "1"), ("LearnDiacritics", "1"), ("InputMethod", "Telex")]);
+        let shown: Vec<Id> = (0..7).flat_map(|n| stops(&s, &page(&s, n, None))).collect();
+        for spec in keys::ALL.iter() {
+            // The first two are kept for backups and the input method; Linux has no switch for them either.
+            let hidden = ["RawWordAfterSlash", "CapitalizeMacros"].contains(&spec.name);
+            let times = shown.iter().filter(|id| **id == spec.name).count();
+            assert_eq!(times, !hidden as usize, "{}", spec.name);
         }
     }
 

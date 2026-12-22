@@ -73,6 +73,23 @@ fn read(name: PCSTR) -> Result<String, Problem> {
     }
 }
 
+/// `text` converted with the saved settings.
+pub fn convert(text: &str) -> Result<String, Problem> {
+    type Convert = unsafe extern "system" fn(*const u16, i32, *mut u16, i32) -> i32;
+    let convert: Convert = unsafe { std::mem::transmute(function(s!("NgoSenConvertText"))?) };
+    let text: Vec<u16> = text.encode_utf16().collect();
+    let mut out = vec![0u16; text.len() + 16];
+    let run =
+        |out: &mut Vec<u16>| unsafe { convert(text.as_ptr(), text.len() as i32, out.as_mut_ptr(), out.len() as i32) };
+    let mut n = run(&mut out);
+    if n > out.len() as i32 {
+        // NCR and C-string charsets write several characters for a letter.
+        out.resize(n as usize, 0);
+        n = run(&mut out);
+    }
+    if n < 0 || n > out.len() as i32 { Err(Problem::Failed) } else { Ok(String::from_utf16_lossy(&out[..n as usize])) }
+}
+
 /// The learned words the guessing table lacks, in Vietnamese order. Opens the files and waits for
 /// their lock: not for the window's thread.
 pub fn learned_words() -> Result<Vec<String>, Problem> {

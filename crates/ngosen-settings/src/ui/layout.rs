@@ -25,8 +25,7 @@ impl Pen<'_> {
         if self.app.dialog_laying { self.app.dflow.push(node) } else { self.app.flow.push(node) }
     }
     fn hit(&mut self, r: RECT, act: Act, name: &str, help: &str) {
-        let on = act.kind == Kind::Page || self.app.state.enabled(act.id);
-        self.app.hits.push(Hit { rect: r, clip: self.c.clip, act, name: name.into(), help: help.into(), on });
+        self.app.hits.push(Hit { rect: r, clip: self.c.clip, act, name: name.into(), help: help.into() });
         if act.kind != Kind::Page && list_of(act.id).is_none() {
             self.note(Node::Item(act));
         }
@@ -360,6 +359,61 @@ impl Pen<'_> {
         self.row(title, detail, "", side, 0, line);
         (self.x, self.w) = (self.x - m, self.w + m);
     }
+    fn swap(&mut self, [from, to]: [(Id, &'static str); 2]) {
+        self.y -= self.px(6);
+        let (h, gap) = (self.px(36), self.px(8));
+        let w = ((self.w - h - 2 * gap) / 2).min(self.px(232));
+        let (x, mid) = (self.x, self.y + h / 2);
+        self.choice(from.0, from.1, "", x, w, mid);
+        self.button(push("swap"), "\u{E8AB}", "Đổi chiều", true, false, x + w + gap, mid);
+        self.choice(to.0, to.1, "", x + w + h + 2 * gap, w, mid);
+        self.y += h + self.px(16);
+        self.rule(self.app.look.hair);
+    }
+    fn pair(&mut self, two: [Id; 2]) {
+        let (gap, h) = (self.px(16), self.px(148));
+        let w = (self.w - gap) / 2;
+        let (f, k, y) = (self.app.fonts.label, self.app.look.ink, self.y);
+        let top = y + self.c.text("Ậg", f, 0, 0, 0, w, false) + self.px(6);
+        for (n, id) in two.into_iter().enumerate() {
+            let left = self.x + n as i32 * (w + gap);
+            self.say(field_name(id).0, f, k, left, y, w);
+            self.field(id, RECT { left, top, right: left + w, bottom: top + h }, true);
+        }
+        self.y = top + h + self.px(10);
+    }
+    fn buttons(&mut self, all: &[(Id, &'static str)], main: Option<Id>, right: bool) {
+        let (h, gap) = (self.px(36), self.px(8));
+        let whole: i32 = all.iter().map(|b| self.button_width(b.1) + gap).sum::<i32>() - gap;
+        let mut x = if right { self.x + (self.w - whole).max(0) } else { self.x };
+        for (id, label) in all {
+            // A narrow window takes the rest to another line.
+            if x > self.x && x + self.button_width(label) > self.x + self.w {
+                (x, self.y) = (self.x, self.y + h + gap);
+            }
+            x += self.button(push(id), label, label, false, main == Some(*id), x, self.y + h / 2) + gap;
+        }
+        self.y += h;
+    }
+    fn mark(&mut self, version: &str) {
+        let (s, k) = (self.px(64), self.app.look);
+        let (x, w, top) = (self.x, self.w, self.y);
+        if self.paint {
+            self.app.draw_mark(self.c, x, top, s);
+        }
+        let left = s + self.px(20);
+        (self.x, self.w) = (x + left, w - left);
+        self.y -= self.px(6);
+        for (text, font, color, after) in [
+            ("Ngó Sen", self.app.fonts.title, k.ink, 2),
+            (version, self.app.fonts.body, k.soft, 10),
+            ("Bộ gõ tiếng Việt cho Windows, cùng lõi gõ với Ngó Sen trên Linux.", self.app.fonts.body, k.ink, 4),
+            ("Phát triển bởi Nguyen Phi.", self.app.fonts.help, k.soft, 20),
+        ] {
+            self.y += self.say(text, font, color, self.x, self.y, self.w) + self.px(after);
+        }
+        (self.x, self.w) = (x, w);
+    }
     fn heading(&mut self, s: &str) {
         self.y += self.px(28);
         let (f, k) = (self.app.fonts.group, self.app.look);
@@ -569,6 +623,10 @@ impl Pen<'_> {
                     self.row(&title, &help, "", side, inset, false);
                 }
                 Block::Machine { ok, title, detail, side, line } => self.machine(ok, title, &detail, side, line),
+                Block::Swap(two) => self.swap(two),
+                Block::Pair(a, b) => self.pair([a, b]),
+                Block::Buttons { all, main, right } => self.buttons(&all, main, right),
+                Block::Mark(version) => self.mark(&version),
                 Block::Heading(s) => self.heading(s),
                 Block::Macro { title, button, cancel } => self.macro_fields(&title, button, cancel),
                 Block::MacroFind => self.macro_find(),
