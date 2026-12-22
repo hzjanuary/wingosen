@@ -12,7 +12,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_BACK, VK_CAPITAL,
+    GetAsyncKeyState, GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, ToUnicodeEx,
+    VK_BACK, VK_CAPITAL,
     VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
@@ -626,6 +627,11 @@ fn word_end_char(vk: usize) -> Option<char> {
 }
 
 fn typed_char(vk: usize) -> Option<char> {
+    // The number row gives digits whichever layout Windows uses, or VNI's
+    // tone digits and the ends of words would be lost with its own.
+    if let Some(c) = replaced_char(vk) {
+        return Some(c);
+    }
     let mut state = [0u8; 256];
     unsafe { GetKeyboardState(&mut state) }.ok()?;
     let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) };
@@ -636,6 +642,23 @@ fn typed_char(vk: usize) -> Option<char> {
         return None;
     }
     char::from_u32(buf[0] as u32).filter(|c| !c.is_control())
+}
+
+/// The US character for a key Windows would type with its own Vietnamese
+/// layout. That layout stays loaded from when Vietnamese is added until the
+/// next sign-in, in place of the US one the profile asks for.
+fn replaced_char(vk: usize) -> Option<char> {
+    let c = wingosen_typing::us_char(vk, key_down(VK_SHIFT.0))?;
+    stock_layout().then_some(c)
+}
+
+fn stock_layout() -> bool {
+    let layout = unsafe { GetKeyboardLayout(0) };
+    let mut buf = [0u16; 4];
+    // The `1` key with nothing held. Flag 4 as in `typed_char`.
+    let n = unsafe { ToUnicodeEx(0x31, 0x02, &[0; 256], &mut buf, 4, Some(layout)) };
+    let one = if n == 1 { char::from_u32(buf[0] as u32) } else { None };
+    wingosen_typing::is_stock_vietnamese(layout.0 as usize as u16, one)
 }
 
 fn modifier_down() -> bool {
@@ -1920,6 +1943,46 @@ impl TextService_Impl {
                 plan => plan,
             },
         }
+    }
+
+    /// The character to type in place of a key left to the app, which would
+    /// type it with Windows' own Vietnamese layout. Only where text goes:
+    /// a game or a page that turned the keyboard off reads the key itself,
+    /// unlike a password field, which turns it off too.
+    fn replaced_key(&self, ctx: &ITfContext, vk: usize) -> Option<char> {
+        if modifier_down() {
+            return None;
+        }
+        let c = replaced_char(vk)?;
+        if read_only(ctx) || (self.inner.borrow().keyboard_off && self.field_has_scope(ctx, &PRIVATE_SCOPES) != Some(true)) {
+            return None;
+        }
+        Some(c)
+    }
+
+    /// Types `replaced_key`; false leaves the key to the app.
+    fn type_replaced(&self, ctx: &ITfContext, vk: usize) -> bool {
+        let Some(c) = self.replaced_key(ctx, vk) else { return false };
+        // Nothing about a password's keys, not even that one is a digit.
+        if !self.inner.borrow().keyboard_off {
+            config::detail("key: typed by us, Windows still uses its own Vietnamese layout");
+        }
+        // By the route letters take there where it writes at once: a queued
+        // character arrives behind a key typed right after this one.
+        if self.console_on() {
+            return self.commit_text(ctx, &c.to_string());
+        }
+        let (as_keys, off, verified) = {
+            let inner = self.inner.borrow();
+            (inner.as_keys, inner.keyboard_off, inner.verified.contains(&ctx_id(ctx)))
+        };
+        if (as_keys || self.wants_window(ctx))
+            && let Some(hwnd) = imm::focus()
+        {
+            imm::send_chars(hwnd, &c.to_string());
+            return true;
+        }
+        (!off && verified && !self.uses_composition(ctx) && self.type_plain(ctx, c)) || imm::send_typed(c)
     }
 
     /// Backspace in a context that takes in-place edits, right after a Space
@@ -5376,6 +5439,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyDown", || {
+            if imm::is_ours(wparam.0) {
+                return Ok(false.into());
+            }
             self.tap_down(wparam.0);
             if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
                 config::log(&format!("first key after focus, context {}", yes_no(pic.is_some())));
@@ -5387,7 +5453,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(false.into());
             };
             if self.keyboard_off(ctx) {
-                return Ok(false.into());
+                return Ok(self.replaced_key(ctx, wparam.0).is_some().into());
             }
             if self.confirm_vanished(ctx, wparam.0) {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
@@ -5400,17 +5466,20 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if plan == Plan::Pass && self.console_on() {
                 self.console_pass(wparam.0);
             }
-            Ok((plan != Plan::Pass).into())
+            Ok((plan != Plan::Pass || self.replaced_key(ctx, wparam.0).is_some()).into())
         })
     }
 
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
+            if imm::is_ours(wparam.0) {
+                return Ok(false.into());
+            }
             // Ctrl and Shift come here without OnTestKeyDown.
             self.tap_down(wparam.0);
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
             if self.keyboard_off(ctx) {
-                return Ok(false.into());
+                return Ok(self.type_replaced(ctx, wparam.0).into());
             }
             if self.inner.borrow_mut().swallow.take() == Some(wparam.0) {
                 return Ok(true.into());
@@ -5567,7 +5636,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     sent
                 }
             };
-            Ok(eaten.into())
+            Ok((eaten || self.type_replaced(ctx, wparam.0)).into())
         })
     }
 
