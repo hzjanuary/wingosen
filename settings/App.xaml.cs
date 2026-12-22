@@ -55,10 +55,14 @@ namespace NgoSen.Settings
                 return;
             }
 
+            // From the tray icon and its notice, when Ngó Sen is off the keyboard list.
+            var check = e.Args.Length >= 1 && e.Args[0] == "--check";
             TrayProgram.Start();
             single = new Mutex(true, @"Local\NgoSen.Settings-" + Store.User, out var first);
             if (!first)
             {
+                if (check && EventWaitHandle.TryOpenExisting(Store.CheckEvent, out var asked))
+                    using (asked) asked.Set();
                 BringOtherToFront();
                 Shutdown();
                 return;
@@ -77,7 +81,7 @@ namespace NgoSen.Settings
                 ApplicationThemeManager.ApplySystemTheme(false);
                 ApplyAccent();
             };
-            new MainWindow().Show();
+            new MainWindow(check ? typeof(CheckPage) : typeof(TypingPage)).Show();
         }
 
         static readonly System.Collections.Generic.Dictionary<string, string> menuLabels = new()

@@ -103,6 +103,33 @@ pub fn plain_vietnamese_listed() -> bool {
     .is_some()
 }
 
+const USER_PROFILE: PCWSTR = w!("Control Panel\\International\\User Profile");
+
+/// Whether a language in the user's list holds Ngo Sen, as InUserList in
+/// settings/Machine.cs; None when the list cannot be read. A removed language
+/// can leave its key behind, so only those named in the list count.
+pub fn ngosen_listed() -> Option<bool> {
+    use windows::Win32::System::Registry::{RRF_RT_ANY, RRF_RT_REG_MULTI_SZ};
+    const NGOSEN: PCWSTR = w!("042A:{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}");
+    let mut buf = [0u16; 2048];
+    let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), std::mem::size_of_val(&buf)) };
+    let len = read(HKEY_CURRENT_USER, USER_PROFILE, w!("Languages"), RRF_RT_REG_MULTI_SZ, bytes)? / 2;
+    Some(buf[..len].split(|&c| c == 0).filter(|l| !l.is_empty()).any(|language| {
+        let key = HSTRING::from(format!("Control Panel\\International\\User Profile\\{}", String::from_utf16_lossy(language)));
+        let mut value = [0u8; 8];
+        read(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), NGOSEN, RRF_RT_ANY, &mut value).is_some()
+    }))
+}
+
+/// The keyboards loaded in this session, for the log: Windows can offer one
+/// that is not in the language list.
+pub fn session_keyboards() -> String {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayoutList, HKL};
+    let mut list = [HKL::default(); 32];
+    let n = unsafe { GetKeyboardLayoutList(Some(&mut list)) }.max(0) as usize;
+    list[..n.min(list.len())].iter().map(|h| format!("{:08x}", h.0 as usize as u32)).collect::<Vec<_>>().join(" ")
+}
+
 /// Takes the plain Vietnamese keyboard out of the language list the way the
 /// installer does, only while Ngo Sen stays in the list and the entry is not
 /// the user's default. Not saved for uninstall to put back: Windows adds it
@@ -129,7 +156,7 @@ pub fn remove_plain_vietnamese() -> bool {
 
 /// Whether the user picked the plain Vietnamese keyboard as the default.
 pub fn plain_vietnamese_default() -> bool {
-    string_at(HKEY_CURRENT_USER, w!("Control Panel\\International\\User Profile"), w!("InputMethodOverride"))
+    string_at(HKEY_CURRENT_USER, USER_PROFILE, w!("InputMethodOverride"))
         .is_some_and(|d| d.eq_ignore_ascii_case("042A:00000409"))
 }
 
@@ -219,19 +246,32 @@ pub fn string(name: PCWSTR) -> Option<String> {
 /// each value written under HKCU\Software\NgoSen: the settings window saves
 /// there and tells only the input method, not this program.
 pub fn watch_settings(changed: impl Fn() + Send + 'static) {
+    watch(OURS, false, changed);
+}
+
+/// The same for the user's language list and the keyboards under each
+/// language.
+pub fn watch_languages(changed: impl Fn() + Send + 'static) {
+    watch(USER_PROFILE, true, changed);
+}
+
+fn watch(path: PCWSTR, subkeys: bool, changed: impl Fn() + Send + 'static) {
     use windows::Win32::System::Registry::{
-        KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, REG_OPTION_NON_VOLATILE, RegCloseKey, RegCreateKeyExW,
+        KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_OPTION_NON_VOLATILE, RegCloseKey, RegCreateKeyExW,
         RegNotifyChangeKeyValue,
     };
     use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+    // A pointer to a static string: usable from any thread.
+    let path = path.0 as usize;
+    let what = if subkeys { REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME } else { REG_NOTIFY_CHANGE_LAST_SET };
     std::thread::spawn(move || loop {
         let mut key = HKEY::default();
         let opened = unsafe {
-            RegCreateKeyExW(HKEY_CURRENT_USER, OURS, None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_NOTIFY, None, &mut key, None)
+            RegCreateKeyExW(HKEY_CURRENT_USER, PCWSTR(path as *const u16), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_NOTIFY, None, &mut key, None)
         };
         if opened.is_err() {
-            log(&format!("tray: settings not watched: {opened:?}"));
+            log(&format!("tray: registry not watched: {opened:?}"));
             return;
         }
         let Ok(event) = (unsafe { CreateEventW(None, false, false, PCWSTR::null()) }) else {
@@ -241,7 +281,7 @@ pub fn watch_settings(changed: impl Fn() + Send + 'static) {
         // The watch fires once: it is set again before each read, so a save
         // between a change and the next watch is read too. Ends with the
         // process.
-        while unsafe { RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_LAST_SET, Some(event), true) }.is_ok() {
+        while unsafe { RegNotifyChangeKeyValue(key, subkeys, what, Some(event), true) }.is_ok() {
             changed();
             if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {
                 break;

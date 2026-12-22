@@ -55,9 +55,9 @@
                     <TextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                   </StackPanel>
-                  <ui:Button Grid.Column="2" Content="{Binding RemoveText}" IsEnabled="{Binding CanRemove}"
-                             Visibility="{Binding RemoveShown}" Margin="16,0,0,0" MinWidth="120" VerticalAlignment="Center"
-                             Click="OnRemove" AutomationProperties.HelpText="{Binding Detail}" />
+                  <ui:Button Grid.Column="2" Content="{Binding FixText}" IsEnabled="{Binding CanFix}"
+                             Visibility="{Binding FixShown}" Margin="16,0,0,0" MinWidth="120" VerticalAlignment="Center"
+                             Click="OnFix" AutomationProperties.HelpText="{Binding Detail}" />
                 </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
