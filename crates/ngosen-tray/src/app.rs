@@ -39,6 +39,7 @@ use windows_core::{HSTRING, PCWSTR, w};
 use crate::icons::{Icons, Look};
 use crate::state::{self, Clicks, ListNews, Lock, Selected, Threads};
 use crate::update::{self, Version};
+use crate::rivals::Why;
 use crate::{fetch, methods, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
@@ -63,6 +64,9 @@ const MSG_ENDED: u32 = WM_APP + 0x102;
 const MSG_ASK_TYPING: u32 = WM_APP + 0x103;
 const MSG_TYPING: u32 = WM_APP + 0x104;
 const MSG_SET_TYPING: u32 = WM_APP + 0x105;
+/// From the DLL: another program just rewrote a word typed in the thread in
+/// wParam. Must match wingosen-tsf's tray.rs.
+const MSG_OVERWRITTEN: u32 = WM_APP + 0x106;
 /// Saves asked for closer together than this are dropped: the message may
 /// come from any app, and each save writes a file.
 const SAVE_GAP: Duration = Duration::from_secs(3);
@@ -145,6 +149,9 @@ const FIX_DELAY_MS: u32 = 400;
 const RIVALS_EVERY: Duration = Duration::from_secs(10);
 /// At most one warning in this time, should several start one by one.
 const WARN_GAP: Duration = Duration::from_secs(30);
+/// A program left running is told of again at most this often when it
+/// rewrites words.
+const OVERWRITE_GAP: Duration = Duration::from_secs(30 * 60);
 /// The first update check waits this long after start: the network is often
 /// not up yet at sign-in.
 const UPDATE_FIRST: Duration = Duration::from_secs(120);
@@ -246,6 +253,8 @@ struct App {
     watch_tries: u32,
     warned: Vec<&'static str>,
     last_warn: Option<Instant>,
+    /// When a rewritten word was last told of.
+    last_overwrite: Option<Instant>,
     last_scan: Instant,
     taskbar_created: u32,
     balloon: Balloon,
@@ -341,6 +350,7 @@ pub fn main() {
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_STATE, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_SAVE_LOG, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_ENDED, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, MSG_OVERWRITTEN, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
     }
     APP.with(|a| {
@@ -372,6 +382,7 @@ pub fn main() {
             watch_tries: 0,
             warned: Vec::new(),
             last_warn: None,
+            last_overwrite: None,
             last_scan: Instant::now(),
             taskbar_created,
             balloon: Balloon::None,
@@ -479,6 +490,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with(|app| app.ended(wparam.0 as u32));
             LRESULT(0)
         }
+        MSG_OVERWRITTEN => {
+            with(|app| app.overwritten());
+            LRESULT(0)
+        }
         MSG_ASK_TYPING => {
             with(|app| {
                 app.settings = HWND(wparam.0 as *mut _);
@@ -572,9 +587,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         std::mem::replace(&mut app.balloon, Balloon::None)
                     }) {
                         Some(Balloon::Update(v)) => open_release(v),
-                        // Right whatever happened since: the page reads the
-                        // list again.
-                        Some(Balloon::Removed) => open_check(),
+                        // Right whatever happened since: the page looks again.
+                        Some(Balloon::Removed | Balloon::Rival) => open_check(),
                         _ => {}
                     }
                 }
@@ -1259,17 +1273,39 @@ impl App {
             unsafe { SetTimer(Some(self.hwnd), TIMER_RIVALS, wait, None) };
             return;
         }
-        let names = new.join(", ");
-        sys::log(&format!("tray: warned about {names}"));
-        let title = format!("{names} đang chạy cùng Ngó Sen");
-        let text = format!(
-            "Hai bộ gõ cùng bật sẽ thêm dấu hai lần. Hãy thoát {names}, hoặc chuyển {names} sang gõ tiếng Anh (E)."
-        );
-        if self.notify(&title, &text, NIIF_WARNING) {
+        if self.warn_rivals(&new, Why::Running) {
             self.warned.extend(new);
+        }
+    }
+
+    /// A word was rewritten by another program. Only said with a known input
+    /// method running: text expanders rewrite words too.
+    fn overwritten(&mut self) {
+        let recent = |t: Option<Instant>, gap| t.is_some_and(|t| t.elapsed() < gap);
+        if recent(self.last_warn, WARN_GAP) || recent(self.last_overwrite, OVERWRITE_GAP) {
+            return;
+        }
+        let mut names = running_rivals();
+        names.sort_unstable();
+        names.dedup();
+        if names.is_empty() {
+            return;
+        }
+        if self.warn_rivals(&names, Why::Overwrote) {
+            self.last_overwrite = Some(Instant::now());
+            self.warned = names;
+        }
+    }
+
+    fn warn_rivals(&mut self, names: &[&'static str], why: Why) -> bool {
+        sys::log(&format!("tray: warned about {} ({why:?})", names.join(", ")));
+        let (title, text) = rivals::warning(names, why);
+        let shown = self.notify(&title, &text, NIIF_WARNING);
+        if shown {
             self.last_warn = Some(Instant::now());
             self.balloon = Balloon::Rival;
         }
+        shown
     }
 
     /// Starts the update check when it is on and due. Looked at on window

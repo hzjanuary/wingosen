@@ -27,6 +27,9 @@ const MSG_SAVE_LOG: u32 = WM_APP + 0x101;
 /// own, which an older program left running by an update ignores. Must match
 /// ngosen-tray's `MSG_ENDED`.
 const MSG_ENDED: u32 = WM_APP + 0x102;
+/// Another program just rewrote a word typed here. Must match ngosen-tray's
+/// `MSG_OVERWRITTEN`.
+const MSG_OVERWRITTEN: u32 = WM_APP + 0x106;
 
 fn window() -> Option<HWND> {
     unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())
@@ -75,6 +78,11 @@ pub fn tell_new() {
 /// Tells that this thread ends, which is no switch.
 pub fn tell_ended() {
     post(MSG_ENDED, 0);
+}
+
+/// Tells that another program rewrote a word typed in this thread.
+pub fn tell_overwritten() {
+    post(MSG_OVERWRITTEN, 0);
 }
 
 /// Posts a message about this thread; nothing happens when the program is not
