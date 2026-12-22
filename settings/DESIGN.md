@@ -41,7 +41,7 @@ Linux; `ui/` places, draws and answers for it.
 ## Layout
 
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
-  288px. Below 900 wide the pane folds to its icons and the wordmark hides.
+  236px: the wordmark, then each page with its icon. It keeps its width in a small window.
 - Pages, as on Linux since 1.20: Gõ chữ (what everyone needs, on one screen), Gõ nhanh (fewer keys), Nâng cao
   (what few people change), then Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu. A long list opens as a page of its own
   with a back button beside its title, while the pane keeps its parent lit: Chữ đã học from Gõ chữ, Chữ của tôi
