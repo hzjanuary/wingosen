@@ -6,6 +6,7 @@ use crate::dll::{self, Problem};
 use std::collections::BTreeSet;
 use std::io::Result;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
 const KINDS: &str = "Tệp sao lưu (*.json)|*.json|Mọi tệp (*.*)|*.*";
@@ -88,8 +89,10 @@ fn write(hwnd: HWND, path: &Path, made: &str, learned: Option<String>) {
         );
     }
     // Beside the file first: a full disk must not cost an older backup the user chose to replace.
+    // A name of its own each time: one left by a failed save may be the only copy.
+    static TRIES: AtomicU32 = AtomicU32::new(0);
     let mut part = path.as_os_str().to_owned();
-    part.push(format!(".{}.part", std::process::id()));
+    part.push(format!(".{}-{}.part", std::process::id(), TRIES.fetch_add(1, Ordering::Relaxed)));
     let part = PathBuf::from(part);
     let replaces = path.exists();
     if std::fs::write(&part, text).and_then(|()| sys::put_in_place(&part, path)).is_err() {
