@@ -132,12 +132,15 @@ $OldRouteSettings = [ordered]@{
 # method reads what the window shows.
 $DefaultOffSettings = @('ChatShorthand', 'FixTypos')
 $SettingsVersion = 1
+# Files in the data folder that only typing fills.
+$LearnedFiles = @('learned-diacritics', 'kept-chat-shorthand')
 
 # A user of an earlier release has the hotkeys every install since Ctrl+Shift
 # moved to Windows saved, or, after an uninstall, values in the settings key
-# or a macro table, or files in the data folder. The key alone tells nothing: a running Ngo Sen program can
-# make it empty. The decision is recorded before the switches are written, so
-# an install stopped halfway decides the same when run again.
+# or a macro table, or words learned from typing. An empty key or another file
+# in the data folder tells nothing: a running Ngo Sen program can make them.
+# The decision is recorded before the switches are written, so an install
+# stopped halfway decides the same when run again.
 # Run after Move-OldSettings and before this install writes the key.
 function Update-SettingsVersion {
     $key = Get-Item $SettingsKey -ErrorAction SilentlyContinue
@@ -149,7 +152,8 @@ function Update-SettingsVersion {
         $had = [int]$key.GetValue('SettingsEarlierUser') -eq 1
     } else {
         $had = (Test-Path $SavedHotkeysKey) -or $names.Count -gt 0 -or (Test-Path "$SettingsKey\Macros") -or
-            @(Get-ChildItem -LiteralPath $DataDir, $OldDataDir -Force -ErrorAction SilentlyContinue).Count -gt 0
+            @($LearnedFiles | ForEach-Object { Get-Item -LiteralPath (Join-Path $DataDir $_) -Force -ErrorAction SilentlyContinue } |
+                Where-Object { $_.Length -gt 0 }).Count -gt 0
         if (-not $key) { New-Item $SettingsKey -Force | Out-Null }
         Set-ItemProperty $SettingsKey 'SettingsEarlierUser' ([int]$had) -Type DWord
     }
