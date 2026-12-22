@@ -52,8 +52,6 @@ jobs:
             -v "$HOME/.cache/wingosen-cargo:/cargo-home" -e CARGO_HOME=/cargo-home \
             --tmpfs /build:rw,exec,size=8g -e CARGO_TARGET_DIR=/build \
             wingosen-build:1 cargo test -q -p wingosen-typing -p ngosen-tray -p ngosen-settings --no-fail-fast
-      - name: Settings window tests
-        run: tools/build/settings-tests.sh
 
   package:
     runs-on: ubuntu-24.04

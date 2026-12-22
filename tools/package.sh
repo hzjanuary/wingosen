@@ -7,7 +7,6 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # tools/licenses.py runs on this machine.
 command -v python3 >/dev/null || { echo "python3 is needed to collect the licenses" >&2; exit 1; }
 "$root/tools/build/build.sh" all >/dev/null
-"$root/tools/build/settings.sh" >/dev/null
 # PACKAGE_STAMP: set by CI, where two builds can package in the same minute.
 stamp=${PACKAGE_STAMP:-$(date -u +%Y%m%d%H%M)}
 [[ $stamp =~ ^[A-Za-z0-9-]+$ ]] || { echo "bad PACKAGE_STAMP: '$stamp'" >&2; exit 1; }
@@ -19,7 +18,8 @@ cp "$root/dist/wingosen-i686-pc-windows-gnullvm.dll" "$out/ngosen-tsf32-$ver-$st
 cp "$root"/installer/*.cmd "$root"/installer/*.ps1 "$out/"
 # A rebuild in the same minute reuses $out: replace the folder, not nest in it.
 rm -rf "$out/settings"
-cp -r "$root/dist/settings" "$out/settings"
+mkdir "$out/settings"
+cp "$root/dist/ngosen-settings.exe" "$out/settings/NgoSen.Settings.exe"
 # Installed and removed with the settings window, beside it.
 cp "$root/dist/ngosen-tray.exe" "$out/settings/"
 # Doan dau's table and lists, from the core at the pinned commit; the DLL maps the table.
@@ -40,7 +40,7 @@ for f in diacritics.timsen diacritics.names; do
 done
 # The DLLs embed these word lists; their notices must travel with them.
 cp "$root"/crates/wingosen-typing/data/*.license "$out/"
-# Ngo Sen's own license, and those of the crates built into the DLLs and the tray.
+# Ngo Sen's own license, and those of the crates built into the DLLs, the tray and the settings window.
 cp "$root/LICENSE" "$out/LICENSE.txt"
 # The crate list, and the standard library's notices from the toolchain that built them.
 work=$(mktemp -d)

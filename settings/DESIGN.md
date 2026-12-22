@@ -1,52 +1,42 @@
 ---
 name: Ngó Sen settings (Windows)
-description: A Windows 11 settings window in the system's Fluent look, with the same few Ngó Sen marks as the Linux window.
-colors:
-  enamel: "#1c6b5f"
-  enamel-dark: "#247b6c"
-  saved-bg: "#e1efe9"
-  saved-bg-dark: "#183a33"
-  saved-border: "#1c6b5f"
-  saved-border-dark: "#3f9c8b"
+description: A settings window drawn on plain Windows calls, with an enamel pane and the same few Ngó Sen marks as the Linux window.
+colors: see crates/ngosen-settings/src/theme.rs
 typography:
-  family: "system font (Segoe UI Variable)"
-  wordmark: "26px, regular"
-  page-title: "28px, semibold"
+  family: "Segoe UI"
   typed: "17px"
 ---
 
 # Design: Ngó Sen settings window on Windows
 
-The Linux window's design (`DESIGN.md` in ngosen/ngosen) carried over to Windows: the window looks
-like Windows 11 Settings, and Ngó Sen shows itself only in a few marks. WPF UI 4 supplies the Fluent
-controls, Mica backdrop and light/dark switching; this file says what differs from its defaults.
-
-Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYPvzT8ATr>.
+The window is `crates/ngosen-settings`: one Windows window that draws its own pages (GDI, `ui/draw.rs`), so
+that it opens at once and takes a few MB of memory. What each page holds is plain data in `pages.rs`, tested on
+Linux; `ui/` places, draws and answers for it.
 
 ## Rules
 
-1. **Native first.** WPF UI's controls and theme dictionaries, no restyled combo boxes or text
-   boxes. The window follows the system's light, dark and high-contrast themes
-   (`SystemThemeWatcher`, accents not updated).
-   Icons are WPF UI's symbols with a code up to U+FFFF (`SymbolRegular`): it draws a longer one as another character.
-2. **Enamel is the accent.** `App.ApplyAccent` sets enamel (enamel-dark in the dark theme) as the
-   accent whatever accent Windows uses; high contrast keeps the system's colours.
+1. **Drawn, but it behaves like Windows.** The text fields and the file dialogs are Windows' own, so Ngó Sen types in
+   them as in any app. Everything drawn answers UI Automation (`ui/access.rs`), so screen readers read a switch
+   as a switch. The window follows the system's light, dark and high-contrast themes while it is open, title bar
+   included; high contrast uses the system's colours only.
+2. **Enamel is the pane and the accent**, whatever accent Windows uses. The page is paper: rows between hairlines, no
+   cards in cards and no shadows. The one primary button of a page is filled.
 3. **Three brand marks.**
-   - The app icon in the title bar (`ngosen.ico`, `ngosen-256.png`, from the Linux icon).
-   - The wordmark "Ngó Sen" at the top of the navigation pane, 26px, with diacritics, never bold.
+   - The app icon (`ngosen.ico`, from the Linux icon).
+   - The name "Ngó Sen" at the top of the navigation pane.
    - Typed text at 17px: the keys-to-result examples, the Gõ thử field, and words and macros in lists.
 
    The Linux window's fourth mark, the typing-mode row, is left out: on Windows the input method
    picks the way to edit for each app, so there is no mode for the user to choose.
 4. **Changes save at once.** No OK or Apply. A change writes `HKCU\Software\NgoSen`, then bumps
    a global TSF compartment so every running copy of the input method reads its settings again.
-   A message over the bottom of the page says "Đã lưu “<setting>”." with Hoàn tác (`saved-*`
-   colours); it leaves after 5 seconds unless the pointer or focus is on it. Ctrl+Z undoes the
-   last change while the window is open, since Tab cannot reach the message in time. After a restore the
-   message stays, with a button to close it.
+   A message over the bottom of the page says "Đã lưu “<setting>”." with Hoàn tác; it leaves after 5 seconds unless
+   the pointer or focus is on it. Ctrl+Z undoes the last change while the window is open, since Tab cannot reach the
+   message in time. After a restore the message stays, with a button to close it.
 5. **One table of settings.** `keys.tsv` lists each setting the window edits, with its type,
    default and values. The window embeds it; a Linux test checks the input method reads the same
    names and defaults.
+6. **Vietnamese text lives in `words.rs`** and the page files, never in `ui/draw.rs`.
 
 ## Layout
 
@@ -79,7 +69,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   Then "Quên hết…", which asks first and has no Undo: it calls the installed input method's DLL
   (`NgoSenForgetLearned`), so the window never writes the learned files itself. Last a closed expander "Học thế nào,
   lưu ở đâu" with what is kept, when and where.
-- Nâng cao: groups that open (`Group`, `GroupRow` in `App.xaml`), "Sửa chữ" open at first; which are open is kept while
+- Nâng cao: groups that open, "Sửa chữ" open at first; which are open is kept while
   the window is.
   - Sửa chữ: "Thêm dấu cho chữ gõ không dấu (Đoán dấu)" (off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
     lần; disabled while not learning), "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), and Phím chốt chữ.
@@ -100,7 +90,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   list. A line says when the switch is off while there are words, or that only guessing uses them while "Tự
   khôi phục từ gõ sai" is off.
 - Gõ nhanh, as on Linux: under the title, in Telex and VNI only, about how many fewer keys the settings take
-  (`KeySavings.cs`, the Linux table). First Gõ tắt (`MacrosPart`, below), then "Bớt phím": "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
+  (`savings.rs`, the Linux table). First Gõ tắt (below), then "Bớt phím": "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
   BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
   and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
   is disabled while it is chosen, with a line that says so.
@@ -167,7 +157,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   learning, many new words make the least learned ones fade. Words kept as typed
   after being put back, and corrections, stay out, as on Linux.
   Everything in the file sits under `windows`, because the Linux editions take any file with a top-level `config`,
-  `macros`, `dictionary` or `learned` for their own. Files of the Linux editions restore too (`LinuxBackup.cs`):
+  `macros`, `dictionary` or `learned` for their own. Files of the Linux editions restore too (`linux_backup.rs`):
   settings are renamed and the macros replace the ones here, unless the file has none to use. The added words join
   the ones here, as that file holds the whole spelling dictionary and a newer one has words this version does not
   know to take out; words from "Your words" turn the switch on, as Linux uses them without one. The message says

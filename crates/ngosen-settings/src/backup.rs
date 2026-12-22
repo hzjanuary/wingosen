@@ -636,7 +636,7 @@ pub mod tests {
 
     #[test]
     fn a_file_the_earlier_window_wrote() {
-        let sample = include_str!("../../../tools/settings-tests/samples/windows-1.4.0.json");
+        let sample = include_str!("../samples/windows-1.4.0.json");
         assert_eq!(read(sample).unwrap().write("1.2.0", "2026-12-20T09:05:07"), file(&mine()));
     }
 

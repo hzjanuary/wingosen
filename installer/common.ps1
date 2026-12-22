@@ -58,7 +58,7 @@ public static extern IntPtr GetCurrentProcess();
 }
 
 # Why this machine or process cannot run the install, or nothing. Checked
-# before anything is changed. The settings window needs .NET Framework 4.8.
+# before anything is changed.
 function Get-UnsupportedReason([switch]$Install) {
     if ((Get-NativeMachine) -eq 'ARM64') {
         return "$AppName does not support Windows on ARM yet: apps built for ARM could not load it."
@@ -67,9 +67,9 @@ function Get-UnsupportedReason([switch]$Install) {
         return 'Run this script with 64-bit PowerShell: 32-bit PowerShell installs to the wrong places.'
     }
     if ($Install) {
-        $ndp = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue
-        if (-not $ndp -or $ndp.Release -lt 528040) {
-            return "$AppName needs .NET Framework 4.8 (Windows 10 version 1903 or later has it): update Windows, then install again."
+        $build = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
+        if ([int]$build -lt 18362) {
+            return "$AppName needs Windows 10 version 1903 or later: update Windows, then install again."
         }
     }
 }
@@ -426,7 +426,7 @@ function Remove-OldFiles {
     }
     # With the copies an interrupted earlier install may have left beside them.
     foreach ($name in $DroppedFiles) {
-        foreach ($file in $name, "$name.new", "$name.old") {
+        foreach ($file in $name, "$name.new", "$name.old", "$name.bak") {
             $path = Join-Path $Dest $file
             if (Test-Path -LiteralPath $path) { [void](Remove-FileOrLater $path) }
         }
@@ -959,10 +959,7 @@ $SettingsExe = 'NgoSen.Settings.exe'
 $TrayExe = 'ngosen-tray.exe'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunValue = 'NgoSen'
-$SettingsFiles = @($SettingsExe, "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
-    'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
-    'System.Runtime.CompilerServices.Unsafe.dll',
-    'WPF-UI-LICENSE.md', 'WPF-UI-ThirdPartyNotices.txt', 'NET-PACKAGES-LICENSE.txt', $TrayExe)
+$SettingsFiles = @($SettingsExe, $TrayExe)
 # The user's own Start menu entry. Looked up when used: an account with no
 # Start menu (SYSTEM) still runs the machine part.
 function Get-ShortcutPath {
@@ -1021,7 +1018,11 @@ function Test-SettingsWindowReady([string]$from) {
 # reading the lists, so lists and table always come from one release.
 $DiacriticsFiles = @('diacritics.names', 'diacritics.timsen')
 # Shipped by earlier releases and no longer: removed on install and uninstall.
-$DroppedFiles = @('diacritics.sayings')
+# All but the first belonged to the settings window when it was a .NET program.
+$DroppedFiles = @('diacritics.sayings', "$SettingsExe.config", 'Wpf.Ui.dll', 'Wpf.Ui.Abstractions.dll',
+    'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
+    'System.Runtime.CompilerServices.Unsafe.dll',
+    'WPF-UI-LICENSE.md', 'WPF-UI-ThirdPartyNotices.txt', 'NET-PACKAGES-LICENSE.txt')
 
 # Every new file is staged first, then the swaps run back to back; an app that
 # opens the files in between fails and tries again at its next activation.
@@ -1091,7 +1092,7 @@ function Remove-DiacriticsFiles {
         if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
     }
     foreach ($name in $DroppedFiles) {
-        foreach ($file in $name, "$name.new", "$name.old") {
+        foreach ($file in $name, "$name.new", "$name.old", "$name.bak") {
             $path = Join-Path $Dest $file
             if ((Test-Path -LiteralPath $path) -and -not (Remove-FileOrLater $path)) { $left++ }
         }

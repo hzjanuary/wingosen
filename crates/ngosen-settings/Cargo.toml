@@ -4,9 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Ngó Sen's settings window on plain Windows calls. Not packaged yet: settings/ (WPF) is what users get"
+description = "Ngó Sen's settings window, on plain Windows calls"
 
 [[bin]]
+# Packaged as NgoSen.Settings.exe, the name the tray, the input method and shortcuts start.
 name = "ngosen-settings"
 path = "src/main.rs"
 

@@ -106,7 +106,7 @@ pub fn plain_vietnamese_listed() -> bool {
 const USER_PROFILE: PCWSTR = w!("Control Panel\\International\\User Profile");
 
 /// Whether a language in the user's list holds Ngo Sen, as InUserList in
-/// settings/Machine.cs; None when the list cannot be read. A removed language
+/// ngosen-settings/src/checks.rs; None when the list cannot be read. A removed language
 /// can leave its key behind, so only those named in the list count.
 pub fn ngosen_listed() -> Option<bool> {
     use windows::Win32::System::Registry::{RRF_RT_ANY, RRF_RT_REG_MULTI_SZ};
