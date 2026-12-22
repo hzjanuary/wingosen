@@ -7,7 +7,7 @@ use wingosen_typing::{INPUT_METHODS, TypingSettings, Word, set_settings};
 
 /// `["Telex"] = ("d", "d", "dd"),` lines from the page's table.
 fn examples() -> Vec<(String, String, String, String)> {
-    let page = include_str!("../../../settings/KeysPage.xaml.cs");
+    let page = include_str!("../../../settings/AdvancedPage.xaml.cs");
     page.lines()
         .filter_map(|l| {
             let l = l.trim();

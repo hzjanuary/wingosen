@@ -3,78 +3,26 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 
 namespace NgoSen.Settings
 {
-    public partial class GuessPage : Page, ISettingsPage
+    /// What was learned from typing, opened from Gõ chữ.
+    public partial class LearnedPage : Page, ISettingsPage
     {
-        bool loading;
-
-        public GuessPage()
+        public LearnedPage()
         {
             InitializeComponent();
             Pages.Attach(this);
-            Reload();
+            Loaded += (_, _) => Back.Focus();
         }
 
-
-        /// Shows the saved values without saving them again.
-        public void Reload()
-        {
-            loading = true;
-            // As the input method reads them: only 1 turns marks on, only 0
-            // turns fixing off.
-            Marks.IsChecked = Store.Get("GuessDiacritics") == "1";
-            Fix.IsChecked = Store.Get("FixTypos") == "1";
-            Learn.IsChecked = Store.Get("LearnDiacritics") != "0";
-            var keep = Store.Get("KeepAfter");
-            Keep.SelectedItem = Keep.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == keep)
-                ?? Keep.Items[1];
-            ShowLearn();
-            loading = false;
-            _ = ReadWords();
-        }
+        public void Reload() => _ = ReadWords();
 
         public void SetNarrow(bool narrow) => Pages.Fit(Body, narrow);
 
-        // Nothing learns while nothing guesses. The count only matters while
-        // Đoán chữ learns.
-        void ShowLearn()
-        {
-            var guessing = Marks.IsChecked == true || Fix.IsChecked == true;
-            Dim(LearnCard, LearnLabel, LearnHelp, guessing);
-            Dim(KeepCard, KeepLabel, KeepHelp, guessing && Learn.IsChecked == true);
-        }
-
-        static void Dim(FrameworkElement card, TextBlock label, TextBlock help, bool on)
-        {
-            card.IsEnabled = on;
-            label.SetResourceReference(TextBlock.ForegroundProperty, on ? "TextFillColorPrimaryBrush" : "TextFillColorDisabledBrush");
-            help.SetResourceReference(TextBlock.ForegroundProperty, on ? "TextFillColorSecondaryBrush" : "TextFillColorDisabledBrush");
-        }
-
-        void OnSwitch(object sender, RoutedEventArgs e)
-        {
-            ShowLearn();
-            if (loading) return;
-            if (sender == Marks) Pages.Save(this, "GuessDiacritics", Marks.IsChecked == true ? "1" : "0", "Thêm dấu cho chữ gõ không dấu");
-            else Pages.Save(this, "FixTypos", Fix.IsChecked == true ? "1" : "0", "Sửa chữ gõ sai");
-        }
-
-        void OnLearn(object sender, RoutedEventArgs e)
-        {
-            ShowLearn();
-            if (!loading) Pages.Save(this, "LearnDiacritics", Learn.IsChecked == true ? "1" : "0", "Học từ chữ bạn gõ");
-        }
-
-        void OnKeep(object sender, SelectionChangedEventArgs e)
-        {
-            if (!loading && Keep.SelectedItem is ComboBoxItem item)
-                Pages.Save(this, "KeepAfter", (string)item.Tag, "Giữ chữ như đã gõ khi trả về");
-        }
+        void OnBack(object sender, RoutedEventArgs e) => MainWindow.GoBack(typeof(TypingPage));
 
         public sealed class WordRow
         {
@@ -118,18 +66,9 @@ namespace NgoSen.Settings
             // while the files were busy, so this is not always the forgotten one.
             var focused = WordList.IsKeyboardFocusWithin ? (Keyboard.FocusedElement as FrameworkElement)?.DataContext as WordRow : null;
             var at = focused == null ? -1 : WordList.Items.IndexOf(focused);
-            ShowWords.IsEnabled = words.Length > 0;
-            if (words.Length == 0) OpenWords(false);
+            WordsPanel.Visibility = words.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             ShowFound();
             if (focused != null) FocusRow(focused.Word, at);
-        }
-
-        void OpenWords(bool open)
-        {
-            WordsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            ShowWords.Content = open ? "Ẩn" : "Xem";
-            AutomationProperties.SetName(ShowWords, open ? "Ẩn chữ mới đã học" : "Xem chữ mới đã học");
-            if (!open) FindWord.Text = "";
         }
 
         void ShowFound()
@@ -139,8 +78,6 @@ namespace NgoSen.Settings
             WordList.ItemsSource = found.Select(w => new WordRow(w)).ToArray();
             NoneFound.Visibility = WordList.Items.Count == 0 && words.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-
-        void OnShowWords(object sender, RoutedEventArgs e) => OpenWords(WordsPanel.Visibility != Visibility.Visible);
 
         void OnFindWord(object sender, TextChangedEventArgs e) => ShowFound();
 
@@ -200,7 +137,7 @@ namespace NgoSen.Settings
                 Title = "Quên những gì Đoán dấu đã học?",
                 Content = new TextBlock
                 {
-                    Text = "Đoán dấu sẽ chỉ đoán theo bảng, như trên máy mới cài. “Chữ của tôi” ở trang Gõ chữ vẫn giữ. Việc này không hoàn tác được.",
+                    Text = "Đoán dấu sẽ chỉ đoán theo bảng, như trên máy mới cài. “Chữ của tôi” ở trang Nâng cao vẫn giữ. Việc này không hoàn tác được.",
                     TextWrapping = TextWrapping.Wrap,
                 },
                 PrimaryButtonText = "Quên hết",

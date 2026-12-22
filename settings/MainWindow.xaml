@@ -30,16 +30,10 @@
                                TargetPageType="{x:Type local:TypingPage}" />
         <ui:NavigationViewItem Content="Gõ nhanh" Icon="{ui:SymbolIcon TopSpeed24}"
                                TargetPageType="{x:Type local:QuickPage}" />
-        <ui:NavigationViewItem Content="Đoán chữ" Icon="{ui:SymbolIcon TextProofingTools24}"
-                               TargetPageType="{x:Type local:GuessPage}" />
-        <ui:NavigationViewItem Content="Gõ tắt" Icon="{ui:SymbolIcon TextExpand24}"
-                               TargetPageType="{x:Type local:MacrosPage}" />
+        <ui:NavigationViewItem Content="Nâng cao" Icon="{ui:SymbolIcon Options24}"
+                               TargetPageType="{x:Type local:AdvancedPage}" />
         <ui:NavigationViewItem Content="Chuyển mã" Icon="{ui:SymbolIcon ArrowSwap24}"
                                TargetPageType="{x:Type local:ConvertPage}" />
-        <ui:NavigationViewItem Content="Phím" Icon="{ui:SymbolIcon KeyboardShift24}"
-                               TargetPageType="{x:Type local:KeysPage}" />
-        <ui:NavigationViewItem Content="Giao diện" Icon="{ui:SymbolIcon PaintBrush24}"
-                               TargetPageType="{x:Type local:LookPage}" />
         <ui:NavigationViewItem Content="Sao lưu" Icon="{ui:SymbolIcon Save24}"
                                TargetPageType="{x:Type local:BackupPage}" />
         <ui:NavigationViewItem Content="Kiểm tra máy" Icon="{ui:SymbolIcon Stethoscope24}"

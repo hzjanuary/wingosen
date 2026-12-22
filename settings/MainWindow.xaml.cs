@@ -73,6 +73,25 @@ namespace NgoSen.Settings
             }
         }
 
+        /// Opens a page of its own from a page of the pane, whose item stays lit.
+        internal static void Open(Type page) => (Application.Current.MainWindow as MainWindow)?.Nav.NavigateWithHierarchy(page);
+
+        static bool cameBack;
+
+        internal static void GoBack(Type page)
+        {
+            cameBack = true;
+            (Application.Current.MainWindow as MainWindow)?.Nav.Navigate(page);
+        }
+
+        /// Once after GoBack: the page puts the focus on the button that led away.
+        internal static bool CameBack()
+        {
+            var was = cameBack;
+            cameBack = false;
+            return was;
+        }
+
         // Below this width the pane folds to its icons and the page margins
         // narrow, so each card keeps its control in view.
         internal const double Narrow = 900;
