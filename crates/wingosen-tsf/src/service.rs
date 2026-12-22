@@ -177,9 +177,10 @@ fn caret_is_at(ctx: &ITfContext, ec: u32, at: &ITfRange) -> bool {
     })
 }
 
-/// The word the caret `sel` is inside and the characters of it before the
-/// caret; None at either end of a word.
-fn read_word_around(sel: &ITfRange, ec: u32) -> Result<Option<(String, usize)>> {
+/// The word the caret `sel` is inside, the characters of it before the
+/// caret and the characters on either side of it; None at either end of a
+/// word.
+fn read_word_around(sel: &ITfRange, ec: u32) -> Result<Option<(String, usize, Option<char>, Option<char>)>> {
     let read = (MAX_WORD_CHARS + 1) * 2;
     let after_text = edit::text_after(sel, ec, read)?;
     let Some(after) = leading_word(&after_text).filter(|w| !w.is_empty()) else { return Ok(None) };
@@ -188,11 +189,12 @@ fn read_word_around(sel: &ITfRange, ec: u32) -> Result<Option<(String, usize)>> 
     // A combining mark next to the word belongs to its letters, which are
     // then not one character each.
     let joins = |c: Option<char>| c.is_some_and(wingosen_typing::joins_word);
-    if joins(before_text[..before_text.len() - before.len()].chars().next_back()) || joins(after_text[after.len()..].chars().next()) {
+    let (prev, next) = (before_text[..before_text.len() - before.len()].chars().next_back(), after_text[after.len()..].chars().next());
+    if joins(prev) || joins(next) {
         return Ok(None);
     }
     let word = format!("{before}{after}");
-    Ok((word.chars().count() <= MAX_WORD_CHARS).then(|| (word, before.chars().count())))
+    Ok((word.chars().count() <= MAX_WORD_CHARS).then(|| (word, before.chars().count(), prev, next)))
 }
 
 /// The run of letters `text` starts with, None when longer than the engine
@@ -2524,7 +2526,10 @@ impl TextService_Impl {
             if !edit::is_empty(&sel, ec)? {
                 return Ok(());
             }
-            let Some((read, caret)) = read_word_around(&sel, ec)? else { return Ok(()) };
+            let Some((read, caret, prev, next)) = read_word_around(&sel, ec)? else { return Ok(()) };
+            if wingosen_typing::digit_beside_digits(ch, prev, next) {
+                return Ok(());
+            }
             let mut word = read.clone();
             {
                 let inner = this.inner.borrow();
@@ -5925,6 +5930,7 @@ impl TextService_Impl {
         if let Some(button) = button {
             button.redraw_icon();
         }
+        self.fit_button();
         config::log("settings: read again");
     }
 
@@ -5934,8 +5940,10 @@ impl TextService_Impl {
     /// stands in, as it does after the user closed the icon. On Windows 10
     /// it is left out wherever the icon is: coming and going with V/E, it moved
     /// the icon, and the window behind the arrow, from under a second click.
+    /// Never there when the user hid the icon.
     fn fit_button(&self) {
-        let wanted = if config::windows_10() { !crate::tray::icon_shown() } else { !config::tray_icon_placed() };
+        let wanted = !config::tray_hidden()
+            && if config::windows_10() { !crate::tray::icon_shown() } else { !config::tray_icon_placed() };
         let (shown, tm) = {
             // Called back while a key holds the state: left to the next focus change.
             let Ok(inner) = self.inner.try_borrow_mut() else { return };

@@ -21,7 +21,7 @@ use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFY_ICON_INFOTIP_FLAGS, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -80,6 +80,9 @@ const MSG_UPDATE: u32 = WM_APP + 3;
 /// From the language watch: Windows' keyboard list changed.
 const MSG_LANGUAGES: u32 = WM_APP + 4;
 const ICON_ID: u32 = 1;
+/// Carries a notice while the user hides the icon: Windows shows none without
+/// an icon.
+const NOTICE_ICON_ID: u32 = 2;
 /// NIN_SELECT with NINF_KEY: Space or Enter on the focused icon.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
@@ -102,6 +105,11 @@ const TIMER_LIST: usize = 10;
 const LIST_SETTLE_MS: u32 = 3000;
 /// 1 once the user was told that Ngo Sen is off the list, until it is back.
 const REMOVAL_TOLD: PCWSTR = w!("KeyboardRemovalTold");
+/// Takes the notice's icon away again.
+const TIMER_NOTICE_ICON: usize = 11;
+/// Longer than Windows keeps a notice on screen unless told otherwise. The
+/// notice goes with its icon, from the notification centre too.
+const NOTICE_ICON_MS: u32 = 30_000;
 const BACK_EVERY_MS: u32 = 30;
 /// How long an app may take to report a switch made here.
 const GIVEN_WAIT: Duration = Duration::from_millis(1500);
@@ -201,6 +209,8 @@ struct App {
     place_tries: u32,
     threads: Threads,
     icons: Option<Icons>,
+    /// TrayIcon=hidden: no icon, everything else goes on.
+    hidden: bool,
     /// What the icon shows: V when true, and the charset its tip names.
     /// None until it is added.
     shown: Option<(bool, &'static str)>,
@@ -350,6 +360,7 @@ pub fn main() {
             place_tries: 0,
             threads: Threads::default(),
             icons: None,
+            hidden: icon_hidden(),
             shown: None,
             removed: sys::ngosen_listed() == Some(false),
             last_app: HWND::default(),
@@ -571,7 +582,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     }
                 }
                 NIN_BALLOONUSERCLICK => {
-                    match with(|app| std::mem::replace(&mut app.balloon, Balloon::None)) {
+                    match with(|app| {
+                        app.end_notice();
+                        std::mem::replace(&mut app.balloon, Balloon::None)
+                    }) {
                         Some(Balloon::Update(v)) => open_release(v),
                         // Right whatever happened since: the page looks again.
                         Some(Balloon::Removed | Balloon::Rival) => open_check(),
@@ -659,6 +673,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         }
                     });
                 }
+                TIMER_NOTICE_ICON => {
+                    with(|app| app.end_notice());
+                }
                 TIMER_LIST => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_LIST);
@@ -676,7 +693,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         MSG_SETTINGS => {
-            with(|app| app.show(true));
+            with(|app| {
+                app.follow_hidden();
+                app.show(true);
+            });
             LRESULT(0)
         }
         MSG_LANGUAGES => {
@@ -704,7 +724,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_DESTROY => {
-            with(|app| app.remove_icon());
+            with(|app| {
+                app.end_notice();
+                app.remove_icon();
+            });
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
@@ -733,7 +756,16 @@ impl App {
         }
     }
 
+    /// The icon, or none when the user hides it.
     fn add_icon(&mut self) {
+        if self.hidden {
+            // DLLs loaded before an upgrade show their own button while this
+            // is not set.
+            let _ = unsafe { SetPropW(self.hwnd, ICON_SHOWN, Some(HANDLE(1 as *mut _))) };
+            sys::log("tray: icon hidden by the user");
+            self.show(true);
+            return;
+        }
         let mut data = self.data();
         data.uFlags = NIF_MESSAGE;
         data.uCallbackMessage = MSG_ICON;
@@ -756,6 +788,60 @@ impl App {
     fn remove_icon(&mut self) {
         let data = self.data();
         unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+            let _ = KillTimer(Some(self.hwnd), TIMER_PLACE);
+        }
+        self.shown = None;
+    }
+
+    /// Follows TrayIcon as soon as it is saved.
+    fn follow_hidden(&mut self) {
+        let hidden = icon_hidden();
+        if hidden == self.hidden {
+            return;
+        }
+        self.hidden = hidden;
+        if hidden {
+            self.remove_icon();
+        } else {
+            self.end_notice();
+        }
+        self.add_icon();
+    }
+
+    /// Shows a notice from the icon, or from one of its own while that is
+    /// hidden.
+    fn notify(&mut self, title: &str, text: &str, flags: NOTIFY_ICON_INFOTIP_FLAGS) -> bool {
+        let mut data = self.data();
+        if self.hidden {
+            self.end_notice();
+            data.uID = NOTICE_ICON_ID;
+            data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+            data.uCallbackMessage = MSG_ICON;
+            data.hIcon = self.icons.as_ref().map(|i| i.v).unwrap_or_default();
+            sys::fill(&mut data.szTip, "Ngó Sen");
+            if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
+                return false;
+            }
+            data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
+                SetTimer(Some(self.hwnd), TIMER_NOTICE_ICON, NOTICE_ICON_MS, None);
+            }
+        }
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = flags;
+        sys::fill(&mut data.szInfoTitle, title);
+        sys::fill(&mut data.szInfo, text);
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
+    }
+
+    /// Takes the notice's own icon away, if there is one.
+    fn end_notice(&mut self) {
+        let mut data = self.data();
+        data.uID = NOTICE_ICON_ID;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_NOTICE_ICON);
             let _ = Shell_NotifyIconW(NIM_DELETE, &data);
         }
     }
@@ -922,6 +1008,9 @@ impl App {
     }
 
     fn set_icon(&mut self, on: bool) {
+        if self.hidden {
+            return;
+        }
         let Some(icons) = &self.icons else { return };
         // The dot on the V says a legacy charset is on; the tip names the
         // same reading of it.
@@ -1160,12 +1249,11 @@ impl App {
             unsafe { SetTimer(Some(self.hwnd), TIMER_LIST, wait, None) };
             return;
         }
-        let mut data = self.data();
-        data.uFlags = NIF_INFO;
-        data.dwInfoFlags = NIIF_WARNING | NIIF_RESPECT_QUIET_TIME;
-        sys::fill(&mut data.szInfoTitle, "Ngó Sen đã bị gỡ khỏi danh sách bàn phím");
-        sys::fill(&mut data.szInfo, "Mục Vietnamese của Windows chứa cả Ngó Sen. Bấm để xem cách thêm lại.");
-        let shown = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool();
+        let shown = self.notify(
+            "Ngó Sen đã bị gỡ khỏi danh sách bàn phím",
+            "Mục Vietnamese của Windows chứa cả Ngó Sen. Bấm để xem cách thêm lại.",
+            NIIF_WARNING | NIIF_RESPECT_QUIET_TIME,
+        );
         sys::log(&format!("tray: told of the removal: {shown}"));
         if shown {
             self.balloon = Balloon::Removed;
@@ -1211,13 +1299,8 @@ impl App {
 
     fn warn_rivals(&mut self, names: &[&'static str], why: Why) -> bool {
         sys::log(&format!("tray: warned about {} ({why:?})", names.join(", ")));
-        let mut data = self.data();
-        data.uFlags = NIF_INFO;
-        data.dwInfoFlags = NIIF_WARNING;
         let (title, text) = rivals::warning(names, why);
-        sys::fill(&mut data.szInfoTitle, &title);
-        sys::fill(&mut data.szInfo, &text);
-        let shown = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool();
+        let shown = self.notify(&title, &text, NIIF_WARNING);
         if shown {
             self.last_warn = Some(Instant::now());
             self.balloon = Balloon::Rival;
@@ -1275,14 +1358,13 @@ impl App {
         if !update_check_on() {
             return;
         }
-        let mut data = self.data();
-        data.uFlags = NIF_INFO;
         // No picture: NIIF_USER would show the tray's current letter, an E
         // while typing English. Held back during presentations and games.
-        data.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME;
-        sys::fill(&mut data.szInfoTitle, &format!("Đã có Ngó Sen {v}"));
-        sys::fill(&mut data.szInfo, "Bấm để xem có gì mới và tải về.");
-        let shown = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool();
+        let shown = self.notify(
+            &format!("Đã có Ngó Sen {v}"),
+            "Bấm để xem có gì mới và tải về.",
+            NIIF_NONE | NIIF_RESPECT_QUIET_TIME,
+        );
         sys::log(&format!("tray: told about {v}: {shown}"));
         if shown {
             // Marked told once Windows shows it (NIN_BALLOONSHOW); the menu
@@ -1290,6 +1372,10 @@ impl App {
             self.balloon = Balloon::Update(v);
         }
     }
+}
+
+fn icon_hidden() -> bool {
+    wingosen_typing::tray_hidden(sys::string(w!("TrayIcon")).as_deref())
 }
 
 /// The version of this program.

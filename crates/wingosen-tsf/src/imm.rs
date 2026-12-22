@@ -10,8 +10,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RIGHT, VK_SHIFT,
 };
+use windows::core::{PCWSTR, w};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GW_OWNER, GetMessageExtraInfo, GetWindow, IsWindowUnicode,
+    GW_OWNER, GetMessageExtraInfo, GetPropW, GetWindow, IsWindowUnicode,
     GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_CLEAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
 };
@@ -373,14 +374,24 @@ pub fn clear_edit_selection(hwnd: HWND) {
     }
 }
 
+/// The property the settings window puts on its one-line fields: they filter
+/// no key and scroll sideways, so words can be restored there as in an editor.
+const FREE_FIELD: PCWSTR = w!("NgoSen.FreeField");
+
+fn is_free_field(hwnd: HWND) -> bool {
+    !unsafe { GetPropW(hwnd, FREE_FIELD) }.is_invalid()
+}
+
 /// Whether an Edit control takes an edit through EM_REPLACESEL as it would
 /// take typing: a multiline editor (Notepad), not read-only, and without a
 /// filter on what is typed (digits only, one case), which EM_REPLACESEL
 /// gets past. Single-line fields are left out: dialogs filter their keys in
-/// code (file names refuse `/`) and may cut text at their width.
+/// code (file names refuse `/`) and may cut text at their width. One that
+/// carries the FREE_FIELD property does neither.
 pub fn edit_takes_rewrites(hwnd: HWND) -> bool {
     let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
-    style & ES_MULTILINE != 0 && style & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE) == 0
+    (style & ES_MULTILINE != 0 || is_free_field(hwnd))
+        && style & (ES_READONLY | ES_NUMBER | ES_UPPERCASE | ES_LOWERCASE) == 0
 }
 
 /// Whether a word end in an Edit control that takes rewrites can also be
@@ -394,7 +405,7 @@ pub fn edit_takes_rewrites(hwnd: HWND) -> bool {
 pub fn edit_takes_back(hwnd: HWND) -> bool {
     let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
     edit_takes_rewrites(hwnd)
-        && style & (ES_AUTOVSCROLL | WS_VSCROLL_BIT) != 0
+        && (style & (ES_AUTOVSCROLL | WS_VSCROLL_BIT) != 0 || is_free_field(hwnd))
         && unsafe { IsWindowUnicode(hwnd) }.as_bool()
 }
 

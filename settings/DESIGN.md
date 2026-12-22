@@ -28,13 +28,13 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 1. **Native first.** WPF UI's controls and theme dictionaries, no restyled combo boxes or text
    boxes. The window follows the system's light, dark and high-contrast themes
    (`SystemThemeWatcher`, accents not updated).
+   Icons are WPF UI's symbols with a code up to U+FFFF (`SymbolRegular`): it draws a longer one as another character.
 2. **Enamel is the accent.** `App.ApplyAccent` sets enamel (enamel-dark in the dark theme) as the
    accent whatever accent Windows uses; high contrast keeps the system's colours.
 3. **Three brand marks.**
    - The app icon in the title bar (`ngosen.ico`, `ngosen-256.png`, from the Linux icon).
    - The wordmark "Ngó Sen" at the top of the navigation pane, 26px, with diacritics, never bold.
-   - Typed text at 17px: the keys-to-result examples under Kiểu gõ and Phím chốt chữ, and the
-     Gõ thử field.
+   - Typed text at 17px: the keys-to-result examples, the Gõ thử field, and words and macros in lists.
 
    The Linux window's fourth mark, the typing-mode row, is left out: on Windows the input method
    picks the way to edit for each app, so there is no mode for the user to choose.
@@ -52,82 +52,85 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   288px. Below 900 wide the pane folds to its icons and the wordmark hides.
-- Pages: Gõ chữ, Gõ nhanh, Đoán chữ, Gõ tắt, Chuyển mã, Phím, Giao diện, Sao lưu, Kiểm tra máy, Giới thiệu.
+- Pages, as on Linux since 1.20: Gõ chữ (what everyone needs, on one screen), Gõ nhanh (fewer keys), Nâng cao
+  (what few people change), then Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu. A long list opens as a page of its own
+  with a back button beside its title, while the pane keeps its parent lit: Chữ đã học from Gõ chữ, Chữ của tôi
+  from Nâng cao. Opening one puts the focus on the back button; going back puts it on the button that led there.
+- Every setting of `keys.tsv` is on one page, checked by a test, but two that Linux left out of its window too:
+  "Gõ nguyên chữ bắt đầu bằng /" (RawWordAfterSlash) and "Viết hoa theo chữ tắt" (CapitalizeMacros, still in the tray
+  menu). A value set before stays in use and in backups. "Cách bỏ dấu" (ModernStyle) stays, unlike on Linux: people
+  used to `hòa` look for it.
 - Page: title, then one card per setting (label, one line of help or an example, the control on
   the right). Gõ thử sits apart below the settings.
 - Gõ chữ: first "Gõ tiếng Việt", set apart from the settings below it: not a saved setting but the
   keyboard in use, so it has no Undo. It always shows what the tray icon shows; the tray program does
   the switching, for the whole session, and tells the window of changes made elsewhere. While that
   program is not running the switch is disabled and its line says how to start it.
-  Then Kiểu gõ, Bảng mã (OutputCharset: Unicode, TCVN3 (ABC), VNI Windows; Unicode by default,
-  the help line says legacy charsets are for documents in old fonts and that consoles always get
-  Unicode; while one is on, the V icon in the tray and language bar carries an orange dot and the
-  tray tip names the charset, as on Linux), Cách bỏ dấu. Then a switch, "Gõ nguyên chữ bắt đầu bằng
-  /" (RawWordAfterSlash, on as on Linux), with `/dd → /dd    ./dd → ./dd` at the typed size.
-  Then "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), with
-  `windows → windows    rose → rose`: off, a word that is not Vietnamese keeps the marks its keys made.
-  Đoán dấu still keeps an English word from its sentence: the core does not tie its guesses to this
-  switch, so the card says so.
-  Then "Chữ của tôi" (EnableDictionary, off as on Linux): a switch, a box to add one word
-  (letters only; Enter adds, Escape clears) and the added words with Xoá. The words, DictionaryWords, are a
-  REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a newer
-  built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
+  Then Kiểu gõ, "Phím đổi Anh / Việt" (told, not set: Windows owns Ctrl+Shift), Gõ thử, "Sửa chữ gõ sai" (FixTypos,
+  off by default) and "Học từ chữ bạn gõ" (LearnDiacritics, on by default) with "Xem chữ đã học". Fixing has no level:
+  on, it fixes at its strongest, words two or three keys off included, as on Linux; its line names where it does not
+  run. Learning is disabled while neither fixing nor Đoán dấu is on, and its line says so; what was learned can still be
+  seen. The switches read as the input method does: only 1 turns fixing or marks on, only 0 turns learning off.
+- Chữ đã học: how many learned words the guessing table lacks, a search box and the words in Vietnamese order, each with
+  "Quên" (`NgoSenLearnedWords`, `NgoSenForgetWord`, off the UI thread). On a page of its own, as the words show what was
+  typed. Counts are not shown: they fade, so they are not how often a word was typed. Forgetting one word asks nothing
+  and has no Undo: typed on, the word is learned again. Focus then goes to the row that took its place. An app opened
+  before an upgrade keeps the old DLL, which can save a word it had just learned once more after it was forgotten.
+  Then "Quên hết…", which asks first and has no Undo: it calls the installed input method's DLL
+  (`NgoSenForgetLearned`), so the window never writes the learned files itself. Last a closed expander "Học thế nào,
+  lưu ở đâu" with what is kept, when and where.
+- Nâng cao: groups that open (`Group`, `GroupRow` in `App.xaml`), "Sửa chữ" open at first; which are open is kept while
+  the window is.
+  - Sửa chữ: "Thêm dấu cho chữ gõ không dấu (Đoán dấu)" (off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
+    lần; disabled while not learning), "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), and Phím chốt chữ.
+    With restoring off, a word that is not Vietnamese keeps the marks its keys made; Đoán dấu still keeps an English word
+    from its sentence, as the core does not tie its guesses to this switch, so the line says so.
+  - Bảng mã và cách bỏ dấu: OutputCharset (Unicode, TCVN3 (ABC), VNI Windows) and ModernStyle. The group's line names
+    both, so a legacy charset left on is seen while the group is closed; the V icon carries an orange dot then, and the
+    tray tip names the charset, as on Linux.
+  - Chữ của tôi (EnableDictionary, off as on Linux): the switch and "Xem và thêm chữ".
+  - Dấu câu: "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as typed in consoles and address bars).
+  - Giao diện: the taskbar icon.
+- Chữ của tôi: a box to add one word (letters only; Enter adds, Escape clears) and the added words with Xoá. The words,
+  DictionaryWords, are a REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a
+  newer built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
   One list does two things, where Linux has two (Custom Dictionary and Your words): a word in it counts as
   Vietnamese, so it keeps its marks, and "Sửa chữ gõ sai" never changes it, nor does Đoán dấu add marks to
   one listed without any. Nothing is written into what was learned, so forgetting all leaves the
   list. A line says when the switch is off while there are words, or that only guessing uses them while "Tự
   khôi phục từ gõ sai" is off.
 - Gõ nhanh, as on Linux: under the title, in Telex and VNI only, about how many fewer keys the settings take
-  (`KeySavings.cs`, the Linux table). "Phím gõ": "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
+  (`KeySavings.cs`, the Linux table). First Gõ tắt (`MacrosPart`, below), then "Bớt phím": "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
   BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
   and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
   is disabled while it is chosen, with a line that says so.
-  "Gõ ngắn": two switches, off as on Linux, "Âm cuối một phím" (ShortFinals, `khoog → không`) and "Phụ âm
+  Two switches, off as on Linux, "Âm cuối một phím" (ShortFinals, `khoog → không`) and "Phụ âm
   đầu một phím" (ShortOnsets, `zi → đi`). Each line says which English words change too, and follows the input
   method. They do something in Telex and VNI only: otherwise they are disabled and a line says what to choose.
-  "Dấu câu và viết hoa": two switches, off as on Linux: "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod,
-  `xong␣␣ → xong. `) and "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as
-  typed in consoles and address bars). Decided from the keys, as on Linux (four Spaces give
-  ". . "); the input method replaces the first character only where it can read it just before
-  the caret, so apps that report no text (LibreOffice, consoles) type the keys as usual.
+  "Hai dấu cách ra dấu chấm" (DoubleSpaceToPeriod, `xong␣␣ → xong. `), off as on Linux. Decided from the keys, as
+  on Linux (four Spaces give ". . "); the input method replaces the first character only where it can read it just
+  before the caret, so apps that report no text (LibreOffice, consoles) type the keys as usual.
   Last switch, off as on Linux: "Tự viết hoa đầu câu và đầu dòng" (AutoCapitalizeAfterPunctuation:
   the first letter after `. ! ?` and a Space, after Enter, or at the start of the text where the
   field shows its text). One switch, as Linux merged its two (ngosen/ngosen#1426); the earlier
   CapitalizeStartOfText at 1 still turns it on, and the window removes that value when the switch
   changes. Capitals are typed only where the input method writes the letter itself (in place or in a
   composition); keys sent as keys, IMM32 windows and consoles keep the letter the app types.
-- Đoán chữ: a switch card for adding marks ("Thêm dấu cho chữ gõ không dấu (Đoán dấu)", off by
-  default), one for fixing mistyped words ("Sửa chữ gõ sai", on by default), each with an example at
-  the typed size. Fixing has no level: on, it fixes at its strongest, words two or three keys off
-  included, as on Linux. A secondary line names where guessing does not run. Then a "Học" heading:
-  "Học từ chữ bạn gõ" (on by default, disabled while both switches above are off; chat abbreviations
-  are not learned, and neither it nor "Quên hết…" changes the ones kept as typed), "Giữ chữ như
-  đã gõ khi trả về" (Một, Hai, Ba lần; disabled while not learning), a card with "Quên hết…", and a
-  closed expander "Học thế nào, lưu ở đâu" with what is kept, when and where. Then Gõ thử. The
-  switches read as the input method does: only 1 turns marks on, only 0 turns fixing or learning
-  off. "Quên hết…" asks first and has no Undo: it calls the installed input method's DLL
-  (`NgoSenForgetLearned`), so the window never writes the learned files itself. Above it, "Chữ mới đã
-  học": how many learned words the guessing table lacks, and "Xem", which opens a search box and the
-  words in Vietnamese order, each with "Quên" (`NgoSenLearnedWords`, `NgoSenForgetWord`, off the UI
-  thread). Closed at first, as the words show what was typed. Counts are not shown: they fade, so they
-  are not how often a word was typed. Forgetting one word asks nothing and has no Undo: typed on, the
-  word is learned again. Focus then goes to the row that took its place. An app opened before an upgrade
-  keeps the old DLL, which can save a word it had just learned once more after it was forgotten.
 - An action that cannot be undone asks first in a dialog: the question as the title, one line on
   what it changes and that it cannot be undone, the action as a red primary button named with the
   same words, and Huỷ. Afterwards a note says it is done, without Undo.
-- Gõ tắt: the two macro switches as cards, then the chat abbreviations: a switch card ("Bung chữ
-  viết tắt khi chat", on by default, two examples at the typed size) and a card with one line
+- Gõ tắt, on Gõ nhanh: the switch, a card to add or edit one macro line (Chữ tắt, Thay bằng, Thêm/Thay/Lưu) with a hint
+  that says why a key is refused, then the table with search, import and export. Abbreviations and texts show at the
+  typed size. Each add, edit, delete or import saves the whole table at once, with Undo. The table scrolls by itself, so
+  a long one leaves the settings below within reach. Then the chat abbreviations: a card with a switch ("Bung chữ
+  viết tắt khi chat", off by default, two examples at the typed size), one line
   naming the abbreviations kept as typed and a "Xem danh sách" button that opens the whole list
   (kept ones first, "Bung lại" on each, "Để nguyên" on the others; the button keeps one width so the
   columns line up). The list is the table the input method is built with, embedded in the window; which
   are kept is read from `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand` each time the page shows, as
   apps change it. Both buttons edit that file the way the input method does (opened alone, written
   in place; keeping appends a line), tell apps to read their settings again, and have no Undo: the
-  other button puts it back. Backspace after an expansion never keeps an abbreviation. Then a card to add
-  or edit one macro line (Chữ tắt, Thay bằng, Thêm/Thay/Lưu) with a hint that says why a key is
-  refused, then the table with search, import and export. Abbreviations and texts show at the
-  typed size. Each add, edit, delete or import saves the whole table at once, with Undo.
+  other button puts it back. Backspace after an expansion never keeps an abbreviation.
 - Chuyển mã: Bảng mã (from, a swap button, to; the core's charsets, TCVN3 (ABC) to Unicode by default),
   Chữ hoa, chữ thường (Giữ nguyên, CHỮ HOA, chữ thường, Hoa đầu câu, Hoa Mỗi Chữ) and a Bỏ dấu switch, the
   Linux ConvertFrom, ConvertTo, ConvertCase and ConvertStripDiacritics. Then one card with Chữ gốc and
@@ -191,22 +194,13 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 
 ## Keyboard
 
-- Tab: navigation item, then the page's controls in order (Gõ chữ: Gõ tiếng Việt, Kiểu gõ, Bảng mã, Cách bỏ dấu,
-  Gõ nguyên chữ bắt đầu bằng /, Tự khôi phục từ gõ sai, Chữ của tôi, Gõ thử;
-  Gõ nhanh: Gõ w ra ư, Gõ [ ] ra ơ ư, Âm cuối một phím, Phụ âm đầu một phím, Hai dấu cách ra dấu chấm,
-  Hai gạch nối ra gạch dài, Tự viết hoa đầu câu và đầu dòng, Gõ thử;
-  Đoán chữ: the two switches, Học từ chữ bạn gõ, Giữ chữ như đã gõ, Quên
-  hết, the expander, Gõ thử;
-  Gõ tắt: the two macro switches, the chat switch, Xem danh sách and each kept abbreviation's
-  Bung lại, Chữ tắt, Thay bằng, the button, search, import, export, then each line's Sửa and
-  Xoá; Chuyển mã: Từ bảng mã, Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
-  Dán, Xoá, Chép kết quả, Phím chuyển mã; Phím: Phím chốt chữ, Phím chuyển Anh/Việt; Giao diện: the taskbar icon; Sao lưu: Kèm chữ đã học, Sao lưu, Khôi phục; Kiểm tra máy: Kiểm
+- Tab: navigation item, then the page's controls from top to bottom, a closed group being one stop (Chuyển mã: Từ bảng mã,
+  Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
+  Dán, Xoá, Chép kết quả, Phím chuyển mã; Sao lưu: Kèm chữ đã học, Sao lưu, Khôi phục; Kiểm tra máy: Kiểm
   tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
   Báo khi có bản mới, Chép thông tin máy, Mở Messenger, Báo lỗi trên GitHub). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
-- Phím chuyển Anh/Việt is a fixed list (Ctrl+Shift, Alt+Z, Ctrl+Space, none), not a key recorder;
-  the line under it names the apps that lose the chosen key.
-- The taskbar icon choice shows the icons themselves; the one-colour letters are drawn in the
+- The taskbar icon choice shows the icons themselves, and "Không hiện" for none; the one-colour letters are drawn in the
   label's text colour, so every theme (high contrast included) keeps them visible.
 
 ## Not here
@@ -229,14 +223,16 @@ While Ngó Sen is off Windows' keyboard list the icon is faded, its tip says so,
 double-click opens the check page (`--check`) instead of switching. A notification says it once per removal,
 kept as KeyboardRemovalTold beside the settings; it does not add Ngó Sen back by itself, as some take it off on purpose.
 
+"Không hiện" (TrayIcon=hidden) leaves out the icon and the input method's own V button; the tray program goes on
+with everything else. A notice then comes from an icon of its own, taken away after 30 seconds or the click.
+
 "Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
 window starts it again, as does the next sign-in. Ngó Sen stays in Windows' keyboard list; chosen from
 there meanwhile, it shows the input method's own V button.
 
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
-has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", named as on the Gõ tắt
-page), "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`, and
+has "Viết hoa theo chữ tắt" (CapitalizeMacros, the Linux "Capitalize Macro", no longer in the window), "Tự viết hoa", the one capital switch, as on Linux, saved through `--menu-toggle Capitals`, and
 "Tự khôi phục từ gõ sai" (AutoNonVnRestore) and "Chữ của tôi" (EnableDictionary). A submenu
 "Bảng mã: <name>" after Kiểu gõ names the charset in use, as a legacy one left on garbles every other
 field, and picks one of the three (`--menu-set OutputCharset`). An app opened before an upgrade keeps the old DLL, which

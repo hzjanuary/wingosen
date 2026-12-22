@@ -126,6 +126,46 @@ $OldRouteSettings = [ordered]@{
     ConsoleProcs = 'alacritty.exe'
 }
 
+# Settings whose default went from on to off in settings version 1. Install
+# writes them out where unset: 1 for users of earlier releases, who keep them
+# on, 0 for others. Never left unset, an app still running an earlier input
+# method reads what the window shows.
+$DefaultOffSettings = @('ChatShorthand', 'FixTypos')
+$SettingsVersion = 1
+# Files in the data folder that only typing fills.
+$LearnedFiles = @('learned-diacritics', 'kept-chat-shorthand')
+
+# A user of an earlier release has the hotkeys every install since Ctrl+Shift
+# moved to Windows saved, or, after an uninstall, values in the settings key
+# or a macro table, or words learned from typing. An empty key or another file
+# in the data folder tells nothing: a running Ngo Sen program can make them.
+# The decision is recorded before the switches are written, so an install
+# stopped halfway decides the same when run again.
+# Run after Move-OldSettings and before this install writes the key.
+function Update-SettingsVersion {
+    $key = Get-Item $SettingsKey -ErrorAction SilentlyContinue
+    $names = if ($key) { @($key.GetValueNames() | Where-Object { $_ }) } else { @() }
+    if ($names -contains 'SettingsVersion' -and [int]$key.GetValue('SettingsVersion') -ge $SettingsVersion) { return }
+    if ($names -contains 'SettingsEarlierUser') {
+        # Decided by an install stopped before it finished: what it wrote
+        # since is no evidence.
+        $had = [int]$key.GetValue('SettingsEarlierUser') -eq 1
+    } else {
+        $had = (Test-Path $SavedHotkeysKey) -or $names.Count -gt 0 -or (Test-Path "$SettingsKey\Macros") -or
+            @($LearnedFiles | ForEach-Object { Get-Item -LiteralPath (Join-Path $DataDir $_) -Force -ErrorAction SilentlyContinue } |
+                Where-Object { $_.Length -gt 0 }).Count -gt 0
+        if (-not $key) { New-Item $SettingsKey -Force | Out-Null }
+        Set-ItemProperty $SettingsKey 'SettingsEarlierUser' ([int]$had) -Type DWord
+    }
+    $key = Get-Item $SettingsKey
+    foreach ($name in $DefaultOffSettings) {
+        # Input methods read these as DWORDs only; any other kind was unset, so on, to earlier ones.
+        $kept = $key.GetValueNames() -contains $name -and $key.GetValueKind($name) -eq 'DWord'
+        if (-not $kept) { Set-ItemProperty $SettingsKey $name ([int][bool]$had) -Type DWord }
+    }
+    Set-ItemProperty $SettingsKey 'SettingsVersion' $SettingsVersion -Type DWord
+}
+
 function Remove-RetiredSettings([switch]$OldRoutes) {
     if (-not (Test-Path $SettingsKey)) { return }
     foreach ($name in $RetiredSettings) {
@@ -451,6 +491,13 @@ function Remove-OldFiles {
         Get-ChildItem $dir -Filter 'ngosen-tsf*.dll' -ErrorAction SilentlyContinue |
             Where-Object { $current -notcontains $_.FullName } |
             ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
+    }
+    # With the copies an interrupted earlier install may have left beside them.
+    foreach ($name in $DroppedFiles) {
+        foreach ($file in $name, "$name.new", "$name.old") {
+            $path = Join-Path $Dest $file
+            if (Test-Path -LiteralPath $path) { [void](Remove-FileOrLater $path) }
+        }
     }
 }
 
@@ -1045,7 +1092,9 @@ function Test-SettingsWindowReady([string]$from) {
 # copied in its place. Copying over it in place would fail.
 # The table goes last: an app checks it still maps the installed table after
 # reading the lists, so lists and table always come from one release.
-$DiacriticsFiles = @('diacritics.names', 'diacritics.sayings', 'diacritics.timsen')
+$DiacriticsFiles = @('diacritics.names', 'diacritics.timsen')
+# Shipped by earlier releases and no longer: removed on install and uninstall.
+$DroppedFiles = @('diacritics.sayings')
 
 # Every new file is staged first, then the swaps run back to back; an app that
 # opens the files in between fails and tries again at its next activation.
@@ -1113,6 +1162,12 @@ function Remove-DiacriticsFiles {
         if (-not (Remove-FileOrLater (Join-Path $Dest "$name.old"))) { $left++ }
         $path = Join-Path $Dest $name
         if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
+    }
+    foreach ($name in $DroppedFiles) {
+        foreach ($file in $name, "$name.new", "$name.old") {
+            $path = Join-Path $Dest $file
+            if ((Test-Path -LiteralPath $path) -and -not (Remove-FileOrLater $path)) { $left++ }
+        }
     }
     $left
 }

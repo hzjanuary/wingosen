@@ -158,7 +158,7 @@ def route_settings():
 
 
 def chat_shorthand():
-    """The ChatShorthand value on the VM: '' when unset (on)."""
+    """The ChatShorthand value on the VM: '' when unset."""
     return u('(Get-ItemProperty HKCU:\\Software\\NgoSen -ea 0).ChatShorthand').strip()
 
 
@@ -208,7 +208,7 @@ def clear_input_method():
 
 # Names the tools check: written as given they would slip past the checks,
 # while the registry matches names without case.
-CHECKED_NAMES = ('GuessDiacritics', 'FixTypos', 'ShortFinals', 'ShortOnsets')
+CHECKED_NAMES = ('GuessDiacritics', 'FixTypos', 'ShortFinals', 'ShortOnsets', 'ChatShorthand')
 
 
 def parse_settings(pairs):

@@ -1,0 +1,421 @@
+//! The macro table (gõ tắt) and its files: Unikey's text file, which Ngó Sen on Linux reads too, one
+//! `key:text` per line under a header Unikey reads; and one `key<TAB>text` per line, which keeps every row.
+//! What a key and a text may be are the input method's own rules.
+
+use std::collections::HashMap;
+use wingosen_typing::{
+    MAX_ENTRIES, MAX_TEXT_CHARS, MAX_WORD_CHARS, parse_table, symbol_key, valid_abbreviation, valid_text,
+};
+
+pub const NAME: &str = "Table";
+pub type Pair = (String, String);
+
+// Unikey reads the version from this line; 1 means UTF-8 text.
+const HEADER: &str = ";DO NOT DELETE THIS LINE*** version=1 ***";
+pub const FILE_NAME: &str = "ngosen-macros.txt";
+/// A full table at its longest lines, with room: a larger file is not a macro table.
+pub const MAX_IMPORT_BYTES: u64 = (MAX_ENTRIES * (4 * (MAX_WORD_CHARS + MAX_TEXT_CHARS) + 3) + 64 * 1024) as u64;
+
+pub fn same_key(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+pub fn find(table: &[Pair], key: &str) -> Option<usize> {
+    table.iter().position(|p| same_key(&p.0, key))
+}
+/// The usable lines, as the input method reads them.
+pub fn from_lines(lines: &[String]) -> Vec<Pair> {
+    parse_table(lines)
+}
+pub fn to_lines(table: &[Pair]) -> Vec<String> {
+    table.iter().map(|(k, t)| format!("{k}\t{t}")).collect()
+}
+
+/// The two fields over the table: what their button does, and the line under them.
+pub struct Edit {
+    pub button: &'static str,
+    pub usable: bool,
+    pub hint: String,
+}
+
+pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edit {
+    const RULE: &str = "Chữ tắt chỉ gồm chữ cái, hoặc gồm ký hiệu trên bàn phím như >=, có thể trộn chữ không dấu và số như g.h. Không dùng dấu cách hay dấu hai chấm, không bắt đầu bằng # hoặc ;.";
+    let other = find(table, key);
+    let replaces = other.filter(|_| editing.is_none_or(|e| !same_key(e, key)));
+    let button = if editing.is_some() {
+        "Lưu"
+    } else if replaces.is_some() {
+        "Thay"
+    } else {
+        "Thêm"
+    };
+    // A full table still takes a change to a line it has.
+    let room = editing.is_some() || other.is_some() || table.len() < MAX_ENTRIES;
+    let long = text.chars().count();
+    let hint = if !key.is_empty() && !valid_abbreviation(key) {
+        RULE.into()
+    } else if text.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
+        "Chữ thay chỉ được một dòng.".into()
+    } else if long > MAX_TEXT_CHARS {
+        format!("Chữ thay dài {long} ký tự, tối đa {MAX_TEXT_CHARS}.")
+    } else if let Some(i) = replaces {
+        format!("“{}” đã có, thay bằng “{}”. Bấm {button} để đổi.", table[i].0, table[i].1)
+    } else if !room {
+        format!("Bảng đã đủ {MAX_ENTRIES} gõ tắt.")
+    } else if symbol_key(key) {
+        "Chữ tắt có ký hiệu đổi khi gõ ở đầu một từ rồi gõ dấu cách. Trong Word, PowerPoint, Excel thì chưa đổi.".into()
+    } else {
+        "Chữ tắt là chữ cái, hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.".into()
+    };
+    Edit { button, usable: valid_abbreviation(key) && valid_text(text) && room, hint }
+}
+
+/// The table with the edited line, and what to say of it. A changed key renames its line; one that
+/// matches another line takes its place.
+pub fn put(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> (Vec<Pair>, String) {
+    let mut next = table.to_vec();
+    let done = match editing {
+        Some(_) => format!("Đã lưu gõ tắt “{key}”."),
+        None if find(table, key).is_some() => format!("Đã thay gõ tắt “{key}”."),
+        None => format!("Đã thêm gõ tắt “{key}”."),
+    };
+    let place = editing.unwrap_or(key);
+    next.retain(|p| !same_key(&p.0, key) || same_key(&p.0, place));
+    let line = (key.to_string(), text.to_string());
+    match find(&next, place) {
+        Some(i) => next[i] = line,
+        None => next.push(line),
+    }
+    (next, done)
+}
+
+/// Which rows a search shows. An exact abbreviation comes first, so a long list never hides it.
+pub fn search(table: &[Pair], wanted: &str) -> Vec<usize> {
+    let wanted = wanted.trim().to_lowercase();
+    let holds = |s: &str| s.to_lowercase().contains(&wanted);
+    let mut found: Vec<usize> = (0..table.len()).filter(|&i| holds(&table[i].0) || holds(&table[i].1)).collect();
+    if !wanted.is_empty() {
+        found.sort_by_key(|&i| !same_key(&table[i].0, &wanted));
+    }
+    found
+}
+
+/// The file's text; None when it is not Unicode, as a file Unikey saved in an older Vietnamese
+/// encoding. Unikey may save UTF-16, which only a byte order mark tells apart.
+pub fn decode(bytes: &[u8]) -> Option<String> {
+    let units = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
+        let (pairs, rest) = bytes.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|p| unit(*p)).collect();
+        String::from_utf16(&units).ok().filter(|_| rest.is_empty())
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => units(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => units(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
+        _ => String::from_utf8(bytes.to_vec()).ok(),
+    }
+}
+
+/// The usable macros of a file, one per key (the later line wins, in the earlier one's place), and the
+/// numbers of the lines that hold none. Blank lines, comments and Unikey's header are neither.
+pub fn parse_file(text: &str) -> (Vec<Pair>, Vec<usize>) {
+    let (mut found, mut skipped) = (Vec::<Pair>::new(), vec![]);
+    let mut at = HashMap::new();
+    // Lines break at CR and LF only: a text may hold U+2028, which the rules then refuse.
+    let text = text.replace("\r\n", "\n");
+    for (i, line) in text.split(['\n', '\r']).enumerate() {
+        // Files joined together keep each one's byte order mark.
+        let line = line.trim_start_matches('\u{feff}');
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with([';', '#']) {
+            continue;
+        }
+        // fcitx5-unikey writes the header without its semicolon.
+        if i == 0 && trimmed.starts_with(HEADER[1..].split(" version").next().unwrap_or("")) {
+            continue;
+        }
+        // No key holds a tab or a colon, so the first of them ends the key. The text stays as written:
+        // spaces in it are the user's.
+        let (key, value) = line.split_once(['\t', ':']).unwrap_or(("", ""));
+        let key = key.trim();
+        if !valid_abbreviation(key) || !valid_text(value) {
+            skipped.push(i + 1);
+            continue;
+        }
+        let pair = (key.to_string(), value.to_string());
+        match at.get(&key.to_lowercase()) {
+            Some(&n) => found[n] = pair,
+            None => {
+                at.insert(key.to_lowercase(), found.len());
+                found.push(pair);
+            }
+        }
+    }
+    (found, skipped)
+}
+
+/// What adding a file's macros to the user's gives.
+#[derive(Default)]
+pub struct Merged {
+    pub table: Vec<Pair>,
+    pub added: usize,
+    /// The file's macros for keys the user has with another text.
+    pub differing: Vec<Pair>,
+    /// Keys left out because the table is full.
+    pub no_room: usize,
+    /// Added keys with symbols.
+    pub symbols: usize,
+}
+
+/// Adds the file's macros to the user's. A key the user already has keeps the user's text.
+pub fn merge(own: &[Pair], found: &[Pair]) -> Merged {
+    let mut m = Merged { table: own.to_vec(), ..Merged::default() };
+    let mut have: HashMap<String, usize> = own.iter().enumerate().map(|(i, p)| (p.0.to_lowercase(), i)).collect();
+    for pair in found {
+        if let Some(&i) = have.get(&pair.0.to_lowercase()) {
+            if m.table[i].1 != pair.1 {
+                m.differing.push(pair.clone());
+            }
+        } else if m.table.len() >= MAX_ENTRIES {
+            m.no_room += 1;
+        } else {
+            have.insert(pair.0.to_lowercase(), m.table.len());
+            m.table.push(pair.clone());
+            m.added += 1;
+            m.symbols += symbol_key(&pair.0) as usize;
+        }
+    }
+    m
+}
+
+/// The user's macros with the file's text for the keys that differed.
+pub fn take_from_file(own: &[Pair], differing: &[Pair]) -> Vec<Pair> {
+    let text = |p: &Pair| find(differing, &p.0).map_or(&p.1, |i| &differing[i].1).clone();
+    own.iter().map(|p| (p.0.clone(), text(p))).collect()
+}
+
+/// What to say of a file that was read: its name, what came of it and the lines it had nothing on.
+pub fn imported(name: &str, m: &Merged, skipped: &[usize]) -> String {
+    let mut said = if m.added > 0 {
+        format!("Đã thêm {} gõ tắt từ “{name}”.", m.added)
+    } else if m.differing.is_empty() && m.no_room == 0 {
+        format!("Không có gì để thêm từ “{name}”: bạn đã có mọi gõ tắt trong tệp.")
+    } else {
+        format!("Không thêm gõ tắt nào từ “{name}”.")
+    };
+    if !m.differing.is_empty() {
+        said += &format!(" Giữ chữ của bạn ở chỗ tệp ghi khác: {}.", some(&keys(&m.differing)));
+    }
+    if m.no_room > 0 {
+        said += &format!(" Bảng đã đủ {MAX_ENTRIES} gõ tắt: {} gõ tắt trong tệp chưa thêm được.", m.no_room);
+    }
+    if !skipped.is_empty() {
+        said += &format!(" Bỏ qua dòng không phải gõ tắt: {}.", some(skipped));
+    }
+    if m.symbols > 0 {
+        said += &format!(" {} gõ tắt có ký hiệu chưa đổi trong Word, PowerPoint, Excel.", m.symbols);
+    }
+    said
+}
+
+pub fn keys(pairs: &[Pair]) -> Vec<&str> {
+    pairs.iter().map(|p| p.0.as_str()).collect()
+}
+
+/// The first few, then how many more there are.
+pub fn some<T: ToString>(items: &[T]) -> String {
+    const NAMED: usize = 5;
+    let shown = items.iter().take(NAMED).map(T::to_string).collect::<Vec<_>>().join(", ");
+    if items.len() > NAMED { format!("{shown} và {} chỗ nữa", items.len() - NAMED) } else { shown }
+}
+
+// Unikey's reader (unikey/keycons.h and mactab.cpp, as fcitx5-unikey ships it) cuts a key to 15 bytes
+// and reads a line of 1039 bytes with its line break, the rest as a row of its own.
+pub const UNIKEY_MAX_KEY: usize = 15;
+const UNIKEY_MAX_LINE: usize = 1024 + 16 - 1;
+// Unikey for Windows holds 8192 rows and 512 KB of keys and texts as 4-byte characters, each ended by a
+// zero (said of 4.6 RC2, not checked here); past them it drops rows.
+const UNIKEY_MAX_ROWS: usize = 8192;
+const UNIKEY_MEMORY: usize = 512 * 1024;
+
+/// The rows Unikey reads as they are, in order. A longer line or key could make a macro the user never
+/// had, and its decoder drops characters beyond the Basic Multilingual Plane (emoji).
+pub fn unikey_rows(table: &[Pair]) -> Vec<&Pair> {
+    let mut memory = 0;
+    let mut kept = vec![];
+    for p in table {
+        let fits = p.0.len() <= UNIKEY_MAX_KEY
+            && p.0.len() + 1 + p.1.len() + 2 <= UNIKEY_MAX_LINE
+            && !p.0.chars().chain(p.1.chars()).any(|c| c > '\u{ffff}');
+        let size = 4 * (p.0.chars().count() + 1 + p.1.chars().count() + 1);
+        if fits && kept.len() < UNIKEY_MAX_ROWS && memory + size <= UNIKEY_MEMORY {
+            memory += size;
+            kept.push(p);
+        }
+    }
+    kept
+}
+
+/// The file Unikey reads, in UTF-8 as the header says.
+pub fn unikey_file(table: &[Pair]) -> String {
+    let rows: String = unikey_rows(table).iter().map(|(k, t)| format!("{k}:{t}\r\n")).collect();
+    format!("{HEADER}\r\n{rows}")
+}
+
+/// A copy that keeps every row.
+pub fn tabs_file(table: &[Pair]) -> String {
+    table.iter().map(|(k, t)| format!("{k}\t{t}\r\n")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Vec<Pair> {
+        parse_file(text).0
+    }
+    #[test]
+    fn the_longest_table_can_be_read_back() {
+        let letters = ['ẩ', 'ẫ', 'ậ', 'ẳ', 'ẵ', 'ặ', 'ể', 'ễ', 'ệ', 'ổ'];
+        let key = |n: usize| -> String {
+            (0..MAX_WORD_CHARS as u32).map(|i| letters[n / 10usize.pow(i.min(3)) % 10]).collect()
+        };
+        let table: Vec<Pair> = (0..MAX_ENTRIES).map(|n| (key(n), "😀".repeat(MAX_TEXT_CHARS))).collect();
+        let file = tabs_file(&table);
+        assert!(file.len() > 4 * 1024 * 1024 && file.len() as u64 <= MAX_IMPORT_BYTES);
+        assert_eq!(parse(&file), table);
+    }
+
+    fn pairs(list: &[Pair]) -> String {
+        list.iter().map(|p| format!("{}={}", p.0, p.1)).collect::<Vec<_>>().join("|")
+    }
+    fn table(list: &[(&str, &str)]) -> Vec<Pair> {
+        list.iter().map(|p| (p.0.to_string(), p.1.to_string())).collect()
+    }
+    fn letters(mut n: usize) -> String {
+        let mut s = String::new();
+        loop {
+            s.push((b'a' + (n % 26) as u8) as char);
+            n /= 26;
+            if n == 0 {
+                return s;
+            }
+        }
+    }
+    fn unikey(rows: &str) -> String {
+        format!("{HEADER}\r\n{rows}")
+    }
+
+    #[test]
+    fn a_file_is_read_in_its_encoding_or_refused() {
+        let text = unikey("hn:Hà Nội\r\n");
+        let utf16 = |bom: &[u8], unit: fn(u16) -> [u8; 2]| {
+            [bom, &text.encode_utf16().flat_map(unit).collect::<Vec<_>>()].concat()
+        };
+        assert_eq!(decode(&utf16(&[0xFF, 0xFE], u16::to_le_bytes)).as_deref(), Some(&*text));
+        assert_eq!(decode(&utf16(&[0xFE, 0xFF], u16::to_be_bytes)).as_deref(), Some(&*text));
+        assert_eq!(decode(&[&[0xEF, 0xBB, 0xBF], text.as_bytes()].concat()).as_deref(), Some(&*text));
+        assert_eq!(decode(text.as_bytes()).as_deref(), Some(&*text));
+        // TCVN3 "Hµ Néi" bytes are not UTF-8; neither is UTF-16 without its mark, nor half a unit.
+        assert_eq!(decode(&[0x68, 0x6E, 0x3A, 0x48, 0xB5, 0x20, 0x4E, 0xE9, 0x69]), None);
+        assert_eq!(decode(&utf16(&[], u16::to_le_bytes)), None);
+        assert_eq!(decode(&[0xFF, 0xFE, 0x61]), None);
+    }
+
+    #[test]
+    fn lines_that_hold_no_macro_are_counted() {
+        let (found, skipped) =
+            parse_file(&unikey("hn:Hà Nội\r\n; note\n# note\n\nbad line\nkg:\nđ.t:điện thoại\n>=:≥\ng.h:GitHub\n"));
+        assert_eq!(pairs(&found), "hn=Hà Nội|>==≥|g.h=GitHub");
+        assert_eq!(skipped, [6, 7, 8]);
+        assert_eq!(parse_file("k:a\tb\n"), (vec![], vec![1]));
+        assert_eq!(pairs(&parse("warn\tDO NOT DELETE THIS LINE\n")), "warn=DO NOT DELETE THIS LINE");
+        assert_eq!(pairs(&parse("DO NOT DELETE THIS LINE*** version=1 ***\nhn:Hà Nội\n")), "hn=Hà Nội");
+    }
+
+    #[test]
+    fn rows_are_cut_at_the_first_tab_or_colon() {
+        assert_eq!(pairs(&parse("vn\tViệt Nam\n\u{feff}hn\tHà Nội\n")), "vn=Việt Nam|hn=Hà Nội");
+        assert_eq!(pairs(&parse("a||b:Example\n")), "a||b=Example");
+        assert_eq!(pairs(&parse("url\thttps://a.vn\n")), "url=https://a.vn");
+        assert_eq!(pairs(&parse("k:a b:c\n")), "k=a b:c");
+        assert_eq!(pairs(&parse(" vn :  Việt Nam \n")), "vn=  Việt Nam ");
+        assert_eq!(pairs(&parse("vn:a\nhn:b\nVN:c\n")), "VN=c|hn=b");
+    }
+
+    #[test]
+    fn a_file_adds_to_the_users_table() {
+        let own = table(&[("vn", "Việt Nam"), ("hn", "Hà Nội")]);
+        let m = merge(&own, &parse("VN:Viet Nam\nhn:Hà Nội\nsg:Sài Gòn\n"));
+        assert_eq!((m.added, pairs(&m.table).as_str()), (1, "vn=Việt Nam|hn=Hà Nội|sg=Sài Gòn"));
+        assert_eq!(pairs(&m.differing), "VN=Viet Nam");
+        assert_eq!(pairs(&take_from_file(&m.table, &m.differing)), "vn=Viet Nam|hn=Hà Nội|sg=Sài Gòn");
+        assert_eq!(
+            imported("a.txt", &m, &[3, 4, 5, 6, 7, 8]),
+            "Đã thêm 1 gõ tắt từ “a.txt”. Giữ chữ của bạn ở chỗ tệp ghi khác: VN. Bỏ qua dòng không phải gõ tắt: 3, 4, 5, 6, 7 và 1 chỗ nữa."
+        );
+        assert!(imported("a.txt", &merge(&own, &own), &[]).contains("bạn đã có mọi gõ tắt"));
+        assert_eq!(merge(&own, &parse("g.h:GitHub\nvn:x\n")).symbols, 1);
+
+        let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".into())).collect();
+        let over = merge(&full, &parse("vn:a\nhn:b\nka:y\n"));
+        assert_eq!((over.added, over.no_room, over.differing.len()), (0, 2, 1));
+        let many: String = (0..40000).map(|i| format!("k{}:x\n", letters(i))).collect();
+        assert_eq!(parse(&many).len(), 40000);
+        assert_eq!(merge(&full, &parse(&many)).no_room, 40000 - MAX_ENTRIES);
+    }
+
+    #[test]
+    fn a_saved_file_reads_back() {
+        let all = table(&[
+            ("vn", "Việt Nam"),
+            ("g.h", "GitHub"),
+            ("url", "https://a.vn"),
+            (">=", "≥"),
+            ("sp", " hai  khoảng "),
+            ("emo", "😀"),
+        ]);
+        assert_eq!(pairs(&parse(&tabs_file(&all))), pairs(&all));
+        assert!(unikey_file(&all).starts_with(&unikey("vn:Việt Nam\r\n")));
+        assert_eq!(pairs(&parse(&unikey_file(&all))), pairs(&all[..5]), "the emoji row is left out");
+        let heavy: Vec<Pair> = (0..300).map(|i| (format!("k{}", letters(i)), "a".repeat(500))).collect();
+        assert_eq!(unikey_rows(&heavy).len(), 259);
+        // Left out, a long key cannot shadow the short one it starts with, nor a long row become two.
+        let long = table(&[
+            (&"a".repeat(15), "short"),
+            (&"a".repeat(16), "x"),
+            ("đđđđđđđđ", "y"),
+            ("x", &("ệ".repeat(345) + "vn:oops")),
+        ]);
+        assert_eq!(pairs(&parse(&unikey_file(&long))), "aaaaaaaaaaaaaaa=short");
+    }
+
+    #[test]
+    fn the_fields_say_what_their_button_does() {
+        let own = table(&[("vn", "Việt Nam"), ("hn", "Hà Nội")]);
+        let long = "x".repeat(501);
+        let e = |editing, key, text| edit(&own, editing, key, text);
+        assert!(!e(None, "", "").usable);
+        assert_eq!((e(None, "sg", "Sài Gòn").button, e(None, "sg", "Sài Gòn").usable), ("Thêm", true));
+        assert_eq!((e(None, "VN", "x").button, e(None, "VN", "x").hint.contains("“vn” đã có")), ("Thay", true));
+        assert_eq!((e(Some("vn"), "vn", "x").button, e(Some("vn"), "vn", "x").hint.contains("đã có")), ("Lưu", false));
+        assert!(e(Some("vn"), "hn", "x").hint.contains("Bấm Lưu"));
+        assert!(e(None, "h2o", "x").hint.starts_with("Chữ tắt chỉ gồm") && !e(None, "h2o", "x").usable);
+        assert!(e(None, "a", &long).hint.contains("501"));
+        assert!(e(None, ">=", "≥").hint.contains("ký hiệu đổi khi gõ"));
+        let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".into())).collect();
+        assert!(!edit(&full, None, "vn", "x").usable && edit(&full, None, "ka", "y").usable);
+
+        assert_eq!(pairs(&put(&own, None, "VN", "x").0), "VN=x|hn=Hà Nội");
+        assert_eq!(pairs(&put(&own, Some("vn"), "sg", "x").0), "sg=x|hn=Hà Nội");
+        assert_eq!(pairs(&put(&own, Some("vn"), "HN", "x").0), "HN=x");
+        assert_eq!(put(&own, None, "VN", "x").1, "Đã thay gõ tắt “VN”.");
+    }
+
+    #[test]
+    fn an_exact_abbreviation_is_found_first() {
+        let own = table(&[("vnm", "Vinamilk"), ("vn", "Việt Nam"), ("hn", "Hà Nội")]);
+        assert_eq!(search(&own, " VN "), [1, 0]);
+        assert_eq!(search(&own, "hà"), [2]);
+        assert_eq!(search(&own, ""), [0, 1, 2]);
+    }
+}

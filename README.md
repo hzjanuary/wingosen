@@ -59,12 +59,12 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
   - `Space` và các dấu câu không tạo dấu sẽ trả lại từ tiếng Anh bị nhảy dấu (`issue`, không thành `isue`). Trong terminal, `Enter` cũng làm vậy (`less`, không thành `les`), không bung gõ tắt hay chữ viết tắt.
   - Ở nơi `Backspace` lấy lại được chữ (không phải terminal hay Zalo chẳng hạn), `Space` còn bỏ phím thừa (`dduowjcd` → `được `) và tách từ dính (`coongty` → `công ty `). Bấm `Backspace` ngay sau phím `Space` đó để trả lại từ như trước khi bấm (`đượcd`, `côngty`).
 - **Đoán chữ:**
-  - *Sửa chữ gõ sai* (bật sẵn): sửa chữ gõ trượt phím (`xem phmi` → `xem phim`); với Telex sửa được cả chữ trượt hai, ba phím (`rhyws` → `thứ`).
+  - *Sửa chữ gõ sai* (mặc định tắt): sửa chữ gõ trượt phím (`xem phmi` → `xem phim`); với Telex sửa được cả chữ trượt hai, ba phím (`rhyws` → `thứ`).
   - *Đoán dấu* (tắt sẵn): thêm dấu cho chữ gõ không dấu (`toi di hoc` → `toi đi học`). Vì nó đổi cả chữ bạn cố ý gõ không dấu (như `mac`), tính năng này để tắt sẵn.
   - Bấm `Backspace` ngay sau dấu cách để trả lại chữ như đã gõ. Ngó Sen học từ chữ có dấu bạn gõ để đoán đúng hơn; dữ liệu lưu ở `%LOCALAPPDATA%\NgoSen\learned-diacritics`, chỉ trên máy này, không gửi đi đâu.
   - Chưa chạy trong Word, PowerPoint, terminal (cả terminal trong VS Code), Zalo, app Java và vài app khác.
 - **Gõ tắt (macro):** gõ chữ tắt kèm `Space` hoặc dấu câu để bung thành cả cụm, mặc định theo kiểu viết hoa/thường của chữ tắt. `Enter` cũng bung gõ tắt ở nơi sửa tại chỗ hoặc dùng composition (Notepad, trình duyệt, app Electron), nhưng không bung trong terminal, Notepad++ hay các app được sửa qua cửa sổ của chúng. *Gõ tắt không chạy trong ô tìm kiếm của Start và các app chạy cách ly (app-container), vì chúng không đọc được bảng gõ tắt.*
-- **Chữ viết tắt khi chat (bật sẵn):** các chữ quen thuộc như `ko` → `không`, `dc` → `được` tự bung khi bấm `Space`, `Enter` hoặc dấu kết câu, chỉ ở nơi `Backspace` lấy lại được chữ (không phải terminal hay Zalo chẳng hạn).
+- **Chữ viết tắt khi chat (mặc định tắt):** các chữ quen thuộc như `ko` → `không`, `dc` → `được` tự bung khi bấm `Space`, `Enter` hoặc dấu kết câu, chỉ ở nơi `Backspace` lấy lại được chữ (không phải terminal hay Zalo chẳng hạn).
   - Giữ nguyên trong các chuỗi như `ae@x`, `ko_x`, hoặc khi bấm `Shift+Space`.
   - Bấm `Backspace` ngay sau phím `Space` vừa bung để trả lại chữ viết tắt; sau `Enter` hay dấu câu thì chỉ xoá phím đó.
   - Chữ nào muốn luôn giữ nguyên thì chọn trong danh sách ở cửa sổ cài đặt (lưu tại `%LOCALAPPDATA%\NgoSen\kept-chat-shorthand`). Nếu trùng với một gõ tắt, gõ tắt được ưu tiên.
@@ -97,13 +97,10 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 
 Mở **"Ngó Sen"** từ Start menu, hoặc nhấp chuột phải vào biểu tượng cạnh đồng hồ và chọn **"Cài đặt…"**. Thay đổi được lưu và áp dụng ngay cho các app đang chạy.
 
-- **Gõ chữ:** kiểu gõ, bảng mã, vị trí dấu thanh, giữ nguyên từ bắt đầu bằng `/`, tự khôi phục từ gõ sai và Chữ của tôi, kèm ô gõ thử.
-- **Gõ nhanh:** chỗ `w` gõ `ư` và `[ ]` gõ `ơ ư`; gõ ngắn cho Telex và VNI: một phím cho âm cuối (`khoog` → `không`) và cho phụ âm đầu (`zi` → `đi`); hai lần `Space` thành `. `, `--` thành `—`, tự viết hoa đầu câu và đầu dòng. Gõ ngắn và ba mục cuối tắt sẵn, giống trên Linux.
-- **Đoán chữ:** bật/tắt Đoán dấu, Sửa chữ gõ sai và việc học; số lần trả lại trước khi giữ nguyên một chữ như đã gõ; nút **Quên hết** để xoá những gì đã học.
-- **Gõ tắt:** bật/tắt gõ tắt, kiểu viết hoa, bật/tắt chữ viết tắt khi chat kèm danh sách chữ giữ nguyên, và bảng gõ tắt có tìm kiếm, nhập và xuất tệp.
+- **Gõ chữ:** bật/tắt gõ tiếng Việt, kiểu gõ, phím đổi Anh/Việt, ô gõ thử, Sửa chữ gõ sai và việc học; trang **Chữ đã học** để xem, quên từng chữ hoặc **Quên hết**.
+- **Gõ nhanh:** bật/tắt gõ tắt, bảng gõ tắt có tìm kiếm, nhập và xuất tệp; chữ viết tắt khi chat kèm danh sách chữ giữ nguyên; chỗ `w` gõ `ư` và `[ ]` gõ `ơ ư`; gõ ngắn cho Telex và VNI: một phím cho âm cuối (`khoog` → `không`) và cho phụ âm đầu (`zi` → `đi`); hai lần `Space` thành `. `, tự viết hoa đầu câu và đầu dòng. Gõ ngắn và hai mục cuối tắt sẵn, giống trên Linux.
+- **Nâng cao:** Đoán dấu, số lần trả lại trước khi giữ nguyên một chữ như đã gõ, tự khôi phục từ gõ sai, phím chốt chữ, bảng mã, cách bỏ dấu, Chữ của tôi, `--` thành `—`, biểu tượng có màu, chữ `V` / `E` đơn giản cạnh đồng hồ, hoặc không hiện.
 - **Chuyển mã:** đổi đoạn chữ dán vào giữa các bảng mã tiếng Việt (`TCVN3`, `VNI Windows`, `VISCII`… sang `Unicode` hoặc ngược lại), đổi chữ hoa/thường, bỏ dấu rồi sao chép kết quả. Phím tắt `Ctrl+Shift+F9` hoặc `Ctrl+Alt+F9` (tắt sẵn) đổi thẳng đoạn chữ đang chọn trong app: trong Word đổi từng chữ cái một để giữ định dạng của từng chữ; ở nơi khác đổi qua clipboard rồi trả lại clipboard.
-- **Phím:** phím chốt chữ và cách đổi Anh/Việt.
-- **Giao diện:** biểu tượng có màu hoặc chữ `V` / `E` đơn giản cạnh đồng hồ.
 - **Sao lưu:** lưu mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên ra một tệp, có thể kèm chữ đã học, rồi khôi phục trên máy này hoặc máy khác. Khôi phục thay cho những gì đang dùng và hoàn tác được. Nhận cả tệp sao lưu của Ngó Sen trên Linux.
 - **Kiểm tra máy:** kiểm tra những gì trình cài đặt đã thiết lập, cảnh báo khi còn bàn phím tiếng Việt khác hoặc có bộ gõ khác chạy nền ghi đè phím (UniKey, EVKey, OpenKey, GoTiengViet), bật/tắt ghi nhật ký (`Log`) và sao chép báo cáo.
 - **Giới thiệu:** phiên bản, trang web, nơi báo lỗi và ghi công. Công tắc **Báo khi có bản mới** bật sẵn để chương trình nền nhỏ giữ biểu tượng `V` / `E` hỏi GitHub tối đa một lần mỗi ngày (GitHub chỉ thấy địa chỉ IP như khi mở trang bằng trình duyệt và không nhận chữ đã gõ). Khi có bản mới, biểu tượng báo một lần cho mỗi bản (nhấp vào thông báo để mở trang tải bản đó), menu chuột phải có **"Đã có bản \<version>, tải về…"** ở đầu và trang này hiện **"Đã có Ngó Sen \<version>"** cùng nút **Tải về** để bạn tự tải và cài.

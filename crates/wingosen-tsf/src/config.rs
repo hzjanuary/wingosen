@@ -520,7 +520,7 @@ pub fn load_macros() {
     let lines = if on { macro_lines() } else { Vec::new() };
     log(&format!("macros: {}, {} lines", if on { "on" } else { "off" }, lines.len()));
     wingosen_typing::set_macros(on, capitalize, lines);
-    let chat = wingosen_typing::chat_shorthand_on(dword_value(&w!("ChatShorthand")));
+    let chat = wingosen_typing::chat_shorthand_on(default_was_on(&w!("ChatShorthand")));
     let file = if chat { kept_shorthand_file() } else { None };
     log(&format!("chat shorthand: {}, kept keys {}", if chat { "on" } else { "off" }, if file.is_some() { "from file" } else { "none" }));
     wingosen_typing::set_chat_shorthand(chat, file.as_deref());
@@ -579,17 +579,30 @@ fn multi_sz(key: windows_core::PCWSTR, value: windows_core::PCWSTR) -> Vec<Strin
 }
 
 /// What Đoán dấu does: GuessDiacritics adds marks to words typed without
-/// them (off when unset), FixTypos fixes mistyped words (on when unset). The
+/// them (off when unset), FixTypos fixes mistyped words (off when unset). The
 /// names and defaults are the Linux addon's. The earlier GuessMarks and
 /// GuessFixStrength are not read.
 pub fn guess_options() -> wingosen_typing::GuessOptions {
-    wingosen_typing::guess_options(dword_value(&w!("GuessDiacritics")), dword_value(&w!("FixTypos")))
+    wingosen_typing::guess_options(dword_value(&w!("GuessDiacritics")), default_was_on(&w!("FixTypos")))
+}
+
+/// A switch that was on by default before settings version 1. Install
+/// writes 1 for an earlier user it finds the switch unset for, and marks the
+/// account with SettingsVersion. Another account on the computer is marked
+/// only when it installs too: until then, unset still means on there.
+fn default_was_on(name: &windows_core::PCWSTR) -> Option<u32> {
+    dword_value(name).or_else(|| dword_value(&w!("SettingsVersion")).is_none().then_some(1))
 }
 
 /// TrayIcon=letters shows a plain V in the taskbar instead of the colour
 /// logo.
 pub fn tray_letters() -> bool {
     wingosen_typing::tray_letters(string_value(&w!("TrayIcon")).as_deref())
+}
+
+/// TrayIcon=hidden: neither the background program's icon nor the V button.
+pub fn tray_hidden() -> bool {
+    wingosen_typing::tray_hidden(string_value(&w!("TrayIcon")).as_deref())
 }
 
 /// Where Đoán dấu keeps what it learned, as Linux names it. Packaged apps
