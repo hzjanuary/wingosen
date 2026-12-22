@@ -233,17 +233,20 @@ pub fn windows10() -> bool {
         .is_some_and(|b| b < 22000)
 }
 
-/// Moves a finished file over `to`. One already there keeps who may read it.
+/// Moves a finished file over `to`. One already there keeps who may read it. When this fails with `to`
+/// gone, `from` is all that is left.
 pub fn put_in_place(from: &Path, to: &Path) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
     if !to.exists() {
         return std::fs::rename(from, to);
     }
-    let (from, to) = (wide_path(from), wide_path(to));
-    match unsafe { ReplaceFileW(to.as_ptr(), from.as_ptr(), null(), 0, null(), null()) } {
-        0 => Err(std::io::Error::last_os_error()),
-        _ => Ok(()),
+    let (new, old) = (wide_path(from), wide_path(to));
+    if unsafe { ReplaceFileW(old.as_ptr(), new.as_ptr(), null(), 0, null(), null()) } != 0 {
+        return Ok(());
     }
+    let error = std::io::Error::last_os_error();
+    // It can stop between taking the old file away and naming the new one.
+    if to.exists() { Err(error) } else { std::fs::rename(from, to) }
 }
 
 fn wide_path(path: &Path) -> Vec<u16> {

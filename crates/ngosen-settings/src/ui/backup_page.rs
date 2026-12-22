@@ -91,8 +91,11 @@ fn write(hwnd: HWND, path: &Path, made: &str, learned: Option<String>) {
     let mut part = path.as_os_str().to_owned();
     part.push(format!(".{}.part", std::process::id()));
     let part = PathBuf::from(part);
+    let replaces = path.exists();
     if std::fs::write(&part, text).and_then(|()| sys::put_in_place(&part, path)).is_err() {
-        let _ = std::fs::remove_file(&part);
+        if path.exists() || !replaces {
+            let _ = std::fs::remove_file(&part);
+        }
         return macros_page::tell(hwnd, "Không ghi được tệp này. Thử lưu vào thư mục khác.");
     }
     message(hwnd, &format!("Đã sao lưu ra “{}”{more}.", macros_page::file_name(path)), false);
