@@ -74,7 +74,8 @@
           <ui:Button Grid.Column="1" Content="Dùng chữ của tệp" Click="OnTakeFromFile" />
         </Grid>
         <TextBlock x:Name="Empty" Margin="0,8" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-        <ItemsControl x:Name="List" Style="{StaticResource WordList}" Margin="0" PreviewMouseWheel="OnListWheel" AutomationProperties.Name="Bảng gõ tắt">
+        <!-- By pixels: one long text can be taller than the list. -->
+        <ItemsControl x:Name="List" Style="{StaticResource WordList}" Margin="0" VirtualizingPanel.ScrollUnit="Pixel" PreviewMouseWheel="OnListWheel" AutomationProperties.Name="Bảng gõ tắt">
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" Padding="0,6">

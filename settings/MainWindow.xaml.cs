@@ -80,8 +80,10 @@ namespace NgoSen.Settings
 
         internal static void GoBack(Type page)
         {
+            if (Application.Current.MainWindow is not MainWindow w) return;
             cameBack = true;
-            (Application.Current.MainWindow as MainWindow)?.Nav.Navigate(page);
+            // By the history, so the mouse's Back button does not open the page left again.
+            if (!w.Nav.GoBack()) w.Nav.Navigate(page);
         }
 
         /// Once after GoBack: the page puts the focus on the button that led away.
