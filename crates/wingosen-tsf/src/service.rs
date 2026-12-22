@@ -5647,6 +5647,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyUp", || {
+            if w.0 == VK_BACK.0 as usize {
+                self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
+            }
             self.tap_up(pic.as_ref(), w.0);
             Ok(false.into())
         })
@@ -5654,6 +5657,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnKeyUp", || {
+            if w.0 == VK_BACK.0 as usize {
+                self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
+            }
             self.tap_up(pic.as_ref(), w.0);
             Ok(false.into())
         })
