@@ -64,18 +64,7 @@ namespace NgoSen.Settings
                 Removable = c.Removable,
                 CanRemove = !removing,
             }).ToList();
-            var failed = checks.Count(c => !c.Ok);
-            Summary.Text = failed == 0 ? "Mọi thứ đã sẵn sàng" : $"Có {failed} việc cần sửa";
-            var byInstaller = checks.Count(c => !c.Ok && c.InstallerFixes);
-            SummaryHelp.Text = failed == 0
-                ? "Bộ cài đã làm đủ các việc dưới đây."
-                : byInstaller == failed
-                    ? "Chạy lại bộ cài Ngó Sen (install.cmd) để sửa, rồi bấm Kiểm tra lại."
-                    : failed == 1 && checks.Any(c => c.Removable.Count > 0)
-                        ? "Bấm Gỡ giúp tôi ở dòng bị lỗi."
-                    : byInstaller == 0
-                        ? "Làm theo hướng dẫn ở dòng bị lỗi, rồi bấm Kiểm tra lại."
-                        : "Làm theo hướng dẫn ở dòng có hướng dẫn riêng, chạy lại bộ cài Ngó Sen (install.cmd) cho các dòng còn lại, rồi bấm Kiểm tra lại.";
+            (Summary.Text, SummaryHelp.Text) = Check.Summary(checks);
         }
 
         void ShowFolder()
