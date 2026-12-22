@@ -180,10 +180,14 @@ def main():
         old_dll = version is None or int(version.group(1)) < 1
         if (set(left) != measured) if old_dll else not set(left) <= measured:
             ap.error(f'--cases {a.cases} runs on the installed routes only; the VM has {left}')
-    if a.cases in ('shorthand', 'enter') and ime.chat_shorthand() not in ('', '1'):
-        # Their cases expand chat abbreviations: switched off, a working
-        # build would fail them.
-        ap.error(f'--cases {a.cases} needs ChatShorthand unset or 1 on the VM')
+    given = ime.parse_settings(a.set)
+    # As the service reads it: a DWORD only, --set else the VM's value.
+    chat = (str(given['ChatShorthand']), 'DWord' if isinstance(given['ChatShorthand'], int) else 'String') \
+        if 'ChatShorthand' in given else (ime.chat_shorthand(), ime.setting_kind('ChatShorthand'))
+    if a.cases in ('shorthand', 'enter') and chat != ('1', 'DWord'):
+        # Their cases expand chat abbreviations: switched off (unset is off
+        # since settings version 1), a working build would fail them.
+        ap.error(f'--cases {a.cases} needs ChatShorthand=1 (DWORD) on the VM; it would be {chat}')
     if a.cases in ('lock', 'dropkeys', 'lines') and ime.lock_word_key().lower() not in ('', 'ctrl'):
         # Its cases tap Ctrl: another lock key (or none) fails a working build.
         ap.error(f'--cases {a.cases} needs LockWordKey unset or ctrl on the VM')

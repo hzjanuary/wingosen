@@ -136,6 +136,11 @@ namespace NgoSen.Settings
             var data = new BackupData { Settings = new Dictionary<string, string>() };
             foreach (var spec in Covered(specs)) data.Settings[spec.Name] = Stored(spec, store.Read(spec.Name));
             if (store.Read(OldLineStart) is int old && old == 1) data.Settings[Capitals] = "1";
+            foreach (var spec in Covered(specs).Where(s => SpelledOut.Contains(s.Name)))
+                if (data.Settings[spec.Name] == null)
+                    // An account install has not marked yet still has them on
+                    // when unset (Store.Get); a DWORD it does not offer is off.
+                    data.Settings[spec.Name] = store.Read("SettingsVersion") is int || store.Read(spec.Name) is int ? spec.Default : "1";
             var pairs = new List<MacroPair>();
             foreach (var line in Lines(store, Macros).Take(MacroRules.MaxEntries))
             {
@@ -149,6 +154,13 @@ namespace NgoSen.Settings
                 .OrderBy(a => a, StringComparer.Ordinal).ToList();
             return data;
         }
+
+        /// Their default went from on to off. Install writes them out, and a
+        /// backup and a restore always do: a reader that knows only the earlier
+        /// default (Linux 1.20.0, Windows 1.3, an input method still loaded)
+        /// takes a missing value as on. Unset in a file, they come from 1.3 or
+        /// earlier, where that meant on.
+        internal static readonly string[] SpelledOut = { "ChatShorthand", "FixTypos" };
 
         /// The value as the input method takes it, null when it would use the default.
         static string Stored(KeySpec spec, object raw)
@@ -305,7 +317,7 @@ namespace NgoSen.Settings
                     var spec = Covered(specs).FirstOrDefault(s => s.Name == e.Name.LocalName);
                     var value = spec == null || Type(e) == "null" ? null : Known(spec, Scalar(e));
                     if (spec == null || value == null && Type(e) != "null") data.Skipped++;
-                    else data.Settings[spec.Name] = value;
+                    else data.Settings[spec.Name] = value == null && SpelledOut.Contains(spec.Name) ? "1" : value;
                 }
             }
             if (Items(part, "macros") is List<XElement> macros)

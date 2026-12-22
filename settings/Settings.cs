@@ -63,6 +63,8 @@ namespace NgoSen.Settings
                 raw = k?.GetValue(name);
             if (spec.Dword ? !(raw is int) : !(raw is string)) raw = null;
             var text = raw == null ? null : Convert.ToString(raw);
+            // As the input method reads them (config::default_was_on).
+            if (text == null && Backup.SpelledOut.Contains(name) && !(Raw(KeyPath, "SettingsVersion") is int)) return "1";
             return spec.Values.FirstOrDefault(v => string.Equals(v, text, StringComparison.OrdinalIgnoreCase)) ?? spec.Default;
         }
 

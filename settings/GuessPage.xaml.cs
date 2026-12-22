@@ -28,7 +28,7 @@ namespace NgoSen.Settings
             // As the input method reads them: only 1 turns marks on, only 0
             // turns fixing off.
             Marks.IsChecked = Store.Get("GuessDiacritics") == "1";
-            Fix.IsChecked = Store.Get("FixTypos") != "0";
+            Fix.IsChecked = Store.Get("FixTypos") == "1";
             Learn.IsChecked = Store.Get("LearnDiacritics") != "0";
             var keep = Store.Get("KeepAfter");
             Keep.SelectedItem = Keep.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == keep)
