@@ -34,129 +34,61 @@
                   AutomationProperties.LabeledBy="{Binding ElementName=MethodLabel}" />
       </ui:CardControl>
 
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
+      <!-- Windows' own switch: told here, not set here. -->
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,20">
         <ui:CardControl.Header>
           <StackPanel>
-            <TextBlock x:Name="CharsetLabel" Text="Bảng mã" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Unicode cho mọi việc. Chỉ chọn TCVN3 (ABC) hay VNI Windows khi soạn văn bản dùng font cũ như .VnTime, VNI-Times: ở nơi khác chữ sẽ ra ký tự lạ. Cửa sổ dòng lệnh luôn gõ Unicode." FontSize="12" TextWrapping="Wrap"
+            <TextBlock Text="Phím đổi Anh / Việt" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Windows lo việc đổi này, nên phím dùng được trong mọi app. Win+Space cũng được." FontSize="12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Name="Win10Note" Visibility="Collapsed" Margin="0,4,0,0"
+                       Text="Trên Windows 10, Win+Space có thể dừng ở mục &#x201C;Vietnamese – US keyboard&#x201D;, không có Ngó Sen. Ngó Sen tự đưa về ngay sau đó."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           </StackPanel>
         </ui:CardControl.Header>
-        <ComboBox x:Name="Charset" MinWidth="200" SelectionChanged="OnCharset"
-                  AutomationProperties.LabeledBy="{Binding ElementName=CharsetLabel}" />
+        <TextBlock Text="Ctrl+Shift" FontSize="{StaticResource TypedFontSize}" VerticalAlignment="Center"
+                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
       </ui:CardControl>
 
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock x:Name="ToneLabel" Text="Cách bỏ dấu" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Dấu nằm ở đâu khi chữ có hai nguyên âm." FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ComboBox x:Name="Tone" MinWidth="200" SelectionChanged="OnTone"
-                  AutomationProperties.LabeledBy="{Binding ElementName=ToneLabel}">
-          <ComboBoxItem Content="Kiểu mới: hoà, thuý" Tag="1" />
-          <ComboBoxItem Content="Kiểu cũ: hòa, thúy" Tag="0" />
-        </ComboBox>
-      </ui:CardControl>
-
-      <!-- RawWordAfterSlash, the Linux option. -->
-      <ui:CardControl Focusable="False" Padding="16,12">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock x:Name="SlashLabel" Text="Gõ nguyên chữ bắt đầu bằng /" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Lệnh chat và đường dẫn giữ nguyên, ở đầu dòng hoặc sau dấu cách. và/hoặc vẫn có dấu." FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            <TextBlock Text="/dd → /dd    ./dd → ./dd" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ui:ToggleSwitch x:Name="Slash" Checked="OnSlash" Unchecked="OnSlash"
-                         AutomationProperties.LabeledBy="{Binding ElementName=SlashLabel}" />
-      </ui:CardControl>
-
-      <!-- AutoNonVnRestore, the Linux option, on by default as there. -->
-      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,4,0,0">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock x:Name="RestoreLabel" Text="Tự khôi phục từ gõ sai" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Text="Chữ không phải tiếng Việt trả về đúng các phím đã gõ. Khi bật Đoán dấu, chữ tiếng Anh vẫn có thể được giữ theo câu dù tắt mục này." FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            <TextBlock Text="windows → windows    rose → rose" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ui:ToggleSwitch x:Name="Restore" Checked="OnRestore" Unchecked="OnRestore"
-                         AutomationProperties.LabeledBy="{Binding ElementName=RestoreLabel}" />
-      </ui:CardControl>
-
-      <!-- EnableDictionary, off by default as on Linux; DictionaryWords adds to the built-in list, and Đoán chữ leaves the words alone. -->
-      <ui:Card Padding="16,12" Margin="0,4,0,0">
-        <StackPanel>
-          <Grid>
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" />
-              <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Margin="0,0,12,0">
-              <TextBlock x:Name="DictLabel" Text="Chữ của tôi" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-              <TextBlock Text="Ngó Sen coi những chữ này là đúng: không sửa thành chữ khác, cũng không trả chữ có dấu về phím đã gõ." FontSize="12" TextWrapping="Wrap"
-                         Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-              <TextBlock Text="Ô thêm chữ cũng gõ bằng Ngó Sen: chữ có dấu bị trả về phím đã gõ thì nhấp phím chốt chữ (mặc định Ctrl) để giữ dấu rồi bấm Thêm, hoặc dán chữ vào." FontSize="12" TextWrapping="Wrap"
-                         Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-              <TextBlock x:Name="DictNote" FontSize="12" TextWrapping="Wrap"
-                         Visibility="Collapsed" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            </StackPanel>
-            <ui:ToggleSwitch x:Name="Dict" Grid.Column="1" VerticalAlignment="Center" Checked="OnDict" Unchecked="OnDict"
-                             AutomationProperties.LabeledBy="{Binding ElementName=DictLabel}" />
-          </Grid>
-          <Grid Margin="0,8,0,0">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" />
-              <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <ui:TextBox x:Name="DictWord" PlaceholderText="Chữ cần thêm, vd. tbong, roé" Margin="0,0,8,0"
-                        FontSize="{StaticResource TypedFontSize}" KeyDown="OnDictWordKey" TextChanged="OnDictWordChanged"
-                        DataObject.Pasting="OnDictPaste"
-                        AutomationProperties.Name="Chữ cần thêm vào Chữ của tôi" />
-            <ui:Button x:Name="DictAdd" Grid.Column="1" Content="Thêm" MinWidth="80" Click="OnDictAdd" IsEnabled="False" />
-          </Grid>
-          <TextBlock x:Name="DictHint" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"
-                     Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-          <!-- Up to 10,000 words: rows are made only as they scroll into view. -->
-          <ItemsControl x:Name="DictList" Style="{StaticResource WordList}" PreviewMouseWheel="OnDictWheel"
-                        AutomationProperties.Name="Chữ của tôi">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" Padding="0,6">
-                  <Grid MinHeight="32">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*" />
-                      <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding Word}" FontSize="{StaticResource TypedFontSize}" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" Margin="0,0,12,0"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <ui:Button Grid.Column="1" Content="Xoá" MinWidth="80" VerticalAlignment="Center" Click="OnDictDelete"
-                               AutomationProperties.Name="{Binding DeleteName}" />
-                  </Grid>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </StackPanel>
-      </ui:Card>
-
-      <ui:Card Padding="16,12,16,16" Margin="0,20,0,0">
+      <ui:Card Padding="16,12,16,16" Margin="0,0,0,20">
         <StackPanel>
           <TextBlock x:Name="TryLabel" Text="Gõ thử" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-          <TextBlock Text="Ô này gõ bằng chính Ngó Sen đang chạy, với cài đặt ở trên." FontSize="12" Margin="0,2,0,10"
+          <TextBlock Text="Ô này gõ bằng chính Ngó Sen đang chạy, với cài đặt đang chọn." FontSize="12" Margin="0,2,0,10"
                      TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
           <ui:TextBox x:Name="Try" FontSize="{StaticResource TypedFontSize}" PlaceholderText="Gõ thử ở đây"
                       AutomationProperties.LabeledBy="{Binding ElementName=TryLabel}" />
         </StackPanel>
       </ui:Card>
+
+      <!-- FixTypos, off by default as on Linux. -->
+      <ui:CardControl Focusable="False" Padding="16,12" Margin="0,0,0,4">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="FixLabel" Text="Sửa chữ gõ sai" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="Sửa chữ gõ trượt phím. Gõ Telex thì sửa cả chữ trượt hai, ba phím: rhyws thành thứ. Thỉnh thoảng đổi cả chữ vốn đúng, như env thành ven: bấm Backspace ngay sau dấu cách thì trả lại chữ như đã gõ. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác." FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Text="xem phmi → xem phim" TextWrapping="Wrap" FontSize="{StaticResource TypedFontSize}" Margin="0,2,0,0"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch x:Name="Fix" Checked="OnFix" Unchecked="OnFix"
+                         AutomationProperties.LabeledBy="{Binding ElementName=FixLabel}" />
+      </ui:CardControl>
+
+      <ui:CardControl Focusable="False" Padding="16,12">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock x:Name="LearnLabel" Text="Học từ chữ bạn gõ" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="LearnHelp" FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <StackPanel Orientation="Horizontal">
+          <ui:Button x:Name="ShowLearned" Content="Xem chữ đã học" Margin="12,0,16,0" Click="OnShowLearned" />
+          <ui:ToggleSwitch x:Name="Learn" VerticalAlignment="Center" Checked="OnLearn" Unchecked="OnLearn"
+                           AutomationProperties.LabeledBy="{Binding ElementName=LearnLabel}" />
+        </StackPanel>
+      </ui:CardControl>
     </StackPanel>
   </ScrollViewer>
 </Page>

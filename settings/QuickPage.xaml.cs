@@ -4,7 +4,7 @@ using System.Windows.Controls;
 
 namespace NgoSen.Settings
 {
-    /// Ways to type with fewer keys.
+    /// Gõ tắt, then the other ways to type with fewer keys.
     public partial class QuickPage : Page, ISettingsPage
     {
         bool loading;
@@ -25,11 +25,11 @@ namespace NgoSen.Settings
             Finals.IsChecked = Store.Get("ShortFinals") == "1";
             Onsets.IsChecked = Store.Get("ShortOnsets") == "1";
             Period.IsChecked = Store.Get("DoubleSpaceToPeriod") == "1";
-            Dash.IsChecked = Store.Get("DoubleHyphenToEmDash") == "1";
             Sentence.IsChecked = Store.Get(Store.Capitals) == "1";
             loading = false;
             ShowFor(Store.Get("InputMethod"));
             ShowSavings();
+            MacroTable.Reload();
         }
 
         public void SetNarrow(bool narrow) => Pages.Fit(Body, narrow);
@@ -44,15 +44,13 @@ namespace NgoSen.Settings
                 ? "Kiểu Microsoft tự gõ [ ] ra ư ơ."
                 : "{ } ra Ơ Ư. Cần gõ dấu ngoặc thì chọn Không.";
 
-            bool vni = method == "VNI";
-            Finals.IsEnabled = Onsets.IsEnabled = KeySavings.HasShortTyping(method);
-            ShortNote.Text = KeySavings.HasShortTyping(method)
-                ? "Gõ đủ chữ vẫn ra đúng."
-                : "Chưa có tác dụng: chọn Telex hoặc VNI trong Kiểu gõ ở trang Gõ chữ.";
-            FinalsHelp.Text = "Cuối chữ, g thay ng, h thay nh, k thay ch. "
+            bool vni = method == "VNI", works = KeySavings.HasShortTyping(method);
+            Finals.IsEnabled = Onsets.IsEnabled = works;
+            const string unused = "Chưa có tác dụng: chọn Telex hoặc VNI trong Kiểu gõ ở trang Gõ chữ.";
+            FinalsHelp.Text = !works ? unused : "Cuối chữ, g thay ng, h thay nh, k thay ch. Gõ đủ chữ vẫn ra đúng. "
                 + (vni ? "Vài từ tiếng Anh và mã cũng đổi theo: log ra long, log2 ra lòng." : "Vài từ tiếng Anh cũng đổi theo: log ra long.");
             FinalsExample.Text = vni ? "kho6g → không    ah → anh" : "khoog → không    ah → anh";
-            OnsetsHelp.Text = "Đầu chữ, z thay đ, f thay ph, j thay gi, q thay qu. zalo, facebook vẫn giữ nguyên, nhưng "
+            OnsetsHelp.Text = !works ? unused : "Đầu chữ, z thay đ, f thay ph, j thay gi, q thay qu. zalo, facebook vẫn giữ nguyên, nhưng "
                 + (vni ? "fan1 ra phán." : "fair ra phải.");
             OnsetsExample.Text = vni ? "zi → đi    fai3 → phải" : "zi → đi    jos → gió";
         }
@@ -93,9 +91,6 @@ namespace NgoSen.Settings
 
         void OnPeriod(object sender, RoutedEventArgs e) =>
             Save("DoubleSpaceToPeriod", Period.IsChecked == true ? "1" : "0", "Hai dấu cách ra dấu chấm");
-
-        void OnDash(object sender, RoutedEventArgs e) =>
-            Save("DoubleHyphenToEmDash", Dash.IsChecked == true ? "1" : "0", "Hai gạch nối ra gạch dài");
 
         void OnSentence(object sender, RoutedEventArgs e) =>
             Save(Store.Capitals, Sentence.IsChecked == true ? "1" : "0", "Tự viết hoa đầu câu và đầu dòng");
