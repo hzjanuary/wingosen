@@ -7,9 +7,18 @@ use crate::store::Area;
 
 /// What came of such work, sent to the window as a boxed pointer with DONE.
 enum Done {
-    Read { turn: u32, words: Result<Vec<String>, Problem>, quiet: bool },
-    Forgot { word: String, done: Result<(), Problem> },
+    Read {
+        turn: u32,
+        words: Result<Vec<String>, Problem>,
+        quiet: bool,
+    },
+    Forgot {
+        word: String,
+        done: Result<(), Problem>,
+    },
     ForgotAll(Result<(), Problem>),
+    /// Something to go on with in the window.
+    Then(Box<dyn FnOnce(HWND) + Send>),
 }
 
 fn aside(hwnd: HWND, work: impl FnOnce() -> Done + Send + 'static) {
@@ -20,6 +29,18 @@ fn aside(hwnd: HWND, work: impl FnOnce() -> Done + Send + 'static) {
         if unsafe { PostMessageW(to as HWND, DONE, 0, done as isize) } == 0 {
             drop(unsafe { Box::from_raw(done) });
         }
+    });
+}
+
+/// Does `work` aside, then `then` with what it gave, in the window.
+pub fn work<T: Send + 'static>(
+    hwnd: HWND,
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(HWND, T) + Send + 'static,
+) {
+    aside(hwnd, move || {
+        let got = work();
+        Done::Then(Box::new(move |hwnd| then(hwnd, got)))
     });
 }
 
@@ -44,6 +65,7 @@ pub unsafe fn done(hwnd: HWND, at: isize) {
                 show_learned(hwnd, words, quiet);
             }
         }
+        Done::Then(go_on) => go_on(hwnd),
         Done::Forgot { word, done } => {
             // After a failure too: the word may have left the files before it.
             if matches!(done, Ok(()) | Err(Problem::Failed)) {
@@ -51,7 +73,7 @@ pub unsafe fn done(hwnd: HWND, at: isize) {
             }
             with(|a| a.forgetting_word = false);
             read_learned(hwnd, true);
-            let undo = with(|a| a.undo.is_some()) == Some(true);
+            let undo = with(|a| a.can_undo()) == Some(true);
             match done {
                 Ok(()) => message(hwnd, &format!("Đã quên “{word}”."), false),
                 // Forgotten or faded meanwhile in an app: gone, as was asked.
@@ -76,7 +98,7 @@ pub unsafe fn done(hwnd: HWND, at: isize) {
             }
             with(|a| a.state.forgetting = false);
             read_learned(hwnd, true);
-            let undo = with(|a| a.undo.is_some()) == Some(true);
+            let undo = with(|a| a.can_undo()) == Some(true);
             match done {
                 Ok(()) => message(hwnd, "Đã quên hết những gì Đoán dấu đã học.", false),
                 Err(Problem::NotInstalled) => {

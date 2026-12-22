@@ -1,6 +1,7 @@
 //! The installed input method's DLL, loaded for the functions it exports to this window, so the window
 //! follows the same rules and locks as every app. The learned words' files are never opened here.
 
+use crate::machine::dll_version;
 use crate::registry::machine_text;
 use crate::sys::{ensure_folder, wide};
 use std::cmp::Ordering;
@@ -23,8 +24,18 @@ pub enum Problem {
     Failed,
 }
 
+fn path() -> Option<String> {
+    machine_text(r"SOFTWARE\Classes\CLSID\{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}\InprocServer32", "")
+}
+
+/// The installed version, or this program's own.
+pub fn version() -> String {
+    let path = path().unwrap_or_default();
+    dll_version(&path).map_or(env!("CARGO_PKG_VERSION"), |v| v.0).into()
+}
+
 fn function(name: PCSTR) -> Result<unsafe extern "system" fn() -> isize, Problem> {
-    let path = machine_text(r"SOFTWARE\Classes\CLSID\{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}\InprocServer32", "");
+    let path = path();
     let path = path.filter(|p| Path::new(p).is_file()).ok_or(Problem::NotInstalled)?;
     unsafe {
         // Its own imports come from its folder. Kept loaded: the input method never unloads.
@@ -69,6 +80,23 @@ pub fn learned_words() -> Result<Vec<String>, Problem> {
     let mut words = words.ok_or(Problem::Failed)?;
     words.sort_by(|a, b| in_vietnamese(a, b));
     Ok(words)
+}
+
+/// Everything learned, as text for a backup. Waits as `learned_words` does.
+pub fn learned_text() -> Result<String, Problem> {
+    read(s!("NgoSenLearnedText"))
+}
+
+/// Adds a backup's learned words to those here. Waits as `learned_words` does.
+pub fn take_in(text: &str) -> Result<(), Problem> {
+    ensure_folder();
+    let take: Take = unsafe { std::mem::transmute(function(s!("NgoSenTakeInLearned"))?) };
+    let text: Vec<u16> = text.encode_utf16().collect();
+    match unsafe { take(text.as_ptr(), text.len() as i32) } {
+        0 => Ok(()),
+        4 => Err(Problem::Elevated),
+        _ => Err(Problem::Failed),
+    }
 }
 
 /// By code, đ and accented letters come after z.

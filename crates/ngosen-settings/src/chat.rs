@@ -20,6 +20,11 @@ pub fn entries(kept: &BTreeSet<String>) -> Vec<(String, String)> {
     all
 }
 
+/// Every abbreviation's key, as the table writes it.
+pub fn keys() -> Vec<&'static str> {
+    TABLE.lines().filter_map(|l| l.split_once('\t')).map(|p| p.0).collect()
+}
+
 fn kept_in(text: &str) -> BTreeSet<String> {
     let line = |l: &str| {
         let (key, n) = l.split_once('\t')?;

@@ -6,8 +6,12 @@
 // The pages still to come use the rest of the frame.
 #![allow(dead_code)]
 
+mod backup;
 mod chat;
+mod json;
 mod keys;
+mod linux_backup;
+mod machine;
 mod macros;
 mod mine;
 mod pages;

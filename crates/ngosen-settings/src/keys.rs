@@ -30,7 +30,7 @@ pub const OLD_LINE_START: &str = "CapitalizeStartOfText";
 /// Set by the installer once these two are written out: unset before that means on
 /// (wingosen-tsf, config::default_was_on).
 pub const SETTINGS_VERSION: &str = "SettingsVersion";
-const SPELLED_OUT: [&str; 2] = ["ChatShorthand", "FixTypos"];
+pub const SPELLED_OUT: [&str; 2] = ["ChatShorthand", "FixTypos"];
 
 pub fn spec(name: &str) -> Option<&'static Spec> {
     ALL.iter().find(|s| s.name == name)

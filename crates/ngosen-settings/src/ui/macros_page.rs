@@ -28,7 +28,7 @@ pub fn read() {
     });
 }
 
-fn counts() -> PathBuf {
+pub fn counts() -> PathBuf {
     sys::data_file("kept-chat-shorthand")
 }
 fn table() -> Vec<Pair> {
@@ -99,13 +99,14 @@ pub fn delete(hwnd: HWND, row: u32) {
     lists::keep_focus(hwnd, "macros");
 }
 
-fn tell(hwnd: HWND, text: &str) {
-    let undo = with(|a| a.undo.is_some()) == Some(true);
+pub fn tell(hwnd: HWND, text: &str) {
+    let undo = with(|a| a.can_undo()) == Some(true);
     message(hwnd, text, undo);
 }
 
 /// Windows' own window for picking a file: what was picked, and which of the kinds (from 1).
-fn pick_file(hwnd: HWND, title: &str, kinds: &str, name: Option<&str>) -> Option<(PathBuf, u32)> {
+pub fn pick_file(hwnd: HWND, title: &str, kinds: &str, name: Option<&str>) -> Option<(PathBuf, u32)> {
+    let kinds_json = kinds.contains("*.json");
     let mut path = vec![0u16; 32768];
     let start: Vec<u16> = name.unwrap_or("").encode_utf16().collect();
     path[..start.len()].copy_from_slice(&start);
@@ -119,7 +120,7 @@ fn pick_file(hwnd: HWND, title: &str, kinds: &str, name: Option<&str>) -> Option
         nMaxFile: path.len() as u32,
         lpstrTitle: title.as_ptr(),
         // Adds the picked kind's own ending when the name has none.
-        lpstrDefExt: w!("txt"),
+        lpstrDefExt: if kinds_json { w!("json") } else { w!("txt") },
         Flags: OFN_EXPLORER
             | OFN_NOCHANGEDIR
             | OFN_HIDEREADONLY
@@ -133,7 +134,7 @@ fn pick_file(hwnd: HWND, title: &str, kinds: &str, name: Option<&str>) -> Option
     (picked != 0).then(|| (path.into(), ask.nFilterIndex))
 }
 
-fn file_name(path: &Path) -> String {
+pub fn file_name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 

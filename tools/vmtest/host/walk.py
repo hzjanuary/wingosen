@@ -1,7 +1,7 @@
 """Walks the settings window (crates/ngosen-settings) on a test VM and checks what it does.
 
 Usage: walk.py <ngosen-settings.exe> <output folder> [part ...]
-Parts: tree save keys type tray look (default: all but look, which changes the theme).
+Parts: tree save words quick keys type tray look (default: all but look, which changes the theme).
 
 The user's settings are put back afterwards. No key is sent unless the window is in front: real chat
 apps are signed in on these machines.
@@ -108,8 +108,9 @@ def reset(**values):
                    for n, v in values.items())
     vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','LearnDiacritics','GuessDiacritics',"
          "'KeepAfter','AutoNonVnRestore','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
-         "'DoubleHyphenToEmDash','TrayIcon','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros'){"
-         "Remove-ItemProperty $K $n -ea 0}; Set-ItemProperty $K SettingsVersion 1 -Type DWord; " + rows)
+         "'DoubleHyphenToEmDash','TrayIcon','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros',"
+         "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords'){"
+         "Remove-ItemProperty $K $n -ea 0}; Remove-ItemProperty $K\\Macros Table -ea 0; Set-ItemProperty $K SettingsVersion 1 -Type DWord; " + rows)
 
 
 # The keys' own rules, which a .reg file does not hold.
@@ -191,6 +192,76 @@ def save():
     front()
     keys('CTRL+z')
     check('no undo over a newer value', u('Val AutoNonVnRestore'), '1')
+
+
+CHAT = r"$F=\"$env:LOCALAPPDATA\NgoSen\kept-chat-shorthand\"; "
+SET = "function Put($n,$t){ (Pat $n $V).SetValue($t); Start-Sleep -m 150 } function Press($n){ (Pat $n $I).Invoke(); Start-Sleep -m 400 } "
+
+
+def words():
+    """The user's own words and the learned ones."""
+    reset(EnableDictionary=1)
+    start()
+    u("Go 'Nâng cao'; (Pat 'Chữ của tôi' $E).Expand(); (Pat 'Xem và thêm chữ' $I).Invoke()")
+    box = "'Chữ cần thêm vào Chữ của tôi'"
+    listed = "(Get-ItemProperty $K).DictionaryWords -join ','"
+    check('a bad word is refused', u(SET + f"Put {box} 'hai chữ'; \"$((All 'Thêm')[0].Current.IsEnabled) $(Told 'Chỉ một chữ tiếng Việt, "
+                                     "tối đa 10 chữ cái: không dấu cách, số hay dấu câu.')\""), 'False 1')
+    check('words are added in order', u(SET + f"foreach($x in 'tbong','ROÉ','khum'){{ Put {box} $x; Press 'Thêm' }}; {listed}"), 'khum,roé,tbong')
+    check('one twice', u(SET + f"Put {box} 'roé'; \"$((All 'Thêm')[0].Current.IsEnabled) $(Told '“roé” đã có trong danh sách.')\""), 'False 1')
+    shot('chu-cua-toi')
+    check('deleted, then undone', u(SET + f"Press 'Xoá “roé”'; $a={listed}; Press 'Hoàn tác'; \"$a $({listed})\""), 'khum,tbong khum,roé,tbong')
+    front()
+    u(SET + f"Put {box} ''; Set-Clipboard \"một`r`nhai\"; (All {box})[0].SetFocus()")
+    keys('CTRL+v')
+    check('two pasted lines are refused', u(f"\"$((Pat {box} $V).Current.Value)$(Told 'Chỉ dán một chữ mỗi lần.')\""), '1')
+    u(r'Set-Clipboard "zalo`r`n"')
+    keys('CTRL+v', '\n')
+    check('a word with its line break, by Enter', u(listed), 'khum,roé,tbong,zalo')
+    u("Go 'Gõ chữ'; (Pat 'Xem chữ đã học' $I).Invoke(); Start-Sleep 2")
+    print('    learned:', u("(Kind $C::Text | % { $_.Current.Name } | ? { $_ -match 'học|đọc' }) -join ' / '")[:200])
+    shot('chu-da-hoc')
+    check('forgetting all asks first', u(SET + "Press 'Quên hết…'; $a=Foc; Press 'Huỷ'; \"$a | $(Foc)\""), 'Huỷ [Button] | Quên hết… [Button]')
+
+
+def quick():
+    """Macros, chat abbreviations and the short typing settings."""
+    kept = vm.u(CHAT + "if(Test-Path $F){ [Convert]::ToBase64String([IO.File]::ReadAllBytes($F)) }else{ 'none' }").strip()
+    reset()
+    start()
+    table = "((Get-ItemProperty $K\\Macros).Table -replace \"`t\",'=') -join '|'"
+    add = SET + "function Add($k,$t,$b){ Put 'Chữ tắt' $k; Put 'Thay bằng' $t; Press $b } "
+    try:
+        u("Go 'Gõ nhanh'")
+        shot('go-nhanh')
+        check('macros are added', u(add + f"Add 'vn' 'Việt Nam' 'Thêm'; Add 'hn' 'Hà Nội' 'Thêm'; {table}"), 'vn=Việt Nam|hn=Hà Nội')
+        check('the same key replaces', u(add + f"Add 'VN' 'x' 'Thay'; $a={table}; Press 'Hoàn tác'; \"$a / $({table})\""),
+              'VN=x|hn=Hà Nội / vn=Việt Nam|hn=Hà Nội')
+        check('a bad key', u(SET + "Put 'Chữ tắt' 'h2o'; Put 'Thay bằng' 'x'; (All 'Thêm')[0].Current.IsEnabled; Put 'Chữ tắt' ''; Put 'Thay bằng' ''"), 'False')
+        check('a line is changed', u(SET + f"Press 'Sửa gõ tắt hn'; $a=\"$(Foc) $((Pat 'Thay bằng' $V).Current.Value)\"; Put 'Chữ tắt' 'sg'; Put 'Thay bằng' 'Sài Gòn'; "
+                                     f"Press 'Lưu'; \"$a | $({table}) | $(Foc)\""), 'Thay bằng [Edit] Hà Nội | vn=Việt Nam|sg=Sài Gòn | Chữ tắt [Edit]')
+        check('search', u(SET + "Put 'Tìm gõ tắt' 'sài'; $a=\"$(Told 'Sửa gõ tắt sg') $(Told 'Sửa gõ tắt vn')\"; Put 'Tìm gõ tắt' ''; $a"), '1 0')
+        check('deleted', u(SET + f"Press 'Xoá gõ tắt sg'; {table}"), 'vn=Việt Nam')
+        check('chat opens and keeps', u(SET + CHAT + "Press 'Xem danh sách'; Press 'Để nguyên “ko”'; $a=[IO.File]::ReadAllText($F) -match \"(?m)^ko`t2\"; "
+                                        "Press 'Bung lại “ko”'; \"$a $([IO.File]::ReadAllText($F) -match '(?m)^ko\\t')\""), 'True False')
+        shot('go-nhanh-chat')
+        for label, name in (('Âm cuối một phím', 'ShortFinals'), ('Phụ âm đầu một phím', 'ShortOnsets'), ('Hai dấu cách ra dấu chấm', 'DoubleSpaceToPeriod'),
+                            ('Gõ tắt', 'Macros'), ('Bung chữ viết tắt khi chat', 'ChatShorthand')):
+            check(f'switch {name}', u(SET + f"$a=Val {name}; (Pat '{label}' $T).Toggle(); $b=Val {name}; Press 'Hoàn tác'; \"$($b -ne $a) $((Val {name}) -eq $a)\""), 'True True')
+        many = ''.join(f"m{chr(97 + i // 26)}{chr(97 + i % 26)}:chữ thay số {i}\r\n" for i in range(500)) + 'vn:Viet Nam\r\nbad line\r\n'
+        vm.gput(DIR + r'\many.txt', many.encode())
+        u("(Pat 'Nhập từ tệp…' $I).Invoke()")
+        time.sleep(2)
+        in_front()
+        vm.type_(DIR + r'\many.txt')
+        keys('\n')
+        time.sleep(1.5)
+        check('a file is read', u(f"\"$(((Get-ItemProperty $K\\Macros).Table).Count) $(Told 'Tệp ghi khác ở: vn.')\""), '501 1')
+        shot('go-nhanh-500')
+        check("the file's text", u(SET + f"Press 'Dùng chữ của tệp'; (Get-ItemProperty $K\\Macros).Table[0] -replace \"`t\",'='"), 'vn=Viet Nam')
+        print('    memory with 500 rows, MB:', u('$p.Refresh(); [math]::Round($p.PrivateMemorySize64/1MB,1)'))
+    finally:
+        vm.u(CHAT + ("Remove-Item $F -ea 0" if kept == 'none' else f"[IO.File]::WriteAllBytes($F,[Convert]::FromBase64String('{kept}'))"))
 
 
 def keyboard():
@@ -302,7 +373,7 @@ def look():
         vm.u(f"Set-ItemProperty '{key}' AppsUseLightTheme {was}; {tell}")
 
 
-PARTS = {'tree': tree, 'save': save, 'keys': keyboard, 'type': typing, 'tray': tray, 'look': look}
+PARTS = {'tree': tree, 'save': save, 'words': words, 'quick': quick, 'keys': keyboard, 'type': typing, 'tray': tray, 'look': look}
 
 
 def main():

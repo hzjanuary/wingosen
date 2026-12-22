@@ -229,7 +229,7 @@ impl Pen<'_> {
             Side::Toggle(_) => self.px(46),
             Side::Choice(_) => self.px(232),
             Side::Keys(s) => self.c.width(s, self.app.fonts.typed),
-            Side::Push(_, s) => self.button_width(s),
+            Side::Push(_, s) | Side::Main(_, s) => self.button_width(s),
             Side::Both(_, s, _) => self.button_width(s) + self.px(62),
         }
     }
@@ -246,6 +246,10 @@ impl Pen<'_> {
                 let (w, h) = (self.c.width(s, f), self.c.text(s, f, 0, 0, 0, self.w, false));
                 let (k, more) = (self.app.look.ink, self.px(8));
                 self.say(s, f, k, right - w, mid - h / 2, w + more);
+            }
+            Side::Main(id, s) => {
+                let w = self.button_width(s);
+                self.button(push(id), s, s, false, true, right - w, mid);
             }
             Side::Push(id, s) => {
                 let w = self.button_width(s);
@@ -314,6 +318,33 @@ impl Pen<'_> {
         if line {
             self.rule(k.hair);
         }
+    }
+    fn check(&mut self, id: Id, label: &'static str, help: &'static str) {
+        let k = self.app.look;
+        let (s, m, gap) = (self.px(20), self.px(32), self.px(4));
+        let (body, small) = (self.app.fonts.body, self.app.fonts.help);
+        let (x, y, w) = (self.x, self.y, self.w - m);
+        let h = self.c.text(label, body, 0, 0, 0, w, false);
+        let below = self.c.text(help, small, 0, 0, 0, w, false);
+        let r = RECT { left: x, top: y, right: x + self.w, bottom: y + h + gap + below };
+        if self.paint {
+            let (on, usable) = (self.app.state.with_learned, self.app.state.enabled(id));
+            let top = y + (h - s) / 2;
+            let b = RECT { left: x, top, right: x + s, bottom: top + s };
+            let edge = if usable { k.edge } else { k.hair };
+            let fill = if usable { k.on } else { k.hair };
+            self.boxed(b, if on { fill } else { k.field }, if on { fill } else { edge });
+            if on {
+                let (f, tick) = (self.app.fonts.icon, "\u{E73E}");
+                let tw = self.c.width(tick, f);
+                self.c.line(tick, f, if usable { k.on_ink } else { k.edge }, x + (s - tw) / 2, top + s / 2, s);
+            }
+            self.c.text(label, body, if usable { k.ink } else { k.edge }, x + m, y, w, true);
+            self.c.text(help, small, k.soft, x + m, y + h + gap, w, true);
+        }
+        self.hit(r, Act { kind: Kind::Check, id, row: 0 }, label, help);
+        self.y = r.bottom + self.px(20);
+        self.rule(k.hair);
     }
     fn heading(&mut self, s: &str) {
         self.y += self.px(28);
@@ -518,6 +549,7 @@ impl Pen<'_> {
                     self.y = r.bottom + self.px(8);
                 }
                 Block::List(id) => self.list(id),
+                Block::Check(id, label, help) => self.check(id, label, help),
                 Block::Heading(s) => self.heading(s),
                 Block::Macro { title, button, cancel } => self.macro_fields(&title, button, cancel),
                 Block::MacroFind => self.macro_find(),

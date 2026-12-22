@@ -1,5 +1,6 @@
 //! The window: its state, what keys and the mouse do, and what a change saves.
 mod access;
+mod backup_page;
 mod draw;
 mod field;
 mod layout;
@@ -8,6 +9,7 @@ mod macros_page;
 mod popup;
 mod typing;
 
+use crate::backup;
 use crate::pages::{FIRST_GROUP, Id, State, VIETNAMESE};
 use crate::registry::User;
 use crate::store::{self, Change};
@@ -246,6 +248,11 @@ struct App {
     dialog_at: RECT,
     toast: Option<Toast>,
     undo: Option<Vec<Change>>,
+    /// What the last restore changed, while it can be undone; then `undo` is None.
+    restored: Option<Vec<backup::Step>>,
+    /// A file waiting for the answer on its learned words, with its name.
+    to_restore: Option<(String, backup::Backup)>,
+    restores: u32,
 }
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
@@ -257,6 +264,9 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 impl App {
     fn entry(&self, list: &str, i: usize) -> (String, String) {
         self.state.entries(list).get(i).cloned().unwrap_or_default()
+    }
+    fn can_undo(&self) -> bool {
+        self.undo.is_some() || self.restored.is_some()
     }
     /// What the row of a list is about.
     fn row_key(&self, list: &str, row: u32) -> String {
@@ -525,11 +535,11 @@ fn show_saved(hwnd: HWND, saved: std::io::Result<Vec<Change>>, done: &str, refus
         Ok(changes) if changes.is_empty() => {}
         Ok(changes) => {
             let told = tsf::settings_changed();
-            with(|a| a.undo = Some(changes));
+            with(|a| (a.undo, a.restored) = (Some(changes), None));
             message(hwnd, &format!("{done}{}", if told { "" } else { REOPEN }), true);
         }
         Err(_) => {
-            let undo = with(|a| a.undo.is_some()).unwrap_or(false);
+            let undo = with(|a| a.can_undo()) == Some(true);
             message(hwnd, refused, undo);
         }
     }
@@ -570,6 +580,9 @@ fn message_time(hwnd: HWND) {
 }
 
 fn undo(hwnd: HWND) {
+    if with(|a| a.restored.is_some()) == Some(true) {
+        return backup_page::undo(hwnd);
+    }
     show_stored(hwnd);
     let Some(changes) = with(|a| a.undo.clone()).flatten() else { return };
     // Checked again in the turn: a save from the tray menu may have come in between.
@@ -655,7 +668,14 @@ fn act(hwnd: HWND, act: Act) {
         }
         Kind::Edit => focus(hwnd, act, false),
         Kind::Push => pushed(hwnd, act),
-        Kind::Check => {}
+        Kind::Check => {
+            let was = with(|a| {
+                a.state.with_learned = !a.state.with_learned;
+                !a.state.with_learned
+            }) == Some(true);
+            refresh(hwnd);
+            access::toggled(hwnd, act, was);
+        }
     }
 }
 
@@ -678,12 +698,15 @@ fn pushed(hwnd: HWND, act: Act) {
         "take-file" => macros_page::take_from_file(hwnd),
         "chat-view" => macros_page::toggle_chat(hwnd),
         "chat-keep" => macros_page::keep_or_expand(hwnd, act.row),
+        "backup-file" => backup_page::save(hwnd),
+        "restore-file" => backup_page::open(hwnd),
         "forget" => ask(hwnd, Some("forget")),
         "dialog-ok" | "dialog-second" => {
             let what = with(|a| a.dialog).flatten();
             ask(hwnd, None);
             match what {
                 Some("forget") => lists::forget_all(hwnd),
+                Some("restore-file") => backup_page::restore(hwnd, act.id == "dialog-ok"),
                 Some("export") => macros_page::export(hwnd, Some(act.id == "dialog-ok")),
                 _ => {}
             }
@@ -1311,6 +1334,9 @@ pub fn open(check: bool) {
                 dialog_at: zero,
                 toast: None,
                 undo: None,
+                restored: None,
+                to_restore: None,
+                restores: 0,
             })
         });
         typing::allow(hwnd);
@@ -1341,7 +1367,7 @@ pub fn open(check: bool) {
                 && down(VK_CONTROL)
                 && !down(VK_SHIFT)
                 && !down(VK_MENU)
-                && with(|a| a.undo.is_some()) == Some(true)
+                && with(|a| a.can_undo()) == Some(true)
                 && (m.hwnd == hwnd || SendMessageW(m.hwnd, EM_CANUNDO, 0, 0) == 0)
             {
                 undo(hwnd);

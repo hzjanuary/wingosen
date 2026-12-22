@@ -144,6 +144,12 @@ pub fn question(id: &str, left_out: usize) -> Question {
             ok: "Lưu dạng Tab",
             second: Some("Vẫn lưu cho UniKey"),
         },
+        "restore-file" => Question {
+            title: "Thêm cả chữ đã học trong tệp?",
+            text: "Chữ đã học được thêm vào những gì máy này đã học. Phần này không hoàn tác được; cài đặt và các bảng thì hoàn tác được.".into(),
+            ok: "Cả chữ đã học",
+            second: Some("Chỉ cài đặt"),
+        },
         _ => Question {
             title: "Quên những gì Đoán dấu đã học?",
             text: "Đoán dấu sẽ chỉ đoán theo bảng, như trên máy mới cài. “Chữ của tôi” ở trang Nâng cao vẫn giữ. Việc này không hoàn tác được.".into(),

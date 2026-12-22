@@ -24,6 +24,10 @@ pub struct State {
     pub learned_problem: Option<&'static str>,
     /// Everything learned is being forgotten.
     pub forgetting: bool,
+    /// The box to put what was learned in a backup; never saved.
+    pub with_learned: bool,
+    /// A backup is waiting for the learned words.
+    pub busy: bool,
     /// The macro whose line is being changed.
     pub editing: Option<String>,
     /// A file's macros for keys the user has with another text, offered until the table changes.
@@ -42,7 +46,11 @@ impl State {
         self.values.get(id).copied().unwrap_or("")
     }
     pub fn is_on(&self, id: &str) -> bool {
-        if id == VIETNAMESE { self.vietnamese == Some(true) } else { self.value(id) == "1" }
+        match id {
+            VIETNAMESE => self.vietnamese == Some(true),
+            "with-learned" => self.with_learned,
+            _ => self.value(id) == "1",
+        }
     }
     /// Which of its choices a setting is at.
     pub fn picked(&self, id: &str) -> usize {
@@ -56,6 +64,7 @@ impl State {
             "KeepAfter" => self.guesses() && self.is_on("LearnDiacritics"),
             "mine-add" => self.candidate().is_ok(),
             "forget" => !self.forgetting,
+            "backup-file" | "restore-file" | "with-learned" => !self.busy,
             // The Microsoft layout types ư ơ on [ ] whatever the setting says.
             "BracketTransform" => self.value("InputMethod") != "Microsoft layout",
             "ShortFinals" | "ShortOnsets" => savings::has_short_typing(self.value("InputMethod")),
@@ -121,6 +130,8 @@ pub enum Side {
     Choice(Id),
     Keys(&'static str),
     Push(Id, &'static str),
+    /// The page's main button.
+    Main(Id, &'static str),
     /// A button, then a switch.
     Both(Id, &'static str, Id),
 }
@@ -144,6 +155,8 @@ pub enum Block {
     /// A field and the button that takes what is in it.
     Entry(Id, Id, &'static str),
     List(Id),
+    /// A box to tick, its label and a line under it.
+    Check(Id, &'static str, &'static str),
     Heading(&'static str),
     /// The two fields of a macro, their button, and one to stop changing a line.
     Macro {
@@ -187,6 +200,7 @@ pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
         (None, 0) => typing(s),
         (None, 1) => quick(s),
         (None, 2) => advanced(s),
+        (None, 4) => backup(),
         (Some("learned"), _) => learned(s),
         (Some(_), _) => my_words(s),
         _ => vec![Block::Note("Trang này chưa có trong cửa sổ mới.".into())],
@@ -196,7 +210,9 @@ pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
 /// The page's stops for Tab, in order.
 pub fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
     let all = blocks.iter().flat_map(|b| match b {
-        Block::Row { side: Side::Toggle(id) | Side::Choice(id) | Side::Push(id, _), .. } => vec![*id],
+        Block::Row { side: Side::Toggle(id) | Side::Choice(id) | Side::Push(id, _) | Side::Main(id, _), .. } => {
+            vec![*id]
+        }
         Block::Row { side: Side::Both(id, _, toggle), .. } => vec![*id, *toggle],
         Block::Group { id, .. } | Block::Field(id) => vec![*id],
         Block::List(id) if !s.shown(id).is_empty() => vec![*id],
@@ -206,7 +222,7 @@ pub fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
             all[..if *cancel { 4 } else { 3 }].to_vec()
         }
         Block::MacroFind => vec!["macro-find", "import", "export"],
-        Block::Offer(_, id, _) => vec![*id],
+        Block::Offer(_, id, _) | Block::Check(id, ..) => vec![*id],
         _ => vec![],
     });
     all.filter(|id| s.enabled(id)).collect()
@@ -458,6 +474,30 @@ fn quick(s: &State) -> Vec<Block> {
     all
 }
 
+fn backup() -> Vec<Block> {
+    vec![
+        row(
+            "Sao lưu ra tệp",
+            "Mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên. Ai có tệp cũng đọc được: đừng đưa người khác nếu gõ tắt có địa chỉ hay số tài khoản.",
+            "",
+            Side::Main("backup-file", "Sao lưu…"),
+        )
+        .last(),
+        Block::Check(
+            "with-learned",
+            "Kèm chữ đã học",
+            "Chữ đã học có thể cho thấy câu bạn từng gõ. Chỉ kèm khi tệp dành cho chính bạn.",
+        ),
+        row(
+            "Khôi phục từ tệp",
+            "Cài đặt và các bảng trong tệp thay cho những gì đang dùng. Dùng ngay, hoàn tác được. Phím chuyển Anh/Việt là của Windows nên không có trong tệp. Nhận cả tệp của Ngó Sen trên Linux.",
+            "",
+            Side::Push("restore-file", "Khôi phục…"),
+        )
+        .last(),
+    ]
+}
+
 fn kept_line(s: &State) -> String {
     let Some(kept) = &s.kept else {
         return "Không đọc được chữ nào đang để nguyên: tệp đang bận hoặc không mở được.".into();
@@ -690,6 +730,17 @@ mod tests {
         );
         s.values.insert("InputMethod", "VNI");
         assert!(help(&page_(&s), "Phụ âm đầu một phím").contains("fan1"));
+    }
+
+    #[test]
+    fn the_backup_page_waits_for_the_learned_words() {
+        let mut s = defaults();
+        assert_eq!(stops(&s, &page(&s, 4, None)), ["backup-file", "with-learned", "restore-file"]);
+        assert!(!s.is_on("with-learned"));
+        s.with_learned = true;
+        assert!(s.is_on("with-learned"));
+        s.busy = true;
+        assert!(stops(&s, &page(&s, 4, None)).is_empty());
     }
 
     #[test]
