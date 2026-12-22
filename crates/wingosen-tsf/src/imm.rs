@@ -8,10 +8,10 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_RIGHT, VK_SHIFT,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GW_OWNER, GetWindow, IsWindowUnicode,
+    GW_OWNER, GetMessageExtraInfo, GetWindow, IsWindowUnicode,
     GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
 };
@@ -524,6 +524,30 @@ fn key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
     }
+}
+
+/// Marks a character sent by `send_typed`, for `is_ours`.
+const OURS: usize = 0x4E67_6F53;
+
+/// Queues `c` as if a key had typed it. It comes back through the input
+/// method as VK_PACKET, where `is_ours` tells it from other programs' text.
+pub fn send_typed(c: char) -> bool {
+    let mut units = [0; 2];
+    let mut inputs = Vec::new();
+    for &unit in c.encode_utf16(&mut units).iter() {
+        for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
+            let mut input = key(VIRTUAL_KEY(0), unit, flags);
+            input.Anonymous.ki.dwExtraInfo = OURS;
+            inputs.push(input);
+        }
+    }
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    sent as usize == inputs.len()
+}
+
+/// Whether the key being handled was sent by `send_typed`.
+pub fn is_ours(vk: usize) -> bool {
+    vk == VK_PACKET.0 as usize && unsafe { GetMessageExtraInfo() }.0 as usize == OURS
 }
 
 /// The way most Vietnamese input methods on Windows work: queue fake

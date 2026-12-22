@@ -88,7 +88,7 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 > - **Đổi Anh/Việt:** `Ctrl+Shift` hoặc `Win+Space`.
 > - **Tránh xung đột:** các bàn phím tiếng Việt khác đã có (Telex, Number Key, bố cục tiếng Việt của Windows hay bộ gõ khác) được bỏ khỏi danh sách để `Win+Space` không nhảy nhầm; nếu một trong số đó từng là mặc định, Ngó Sen trở thành mặc định. Chương trình tự móc bàn phím như UniKey hay EVKey thì không tắt theo cách này được: Ngó Sen cảnh báo khi có một chương trình như vậy đang chạy.
 > - **Windows 10:** `Win+Space` có thể dừng ở mục "Vietnamese – US keyboard" không có Ngó Sen; chương trình nền tự đưa về Ngó Sen ngay sau đó.
-> - **Máy chưa từng có tiếng Việt:** hãy khởi động lại (hoặc đăng xuất rồi đăng nhập lại) một lần sau khi cài, nếu không hàng phím số sẽ gõ ra chữ cái tiếng Việt.
+> - **Hàng phím số gõ ra chữ ă â ê ô:** Windows còn giữ bàn phím tiếng Việt cũ của nó. Khởi động lại (hoặc đăng xuất rồi đăng nhập lại) một lần là hết; bộ cài và trang Kiểm tra máy sẽ báo khi cần.
 > - **Cài lại ngay sau khi gỡ:** lần cài tiếp theo sẽ chờ khởi động lại máy để xoá các tệp mà DLL cũ còn giữ mở.
 
 <a id="cua-so-cai-dat"></a>
