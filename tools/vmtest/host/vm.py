@@ -238,7 +238,8 @@ Stop-ScheduledTask probe -ea 0
 # agent left running would answer calls meant for the new one.
 Get-CimInstance Win32_Process | ? { $_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*-File C:\t\agent.ps1*' } | % { Stop-Process -Id $_.ProcessId -Force -ea 0 }
 # Not by the agent itself: it could take the first new call.
-Remove-Item C:\t\go -ea 0
+for($n=0; (Test-Path C:\t\go) -and $n -lt 100; $n++){ Remove-Item C:\t\go -ea 0; Start-Sleep -Milliseconds 50 }
+if(Test-Path C:\t\go){ throw 'the last call is still held' }
 Register-ScheduledTask -Force -TaskName probe -Action $a -Principal $p -Settings $s|Out-Null; Start-ScheduledTask probe; (Get-ScheduledTask probe).State''')
 
 
