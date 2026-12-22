@@ -1341,6 +1341,7 @@ impl TextService_Impl {
             // A Unicode control that scrolls: a code page may not hold the
             // text, and one that cannot grow may refuse it.
             if !feed.is_edit_control()
+                || feed.has_selection()
                 || !imm::edit_takes_back(hwnd)
                 || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
             {
@@ -1481,6 +1482,7 @@ impl TextService_Impl {
         let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
         let Some(feed) = imm::document_feed(hwnd) else { return false };
         if !feed.is_edit_control()
+            || feed.has_selection()
             || !imm::edit_takes_back(hwnd)
             || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
         {
@@ -1556,7 +1558,7 @@ impl TextService_Impl {
             }
             let hwnd = imm::focus()?;
             let feed = imm::document_feed(hwnd)?;
-            if !feed.is_edit_control() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
+            if !feed.is_edit_control() || feed.has_selection() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
                 return None;
             }
             return Some(Plan::WindowQuick(edit, hwnd.0 as usize));
@@ -1607,7 +1609,7 @@ impl TextService_Impl {
         // Checked again: the focus may have moved since the plan.
         let Some(hwnd) = imm::focus().filter(|h| h.0 as usize == planned) else { return false };
         let Some(feed) = imm::document_feed(hwnd) else { return false };
-        if !feed.is_edit_control() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
+        if !feed.is_edit_control() || feed.has_selection() || !imm::edit_takes_rewrites(hwnd) || !feed.before().ends_with(edit.from) {
             return false;
         }
         let done = imm::replace_in_edit(hwnd, &feed, edit.from.encode_utf16().count(), edit.to);
@@ -4099,6 +4101,12 @@ impl TextService_Impl {
             inner.set_lock_boundary(false);
             inner.seed_next = None;
         }
+        if self.inner.borrow().composition.is_none()
+            && is_imm_emulated(ctx)
+            && let Some(hwnd) = imm::focus()
+        {
+            imm::clear_edit_selection(hwnd);
+        }
         let ran = self.edit(ctx, true, move |ec| {
             let comp = this.inner.borrow().composition.clone();
             let comp = match comp {
@@ -5021,13 +5029,13 @@ fn imm_edit_rewrites() -> bool {
 }
 
 fn imm_end_safe(inner: &Inner, feed: &imm::Feed, hwnd: HWND) -> bool {
-    // An Edit control (Notepad before Windows 11) has one caret and no
-    // selection here (`edit_control_feed`); one that filters what is typed
+    // An Edit control (Notepad before Windows 11) has one caret, and a
+    // selection in it is the app's to replace; one that filters what is typed
     // is left out, as EM_REPLACESEL would get past the filter. Otherwise
     // messagechars only for Scintilla, which can say there is one plain
     // caret; other windows could select, overtype or hold several carets.
     let plain = if feed.is_edit_control() {
-        imm::edit_takes_rewrites(hwnd)
+        !feed.has_selection() && imm::edit_takes_rewrites(hwnd)
     } else {
         inner.transitory == Transitory::MessageChars && imm::scintilla_plain_caret(hwnd)
     };
@@ -6228,6 +6236,7 @@ impl TextService_Impl {
         if self.wants_window(ctx)
             && let Some(hwnd) = imm::focus()
             && let Some(feed) = imm::document_feed(hwnd)
+            && !feed.has_selection()
         {
             let mut inner = self.inner.borrow_mut();
             // As the next key will check it: a lock on a line or document not
