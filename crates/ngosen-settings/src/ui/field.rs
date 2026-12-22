@@ -31,6 +31,10 @@ pub fn new_field(hwnd: HWND, id: &'static str, multi: bool) -> HWND {
         // Pasted text may be longer than what Windows allows to be typed.
         SendMessageW(h, EM_SETLIMITTEXT, 0, 0);
         SetWindowSubclass(h, Some(edit_proc), 1, 0);
+        // Tells Ngó Sen that this one-line field takes its corrections (wingosen-tsf, imm.rs).
+        if !multi {
+            SetPropW(h, w!("NgoSen.FreeField"), 1 as _);
+        }
         access::name_field(h, field_name(id).0);
         h
     }
@@ -81,6 +85,9 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_KEYDOWN if wp as u16 == VK_ESCAPE => {
                 SendMessageW(parent, msg, wp, lp);
                 return 0;
+            }
+            WM_NCDESTROY => {
+                RemovePropW(hwnd, w!("NgoSen.FreeField"));
             }
             WM_LBUTTONDOWN => {
                 close_popup();

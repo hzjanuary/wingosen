@@ -14,6 +14,7 @@ import time
 from PIL import Image
 
 import vm
+from cases import ENGLISH_SENTENCES, SENTENCES
 
 LOCAL, OUT = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 DIR = r'C:\t\walk-' + hashlib.sha1(open(LOCAL, 'rb').read()).hexdigest()[:8]
@@ -459,6 +460,30 @@ def typing():
     field()
     vm.type_('tieengs vieetj gox thuwr')
     check('typed', text(), 'tiếng việt gõ thử')
+    for name, page in (('Gõ thử', 'Gõ chữ'), ('Thay bằng', 'Gõ nhanh'), ('Chữ gốc', 'Chuyển mã')):
+        u(f"Go '{page}'")
+        read = f"(Text '{name}')" if name == 'Chữ gốc' else f"(Pat '{name}' $V).Current.Value"
+        for given, want in SENTENCES + ENGLISH_SENTENCES:
+            into(name)
+            in_front()
+            vm.key('CTRL', 'a')
+            vm.key('BS')
+            time.sleep(0.2)
+            vm.press(given, 0.06)
+            time.sleep(0.5)
+            check(f'{name}: {want}', vm.u(READ + 'Write-Output "[$(' + read + ')]"').strip()[1:-1], want)
+    # Left in the middle of a word, for another app and back.
+    u("Go 'Gõ chữ'")
+    into('Gõ thử')
+    vm.key('CTRL', 'a')
+    vm.key('BS')
+    vm.type_('nguwow')
+    vm.u("$n=Start-Process charmap -PassThru; Start-Sleep 2; Stop-Process $n; Start-Sleep -m 500; " + FIND + "[void](New-Object -ComObject WScript.Shell).AppActivate($p.Id); Start-Sleep 1")
+    check('kept when leaving mid-word', text(), 'ngươ')
+    check('the focus is back in the field', u('Foc'), 'Gõ thử [Edit]')
+    in_front()
+    vm.type_(' nhes')
+    check('and typing goes on', text(), 'ngươ nhé')
     u("(Pat 'Kiểu gõ' $E).Expand(); Start-Sleep -m 300; (Pat 'VNI' $S).Select()")
     field()
     vm.type_('vie65t')
