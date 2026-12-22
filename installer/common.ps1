@@ -424,6 +424,13 @@ function Remove-OldFiles {
             Where-Object { $current -notcontains $_.FullName } |
             ForEach-Object { [void](Remove-FileOrLater $_.FullName) }
     }
+    # With the copies an interrupted earlier install may have left beside them.
+    foreach ($name in $DroppedFiles) {
+        foreach ($file in $name, "$name.new", "$name.old") {
+            $path = Join-Path $Dest $file
+            if (Test-Path -LiteralPath $path) { [void](Remove-FileOrLater $path) }
+        }
+    }
 }
 
 # Whether the machine part of the package in $from is installed as it is:
@@ -1012,7 +1019,9 @@ function Test-SettingsWindowReady([string]$from) {
 # copied in its place. Copying over it in place would fail.
 # The table goes last: an app checks it still maps the installed table after
 # reading the lists, so lists and table always come from one release.
-$DiacriticsFiles = @('diacritics.names', 'diacritics.sayings', 'diacritics.timsen')
+$DiacriticsFiles = @('diacritics.names', 'diacritics.timsen')
+# Shipped by earlier releases and no longer: removed on install and uninstall.
+$DroppedFiles = @('diacritics.sayings')
 
 # Every new file is staged first, then the swaps run back to back; an app that
 # opens the files in between fails and tries again at its next activation.
@@ -1080,6 +1089,12 @@ function Remove-DiacriticsFiles {
         if (-not (Remove-FileOrLater (Join-Path $Dest "$name.old"))) { $left++ }
         $path = Join-Path $Dest $name
         if ((Test-Path $path) -and -not (Remove-FileOrLater $path)) { $left++ }
+    }
+    foreach ($name in $DroppedFiles) {
+        foreach ($file in $name, "$name.new", "$name.old") {
+            $path = Join-Path $Dest $file
+            if ((Test-Path -LiteralPath $path) -and -not (Remove-FileOrLater $path)) { $left++ }
+        }
     }
     $left
 }
