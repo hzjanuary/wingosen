@@ -97,13 +97,36 @@ pub fn switched_in_shell(focused: bool, on: bool, shown: bool) -> bool {
 /// always report off when the keyboard is switched away, and its last "on"
 /// would keep the icon at V in English. Another thread's report is kept: in
 /// Windows 11 Notepad the thread Ngo Sen starts on reports while the focused
-/// one still has the English layout (seen on the VM).
-pub fn shows_on(known: Option<Report>, hkl: u32) -> bool {
+/// one still has the English layout (seen on the VM). With no report the
+/// layout says nothing while Ngo Sen is off the keyboard list (`listed`):
+/// Windows can keep the plain Vietnamese entry, which has the same one.
+pub fn shows_on(known: Option<Report>, hkl: u32, listed: bool) -> bool {
     match known {
         Some(Report { on, own: true }) => on && (hkl & 0xFFFF) as u16 == LANG_VI,
         Some(Report { on, own: false }) => on,
-        None => hkl == HKL_PLAIN,
+        None => listed && hkl == HKL_PLAIN,
     }
+}
+
+/// What to do once Windows' keyboard list was read again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ListNews {
+    /// Ngo Sen is there: a later removal is told again.
+    Listed,
+    /// Taken off, and the user not told yet.
+    Tell,
+    /// Taken off and told already, also before a restart: some take it off
+    /// on purpose.
+    Told,
+}
+
+/// `listed` is None when the list could not be read: nothing changes then.
+pub fn list_news(listed: Option<bool>, told: bool) -> Option<ListNews> {
+    Some(match (listed?, told) {
+        (true, _) => ListNews::Listed,
+        (false, false) => ListNews::Tell,
+        (false, true) => ListNews::Told,
+    })
 }
 
 /// Whether the extra "Vietnamese - US keyboard" entry is in use: a
@@ -297,6 +320,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_removal_is_told_once_until_listed_again() {
+        assert_eq!(list_news(Some(false), false), Some(ListNews::Tell));
+        assert_eq!(list_news(Some(false), true), Some(ListNews::Told));
+        assert_eq!(list_news(Some(true), true), Some(ListNews::Listed));
+        assert_eq!(list_news(Some(true), false), Some(ListNews::Listed));
+        assert_eq!(list_news(None, false), None);
+        assert_eq!(list_news(None, true), None);
+    }
+
+    #[test]
+    fn off_the_list_the_leftover_entry_is_not_ngo_sen() {
+        assert!(!shows_on(None, HKL_PLAIN, false));
+        // An app that still has Ngo Sen running says so itself.
+        assert!(shows_on(Some(Report { on: true, own: true }), HKL_PLAIN, false));
+    }
+
+    #[test]
     fn latest_in_process_then_thread_then_none() {
         let mut t = Threads::default();
         t.set(10, 1, true);
@@ -428,16 +468,16 @@ mod tests {
     fn icon() {
         let own = |on| Some(Report { on, own: true });
         let other = |on| Some(Report { on, own: false });
-        assert!(shows_on(own(true), HKL_PLAIN));
+        assert!(shows_on(own(true), HKL_PLAIN, true));
         // The focused thread's report left from before a switch to English.
-        assert!(!shows_on(own(true), 0x0409_0409));
+        assert!(!shows_on(own(true), 0x0409_0409, true));
         // Another thread's fresh report, the focused thread not switched yet.
-        assert!(shows_on(other(true), 0x0409_0409));
-        assert!(!shows_on(own(false), HKL_PLAIN));
-        assert!(!shows_on(other(false), HKL_PLAIN));
-        assert!(shows_on(None, HKL_PLAIN));
-        assert!(!shows_on(None, 0x0409_0409));
-        assert!(!shows_on(None, 0x042A_042A));
+        assert!(shows_on(other(true), 0x0409_0409, true));
+        assert!(!shows_on(own(false), HKL_PLAIN, true));
+        assert!(!shows_on(other(false), HKL_PLAIN, true));
+        assert!(shows_on(None, HKL_PLAIN, true));
+        assert!(!shows_on(None, 0x0409_0409, true));
+        assert!(!shows_on(None, 0x042A_042A, true));
     }
 
     #[test]

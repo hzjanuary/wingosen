@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="../../settings/MacroFile.cs" Link="MacroFile.cs" />
     <Compile Include="../../settings/UpdateInfo.cs" Link="UpdateInfo.cs" />
+    <Compile Include="../../settings/Check.cs" Link="Check.cs" />
     <Compile Include="../../settings/ExtraKeyboards.cs" Link="ExtraKeyboards.cs" />
     <Compile Include="../../settings/WordSearch.cs" Link="WordSearch.cs" />
     <Compile Include="../../settings/WordRules.cs" Link="WordRules.cs" />
