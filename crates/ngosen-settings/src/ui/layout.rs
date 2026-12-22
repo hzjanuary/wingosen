@@ -2,8 +2,8 @@
 use super::*;
 use crate::pages::{self, Block, Side};
 use crate::words::{
-    PAGES, Question, button_name, choice_icon, choices, field_name, keep_button, list_of, question, row_buttons,
-    sub_title,
+    PAGE_ICONS, PAGES, Question, button_name, choice_icon, choices, field_name, keep_button, list_of, question,
+    row_buttons, sub_title,
 };
 
 const NAV: i32 = 236;
@@ -629,7 +629,7 @@ impl Pen<'_> {
                     let inset = self.px(20);
                     self.row(&title, &help, "", side, inset, false);
                 }
-                Block::Machine { ok, title, detail, side, line } => self.machine(ok, title, &detail, side, line),
+                Block::Machine { ok, title, detail, side, line } => self.machine(ok, &title, &detail, side, line),
                 Block::Swap(two) => self.swap(two),
                 Block::Pair(a, b) => self.pair([a, b]),
                 Block::Buttons { all, main, right } => self.buttons(&all, main, right),
@@ -778,14 +778,9 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
             } else {
                 k.pane_soft
             };
-            p.c.line(
-                name,
-                if on { p.app.fonts.label } else { p.app.fonts.body },
-                color,
-                r.left + p.px(12),
-                (r.top + r.bottom) / 2,
-                nav,
-            );
+            let (left, mid) = (r.left + p.px(12), (r.top + r.bottom) / 2);
+            p.c.line(PAGE_ICONS[i], p.app.fonts.icon, color, left, mid, nav);
+            p.c.line(name, if on { p.app.fonts.label } else { p.app.fonts.body }, color, left + p.px(28), mid, nav);
         }
         p.hit(r, act, name, "");
     }

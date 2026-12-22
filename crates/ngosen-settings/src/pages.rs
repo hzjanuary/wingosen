@@ -184,7 +184,7 @@ pub enum Block {
     /// One check of the machine.
     Machine {
         ok: bool,
-        title: &'static str,
+        title: String,
         detail: String,
         side: Side,
         line: bool,
@@ -632,7 +632,7 @@ fn check(s: &State) -> Vec<Block> {
     let mut all = vec![Block::Card(title, help.into(), Side::Push("recheck", "Kiểm tra lại")), Block::Gap(8)];
     all.extend(s.checks.iter().enumerate().map(|(n, c)| Block::Machine {
         ok: c.ok,
-        title: c.title,
+        title: c.title.to_string(),
         detail: c.detail.clone(),
         side: match (c.addable, c.removable.is_empty()) {
             (true, _) => Side::Push("keyboard-add", if s.fixing { "Đang thêm…" } else { "Thêm lại" }),

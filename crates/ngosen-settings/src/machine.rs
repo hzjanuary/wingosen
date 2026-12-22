@@ -2,6 +2,7 @@
 //! here holds typed text: the log lines taken are the input method's own focus events, matched to a
 //! fixed shape.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub const NGO_SEN: &str = "042A:{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}";
@@ -16,9 +17,14 @@ const NUMBER_KEY: &str = "042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{591AE943-5
 /// reinstall over a DLL still loaded names the new one "-2", "-3"…
 pub fn dll_version(path: &str) -> Option<(&str, &str)> {
     let name = path.rsplit(['\\', '/']).next()?;
-    let mut parts = name.strip_prefix("ngosen-tsf-")?.strip_suffix(".dll")?.split('-');
+    let mut parts = name.strip_prefix("ngosen-tsf-")?.strip_suffix(".dll")?.split('-').peekable();
     let (version, stamp) = (parts.next()?, parts.next()?);
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    // A build on GitHub adds "-ci<run>-<attempt>".
+    if parts.peek().and_then(|p| p.strip_prefix("ci")).is_some_and(digits) {
+        parts.next();
+        parts.next().filter(|p| digits(p))?;
+    }
     let known = version.split('.').all(digits) && stamp.len() == 12 && digits(stamp) && parts.next().is_none_or(digits);
     (known && parts.next().is_none()).then_some((version, stamp))
 }
@@ -26,7 +32,7 @@ pub fn dll_version(path: &str) -> Option<(&str, &str)> {
 /// One thing the installer set up, as it stands now.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Check {
-    pub title: &'static str,
+    pub title: Cow<'static, str>,
     pub ok: bool,
     /// One line on what the user sees, right or wrong.
     pub detail: String,
@@ -43,8 +49,48 @@ pub struct Check {
 }
 
 impl Check {
-    pub fn new(title: &'static str, ok: bool, detail: impl Into<String>, report: impl Into<String>) -> Check {
-        Check { title, ok, detail: detail.into(), report: report.into(), ..Check::default() }
+    pub fn new(
+        title: impl Into<Cow<'static, str>>,
+        ok: bool,
+        detail: impl Into<String>,
+        report: impl Into<String>,
+    ) -> Check {
+        Check { title: title.into(), ok, detail: detail.into(), report: report.into(), ..Check::default() }
+    }
+
+    /// Other Vietnamese typing programs running, by file name. It asks to quit them, not to switch them
+    /// to English: OpenKey keeps that choice per app by default, so it would go on in the others.
+    pub fn other_apps(running: &[&str]) -> Check {
+        let check = if running.is_empty() {
+            Check::new(
+                "Không có bộ gõ khác ghi đè phím",
+                true,
+                "Không thấy UniKey, EVKey, OpenKey hay GoTiengViet đang chạy.",
+                "no other Vietnamese typing app",
+            )
+        } else {
+            // The name people know: UniKeyNT.exe and OpenKey64.exe are file names.
+            let mut names: Vec<&str> = vec![];
+            for exe in running {
+                let name = exe.trim_end_matches(".exe").trim_end_matches("NT");
+                let name = name.trim_end_matches("64").trim_end_matches("32");
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            let names = names.join(", ");
+            Check::new(
+                format!("Có bộ gõ khác đang ghi đè phím: {names}"),
+                false,
+                format!(
+                    "{names} đang chạy nền và cùng sửa chữ với Ngó Sen, nên chữ có thể bị mất, bị lặp hoặc sai dấu. \
+                     Cách tắt: bấm chuột phải vào biểu tượng {names} cạnh đồng hồ rồi chọn thoát. \
+                     Nhớ tắt cả mục khởi động cùng Windows trong {names}, không thì mở máy lại bị tiếp."
+                ),
+                format!("running: {}", running.join(", ")),
+            )
+        };
+        Check { by_hand: true, ..check }
     }
 
     /// Shown only while it is needed. Until the sign-in Windows keeps its own Vietnamese layout loaded,
@@ -238,11 +284,31 @@ mod tests {
             dll_version(&format!("{folder}ngosen-tsf-1.4.0-202612220435-2.dll")),
             Some(("1.4.0", "202612220435"))
         );
-        for other in
-            ["ngosen-tsf-1.4.0.dll", "ngosen-tsf-x-202612220435.dll", "ngosen-tsf-1.4.0-2026.dll", "else.dll", ""]
-        {
+        // Built on GitHub: the run and the attempt follow the stamp.
+        for ci in ["ci51062213212-1", "ci51062213212-1-2"] {
+            let name = format!("{folder}ngosen-tsf-1.4.0-202612221252-{ci}.dll");
+            assert_eq!(dll_version(&name), Some(("1.4.0", "202612221252")), "{ci}");
+        }
+        for other in [
+            "ngosen-tsf-1.4.0.dll",
+            "ngosen-tsf-1.4.0-202612221252-ci5.dll",
+            "ngosen-tsf-x-202612220435.dll",
+            "ngosen-tsf-1.4.0-2026.dll",
+            "else.dll",
+            "",
+        ] {
             assert_eq!(dll_version(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn other_apps_by_the_name_people_know() {
+        let apps = Check::other_apps(&["OpenKey64.exe", "UniKeyNT.exe", "UniKey.exe", "EVKey32.exe"]);
+        assert!(!apps.ok && apps.by_hand);
+        assert_eq!(apps.title, "Có bộ gõ khác đang ghi đè phím: OpenKey, UniKey, EVKey");
+        assert!(apps.detail.starts_with("OpenKey, UniKey, EVKey đang chạy nền"), "{}", apps.detail);
+        assert_eq!(apps.report, "running: OpenKey64.exe, UniKeyNT.exe, UniKey.exe, EVKey32.exe");
+        assert!(Check::other_apps(&[]).ok);
     }
 
     #[test]
