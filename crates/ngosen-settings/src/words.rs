@@ -39,6 +39,7 @@ pub fn label(name: &str) -> &str {
         "EnableDictionary" => "Chữ của tôi",
         "DoubleHyphenToEmDash" => "Hai gạch nối ra gạch dài",
         "TrayIcon" => "Biểu tượng trên thanh tác vụ",
+        "Log" => "Ghi nhật ký",
         "Macros" => "Gõ tắt",
         "CapitalizeMacros" => "Viết hoa theo chữ tắt",
         CAPITALS_COMMAND => "Tự viết hoa",

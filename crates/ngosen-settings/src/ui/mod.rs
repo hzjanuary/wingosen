@@ -1,6 +1,7 @@
 //! The window: its state, what keys and the mouse do, and what a change saves.
 mod access;
 mod backup_page;
+mod check_page;
 mod draw;
 mod field;
 mod layout;
@@ -53,6 +54,7 @@ const TIMER_TOAST: usize = 1;
 const TIMER_ASK: usize = 2;
 const TIMER_SETTLE: usize = 3;
 const TIMER_LEAVE: usize = 4;
+const TIMER_FIX: usize = 5;
 
 const CLASS: windows_sys::core::PCWSTR = w!("NgoSenSettings");
 
@@ -470,8 +472,10 @@ fn reload(hwnd: HWND) {
     let values: BTreeMap<Id, &'static str> = keys::ALL.iter().map(|s| (s.name, store::get(&User, s.name))).collect();
     let was = with(|a| std::mem::replace(&mut a.state.values, values.clone()));
     lists::read_mine();
-    if with(|a| a.page) == Some(1) {
-        macros_page::read();
+    match with(|a| a.page) {
+        Some(1) => macros_page::read(),
+        Some(CHECK_PAGE) => check_page::read(),
+        _ => {}
     }
     refresh(hwnd);
     // A switch or a box on the page may have moved with it.
@@ -482,7 +486,7 @@ fn reload(hwnd: HWND) {
             continue;
         }
         match act.kind {
-            Kind::Toggle => access::toggled(hwnd, act, before == Some("1")),
+            Kind::Toggle => access::toggled(hwnd, act, before != Some("0")),
             Kind::Choice => access::value_changed(hwnd, act),
             _ => {}
         }
@@ -643,6 +647,8 @@ fn act(hwnd: HWND, act: Act) {
                 typing::switch(hwnd, !on);
                 refresh(hwnd);
                 access::toggled(hwnd, act, on);
+            } else if act.id == "Log" {
+                check_page::log(hwnd, !on);
             } else {
                 change(hwnd, act.id, if on { "0" } else { "1" });
             }
@@ -700,6 +706,12 @@ fn pushed(hwnd: HWND, act: Act) {
         "chat-keep" => macros_page::keep_or_expand(hwnd, act.row),
         "backup-file" => backup_page::save(hwnd),
         "restore-file" => backup_page::open(hwnd),
+        "recheck" => check_page::recheck(hwnd),
+        "keyboard-add" => check_page::add(hwnd),
+        "keyboard-remove" => check_page::remove(hwnd),
+        "save-log" => check_page::save_log(hwnd),
+        "open-folder" => check_page::open_folder(hwnd),
+        "copy-info" => check_page::copy_report(hwnd),
         "forget" => ask(hwnd, Some("forget")),
         "dialog-ok" | "dialog-second" => {
             let what = with(|a| a.dialog).flatten();
@@ -1054,6 +1066,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_TIMER => {
                 if wp == TIMER_TOAST {
                     message_time(hwnd)
+                } else if wp == TIMER_FIX {
+                    check_page::slow(hwnd)
                 } else {
                     typing::timer(hwnd, wp)
                 }

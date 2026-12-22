@@ -3,7 +3,7 @@
 use crate::registry::User;
 use crate::store::{self, Area, Change};
 use crate::words::label;
-use crate::{sys, tsf, ui};
+use crate::{checks, sys, tsf, ui};
 use std::io::Result;
 
 /// Runs a command and says whether it worked; None when the window is wanted.
@@ -19,6 +19,10 @@ pub fn run(args: &[String]) -> Option<bool> {
                 store::save_list(&mut User, Area::Macros, "Table", &lines)
             });
             Some(report(saved, result))
+        }
+        ["--report", file, ..] => {
+            ui::start_com();
+            Some(std::fs::write(file, checks::report()).is_ok())
         }
         _ => None,
     }

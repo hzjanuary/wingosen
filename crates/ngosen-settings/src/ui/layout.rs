@@ -346,6 +346,20 @@ impl Pen<'_> {
         self.y = r.bottom + self.px(20);
         self.rule(k.hair);
     }
+    /// A check of the machine: its state by shape and words, not by colour alone.
+    fn machine(&mut self, ok: bool, title: &str, detail: &str, side: Side, line: bool) {
+        let (k, m) = (self.app.look, self.px(36));
+        let title_height = self.c.text(title, self.app.fonts.label, 0, 0, 0, self.w - m, false);
+        let one = self.c.text("Ậg", self.app.fonts.label, 0, 0, 0, self.w, false);
+        let mid = self.y + self.px(16) + one.min(title_height) / 2;
+        if self.paint {
+            let (mark, color) = if ok { ("\u{E73E}", k.accent) } else { ("\u{E783}", k.bad) };
+            self.c.line(mark, self.app.fonts.icon, color, self.x + self.px(4), mid, m);
+        }
+        (self.x, self.w) = (self.x + m, self.w - m);
+        self.row(title, detail, "", side, 0, line);
+        (self.x, self.w) = (self.x - m, self.w + m);
+    }
     fn heading(&mut self, s: &str) {
         self.y += self.px(28);
         let (f, k) = (self.app.fonts.group, self.app.look);
@@ -550,6 +564,11 @@ impl Pen<'_> {
                 }
                 Block::List(id) => self.list(id),
                 Block::Check(id, label, help) => self.check(id, label, help),
+                Block::Card(title, help, side) => {
+                    let inset = self.px(20);
+                    self.row(&title, &help, "", side, inset, false);
+                }
+                Block::Machine { ok, title, detail, side, line } => self.machine(ok, title, &detail, side, line),
                 Block::Heading(s) => self.heading(s),
                 Block::Macro { title, button, cancel } => self.macro_fields(&title, button, cancel),
                 Block::MacroFind => self.macro_find(),

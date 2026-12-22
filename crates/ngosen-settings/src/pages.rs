@@ -1,6 +1,7 @@
 //! What each page holds, from top to bottom, for the settings as they are. ui::layout draws it;
 //! here it can be checked without Windows.
 
+use crate::machine::{self, Check};
 use crate::words::{count, lock_example, method_example};
 use crate::{chat, keys, macros, mine, savings};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,6 +29,12 @@ pub struct State {
     pub with_learned: bool,
     /// A backup is waiting for the learned words.
     pub busy: bool,
+    /// The machine as last looked at; Windows is changing its keyboard list.
+    pub checks: Vec<Check>,
+    pub fixing: bool,
+    /// The line on the log folder, and whether there is one.
+    pub log_folder: String,
+    pub has_log_folder: bool,
     /// The macro whose line is being changed.
     pub editing: Option<String>,
     /// A file's macros for keys the user has with another text, offered until the table changes.
@@ -49,6 +56,8 @@ impl State {
         match id {
             VIETNAMESE => self.vietnamese == Some(true),
             "with-learned" => self.with_learned,
+            // 1, set by hand, logs events only.
+            "Log" => self.value(id) != "0",
             _ => self.value(id) == "1",
         }
     }
@@ -64,6 +73,8 @@ impl State {
             "KeepAfter" => self.guesses() && self.is_on("LearnDiacritics"),
             "mine-add" => self.candidate().is_ok(),
             "forget" => !self.forgetting,
+            "keyboard-add" | "keyboard-remove" => !self.fixing,
+            "open-folder" => self.has_log_folder,
             "backup-file" | "restore-file" | "with-learned" => !self.busy,
             // The Microsoft layout types ư ơ on [ ] whatever the setting says.
             "BracketTransform" => self.value("InputMethod") != "Microsoft layout",
@@ -157,6 +168,16 @@ pub enum Block {
     List(Id),
     /// A box to tick, its label and a line under it.
     Check(Id, &'static str, &'static str),
+    /// A tinted box: a line made up here, what it means, and its button.
+    Card(String, String, Side),
+    /// One check of the machine.
+    Machine {
+        ok: bool,
+        title: &'static str,
+        detail: String,
+        side: Side,
+        line: bool,
+    },
     Heading(&'static str),
     /// The two fields of a macro, their button, and one to stop changing a line.
     Macro {
@@ -201,6 +222,7 @@ pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
         (None, 1) => quick(s),
         (None, 2) => advanced(s),
         (None, 4) => backup(),
+        (None, 5) => check(s),
         (Some("learned"), _) => learned(s),
         (Some(_), _) => my_words(s),
         _ => vec![Block::Note("Trang này chưa có trong cửa sổ mới.".into())],
@@ -210,10 +232,11 @@ pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
 /// The page's stops for Tab, in order.
 pub fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
     let all = blocks.iter().flat_map(|b| match b {
-        Block::Row { side: Side::Toggle(id) | Side::Choice(id) | Side::Push(id, _) | Side::Main(id, _), .. } => {
-            vec![*id]
-        }
-        Block::Row { side: Side::Both(id, _, toggle), .. } => vec![*id, *toggle],
+        Block::Row { side, .. } | Block::Card(_, _, side) | Block::Machine { side, .. } => match side {
+            Side::Toggle(id) | Side::Choice(id) | Side::Push(id, _) | Side::Main(id, _) => vec![*id],
+            Side::Both(id, _, toggle) => vec![*id, *toggle],
+            Side::None | Side::Keys(_) => vec![],
+        },
         Block::Group { id, .. } | Block::Field(id) => vec![*id],
         Block::List(id) if !s.shown(id).is_empty() => vec![*id],
         Block::Entry(field, button, _) => vec![*field, *button],
@@ -498,6 +521,46 @@ fn backup() -> Vec<Block> {
     ]
 }
 
+fn check(s: &State) -> Vec<Block> {
+    let (title, help) = machine::summary(&s.checks);
+    let mut all = vec![Block::Card(title, help.into(), Side::Push("recheck", "Kiểm tra lại")), Block::Gap(8)];
+    all.extend(s.checks.iter().enumerate().map(|(n, c)| Block::Machine {
+        ok: c.ok,
+        title: c.title,
+        detail: c.detail.clone(),
+        side: match (c.addable, c.removable.is_empty()) {
+            (true, _) => Side::Push("keyboard-add", if s.fixing { "Đang thêm…" } else { "Thêm lại" }),
+            (_, false) => Side::Push("keyboard-remove", if s.fixing { "Đang gỡ…" } else { "Gỡ giúp tôi" }),
+            _ => Side::None,
+        },
+        line: n + 1 < s.checks.len(),
+    }));
+    let log = if s.value("Log") == "1" {
+        "Đang ghi sự kiện, chưa ghi từng phím. Tắt rồi bật lại để ghi cả từng phím."
+    } else {
+        "Ghi liên tục vào tệp việc bộ gõ làm ở từng phím, cho lỗi cần theo dõi lâu; thường chỉ cần Lưu nhật ký gõ ở trên. Không ghi chữ đã gõ. Bật lên là bắt đầu nhật ký mới; gửi xong thì tắt."
+    };
+    all.extend([
+        Block::Heading("Gửi lỗi"),
+        row(
+            "Lưu nhật ký gõ",
+            "Ngay sau khi gõ bị lỗi, chọn Lưu nhật ký gõ trong menu Ngó Sen (biểu tượng cạnh đồng hồ hoặc nút V) rồi gửi tệp đó. Tệp ghi việc bộ gõ làm trong khoảng nửa phút vừa qua, không có chữ đã gõ.",
+            "",
+            Side::Push("save-log", "Lưu nhật ký gõ"),
+        ),
+        row("Ghi nhật ký", log, "", Side::Toggle("Log")),
+        row("Thư mục nhật ký", &s.log_folder, "", Side::Push("open-folder", "Mở thư mục")),
+        row(
+            "Thông tin máy",
+            "Phiên bản Windows và Ngó Sen, các cài đặt, kết quả kiểm tra ở trên và cách bộ gõ thấy ô gõ của từng app. Không có chữ đã gõ, không có nội dung gõ tắt.",
+            "",
+            Side::Main("copy-info", "Chép thông tin máy"),
+        )
+        .last(),
+    ]);
+    all
+}
+
 fn kept_line(s: &State) -> String {
     let Some(kept) = &s.kept else {
         return "Không đọc được chữ nào đang để nguyên: tệp đang bận hoặc không mở được.".into();
@@ -741,6 +804,24 @@ mod tests {
         assert!(s.is_on("with-learned"));
         s.busy = true;
         assert!(stops(&s, &page(&s, 4, None)).is_empty());
+    }
+
+    #[test]
+    fn a_check_has_the_button_that_mends_it() {
+        let mut s = defaults();
+        let below = ["save-log", "Log", "copy-info"];
+        s.checks = vec![Check { ok: true, ..Check::default() }];
+        assert_eq!(stops(&s, &page(&s, 5, None)), [&["recheck"], &below[..]].concat());
+        s.checks.push(Check { by_hand: true, removable: vec![machine::PLAIN.into()], ..Check::default() });
+        s.checks.push(Check { by_hand: true, addable: true, ..Check::default() });
+        let all = [&["recheck", "keyboard-remove", "keyboard-add"], &below[..]].concat();
+        assert_eq!(stops(&s, &page(&s, 5, None)), all);
+        s.fixing = true;
+        assert_eq!(stops(&s, &page(&s, 5, None)), [&["recheck"], &below[..]].concat());
+        for (value, on) in [("0", false), ("1", true), ("2", true)] {
+            s.values.insert("Log", value);
+            assert_eq!(s.is_on("Log"), on);
+        }
     }
 
     #[test]

@@ -78,7 +78,7 @@ fn write(hwnd: HWND, path: &Path, made: &str, learned: Option<String>) {
         Some(_) => ", kèm chữ đã học",
     };
     data.learned = learned;
-    let text = data.write(&dll::version(), made);
+    let text = data.write(&dll::version().0, made);
     if text.len() > MAX_BYTES {
         return macros_page::tell(
             hwnd,

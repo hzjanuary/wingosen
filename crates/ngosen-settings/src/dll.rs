@@ -24,18 +24,24 @@ pub enum Problem {
     Failed,
 }
 
-fn path() -> Option<String> {
-    machine_text(r"SOFTWARE\Classes\CLSID\{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}\InprocServer32", "")
+/// `x86`: the copy for 32-bit apps.
+pub fn path(x86: bool) -> Option<String> {
+    let wow = if x86 { r"WOW6432Node\" } else { "" };
+    let key = format!(r"SOFTWARE\Classes\{wow}CLSID\{{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}}\InprocServer32");
+    machine_text(&key, "")
 }
 
-/// The installed version, or this program's own.
-pub fn version() -> String {
-    let path = path().unwrap_or_default();
-    dll_version(&path).map_or(env!("CARGO_PKG_VERSION"), |v| v.0).into()
+/// The installed version and its build stamp, or this program's own version.
+pub fn version() -> (String, Option<String>) {
+    let path = path(false).unwrap_or_default();
+    match dll_version(&path) {
+        Some((version, stamp)) => (version.into(), Some(stamp.into())),
+        None => (env!("CARGO_PKG_VERSION").into(), None),
+    }
 }
 
 fn function(name: PCSTR) -> Result<unsafe extern "system" fn() -> isize, Problem> {
-    let path = path();
+    let path = path(false);
     let path = path.filter(|p| Path::new(p).is_file()).ok_or(Problem::NotInstalled)?;
     unsafe {
         // Its own imports come from its folder. Kept loaded: the input method never unloads.

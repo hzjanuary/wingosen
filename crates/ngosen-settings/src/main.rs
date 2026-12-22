@@ -21,6 +21,8 @@ mod theme;
 mod words;
 
 #[cfg(windows)]
+mod checks;
+#[cfg(windows)]
 mod commands;
 #[cfg(windows)]
 mod dll;

@@ -7,8 +7,10 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
-use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
-use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
@@ -118,18 +120,53 @@ pub fn tray_window() -> HWND {
     unsafe { FindWindowW(w!("NgoSenTray"), null()) }
 }
 
+pub fn windows_folder() -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+}
+/// A program installed beside this one.
+pub fn beside(name: &str) -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.join(name)).filter(|p| p.is_file())
+}
+
 /// Opening Ngó Sen brings its icon back after "Thoát Ngó Sen". The window works without it.
 pub fn start_tray() {
-    let Some(exe) = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("ngosen-tray.exe"))) else {
-        return;
-    };
-    if !tray_window().is_null() || !exe.exists() {
+    if !tray_window().is_null() {
         return;
     }
+    let Some(exe) = beside("ngosen-tray.exe") else { return };
     // From Explorer, so it gets the user's rights even when an elevated program opened this window.
-    let explorer =
-        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("explorer.exe");
-    let _ = std::process::Command::new(explorer).arg(exe).spawn();
+    let _ = std::process::Command::new(windows_folder().join("explorer.exe")).arg(exe).spawn();
+}
+
+/// False when another program keeps the clipboard open.
+pub fn set_clipboard_text(hwnd: HWND, text: &str) -> bool {
+    let text = wide(text);
+    unsafe {
+        let open = (0..10).any(|n| {
+            if n > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            OpenClipboard(hwnd) != 0
+        });
+        if !open {
+            return false;
+        }
+        EmptyClipboard();
+        let data = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2);
+        let at = if data.is_null() { null_mut() } else { GlobalLock(data) };
+        let mut done = false;
+        if !at.is_null() {
+            std::ptr::copy_nonoverlapping(text.as_ptr(), at.cast(), text.len());
+            GlobalUnlock(data);
+            // Windows' from here on, unless refused.
+            done = !SetClipboardData(CF_UNICODETEXT, data).is_null();
+        }
+        if !done && !data.is_null() {
+            GlobalFree(data);
+        }
+        CloseClipboard();
+        done
+    }
 }
 
 /// The text in the clipboard.

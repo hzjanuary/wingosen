@@ -59,9 +59,47 @@ fn create(path: &str, access: REG_SAM_FLAGS, rules: *const SECURITY_ATTRIBUTES) 
     check(made).map(|()| Key(k))
 }
 
-/// A text value of the machine's, as Windows' own version number.
+/// A value of the machine's, as Windows' own version number.
+pub fn machine_value(path: &str, name: &str) -> Option<Value> {
+    query(&open(HKEY_LOCAL_MACHINE, path).ok()??, name).ok()?
+}
 pub fn machine_text(path: &str, name: &str) -> Option<String> {
-    query(&open(HKEY_LOCAL_MACHINE, path).ok()??, name).ok()??.as_text()
+    machine_value(path, name)?.as_text()
+}
+
+/// A value of the user's outside Ngó Sen's own settings, as Windows' keyboard list.
+pub fn user_value(path: &str, name: &str) -> Option<Value> {
+    query(&open(HKEY_CURRENT_USER, path).ok()??, name).ok()?
+}
+pub fn user_key_exists(path: &str) -> bool {
+    matches!(open(HKEY_CURRENT_USER, path), Ok(Some(_)))
+}
+pub fn user_value_names(path: &str) -> Vec<String> {
+    let mut names = vec![];
+    let Ok(Some(k)) = open(HKEY_CURRENT_USER, path) else { return names };
+    // The longest name Windows allows.
+    let mut name = vec![0u16; 16384];
+    loop {
+        let mut n = name.len() as u32;
+        let (at, to) = (names.len() as u32, name.as_mut_ptr());
+        let code = unsafe { RegEnumValueW(k.0, at, to, &mut n, null_mut(), null_mut(), null_mut(), null_mut()) };
+        if code != ERROR_SUCCESS {
+            return names;
+        }
+        names.push(String::from_utf16_lossy(&name[..n as usize]));
+    }
+}
+/// Makes a key of the user's that goes at sign-out.
+pub fn create_volatile(path: &str) {
+    let mut k = null_mut();
+    let (path, options) = (wide(path), REG_OPTION_VOLATILE);
+    let access = KEY_WRITE;
+    if unsafe {
+        RegCreateKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, null(), options, access, null(), &mut k, null_mut())
+    } == ERROR_SUCCESS
+    {
+        drop(Key(k));
+    }
 }
 
 /// The user's settings.
@@ -132,21 +170,55 @@ fn macros_key() -> Result<Key> {
     }
 }
 
+/// The rules on who may open a key, with the memory that holds them.
+fn rules_of(k: &Key) -> Result<(*mut ACL, Local)> {
+    let (mut acl, mut sd) = (null_mut::<ACL>(), null_mut());
+    let (kind, what, none) = (SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, null_mut());
+    check(unsafe { GetSecurityInfo(k.0, kind, what, none, null_mut(), &mut acl, null_mut(), &mut sd) })?;
+    Ok((acl, Local(sd)))
+}
+
+/// Whether every app container may read the settings, as the installer grants; a rule for one app alone
+/// is not looked at.
+pub fn app_containers_read() -> bool {
+    // ALL APPLICATION PACKAGES.
+    const EVERY: &str = "S-1-15-2-1";
+    let Ok(Some(k)) = open(HKEY_CURRENT_USER, MAIN) else { return false };
+    let Ok((acl, _sd)) = rules_of(&k) else { return false };
+    if acl.is_null() {
+        return false;
+    }
+    let (mut granted, mut denied) = (0, 0);
+    unsafe {
+        for i in 0..(*acl).AceCount as u32 {
+            let (mut ace, mut sid) = (null_mut(), null_mut());
+            if GetAce(acl, i, &mut ace) == 0 {
+                return false;
+            }
+            let ace = ace.cast::<ACCESS_ALLOWED_ACE>();
+            let (kind, flags) = ((*ace).Header.AceType, (*ace).Header.AceFlags);
+            // 0 allows, 1 denies; the others are laid out differently. One only for keys below does not count.
+            if kind > 1
+                || flags as u32 & INHERIT_ONLY_ACE != 0
+                || ConvertSidToStringSidW((&raw mut (*ace).SidStart).cast(), &mut sid) == 0
+            {
+                continue;
+            }
+            let sid = Local(sid.cast());
+            if text_at(sid.0.cast()) != EVERY {
+                continue;
+            }
+            // In the list's order, as Windows walks it: the first rule to settle a right wins.
+            if kind == 0 { granted |= (*ace).Mask & !denied } else { denied |= (*ace).Mask & !granted }
+        }
+    }
+    granted & KEY_READ == KEY_READ
+}
+
 /// Whether nobody but the three above has rights on the key, and it inherits none.
 fn is_private(k: &Key) -> Result<bool> {
     unsafe {
-        let (mut acl, mut sd) = (null_mut::<ACL>(), null_mut());
-        check(GetSecurityInfo(
-            k.0,
-            SE_REGISTRY_KEY,
-            DACL_SECURITY_INFORMATION,
-            null_mut(),
-            null_mut(),
-            &mut acl,
-            null_mut(),
-            &mut sd,
-        ))?;
-        let sd = Local(sd);
+        let (acl, sd) = rules_of(k)?;
         let (mut control, mut revision) = (0, 0);
         if GetSecurityDescriptorControl(sd.0, &mut control, &mut revision) == 0 {
             return Err(Error::last_os_error());
