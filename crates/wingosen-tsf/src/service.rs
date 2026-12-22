@@ -4921,7 +4921,7 @@ impl TextService_Impl {
     }
 
     /// The focus line for the log, text-free, and whether the thread is a
-    /// console's. settings/Machine.cs reads the line back for its report.
+    /// console's. ngosen-settings reads the line back for its report.
     fn focus_facts(&self, doc: Option<&ITfDocumentMgr>, ctx: Option<&ITfContext>) -> (String, bool) {
         let open = self.inner.borrow().thread_mgr.as_ref().and_then(|tm| {
             compartment(&tm.cast().ok()?, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE)

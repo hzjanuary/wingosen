@@ -185,6 +185,30 @@ struct Popup {
     items: Vec<(String, u32, bool)>,
     at: Option<usize>,
     now: Option<usize>,
+    /// The first row in sight, and how many are: a long list on a small screen scrolls.
+    top: usize,
+    seen: usize,
+    /// Turns of the wheel too small for a row yet.
+    turned: i32,
+    /// The bar is held, this far down it.
+    drag: Option<i32>,
+    /// The button went down on this list, not on the box that opened it.
+    pressed: bool,
+}
+impl Popup {
+    fn scroll(&mut self, to: usize) -> bool {
+        let to = to.min(self.items.len() - self.seen);
+        std::mem::replace(&mut self.top, to) != to
+    }
+    /// By the mouse: the highlighted row stays in sight, or Enter would pick one unseen.
+    fn turn(&mut self, to: usize) -> bool {
+        let moved = self.scroll(to);
+        self.at = self.at.map(|n| n.clamp(self.top, self.top + self.seen - 1));
+        moved
+    }
+    fn show(&mut self, row: usize) {
+        self.scroll(self.top.clamp((row + 1).saturating_sub(self.seen), row));
+    }
 }
 /// The message over the bottom of the page.
 #[derive(Clone)]
@@ -844,6 +868,9 @@ fn scroll_bar(hwnd: HWND, of: Bar, to: i32) {
 
 /// The wheel moves the list under the pointer first, then the page.
 fn wheel(hwnd: HWND, x: i32, y: i32, step: i32) {
+    if popup::popup_wheel(step) {
+        return;
+    }
     let of = with(|a| {
         if a.dialog.is_some() {
             return None;
