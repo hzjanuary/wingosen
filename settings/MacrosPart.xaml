@@ -60,7 +60,7 @@
                       Icon="{ui:SymbolIcon Search24}" TextChanged="OnSearch" AutomationProperties.Name="Tìm gõ tắt" />
           <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
             <ui:Button Content="Nhập từ tệp…" Icon="{ui:SymbolIcon ArrowImport24}" Click="OnImport" />
-            <ui:Button x:Name="ExportButton" Content="Lưu ra tệp…" Icon="{ui:SymbolIcon ArrowExport24}" Margin="8,0,0,0" Click="OnExport" />
+            <ui:Button x:Name="ExportButton" Content="Lưu ra tệp…" Icon="{ui:SymbolIcon ArrowExportLtr24}" Margin="8,0,0,0" Click="OnExport" />
           </StackPanel>
         </Grid>
         <!-- After adding a file whose text differs for keys the user has. -->

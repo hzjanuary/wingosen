@@ -58,7 +58,12 @@ namespace NgoSen.Settings
                 new TrayChoice { Value = "letters", Label = "Chữ một màu", V = Icon("v-black"), Tinted = true },
             };
             Pages.Attach(this);
-            Loaded += (_, _) => { if (MainWindow.CameBack()) ShowDict.Focus(); };
+            Loaded += (_, _) =>
+            {
+                // Later: a group shows its content only once it is drawn open.
+                if (MainWindow.CameBack())
+                    Dispatcher.BeginInvoke(new Action(() => ShowDict.Focus()), System.Windows.Threading.DispatcherPriority.ContextIdle);
+            };
             Reload();
         }
 

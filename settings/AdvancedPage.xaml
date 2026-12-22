@@ -142,7 +142,7 @@
         </StackPanel>
       </ui:CardExpander>
 
-      <ui:CardExpander x:Name="DashGroup" Style="{StaticResource Group}" Icon="{ui:SymbolIcon LineHorizontal124}" AutomationProperties.Name="Dấu câu">
+      <ui:CardExpander x:Name="DashGroup" Style="{StaticResource Group}" Icon="{ui:SymbolIcon Subtract24}" AutomationProperties.Name="Dấu câu">
         <ui:CardExpander.Header>
           <StackPanel>
             <TextBlock Text="Dấu câu" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />

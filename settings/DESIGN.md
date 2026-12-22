@@ -28,6 +28,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
 1. **Native first.** WPF UI's controls and theme dictionaries, no restyled combo boxes or text
    boxes. The window follows the system's light, dark and high-contrast themes
    (`SystemThemeWatcher`, accents not updated).
+   Icons are WPF UI's symbols with a code up to U+FFFF (`SymbolRegular`): it draws a longer one as another character.
 2. **Enamel is the accent.** `App.ApplyAccent` sets enamel (enamel-dark in the dark theme) as the
    accent whatever accent Windows uses; high contrast keeps the system's colours.
 3. **Three brand marks.**
