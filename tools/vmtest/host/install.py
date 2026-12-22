@@ -30,9 +30,9 @@ def put_package(folder):
     gput(r'C:\t\pkg.tgz', data.getvalue())
     left = sysps(r'Remove-Item C:\t\pkg -Recurse -Force -ea 0; for($n=0; (Test-Path C:\t\pkg) -and $n -lt 100; $n++){ sleep -m 100 }; '
                  r'if (Test-Path C:\t\pkg) { "locked"; return }; [void](mkdir C:\t\pkg); tar -xf C:\t\pkg.tgz -C C:\t\pkg; '
-                 r'if ($LASTEXITCODE) { "tar: $LASTEXITCODE"; return }; @(Get-ChildItem C:\t\pkg -Recurse -File).Count')
+                 r'if ($LASTEXITCODE) { "tar: $LASTEXITCODE"; return }; "files $(@(Get-ChildItem C:\t\pkg -Recurse -File).Count)"')
     want = sum(len(files) for _, _, files in os.walk(folder, onerror=raise_error))
-    if left.split()[-1:] != [str(want)]:
+    if left.split()[-2:] != ['files', str(want)]:
         raise SystemExit(f'the package did not arrive whole: {left.strip()} of {want} files')
 
 

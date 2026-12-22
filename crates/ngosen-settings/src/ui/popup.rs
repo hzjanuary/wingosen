@@ -79,7 +79,7 @@ pub fn open_popup(
         // Windows 11 rounds it and draws the shadow; Windows 10 ignores this and keeps the class's shadow.
         DwmSetWindowAttribute(pop, 33, &3i32 as *const _ as _, 4);
         let mut p =
-            Popup { hwnd: pop, act, field, items, at: now, now, top: 0, seen, turned: 0, drag: false, pressed: false };
+            Popup { hwnd: pop, act, field, items, at: now, now, top: 0, seen, turned: 0, drag: None, pressed: false };
         p.show(now.unwrap_or(0));
         with(|a| a.popup = Some(p));
         ShowWindow(pop, SW_SHOWNOACTIVATE);
@@ -99,7 +99,7 @@ pub fn popup_wheel(step: i32) -> bool {
             p.turned += step * 3;
             let rows = p.turned / WHEEL_DELTA as i32;
             p.turned -= rows * WHEEL_DELTA as i32;
-            (p.hwnd, p.scroll((p.top as i32 - rows).max(0) as usize))
+            (p.hwnd, p.turn((p.top as i32 - rows).max(0) as usize))
         })
     })
     .flatten();
@@ -107,6 +107,18 @@ pub fn popup_wheel(step: i32) -> bool {
         unsafe { InvalidateRect(pop, null(), 0) };
     }
     moved.is_some()
+}
+
+pub fn show_row(row: usize) {
+    let pop = with(|a| {
+        a.popup.as_mut().filter(|p| row < p.items.len()).map(|p| {
+            p.show(row);
+            p.hwnd
+        })
+    });
+    if let Some(Some(pop)) = pop {
+        unsafe { InvalidateRect(pop, null(), 0) };
+    }
 }
 
 /// The strip at the right with the bar, and the bar in it, of a list longer than its window.
@@ -127,15 +139,18 @@ fn drag_bar(hwnd: HWND, x: i32, y: i32, press: bool) -> bool {
         let p = a.popup.as_mut()?;
         let (area, bar) = popup_bar(p, scale, r.right, r.bottom)?;
         if press && x >= area.left {
-            p.drag = true;
+            // Beside the bar, it comes to the pointer by its middle.
+            let on = y >= bar.top && y < bar.bottom;
+            p.drag = Some(if on { y - bar.top } else { (bar.bottom - bar.top) / 2 });
+            if on {
+                return Some(true);
+            }
         }
-        if !p.drag {
-            return Some(false);
-        }
+        let Some(from) = p.drag else { return Some(false) };
         let (size, rows) = (bar.bottom - bar.top, (p.items.len() - p.seen) as i32);
         let room = (area.bottom - area.top - size).max(1);
-        let to = (y - area.top - size / 2).clamp(0, room);
-        p.scroll(((to * rows + room / 2) / room) as usize);
+        let to = (y - area.top - from).clamp(0, room);
+        p.turn(((to * rows + room / 2) / room) as usize);
         Some(true)
     })
     .flatten()
@@ -252,7 +267,7 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                 0
             }
             WM_CAPTURECHANGED => {
-                with(|a| a.popup.as_mut().map(|p| p.drag = false));
+                with(|a| a.popup.as_mut().map(|p| p.drag = None));
                 0
             }
             WM_MOUSEMOVE => {
@@ -272,7 +287,7 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                 if with(|a| a.popup.as_mut().is_some_and(|p| std::mem::take(&mut p.pressed))) != Some(true) {
                     return 0;
                 }
-                if with(|a| a.popup.as_ref().is_some_and(|p| p.drag)) == Some(true) {
+                if with(|a| a.popup.as_ref().is_some_and(|p| p.drag.is_some())) == Some(true) {
                     ReleaseCapture();
                 } else if let Some(n) = row(y) {
                     popup_choose(GetWindow(hwnd, GW_OWNER), n);

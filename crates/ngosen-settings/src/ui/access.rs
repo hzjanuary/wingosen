@@ -414,7 +414,7 @@ impl IRawElementProviderSimple_Impl for El_Impl {
             UIA_SelectionItemPatternId => matches!(kind, Some(Kind::Page | Kind::Option)),
             UIA_ValuePatternId => kind == Some(Kind::Choice),
             UIA_ScrollPatternId => self.n == Node::Body,
-            UIA_ScrollItemPatternId => matches!(self.n, Node::Item(_) | Node::Row(..)) && kind != Some(Kind::Option),
+            UIA_ScrollItemPatternId => matches!(self.n, Node::Item(_) | Node::Row(..)),
             _ => false,
         };
         if !has {
@@ -541,6 +541,10 @@ impl ISelectionItemProvider_Impl for El_Impl {
 }
 impl IScrollItemProvider_Impl for El_Impl {
     fn ScrollIntoView(&self) -> Result<()> {
+        if let Node::Item(Act { kind: Kind::Option, row, .. }) = self.n {
+            popup::show_row(row as usize);
+            return Ok(());
+        }
         let to = match self.n {
             Node::Row(l, row) => Act { kind: Kind::Push, id: row_buttons(l)[0].0, row },
             _ => self.item()?,
