@@ -84,6 +84,9 @@ fn contrast() -> Colors {
         act: on,
         act_ink: on_ink,
         bad: ink,
+        off: c(COLOR_GRAYTEXT),
+        off_fill: c(COLOR_GRAYTEXT),
+        off_ink: paper,
     }
 }
 fn high_contrast() -> bool {

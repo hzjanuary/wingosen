@@ -211,7 +211,7 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                         } else if *enabled {
                             k.ink
                         } else {
-                            k.edge
+                            k.off
                         };
                         let mid = (row.top + row.bottom) / 2;
                         let mut x = px(12.0);

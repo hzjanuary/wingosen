@@ -21,6 +21,10 @@ pub struct Colors {
     pub act: u32,
     pub act_ink: u32,
     pub bad: u32,
+    /// What cannot be used now: its text and outline, its fill, and what lies on that fill.
+    pub off: u32,
+    pub off_fill: u32,
+    pub off_ink: u32,
 }
 
 pub const LIGHT: Colors = Colors {
@@ -43,6 +47,9 @@ pub const LIGHT: Colors = Colors {
     act: 0x1c6b5f,
     act_ink: 0xffffff,
     bad: 0xb3261e,
+    off: 0x75857f,
+    off_fill: 0xdde5e2,
+    off_ink: 0x75857f,
 };
 
 pub const DARK: Colors = Colors {
@@ -65,6 +72,9 @@ pub const DARK: Colors = Colors {
     act: 0x247b6c,
     act_ink: 0xffffff,
     bad: 0xf2a09a,
+    off: 0x6b7f79,
+    off_fill: 0x2a3733,
+    off_ink: 0x6b7f79,
 };
 
 #[cfg(test)]

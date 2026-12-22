@@ -553,13 +553,18 @@ PARTS = {'tree': tree, 'save': save, 'words': words, 'quick': quick, 'convert': 
          'keys': keyboard, 'type': typing, 'tray': tray, 'look': look}
 
 
-def main():
+def put():
+    """Brings the program into the VM."""
     os.makedirs(OUT, exist_ok=True)
     if vm.u('1+1', 6) != '2':
         vm.start_agent()
     vm.u(f"mkdir '{DIR}' -Force | Out-Null")
     if vm.u(f"(Get-Item '{EXE}' -ea 0).Length").strip() != str(os.path.getsize(LOCAL)):
         vm.gput(EXE, open(LOCAL, 'rb').read())
+
+
+def main():
+    put()
     # Any other settings window would answer for this one.
     if vm.u('@(Get-Process NgoSen.Settings -ea 0).Count').strip() != '0':
         raise SystemExit('a settings window is open: close it first')
