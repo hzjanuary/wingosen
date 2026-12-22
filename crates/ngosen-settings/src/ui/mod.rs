@@ -638,6 +638,8 @@ fn open_page(hwnd: HWND, page: usize, sub: Option<Id>) {
     // What had the focus goes with its page: a key must not reach it any more.
     let from_field = with(|a| {
         (a.page, a.sub, a.scroll, a.hover) = (page, sub, 0, None);
+        // Asked for each time: the words can show what was typed.
+        a.state.with_learned = false;
         let was = a.focus.replace(Act { kind: Kind::Page, id: "page", row: page as u32 });
         was.is_some_and(|f| f.kind == Kind::Edit)
     });

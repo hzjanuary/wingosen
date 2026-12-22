@@ -18,13 +18,15 @@ use windows_sys::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleNa
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcessId};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList;
 
 // Same as $Clsid and $ProfileId in installer/common.ps1.
 const CLSID: GUID = GUID::from_u128(0xfef335c1_45c7_4881_bd3f_eff4de739b68);
 const PROFILE: GUID = GUID::from_u128(0x4c471a3c_972c_4da5_ab01_cc2f39195df6);
 const VIETNAMESE: u16 = 0x042A;
 const USER_PROFILE: &str = r"Control Panel\International\User Profile";
-/// The installer's note that it added Vietnamese (Set-SignInPending in installer/common.ps1), in a
+/// The installer's note that Windows' own Vietnamese layout is still loaded (Update-SignInPending in
+/// installer/common.ps1), in a
 /// volatile key that goes at sign-out.
 const SIGN_IN: &str = r"Software\NgoSen\SignInPending";
 
@@ -236,7 +238,8 @@ fn run_script(script: &str) -> Option<i32> {
 }
 
 /// As Add-TipToUser in installer/common.ps1 where Vietnamese is gone: the keyboards saved for the
-/// uninstaller went with it, and a new language comes with Windows' own keyboard. Other keyboards stay
+/// uninstaller went with it, and a new language comes with Windows' own keyboard. That one is listed and
+/// taken off again, or it could stay loaded. Other keyboards stay
 /// as they are, unlike at install. No double quotes: it goes on a command line.
 const ADD: &str = r"
 $ErrorActionPreference = 'Stop'
@@ -254,16 +257,28 @@ try {
         $code = 3
     }
     if ($vi.InputMethodTips -inotcontains $ours) { $vi.InputMethodTips.Add($ours) }
+    if ($code -eq 3) {
+        $vi.InputMethodTips.Add('042A:0000042A')
+        try { Set-WinUserLanguageList $list -Force }
+        finally { [void]$vi.InputMethodTips.Remove('042A:0000042A') }
+    }
     Set-WinUserLanguageList $list -Force
     exit $code
 } catch { exit 1 }";
 const ADDED_VIETNAMESE: i32 = 3;
 
+/// Whether the session has Windows' own Vietnamese layout, whose number row types Vietnamese letters.
+fn stock_layout_loaded() -> bool {
+    let mut layouts = [std::ptr::null_mut(); 64];
+    let count = unsafe { GetKeyboardLayoutList(layouts.len() as i32, layouts.as_mut_ptr()) };
+    layouts.iter().take(count.max(0) as usize).any(|l| *l as usize as u32 == 0x042A_042A)
+}
+
 /// Puts Ngó Sen back on the language list after the user, or Windows, took it off. Whether it is back.
 pub fn add_keyboard() -> bool {
     let code = run_script(&ADD.replace("{ours}", NGO_SEN));
     // At once: whatever fails later must not hide the restart.
-    if code == Some(ADDED_VIETNAMESE) {
+    if code == Some(ADDED_VIETNAMESE) && stock_layout_loaded() {
         registry::create_volatile(SIGN_IN);
     }
     // Windows' own record, not the script's word.

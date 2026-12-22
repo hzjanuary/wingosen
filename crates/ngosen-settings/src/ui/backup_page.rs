@@ -51,8 +51,10 @@ pub fn save(hwnd: HWND) {
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
     );
     let made = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    // As ticked now: a start with --check can turn the page under the dialog.
+    let with_learned = with(|a| a.state.with_learned) == Some(true);
     let Some((path, _)) = macros_page::pick_file(hwnd, "Sao lưu ra tệp", KINDS, Some(&name)) else { return };
-    if with(|a| a.state.with_learned) != Some(true) {
+    if !with_learned {
         return write(hwnd, &path, &made, None);
     }
     busy(hwnd, "backup-file", true);
@@ -89,7 +91,7 @@ fn write(hwnd: HWND, path: &Path, made: &str, learned: Option<String>) {
     let mut part = path.as_os_str().to_owned();
     part.push(format!(".{}.part", std::process::id()));
     let part = PathBuf::from(part);
-    if std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, path)).is_err() {
+    if std::fs::write(&part, text).and_then(|()| sys::put_in_place(&part, path)).is_err() {
         let _ = std::fs::remove_file(&part);
         return macros_page::tell(hwnd, "Không ghi được tệp này. Thử lưu vào thư mục khác.");
     }
