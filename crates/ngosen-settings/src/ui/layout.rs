@@ -75,7 +75,7 @@ impl Pen<'_> {
             if primary && usable {
                 self.boxed(r, if hot { k.pane_on } else { k.act }, k.act)
             } else if !icon || hot {
-                self.boxed(r, if hot { k.tint } else { k.field }, k.edge)
+                self.boxed(r, if hot { k.tint } else { k.field }, if usable { k.edge } else { k.off })
             }
             let font = if icon { self.app.fonts.icon } else { self.app.fonts.body };
             let tw = self.c.width(label, font);
@@ -83,7 +83,7 @@ impl Pen<'_> {
                 label,
                 font,
                 if !usable {
-                    k.edge
+                    k.off
                 } else if primary {
                     k.act_ink
                 } else {
@@ -103,7 +103,8 @@ impl Pen<'_> {
         let r = RECT { left: right - w, top: mid - h / 2, right, bottom: mid - h / 2 + h };
         if self.paint {
             let (on, usable) = (self.app.state.is_on(id), self.app.state.enabled(id));
-            let (fill, edge, knob) = if usable { (k.on, k.edge, k.on_ink) } else { (k.hair, k.hair, k.edge) };
+            let (fill, edge, knob) =
+                if usable { (k.on, k.edge, k.on_ink) } else { (k.off_fill, k.off_fill, k.off_ink) };
             self.c.fill(r, h / 2, if on { fill } else { k.field });
             if !on {
                 let s = self.px(2);
@@ -135,7 +136,7 @@ impl Pen<'_> {
                 } else if usable {
                     k.edge
                 } else {
-                    k.hair
+                    k.off_fill
                 },
             );
             let now = self.app.state.picked(id);
@@ -148,13 +149,19 @@ impl Pen<'_> {
             self.c.line(
                 choices(id)[now],
                 self.app.fonts.body,
-                if usable { k.ink } else { k.edge },
+                if usable { k.ink } else { k.off },
                 x,
                 mid,
                 r.right - self.px(28) - x,
             );
             let size = 5.0 * self.app.scale;
-            self.c.chevron(r.right - self.px(18), mid, size, false, k.soft);
+            self.c.chevron(
+                r.right - self.px(18),
+                mid,
+                size,
+                false,
+                if usable || !self.app.hc { k.soft } else { k.off },
+            );
         }
         self.hit(r, act, name, help);
     }
@@ -330,15 +337,15 @@ impl Pen<'_> {
             let (on, usable) = (self.app.state.with_learned, self.app.state.enabled(id));
             let top = y + (h - s) / 2;
             let b = RECT { left: x, top, right: x + s, bottom: top + s };
-            let edge = if usable { k.edge } else { k.hair };
-            let fill = if usable { k.on } else { k.hair };
+            let edge = if usable { k.edge } else { k.off_fill };
+            let fill = if usable { k.on } else { k.off_fill };
             self.boxed(b, if on { fill } else { k.field }, if on { fill } else { edge });
             if on {
                 let (f, tick) = (self.app.fonts.icon, "\u{E73E}");
                 let tw = self.c.width(tick, f);
-                self.c.line(tick, f, if usable { k.on_ink } else { k.edge }, x + (s - tw) / 2, top + s / 2, s);
+                self.c.line(tick, f, if usable { k.on_ink } else { k.off_ink }, x + (s - tw) / 2, top + s / 2, s);
             }
-            self.c.text(label, body, if usable { k.ink } else { k.edge }, x + m, y, w, true);
+            self.c.text(label, body, if usable { k.ink } else { k.off }, x + m, y, w, true);
             self.c.text(help, small, k.soft, x + m, y + h + gap, w, true);
         }
         self.hit(r, Act { kind: Kind::Check, id, row: 0 }, label, help);

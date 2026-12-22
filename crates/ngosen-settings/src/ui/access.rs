@@ -194,19 +194,24 @@ fn control(n: Node) -> UIA_CONTROLTYPE_ID {
     }
 }
 
+/// While a list is open its highlighted option has the focus: a reader stays silent on one that says otherwise.
+fn focus_now(a: &App) -> Option<Act> {
+    match a.popup.as_ref() {
+        Some(Popup { act: Some(c), at: Some(n), .. }) => Some(Act { kind: Kind::Option, id: c.id, row: *n as u32 }),
+        _ => a.focus,
+    }
+}
+
 fn property(n: Node, id: UIA_PROPERTY_ID) -> VARIANT {
     let text = |s: String| VARIANT::from(BSTR::from(s));
-    let (item, focusable) = match n {
-        Node::Item(a) => (Some(a), a.kind != Kind::Option),
-        _ => (None, false),
-    };
+    let item = if let Node::Item(a) = n { Some(a) } else { None };
     with(|a| match id {
         UIA_ControlTypePropertyId => VARIANT::from(control(n).0 as i32),
         UIA_NamePropertyId => text(name(a, n)),
         UIA_HelpTextPropertyId => item.and_then(|x| hit(a, x)).map(|h| text(h.help.clone())).unwrap_or_default(),
         UIA_AutomationIdPropertyId => item.map(|x| text(x.id.into())).unwrap_or_default(),
-        UIA_IsKeyboardFocusablePropertyId => VARIANT::from(focusable),
-        UIA_HasKeyboardFocusPropertyId => VARIANT::from(item.is_some() && a.focus == item),
+        UIA_IsKeyboardFocusablePropertyId => VARIANT::from(item.is_some()),
+        UIA_HasKeyboardFocusPropertyId => VARIANT::from(item.is_some() && focus_now(a) == item),
         UIA_IsEnabledPropertyId => VARIANT::from(item.is_none_or(|x| a.works(x))),
         UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => VARIANT::from(true),
         UIA_IsOffscreenPropertyId => VARIANT::from(out_of_sight(a, n)),
@@ -343,13 +348,10 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
         n.map_or_else(none, |n| Ok(fragment(self.hwnd(), n)))
     }
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
-        with(|a| match &a.popup {
-            Some(Popup { act: Some(c), at: Some(n), .. }) => Some(Act { kind: Kind::Option, id: c.id, row: *n as u32 }),
-            _ => a.focus,
-        })
-        .flatten()
-        .filter(|f| f.kind != Kind::Edit)
-        .map_or_else(none, |f| Ok(fragment(self.hwnd(), Node::Item(f))))
+        with(|a| focus_now(a))
+            .flatten()
+            .filter(|f| f.kind != Kind::Edit)
+            .map_or_else(none, |f| Ok(fragment(self.hwnd(), Node::Item(f))))
     }
 }
 
