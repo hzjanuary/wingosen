@@ -53,9 +53,14 @@ pub fn open_popup(
         info.cbSize = size_of::<MONITORINFO>() as u32;
         GetMonitorInfoW(MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST), &mut info);
         let work = info.rcWork;
-        let seen = items.len().min(((work.bottom - work.top - 2 * gap) / item).max(1) as usize);
+        // On the side of the box with room for it all, else the larger one: never over the box.
+        let (below, above) = (work.bottom - at.bottom - gap, at.top - gap - work.top);
+        let all = item * items.len() as i32 + 2 * gap;
+        let down = all <= below || (all > above && below >= above);
+        let room = if down { below } else { above };
+        let seen = items.len().min(((room - 2 * gap) / item).max(1) as usize);
         let (w, h) = (w.max(at.right - at.left), item * seen as i32 + 2 * gap);
-        let y = if at.bottom + gap + h <= work.bottom { at.bottom + gap } else { (at.top - gap - h).max(work.top) };
+        let y = if down { at.bottom + gap } else { at.top - gap - h };
         let x = at.left.min(work.right - w).max(work.left);
         let pop = CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -73,7 +78,8 @@ pub fn open_popup(
         );
         // Windows 11 rounds it and draws the shadow; Windows 10 ignores this and keeps the class's shadow.
         DwmSetWindowAttribute(pop, 33, &3i32 as *const _ as _, 4);
-        let mut p = Popup { hwnd: pop, act, field, items, at: now, now, top: 0, seen, turned: 0, drag: false };
+        let mut p =
+            Popup { hwnd: pop, act, field, items, at: now, now, top: 0, seen, turned: 0, drag: false, pressed: false };
         p.show(now.unwrap_or(0));
         with(|a| a.popup = Some(p));
         ShowWindow(pop, SW_SHOWNOACTIVATE);
@@ -241,6 +247,7 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                 0
             }
             WM_LBUTTONDOWN => {
+                with(|a| a.popup.as_mut().map(|p| p.pressed = true));
                 drag_bar(hwnd, x, y, true);
                 0
             }
@@ -261,6 +268,10 @@ pub unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                 0
             }
             WM_LBUTTONUP => {
+                // Of the click that opened the list.
+                if with(|a| a.popup.as_mut().is_some_and(|p| std::mem::take(&mut p.pressed))) != Some(true) {
+                    return 0;
+                }
                 if with(|a| a.popup.as_ref().is_some_and(|p| p.drag)) == Some(true) {
                     ReleaseCapture();
                 } else if let Some(n) = row(y) {

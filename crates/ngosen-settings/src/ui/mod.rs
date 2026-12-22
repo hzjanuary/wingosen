@@ -192,6 +192,8 @@ struct Popup {
     turned: i32,
     /// The bar is held.
     drag: bool,
+    /// The button went down on this list, not on the box that opened it.
+    pressed: bool,
 }
 impl Popup {
     fn scroll(&mut self, to: usize) -> bool {
