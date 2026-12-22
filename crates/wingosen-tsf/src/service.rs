@@ -5660,7 +5660,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyUp", || {
-            if w.0 == VK_BACK.0 as usize {
+            if w.0 == VK_BACK.0 as usize && !imm::from_us() {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }
             self.tap_up(pic.as_ref(), w.0);
@@ -5670,7 +5670,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnKeyUp", || {
-            if w.0 == VK_BACK.0 as usize {
+            if w.0 == VK_BACK.0 as usize && !imm::from_us() {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }
             self.tap_up(pic.as_ref(), w.0);
@@ -6006,6 +6006,9 @@ impl TextService_Impl {
     /// Tells the background program when UniKey, EVKey or OpenKey rewrites
     /// the word being typed. Only what kind of key came is looked at.
     fn watch_overwrite(&self, vk: usize) {
+        if imm::from_us() {
+            return;
+        }
         let key = match vk {
             // VNI types its marks with digits.
             0x41..=0x5A | 0x30..=0x39 => OverwriteKey::Letter,
