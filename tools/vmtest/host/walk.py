@@ -1,7 +1,7 @@
 """Walks the settings window (crates/ngosen-settings) on a test VM and checks what it does.
 
 Usage: walk.py <ngosen-settings.exe> <output folder> [part ...]
-Parts: tree save words quick keys type tray look (default: all but look, which changes the theme).
+Parts: tree save words quick convert backup machine about keys type tray look (default: all but look, which changes the theme).
 
 The user's settings are put back afterwards. No key is sent unless the window is in front: real chat
 apps are signed in on these machines.
@@ -109,7 +109,8 @@ def reset(**values):
     vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','LearnDiacritics','GuessDiacritics',"
          "'KeepAfter','AutoNonVnRestore','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
          "'DoubleHyphenToEmDash','TrayIcon','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros',"
-         "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords'){"
+         "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords',"
+         "'ConvertFrom','ConvertTo','ConvertCase','ConvertStripDiacritics','ConvertHotkey','UpdateCheck','Log'){"
          "Remove-ItemProperty $K $n -ea 0}; Remove-ItemProperty $K\\Macros Table -ea 0; Set-ItemProperty $K SettingsVersion 1 -Type DWord; " + rows)
 
 
@@ -264,6 +265,120 @@ def quick():
         vm.u(CHAT + ("Remove-Item $F -ea 0" if kept == 'none' else f"[IO.File]::WriteAllBytes($F,[Convert]::FromBase64String('{kept}'))"))
 
 
+def pick(path):
+    """Gives a file dialog its path."""
+    time.sleep(2)
+    in_front()
+    vm.type_(path)
+    keys('\n')
+    time.sleep(1.5)
+
+
+def convert():
+    reset()
+    start()
+    u("Go 'Chuyển mã'")
+    both = "\"$((Pat 'Từ bảng mã' $V).Current.Value) > $((Pat 'Sang bảng mã' $V).Current.Value)\""
+    result = "(Pat 'Kết quả' $V).Current.Value"
+    check('the charsets', u(both), 'TCVN3 (ABC) > Unicode')
+    check('nothing to copy yet', u("(All 'Chép kết quả')[0].Current.IsEnabled"), 'False')
+    check('converted as it is written', u(SET + f"Put 'Chữ gốc' 'TiÕng ViÖt'; \"$({result}) $(Told '10 ký tự.')\""), 'Tiếng Việt 1')
+    check('in capitals', u("(Pat 'Chữ hoa, chữ thường' $E).Expand(); Start-Sleep -m 300; (Pat 'CHỮ HOA' $S).Select(); "
+                           f"Start-Sleep -m 400; \"$(Val ConvertCase) $({result})\""), '1 TIẾNG VIỆT')
+    check('without marks', u(SET + f"(Pat 'Bỏ dấu' $T).Toggle(); Start-Sleep -m 400; $a={result}; Press 'Hoàn tác'; \"$a $({result})\""),
+          'TIENG VIET TIẾNG VIỆT')
+    shot('chuyen-ma')
+    check('copied', u(SET + "Press 'Chép kết quả'; Get-Clipboard"), 'TIẾNG VIỆT')
+    check('swapped as one change', u(SET + f"Press 'Đổi chiều'; $a={both}; Press 'Hoàn tác'; \"$a / $({both})\""),
+          'Unicode > TCVN3 (ABC) / TCVN3 (ABC) > Unicode')
+    check('lines pasted from elsewhere', u(SET + "Set-Clipboard \"mét`nhai\"; Press 'Dán'; " + f"({result}) -replace \"`r`n\",'+'"), 'MỘT+HAI')
+    check('cleared', u(SET + f"Press 'Xoá'; \"[$({result})] $(Foc)\""), '[] Chữ gốc [Edit]')
+    front()
+    u("(All 'Chữ gốc' | ? { $_.Current.ControlType -eq $C::Edit })[0].SetFocus(); Set-Clipboard \"mét`nhai`nba\"")
+    keys('CTRL+v')
+    check('and by the keyboard', u(f"({result}) -replace \"`r`n\",'+'"), 'MỘT+HAI+BA')
+    for item, value in (('Ctrl+Shift+F9', 'ctrl+shift+f9'), ('Không dùng', 'off')):
+        check(f'key {value}', u(f"(Pat 'Phím chuyển mã' $E).Expand(); Start-Sleep -m 300; (Pat '{item}' $S).Select(); Start-Sleep -m 300; "
+                                "Val ConvertHotkey"), value)
+
+
+def backup():
+    """A backup made, everything changed, and the backup restored; then undone."""
+    reset(InputMethod='VNI', ModernStyle=0)
+    vm.u(r"$k='HKCU:\Software\NgoSen'; New-Item $k\Macros -ea 0 | Out-Null; Set-ItemProperty $k\Macros Table ([string[]]@(\"vn`tViệt Nam\",\"g.h`tGit 😀\")) -Type MultiString; "
+         "Set-ItemProperty $k DictionaryWords ([string[]]@('khum')) -Type MultiString".replace('\\"', '"'))
+    start()
+    u("Go 'Sao lưu'")
+    shot('sao-luu')
+    now = ("\"$(Val InputMethod) $(Val ModernStyle) $(Val W2U) $((Get-ItemProperty $K\\Macros).Table.Count) $((Get-ItemProperty $K).DictionaryWords -join ',')\"")
+    change = ("Set-ItemProperty $K InputMethod Telex; Remove-ItemProperty $K ModernStyle; Set-ItemProperty $K W2U disabled; "
+              "Set-ItemProperty $K\\Macros Table ([string[]]@('a`tb')) -Type MultiString; Remove-ItemProperty $K DictionaryWords; ")
+    for name, tick in (('plain', ''), ('learned', "(Pat 'Kèm chữ đã học' $T).Toggle(); ")):
+        file = DIR + rf'\{name}.json'
+        u(f"Remove-Item '{file}' -ea 0; {tick}(Pat 'Sao lưu…' $I).Invoke()")
+        pick(file)
+        check(f'{name}: written', u(f"$j=[IO.File]::ReadAllText('{file}') | ConvertFrom-Json; $x=$j.windows; \"$($j.meta.app) $($x.settings.InputMethod) "
+                                    "$($x.macros.Count) $($null -ne $x.learned) $(@(Get-ChildItem '" + DIR + "\\*.part').Count)\""),
+              f'ngosen VNI 2 {bool(tick)} 0')
+        u(change)
+        u("(Pat 'Khôi phục…' $I).Invoke()")
+        pick(file)
+        if tick:
+            check('the learned words are asked about', u(SET + "$a=Foc; Press 'Cả chữ đã học'; Start-Sleep 2; $a"), 'Huỷ [Button]')
+        shot(f'khoi-phuc-{name}')
+        check(f'{name}: restored', u(now), 'VNI 0 unset 2 khum')
+        time.sleep(6)
+        check(f'{name}: the message stays', u("\"$(Told 'Hoàn tác') $(Told 'Đóng')\""), '1 1')
+        check(f'{name}: a later change is kept by undo', u(SET + "Set-ItemProperty $K InputMethod VIQR; Press 'Hoàn tác'; " + now), 'VIQR unset disabled 1 ')
+        u("Set-ItemProperty $K InputMethod VNI; Set-ItemProperty $K ModernStyle 0 -Type DWord; Remove-ItemProperty $K W2U; "
+          "Set-ItemProperty $K\\Macros Table ([string[]]@('a`tb','c`td')) -Type MultiString; Set-ItemProperty $K DictionaryWords ([string[]]@('khum')) -Type MultiString")
+    vm.gput(DIR + r'\bad.json', b'{"windows":{"words":["a"')
+    u("(Pat 'Khôi phục…' $I).Invoke()")
+    pick(DIR + r'\bad.json')
+    check('a damaged file changes nothing', u(f"\"$(Told 'Đây không phải tệp sao lưu của Ngó Sen, hoặc tệp đã hỏng. Chưa đổi gì.') $({now})\""), '1 VNI 0 unset 2 khum')
+
+
+INSTALLED = r"(Get-ChildItem \"$env:ProgramFiles\NgoSen\" -Recurse -Filter NgoSen.Settings.exe | Select -First 1).FullName"
+
+
+def machine():
+    reset()
+    start()
+    u("Go 'Kiểm tra máy'")
+    time.sleep(1)
+    shot('kiem-tra-may')
+    print('    summary:', u("@($w.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition) | % { $_.Current.Name } | "
+                            "? { $_ -match 'việc cần sửa|sẵn sàng|khởi động lại máy$' })[0]"))
+    # Word for word what the window users have now says of the same machine.
+    check('the report is the same', u(f"$old={INSTALLED}; $a='{DIR}\\old.txt'; $b='{DIR}\\new.txt'; "
+                                      "Start-Process $old -ArgumentList '--report',$a -Wait; "
+                                      f"$c=Start-Process '{EXE}' -ArgumentList '--report',$b -PassThru -Wait; "
+                                      "$d=Compare-Object (Get-Content $a -Encoding UTF8) (Get-Content $b -Encoding UTF8); "
+                                      "\"$($c.ExitCode) $((Get-Content $a).Count -gt 20) $(($d | % { $_.SideIndicator + $_.InputObject }) -join ' / ')\"").rstrip(), '0 True')
+    check('copied', u(SET + "Press 'Chép thông tin máy'; (Get-Clipboard)[0] -match '^Ngó Sen for Windows [0-9.]+ \\(build'"), 'True')
+    log = "\"$env:LOCALAPPDATA\\NgoSen\\ime.log\""
+    kept = vm.u(f"if(Test-Path {log}){{ Copy-Item {log} '{DIR}\\ime.log'; 'kept' }}").strip()
+    try:
+        check('the log switch', u(f"(Pat 'Ghi nhật ký' $T).Toggle(); Start-Sleep -m 500; $a=\"$(Val Log) $(Test-Path {log})\"; "
+                                  "(Pat 'Ghi nhật ký' $T).Toggle(); Start-Sleep -m 300; \"$a $(Val Log)\""), '2 True 0')
+    finally:
+        if kept:
+            vm.u(f"Copy-Item '{DIR}\\ime.log' {log} -Force")
+
+
+def about():
+    was = vm.u(r"(Get-ItemProperty HKCU:\Software\NgoSen -ea 0).UpdateLatest").strip()
+    reset()
+    vm.u(r"Set-ItemProperty HKCU:\Software\NgoSen UpdateLatest 99.0.0")
+    start()
+    u("Go 'Giới thiệu'")
+    shot('gioi-thieu')
+    check('a newer release', u("\"$(Told 'Đã có Ngó Sen 99.0.0') $(Told 'Tải về')\""), '1 1')
+    check('not while the check is off', u("(Pat 'Báo khi có bản mới' $T).Toggle(); Start-Sleep -m 400; \"$(Val UpdateCheck) $(Told 'Tải về')\""), '0 0')
+    print('    version:', u("(Kind $C::Text | % { $_.Current.Name } | ? { $_ -match '^Phiên bản' }) -join ' / '"))
+    vm.u(r"Set-ItemProperty HKCU:\Software\NgoSen UpdateLatest '" + was + "'" if was else r"Remove-ItemProperty HKCU:\Software\NgoSen UpdateLatest")
+
+
 def keyboard():
     reset(FixTypos=1)
     start()
@@ -373,7 +488,8 @@ def look():
         vm.u(f"Set-ItemProperty '{key}' AppsUseLightTheme {was}; {tell}")
 
 
-PARTS = {'tree': tree, 'save': save, 'words': words, 'quick': quick, 'keys': keyboard, 'type': typing, 'tray': tray, 'look': look}
+PARTS = {'tree': tree, 'save': save, 'words': words, 'quick': quick, 'convert': convert, 'backup': backup, 'machine': machine, 'about': about,
+         'keys': keyboard, 'type': typing, 'tray': tray, 'look': look}
 
 
 def main():
