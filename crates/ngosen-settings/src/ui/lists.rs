@@ -4,8 +4,12 @@ use super::*;
 use crate::dll::{self, Problem};
 use crate::mine;
 use crate::store::Area;
+use std::sync::{Mutex, PoisonError};
 
-/// What came of such work, sent to the window as a boxed pointer with DONE.
+/// What came of work done aside, for the window to pick up. DONE only says there is some: any app can
+/// send a message, so it carries no pointer.
+static CAME: Mutex<Vec<Done>> = Mutex::new(Vec::new());
+
 enum Done {
     Read {
         turn: u32,
@@ -24,11 +28,9 @@ enum Done {
 fn aside(hwnd: HWND, work: impl FnOnce() -> Done + Send + 'static) {
     let to = hwnd as usize;
     std::thread::spawn(move || {
-        let done = Box::into_raw(Box::new(work()));
-        // Dropped here when the window is gone.
-        if unsafe { PostMessageW(to as HWND, DONE, 0, done as isize) } == 0 {
-            drop(unsafe { Box::from_raw(done) });
-        }
+        let done = work();
+        CAME.lock().unwrap_or_else(PoisonError::into_inner).push(done);
+        unsafe { PostMessageW(to as HWND, DONE, 0, 0) };
     });
 }
 
@@ -56,10 +58,16 @@ pub fn read_learned(hwnd: HWND, quiet: bool) {
     aside(hwnd, move || Done::Read { turn, words: dll::learned_words(), quiet });
 }
 
-/// # Safety
-/// `at` must come with the DONE message, once.
-pub unsafe fn done(hwnd: HWND, at: isize) {
-    match *unsafe { Box::from_raw(at as *mut Done) } {
+/// On DONE. Taken out first: going on may wait in a dialog while more work ends.
+pub fn done(hwnd: HWND) {
+    let came = std::mem::take(&mut *CAME.lock().unwrap_or_else(PoisonError::into_inner));
+    for done in came {
+        take(hwnd, done);
+    }
+}
+
+fn take(hwnd: HWND, done: Done) {
+    match done {
         Done::Read { turn, words, quiet } => {
             if with(|a| a.reading) == Some(turn) {
                 show_learned(hwnd, words, quiet);
@@ -134,6 +142,7 @@ fn show_learned(hwnd: HWND, words: Result<Vec<String>, Problem>, quiet: bool) {
                     _ => "Chưa đọc được những chữ đã học. Mở lại trang này để thử lại.",
                 });
                 a.state.entries.remove("learned");
+                a.state.shown.remove("learned");
             }
         }
         let now = (a.state.learned_problem, a.state.entries.get("learned").map(Vec::len));

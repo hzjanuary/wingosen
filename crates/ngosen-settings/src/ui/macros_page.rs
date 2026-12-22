@@ -198,7 +198,9 @@ pub fn take_from_file(hwnd: HWND) {
 
 /// `tabs`: the answer to the question asked when a file for Unikey would leave rows out.
 pub fn export(hwnd: HWND, tabs: Option<bool>) {
-    let left = with(|a| a.state.left_out()).unwrap_or(0);
+    // The table as it is now: it may change while the file is being picked.
+    let all = table();
+    let left = all.len() - macros::unikey_rows(&all).len();
     if left > 0 && tabs.is_none() {
         return ask(hwnd, Some("export"));
     }
@@ -211,7 +213,6 @@ pub fn export(hwnd: HWND, tabs: Option<bool>) {
     };
     let name = if tabs == Some(true) { macros::FILE_NAME.replace(".txt", ".tsv") } else { macros::FILE_NAME.into() };
     let Some((path, kind)) = pick_file(hwnd, "Lưu gõ tắt ra tệp", &kinds, Some(&name)) else { return };
-    let all = table();
     let tabs = tabs.unwrap_or(kind == 2);
     let text = if tabs { macros::tabs_file(&all) } else { macros::unikey_file(&all) };
     if std::fs::write(&path, text).is_err() {
