@@ -5842,6 +5842,7 @@ impl TextService_Impl {
         if let Some(button) = button {
             button.redraw_icon();
         }
+        self.fit_button();
         config::log("settings: read again");
     }
 
@@ -5851,8 +5852,10 @@ impl TextService_Impl {
     /// stands in, as it does after the user closed the icon. On Windows 10
     /// it is left out wherever the icon is: coming and going with V/E, it moved
     /// the icon, and the window behind the arrow, from under a second click.
+    /// Never there when the user hid the icon.
     fn fit_button(&self) {
-        let wanted = if config::windows_10() { !crate::tray::icon_shown() } else { !config::tray_icon_placed() };
+        let wanted = !config::tray_hidden()
+            && if config::windows_10() { !crate::tray::icon_shown() } else { !config::tray_icon_placed() };
         let (shown, tm) = {
             // Called back while a key holds the state: left to the next focus change.
             let Ok(inner) = self.inner.try_borrow_mut() else { return };

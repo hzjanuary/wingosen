@@ -179,7 +179,7 @@
             <HeaderedContentControl.Header>
               <StackPanel>
                 <TextBlock x:Name="TrayLabel" Text="Biểu tượng trên thanh tác vụ" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                <TextBlock Text="Nằm cạnh đồng hồ, cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E)." FontSize="12" TextWrapping="Wrap"
+                <TextBlock x:Name="TrayHelp" FontSize="12" TextWrapping="Wrap"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
               </StackPanel>
             </HeaderedContentControl.Header>

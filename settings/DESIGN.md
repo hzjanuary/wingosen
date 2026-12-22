@@ -200,7 +200,7 @@ Mockup the layout was approved from: <https://claude.ai/artifact/HYtXRRyDcL3CJYP
   tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
   Báo khi có bản mới, Chép thông tin máy, Mở Messenger, Báo lỗi trên GitHub). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
-- The taskbar icon choice shows the icons themselves; the one-colour letters are drawn in the
+- The taskbar icon choice shows the icons themselves, and "Không hiện" for none; the one-colour letters are drawn in the
   label's text colour, so every theme (high contrast included) keeps them visible.
 
 ## Not here
@@ -222,6 +222,9 @@ under the second click.
 While Ngó Sen is off Windows' keyboard list the icon is faded, its tip says so, and a click or
 double-click opens the check page (`--check`) instead of switching. A notification says it once per removal,
 kept as KeyboardRemovalTold beside the settings; it does not add Ngó Sen back by itself, as some take it off on purpose.
+
+"Không hiện" (TrayIcon=hidden) leaves out the icon and the input method's own V button; the tray program goes on
+with everything else. A notice then comes from an icon of its own, taken away after 30 seconds or the click.
 
 "Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
 window starts it again, as does the next sign-in. Ngó Sen stays in Windows' keyboard list; chosen from

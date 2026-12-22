@@ -133,13 +133,19 @@ fn lock_word_key_values_mean_what_the_window_says() {
 
 #[test]
 fn tray_icon_values_mean_what_the_window_says() {
-    use wingosen_typing::tray_letters;
+    use wingosen_typing::{tray_hidden, tray_letters};
     let k = key("TrayIcon");
-    assert_eq!(k.values, ["colour", "letters"]);
+    assert_eq!(k.values, ["colour", "letters", "hidden"]);
     assert!(!tray_letters(Some("colour")));
     assert!(tray_letters(Some("letters")));
     assert!(tray_letters(Some("Letters")));
     assert_eq!(tray_letters(None), tray_letters(Some(&k.default)));
+    assert!(!tray_letters(Some("hidden")));
+    assert!(tray_hidden(Some("hidden")));
+    assert!(tray_hidden(Some("Hidden")));
+    assert!(!tray_hidden(Some("colour")));
+    assert!(!tray_hidden(Some("letters")));
+    assert_eq!(tray_hidden(None), tray_hidden(Some(&k.default)));
 }
 
 #[test]

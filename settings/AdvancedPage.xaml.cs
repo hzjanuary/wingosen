@@ -56,6 +56,7 @@ namespace NgoSen.Settings
             {
                 new TrayChoice { Value = "colour", Label = "Biểu tượng màu", V = Icon("v") },
                 new TrayChoice { Value = "letters", Label = "Chữ một màu", V = Icon("v-black"), Tinted = true },
+                new TrayChoice { Value = "hidden", Label = "Không hiện" },
             };
             Pages.Attach(this);
             Loaded += (_, _) =>
@@ -88,6 +89,7 @@ namespace NgoSen.Settings
             ShowKeep();
             ShowExample();
             ShowCharset();
+            ShowTray();
             loading = false;
         }
 
@@ -109,6 +111,11 @@ namespace NgoSen.Settings
 
         // In the group's header, so a legacy charset left on is seen while closed.
         void ShowCharset() => CharsetLine.Text = $"Đang dùng {Charset.SelectedItem}, {(Tone.SelectedIndex == 0 ? "bỏ dấu kiểu mới" : "bỏ dấu kiểu cũ")}";
+
+        // Without the icon, where to look and how to come back here.
+        void ShowTray() => TrayHelp.Text = (Tray.SelectedItem as TrayChoice)?.Value == "hidden"
+            ? "Xem ENG/VIE của Windows để biết đang gõ tiếng gì. Mở cài đặt từ menu Start."
+            : "Nằm cạnh đồng hồ, cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E).";
 
         // Two keys the tap keeps apart under the chosen input method.
         void ShowExample()
@@ -176,7 +183,9 @@ namespace NgoSen.Settings
 
         void OnTray(object sender, SelectionChangedEventArgs e)
         {
-            if (Tray.SelectedItem is TrayChoice choice) Save("TrayIcon", choice.Value, "Biểu tượng trên thanh tác vụ");
+            if (loading || !(Tray.SelectedItem is TrayChoice choice)) return;
+            ShowTray();
+            Save("TrayIcon", choice.Value, "Biểu tượng trên thanh tác vụ");
         }
     }
 }
