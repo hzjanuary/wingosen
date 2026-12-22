@@ -752,7 +752,8 @@ impl App {
     /// `switched_in_shell` while no app is in front. Checked each time:
     /// Windows does not tell every change of the front window.
     fn shell_switched(&self) -> Option<HWND> {
-        self.switched_in_shell.filter(|_| !self.app_window(unsafe { GetForegroundWindow() }))
+        self.switched_in_shell
+            .filter(|&w| unsafe { IsWindow(Some(w)) }.as_bool() && !self.app_window(unsafe { GetForegroundWindow() }))
     }
 
     /// Whether a window is an app's: not the shell's, this program's (its
@@ -911,7 +912,9 @@ impl App {
             return;
         }
         self.last_app = hwnd;
-        self.switched_in_shell = None;
+        if !shell_window(hwnd) {
+            self.switched_in_shell = None;
+        }
         if pid != self.fg_pid {
             // Where the user came from counts only within one app.
             self.on_before_plain = false;
