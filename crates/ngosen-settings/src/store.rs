@@ -76,17 +76,21 @@ pub struct Change {
     pub after: Option<Value>,
 }
 
-/// The setting as one of its values, read as the input method reads it. A value that cannot be read
-/// counts as unset.
-pub fn get(reg: &dyn Registry, name: &str) -> &'static str {
-    let value = |name: &str| reg.read(Area::Main, name).ok().flatten();
-    let Some(spec) = keys::spec(name) else { return "" };
-    if name == CAPITALS && value(OLD_LINE_START).and_then(|v| v.as_dword()) == Some(1) {
-        return "1";
+/// The setting as one of its values, read as the input method reads it.
+pub fn try_get(reg: &dyn Registry, name: &str) -> Result<&'static str> {
+    let dword = |name: &str| reg.read(Area::Main, name).map(|v| v.and_then(|v| v.as_dword()));
+    let Some(spec) = keys::spec(name) else { return Ok("") };
+    if name == CAPITALS && dword(OLD_LINE_START)? == Some(1) {
+        return Ok("1");
     }
-    let stored = value(name).and_then(|v| if spec.dword { v.as_dword().map(|n| n.to_string()) } else { v.as_text() });
-    let marked = value(keys::SETTINGS_VERSION).and_then(|v| v.as_dword()).is_some();
-    spec.read(stored.as_deref(), marked)
+    let stored = reg.read(Area::Main, name)?;
+    let stored = stored.and_then(|v| if spec.dword { v.as_dword().map(|n| n.to_string()) } else { v.as_text() });
+    Ok(spec.read(stored.as_deref(), dword(keys::SETTINGS_VERSION)?.is_some()))
+}
+
+/// The same to show: the default when it cannot be read.
+pub fn get(reg: &dyn Registry, name: &str) -> &'static str {
+    try_get(reg, name).unwrap_or_else(|_| keys::spec(name).map_or("", |s| s.default))
 }
 
 fn put(
@@ -112,7 +116,7 @@ pub fn save(reg: &mut dyn Registry, values: &[(&str, &str)]) -> Result<Vec<Chang
         let Some((spec, value)) = known else {
             return Err(Error::new(ErrorKind::InvalidInput, format!("{name}: {value} is not one of its values")));
         };
-        if get(reg, spec.name) == *value {
+        if try_get(reg, spec.name)? == *value {
             return Ok(());
         }
         // The one switch alone decides from now on. First, so a failure leaves it on, not both off.
@@ -165,8 +169,12 @@ pub fn menu(reg: &mut dyn Registry, name: &str, value: Option<&str>) -> Result<V
         return Ok(done);
     }
     let name = if name == CAPITALS_COMMAND { CAPITALS } else { name };
-    let flipped = if get(reg, name) == "0" { "1" } else { "0" };
-    save(reg, &[(name, value.unwrap_or(flipped))])
+    let value = match value {
+        Some(v) => v,
+        None if try_get(reg, name)? == "0" => "1",
+        None => "0",
+    };
+    save(reg, &[(name, value)])
 }
 
 #[cfg(test)]
@@ -179,9 +187,14 @@ mod tests {
         values: BTreeMap<(Area, String), Value>,
         /// Refuses to write this one.
         locked: &'static str,
+        /// Refuses to be read.
+        closed: bool,
     }
     impl Registry for Fake {
         fn read(&self, area: Area, name: &str) -> Result<Option<Value>> {
+            if self.closed {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
             Ok(self.values.get(&(area, name.into())).cloned())
         }
         fn write(&mut self, area: Area, name: &str, value: Option<&Value>) -> Result<()> {
@@ -196,7 +209,10 @@ mod tests {
         }
     }
     fn with(values: &[(&str, Value)]) -> Fake {
-        Fake { values: values.iter().map(|(n, v)| ((Area::Main, n.to_string()), v.clone())).collect(), locked: "" }
+        Fake {
+            values: values.iter().map(|(n, v)| ((Area::Main, n.to_string()), v.clone())).collect(),
+            ..Fake::default()
+        }
     }
     fn marked() -> Fake {
         with(&[(keys::SETTINGS_VERSION, Value::dword(1))])
@@ -246,6 +262,15 @@ mod tests {
         reg.locked = "ConvertTo";
         assert!(save(&mut reg, &[("ConvertFrom", "VIQR"), ("ConvertTo", "VISCII")]).is_err());
         assert_eq!(reg.values.len(), 1);
+    }
+
+    #[test]
+    fn a_setting_that_cannot_be_read_is_not_taken_as_saved() {
+        let mut reg = marked();
+        reg.closed = true;
+        assert_eq!(get(&reg, "InputMethod"), "Telex");
+        assert!(save(&mut reg, &[("InputMethod", "Telex")]).is_err());
+        assert!(menu(&mut reg, "Macros", None).is_err());
     }
 
     #[test]

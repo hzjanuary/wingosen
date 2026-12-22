@@ -220,7 +220,7 @@ struct App {
     hits: Vec<Hit>,
     places: Vec<Place>,
     bars: Vec<ScrollBar>,
-    texts: Vec<(RECT, String)>,
+    texts: Vec<(RECT, String, RECT)>,
     flow: Vec<Node>,
     dflow: Vec<Node>,
     lists: Vec<ListBox>,
@@ -496,10 +496,15 @@ fn lost_focus(hwnd: HWND) {
     }
 }
 
+/// Does it while no save from the tray menu runs.
+fn in_turn<T>(work: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+    sys::in_turn(2000, work).unwrap_or_else(|| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
 /// Saves a change and says so with Undo, or why not.
 fn change(hwnd: HWND, name: &str, value: &str) {
     let label = words::label(name);
-    match store::save(&mut User, &[(name, value)]) {
+    match in_turn(|| store::save(&mut User, &[(name, value)])) {
         Ok(changes) if changes.is_empty() => {}
         Ok(changes) => {
             let told = tsf::settings_changed();
@@ -549,7 +554,15 @@ fn message_time(hwnd: HWND) {
 fn undo(hwnd: HWND) {
     show_stored(hwnd);
     let Some(changes) = with(|a| a.undo.clone()).flatten() else { return };
-    if store::undo(&mut User, &changes).is_err() {
+    // Checked again in the turn: a save from the tray menu may have come in between.
+    let done = in_turn(|| {
+        let stale = !store::still_saved(&User, &changes);
+        if stale { Ok(false) } else { store::undo(&mut User, &changes).map(|()| true) }
+    });
+    if matches!(done, Ok(false)) {
+        return show_stored(hwnd);
+    }
+    if done.is_err() {
         message(hwnd, "Không hoàn tác được: Windows không cho ghi cài đặt.", true);
         reload(hwnd);
         return;
@@ -570,12 +583,15 @@ fn undo(hwnd: HWND) {
 }
 
 fn open_page(hwnd: HWND, page: usize, sub: Option<Id>) {
-    with(|a| {
-        a.page = page;
-        a.sub = sub;
-        a.scroll = 0;
-        a.hover = None;
+    // What had the focus goes with its page: a key must not reach it any more.
+    let from_field = with(|a| {
+        (a.page, a.sub, a.scroll, a.hover) = (page, sub, 0, None);
+        let was = a.focus.replace(Act { kind: Kind::Page, id: "page", row: page as u32 });
+        was.is_some_and(|f| f.kind == Kind::Edit)
     });
+    if from_field == Some(true) {
+        unsafe { SetFocus(hwnd) };
+    }
     reload(hwnd);
     access::changed(hwnd);
     typing::follow(hwnd, page == 0 && sub.is_none());

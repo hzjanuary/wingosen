@@ -1,0 +1,333 @@
+"""Walks the settings window (crates/ngosen-settings) on a test VM and checks what it does.
+
+Usage: walk.py <ngosen-settings.exe> <output folder> [part ...]
+Parts: tree save keys type tray look (default: all but look, which changes the theme).
+
+The user's settings are put back afterwards. No key is sent unless the window is in front: real chat
+apps are signed in on these machines.
+"""
+import hashlib
+import os
+import sys
+import time
+
+from PIL import Image
+
+import vm
+
+LOCAL, OUT = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+DIR = r'C:\t\walk-' + hashlib.sha1(open(LOCAL, 'rb').read()).hexdigest()[:8]
+EXE = DIR + r'\NgoSen.Settings.exe'
+KEPT = DIR + r'\before.reg'
+FIND = f"$p=Get-Process NgoSen.Settings -ea 0 | ? Path -eq '{EXE}' | Select -First 1; "
+READ = r'''Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,UIAutomationClientsideProviders
+# Without these PowerShell sees a Windows text field as a nameless pane.
+[Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly([Reflection.Assembly]::LoadWithPartialName('UIAutomationClientsideProviders').GetName())
+$AE=[Windows.Automation.AutomationElement]; $C=[Windows.Automation.ControlType]; $K='HKCU:\Software\NgoSen'
+''' + FIND + r'''
+$w=$AE::FromHandle($p.MainWindowHandle)
+function All($n){ $w.FindAll('Descendants',(New-Object Windows.Automation.PropertyCondition($AE::NameProperty,$n))) }
+function Kind($t){ $w.FindAll('Descendants',(New-Object Windows.Automation.PropertyCondition($AE::ControlTypeProperty,$t))) }
+function Pat($n,$pt){ foreach($e in All $n){ $x=$null; if($e.TryGetCurrentPattern($pt,[ref]$x)){ return $x } } }
+$T=[Windows.Automation.TogglePattern]::Pattern;$I=[Windows.Automation.InvokePattern]::Pattern;$S=[Windows.Automation.SelectionItemPattern]::Pattern;$E=[Windows.Automation.ExpandCollapsePattern]::Pattern;$V=[Windows.Automation.ValuePattern]::Pattern
+function Foc { $f=$AE::FocusedElement.Current; "$($f.Name) [$($f.ControlType.ProgrammaticName.Substring(12))]" }
+function Val($v){ $r=(Get-ItemProperty $K -ea 0).$v; if($null -eq $r){'unset'}else{"$r"} }
+function Told($n){ [string]@(All $n).Count }
+function Go($n){ (Pat $n $S).Select(); Start-Sleep -m 300 }
+'''
+failed = []
+
+
+def u(script):
+    return vm.u(READ + script).strip()
+
+
+def check(name, got, want):
+    ok = got == want
+    if not ok:
+        failed.append(name)
+    print('ok  ' if ok else 'FAIL', name, '' if ok else f': got {got!r}, want {want!r}', flush=True)
+
+
+def stop():
+    vm.u(FIND + 'if($p){Stop-Process $p -Force}')
+    time.sleep(0.4)
+
+
+def start(*args):
+    given = f"-ArgumentList '{' '.join(args)}'" if args else ''
+    vm.u(f"$p=Start-Process '{EXE}' {given} -PassThru; $t=0; while($p.MainWindowHandle -eq 0 -and $t++ -lt 100)"
+         "{Start-Sleep -m 50; $p.Refresh()}; [void](New-Object -ComObject WScript.Shell).AppActivate($p.Id)")
+    time.sleep(1)
+
+
+def rect():
+    return list(map(int, vm.u(vm._WIN32 + FIND + '$r=New-Object VmRect; [void][VmW]::GetWindowRect($p.MainWindowHandle,'
+                              '[ref]$r); "$($r.L) $($r.T) $($r.R) $($r.B)"').split()))
+
+
+def screen():
+    return list(map(int, vm.u('Add-Type -A System.Windows.Forms; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; '
+                              '"$($b.Width) $($b.Height)"').split()))
+
+
+def shot(name):
+    raw = f'{OUT}/raw.ppm'
+    vm.shot(raw)
+    image = Image.open(raw).convert('RGB')
+    left, top, right, bottom = rect()
+    image.crop((max(left, 0), max(top, 0), min(right, image.width), min(bottom, image.height))).save(f'{OUT}/{name}.png')
+    os.remove(raw)
+
+
+def in_front():
+    got = vm.foreground()
+    if got != 'NgoSen.Settings':
+        raise SystemExit(f'{got} is in front: no key sent')
+
+
+def front():
+    """Clicks the title bar, as a person would."""
+    left, top, _, _ = rect()
+    width, height = screen()
+    vm.click((left + 420) / width, (top + 14) / height)
+    time.sleep(0.4)
+    in_front()
+
+
+def keys(*names):
+    for n in names:
+        in_front()
+        vm.key(*n.split('+')) if len(n) > 1 else vm.key(n)
+        time.sleep(0.25)
+
+
+def reset(**values):
+    """Settings as after a fresh install, but for `values`."""
+    rows = ''.join(f"Set-ItemProperty $K {n} {v!r} -Type {'DWord' if isinstance(v, int) else 'String'}; "
+                   for n, v in values.items())
+    vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','LearnDiacritics','GuessDiacritics',"
+         "'KeepAfter','AutoNonVnRestore','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
+         "'DoubleHyphenToEmDash','TrayIcon','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros'){"
+         "Remove-ItemProperty $K $n -ea 0}; Set-ItemProperty $K SettingsVersion 1 -Type DWord; " + rows)
+
+
+# The keys' own rules, which a .reg file does not hold.
+RULES = r"foreach($k in 'HKCU:\Software\NgoSen','HKCU:\Software\NgoSen\Macros'){ if(Test-Path $k){ (Get-Acl $k).Sddl }else{ 'none' } }"
+
+
+def keep():
+    vm.u(rf'reg export HKCU\Software\NgoSen {KEPT} /y')
+    if vm.u(f"Test-Path '{KEPT}'").strip() != 'True':
+        raise SystemExit('the settings could not be kept')
+    return vm.u(RULES).split('\r\n')
+
+
+def put_back(rules):
+    vm.u(r"$k='HKCU:\Software\NgoSen'; Remove-ItemProperty $k *; Remove-Item $k\Macros -Recurse -ea 0; " + f"reg import {KEPT} 2>&1")
+    for key, sddl in zip((r'HKCU:\Software\NgoSen', r'HKCU:\Software\NgoSen\Macros'), rules):
+        if sddl.strip() != 'none':
+            vm.u(f"$a=Get-Acl '{key}'; $a.SetSecurityDescriptorSddlForm('{sddl.strip()}','Access'); Set-Acl '{key}' $a")
+    vm.u(rf'reg export HKCU\Software\NgoSen {KEPT}.after /y')
+    same = vm.u(f"(Get-FileHash '{KEPT}').Hash -eq (Get-FileHash '{KEPT}.after').Hash").strip()
+    check('the settings are as before', (same, vm.u(RULES).split('\r\n')), ('True', rules))
+
+
+def tree():
+    start()
+    check('pages', u("@(Kind $C::TabItem | % { $_.Current.Name }) -join ', '"),
+          'Gõ chữ, Gõ nhanh, Nâng cao, Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu')
+    check('learning is off with its reason', u("$e=(All 'Học từ chữ bạn gõ')[0].Current; "
+                                             "\"$($e.IsEnabled) $($e.HelpText.Substring(0,12))\""), 'False Chỉ học khi ')
+    check('an off switch refuses', u("try{ (Pat 'Học từ chữ bạn gõ' $T).Toggle(); 'toggled' }catch{ 'refused' }; "
+                                     "Val LearnDiacritics"), 'refused\r\nunset')
+    shot('go-chu')
+    check('sub page and back', u("(Pat 'Xem chữ đã học' $I).Invoke(); Start-Sleep -m 500; $a=Foc; "
+                                 "(Pat 'Quay lại' $I).Invoke(); Start-Sleep -m 500; \"$a | $(Foc)\""),
+          'Quay lại [Button] | Xem chữ đã học [Button]')
+    u("Go 'Nâng cao'; foreach($g in 'Bảng mã và cách bỏ dấu','Chữ của tôi','Dấu câu','Giao diện')"
+      "{(Pat $g $E).Expand(); Start-Sleep -m 100}")
+    check('groups stay open', u("Go 'Gõ chữ'; Go 'Nâng cao'; (Pat 'Giao diện' $E).Current.ExpandCollapseState"), 'Expanded')
+    shot('nang-cao')
+    names = u("$bad=@(); foreach($q in 'Gõ chữ','Nâng cao'){ Go $q; foreach($e in $w.FindAll('Descendants',"
+              "(New-Object Windows.Automation.PropertyCondition($AE::IsKeyboardFocusableProperty,$true))))"
+              "{ if(-not $e.Current.Name){ $bad+=$e.Current.AutomationId } } }; \"$($bad.Count) $bad\"")
+    check('controls without a name', names, '0')
+    u("$w.GetCurrentPattern([Windows.Automation.TransformPattern]::Pattern).Resize(640,480); Start-Sleep -m 300")
+    shot('nang-cao-smallest')
+
+
+def save():
+    """Every setting of the two pages: written, told, undone."""
+    reset(FixTypos=1)
+    start()
+    for page, switches in (('Gõ chữ', [('Sửa chữ gõ sai', 'FixTypos', '1 0 1'),
+                                       ('Học từ chữ bạn gõ', 'LearnDiacritics', 'unset 0 unset')]),
+                           ('Nâng cao', [('Thêm dấu cho chữ gõ không dấu (Đoán dấu)', 'GuessDiacritics', 'unset 1 unset'),
+                                         ('Tự khôi phục từ gõ sai', 'AutoNonVnRestore', 'unset 0 unset'),
+                                         ('Dùng Chữ của tôi', 'EnableDictionary', 'unset 1 unset'),
+                                         ('Hai gạch nối ra gạch dài', 'DoubleHyphenToEmDash', 'unset 1 unset')])):
+        u(f"Go '{page}'; foreach($g in 'Chữ của tôi','Dấu câu','Bảng mã và cách bỏ dấu','Giao diện')"
+          "{$x=Pat $g $E; if($x){$x.Expand()}}")
+        for label, name, want in switches:
+            check(f'switch {name}', u(f"$a=Val {name}; (Pat '{label}' $T).Toggle(); $b=Val {name}; "
+                                      f"(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 400; \"$a $b $(Val {name})\""), want)
+    for label, item, name, want in (('Giữ chữ như đã gõ khi trả về', 'Ba lần', 'KeepAfter', '3'),
+                                    ('Phím chốt chữ', 'Shift', 'LockWordKey', 'shift'),
+                                    ('Bảng mã', 'TCVN3 (ABC)', 'OutputCharset', 'TCVN3 (ABC)'),
+                                    ('Cách bỏ dấu', 'Kiểu cũ: hòa, thúy', 'ModernStyle', '0'),
+                                    ('Biểu tượng trên thanh tác vụ', 'Chữ một màu', 'TrayIcon', 'letters')):
+        check(f'choice {name}', u(f"(Pat '{label}' $E).Expand(); Start-Sleep -m 300; (Pat '{item}' $S).Select(); "
+                                  f"Start-Sleep -m 200; $b=Val {name}; $s=(Pat '{label}' $V).Current.Value; "
+                                  f"(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 400; \"$b | $s | $(Val {name})\""),
+              f'{want} | {item} | unset')
+    check('the message goes by itself', u("(Pat 'Tự khôi phục từ gõ sai' $T).Toggle(); $a=Told 'Hoàn tác'; "
+                                          "Start-Sleep 7; \"$a $(Told 'Hoàn tác')\""), '1 0')
+    check('a change made elsewhere shows on coming back', u(
+        "Set-ItemProperty $K AutoNonVnRestore 1 -Type DWord; [void](New-Object -ComObject WScript.Shell).AppActivate('Program Manager'); "
+        "$n=Start-Process notepad -PassThru; Start-Sleep 2; Stop-Process $n; Start-Sleep -m 300; "
+        "[void](New-Object -ComObject WScript.Shell).AppActivate($p.Id); Start-Sleep 1; "
+        "(Pat 'Tự khôi phục từ gõ sai' $T).Current.ToggleState"), 'On')
+    front()
+    keys('CTRL+z')
+    check('no undo over a newer value', u('Val AutoNonVnRestore'), '1')
+
+
+def keyboard():
+    reset(FixTypos=1)
+    start()
+    front()
+    seen = []
+    for _ in range(8):
+        keys('TAB')
+        seen.append(u('Foc'))
+    check('tab order', ' > '.join(seen), ' > '.join([
+        'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Gõ thử [Edit]', 'Sửa chữ gõ sai [Button]',
+        'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ chữ [TabItem]']))
+    shot('focus')
+    keys('TAB', 'TAB', ' ')
+    check('space opens a choice', u('Foc'), 'Telex [ListItem]')
+    keys('DOWN', 'DOWN', 'ESC')
+    check('escape keeps the old one', u('Val InputMethod'), 'unset')
+    keys(' ', 'DOWN', '\n')
+    check('enter picks', u("\"$(Val InputMethod) $(Foc)\""), 'VNI Kiểu gõ [ComboBox]')
+    keys('CTRL+z')
+    check('ctrl+z puts it back', u('Val InputMethod'), 'unset')
+    keys('TAB', 'TAB', ' ')
+    check('space turns a switch', u('Val FixTypos'), '0')
+    keys('TAB', '\n')
+    check('enter opens the list', u('Foc'), 'Quay lại [Button]')
+    keys('ESC')
+    check('escape goes back', u('Foc'), 'Xem chữ đã học [Button]')
+
+
+def typing():
+    reset()
+    start()
+    front()
+
+    def field():
+        x, y = u("(Pat 'Gõ thử' $V).SetValue(''); $r=(All 'Gõ thử' | ? { $_.Current.ControlType -eq $C::Edit })[0]"
+                 ".Current.BoundingRectangle; \"$([int]($r.X+$r.Width/2)) $([int]($r.Y+$r.Height/2))\"").split()
+        width, height = screen()
+        vm.click(int(x) / width, int(y) / height)
+        time.sleep(0.4)
+        in_front()
+
+    def text():
+        time.sleep(0.5)
+        return u("(Pat 'Gõ thử' $V).Current.Value")
+    check('the switch turns Vietnamese on', u("$x=Pat 'Gõ tiếng Việt' $T; if($x.Current.ToggleState -ne 'On'){$x.Toggle()}; "
+                                              "Start-Sleep 2; (Pat 'Gõ tiếng Việt' $T).Current.ToggleState"), 'On')
+    field()
+    vm.type_('tieengs vieetj gox thuwr')
+    check('typed', text(), 'tiếng việt gõ thử')
+    u("(Pat 'Kiểu gõ' $E).Expand(); Start-Sleep -m 300; (Pat 'VNI' $S).Select()")
+    field()
+    vm.type_('vie65t')
+    check('a new input method at once', text(), 'việt')
+    check('off again', u("(Pat 'Gõ tiếng Việt' $T).Toggle(); Start-Sleep 2; (Pat 'Gõ tiếng Việt' $T).Current.ToggleState"), 'Off')
+    field()
+    vm.type_('vie65t')
+    check('typed in English', text(), 'vie65t')
+
+
+def tray():
+    """The tray menu's commands while the window is open."""
+    reset()
+    start()
+    run = f"$c=Start-Process '{EXE}' -ArgumentList $a -PassThru -Wait; Start-Sleep -m 700; "
+    check('--menu-set', u("$a='--menu-set','InputMethod','VNI'; " + run +
+                          "\"$($c.ExitCode) $(Val InputMethod) $((Pat 'Kiểu gõ' $V).Current.Value)\""), '0 VNI VNI')
+    check('--menu-toggle twice', u("$a='--menu-toggle','Macros'; " + run + "$b=Val Macros; " + run + "\"$b $(Val Macros)\""), '0 1')
+    check('--menu-toggle Capitals', u("$a='--menu-toggle','Capitals'; " + run + 'Val AutoCapitalizeAfterPunctuation'), '1')
+    check('the old menu', u("$a='--menu-toggle','CapitalizeStartOfText'; " + run +
+                            "\"$(Val CapitalizeStartOfText) $(Val AutoCapitalizeAfterPunctuation)\""), '1 1')
+    check('--set refuses', u(f"$a='--set','InputMethod','Nonsense','{DIR}\\r.txt'; " + run +
+                             f"\"$($c.ExitCode) $((Get-Content '{DIR}\\r.txt').Substring(0,7))\""), '1 failed:')
+    rules = ("$k='HKCU:\\Software\\NgoSen\\Macros'; $s=Get-Acl $k; $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; "
+             "$ids=@($s.Access | % { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }) | sort; "
+             "\"$($s.AreAccessRulesProtected) $((($ids -replace [regex]::Escape($me),'me') -join ' '))\"; "
+             "(Get-ItemProperty $k).Table -join '/'")
+    lines = f"[IO.File]::WriteAllText('{DIR}\\m.txt', \"vn`tViệt Nam`r`n->`t→\"); $a='--set-macros','{DIR}\\m.txt'; "
+    want = 'True S-1-5-18 S-1-5-32-544 me\r\nvn\tViệt Nam/->\t→'
+    check('a new macro key is private', u("Remove-Item HKCU:\\Software\\NgoSen\\Macros -Recurse -ea 0; " + lines + run + rules), want)
+    check('an open one is closed', u("Remove-Item HKCU:\\Software\\NgoSen\\Macros -Recurse; [void](New-Item HKCU:\\Software\\NgoSen\\Macros); "
+                                     + lines + run + rules), want)
+    check('a second start with --check', u("$a='--check'; " + run + "$n=@(Get-Process NgoSen.Settings | ? Path -eq $p.Path).Count; "
+                                           "\"$n $((Pat 'Kiểm tra máy' $S).Current.IsSelected)\""), '1 True')
+
+
+def look():
+    """The theme changing while the window is open."""
+    key = r'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    tell = ('Add-Type \'using System;using System.Runtime.InteropServices;public class Tell{[DllImport("user32.dll",'
+            'CharSet=CharSet.Unicode)]static extern IntPtr SendMessageTimeout(IntPtr h,uint m,IntPtr w,string l,uint f,uint t,'
+            'out IntPtr r);public static void All(){IntPtr r;SendMessageTimeout((IntPtr)0xffff,0x1A,IntPtr.Zero,'
+            '"ImmersiveColorSet",2,2000,out r);}}\'; [Tell]::All()')
+    was = vm.u(f"(Get-ItemProperty '{key}').AppsUseLightTheme").strip()
+    start()
+    try:
+        for name, value in (('light', 1), ('dark', 0)):
+            vm.u(f"Set-ItemProperty '{key}' AppsUseLightTheme {value}; {tell}")
+            time.sleep(1)
+            u("Go 'Gõ chữ'")
+            shot(f'{name}-go-chu')
+            u("Go 'Nâng cao'; (Pat 'Giao diện' $E).Expand()")
+            shot(f'{name}-nang-cao')
+            u("(Pat 'Biểu tượng trên thanh tác vụ' $E).Expand(); Start-Sleep -m 300")
+            shot(f'{name}-choice')
+            u("(Pat 'Biểu tượng trên thanh tác vụ' $E).Collapse(); (Pat 'Giao diện' $E).Collapse()")
+    finally:
+        vm.u(f"Set-ItemProperty '{key}' AppsUseLightTheme {was}; {tell}")
+
+
+PARTS = {'tree': tree, 'save': save, 'keys': keyboard, 'type': typing, 'tray': tray, 'look': look}
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    if vm.u('1+1', 6) != '2':
+        vm.start_agent()
+    vm.u(f"mkdir '{DIR}' -Force | Out-Null")
+    if vm.u(f"(Get-Item '{EXE}' -ea 0).Length").strip() != str(os.path.getsize(LOCAL)):
+        vm.gput(EXE, open(LOCAL, 'rb').read())
+    # Any other settings window would answer for this one.
+    if vm.u('@(Get-Process NgoSen.Settings -ea 0).Count').strip() != '0':
+        raise SystemExit('a settings window is open: close it first')
+    rules = keep()
+    try:
+        for name in sys.argv[3:] or [p for p in PARTS if p != 'look']:
+            print(f'== {name}', flush=True)
+            reset()
+            PARTS[name]()
+            stop()
+    finally:
+        stop()
+        put_back(rules)
+    print(f'{len(failed)} failed', *failed)
+    return bool(failed)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

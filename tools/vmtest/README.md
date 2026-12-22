@@ -20,6 +20,7 @@ way (an underline flash, a word erased and retyped).
 | `controls.py` | checks that the probe sees injected keys and short-lived frames |
 | `latency.py` | key-to-screen latency and flicker, one key at a time |
 | `correct.py` | types whole sentences, compares the field text |
+| `walk.py` | walks the settings window in Rust: saves, Undo, keys, typing, the tray menu's commands |
 
 `vm.py` (VM access), `apps.py` (how each app is opened and focused), `ime.py`
 (input method state, checked by typing "aa1"), `cases.py` (what is typed),

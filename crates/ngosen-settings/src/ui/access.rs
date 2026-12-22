@@ -124,7 +124,7 @@ fn name(a: &App, n: Node) -> String {
 /// In the window's own coordinates, and the part of the window it can be seen in.
 fn place(a: &App, n: Node) -> Option<(RECT, RECT)> {
     match n {
-        Node::Text(i) => a.texts.get(i as usize).map(|t| (t.0, a.view)),
+        Node::Text(i) => a.texts.get(i as usize).map(|t| (t.0, t.2)),
         Node::Body => Some((a.view, a.view)),
         Node::Dialog => Some((a.dialog_at, a.dialog_at)),
         Node::Nav => {
@@ -150,8 +150,7 @@ fn place(a: &App, n: Node) -> Option<(RECT, RECT)> {
     }
 }
 fn out_of_sight(a: &App, n: Node) -> bool {
-    place(a, n)
-        .is_some_and(|(r, c)| r.bottom <= c.top.max(0) || r.top >= c.bottom.min(a.view.bottom.max(a.dialog_at.bottom)))
+    place(a, n).is_some_and(|(r, clip)| r.bottom <= clip.top || r.top >= clip.bottom)
 }
 
 fn rect(h: HWND, n: Node) -> UiaRect {
@@ -269,7 +268,8 @@ pub fn simple(h: HWND, n: Node) -> IRawElementProviderSimple {
     if n == Node::Root { Root { h: h as isize }.into() } else { El { h: h as isize, n }.into() }
 }
 
-#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot)]
+/// Not agile: it reads the window's state, which only the window's thread has.
+#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot, Agile = false)]
 struct Root {
     h: isize,
 }
@@ -359,7 +359,8 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
     ISelectionItemProvider,
     IScrollProvider,
     IScrollItemProvider,
-    IValueProvider
+    IValueProvider,
+    Agile = false
 )]
 struct El {
     h: isize,

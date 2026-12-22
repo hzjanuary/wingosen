@@ -41,7 +41,7 @@ impl Pen<'_> {
     /// Plain text on the page, which a screen reader can also walk to.
     fn say(&mut self, s: &str, font: HFONT, color: u32, x: i32, y: i32, w: i32) -> i32 {
         let h = self.c.text(s, font, color, x, y, w, self.paint);
-        self.app.texts.push((RECT { left: x, top: y, right: x + w, bottom: y + h }, s.into()));
+        self.app.texts.push((RECT { left: x, top: y, right: x + w, bottom: y + h }, s.into(), self.c.clip));
         let n = Node::Text(self.app.texts.len() as u32 - 1);
         self.note(n);
         h
