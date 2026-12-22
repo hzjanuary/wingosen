@@ -140,8 +140,8 @@ namespace NgoSen.Settings
             };
         }
 
-        // Vietnamese typing programs that hook every key: with Ngo Sen on,
-        // a word gets its marks twice. File names without ".exe".
+        // Vietnamese typing programs that hook every key and rewrite words
+        // over Ngo Sen. File names without ".exe".
         static readonly string[] VietnameseApps =
             { "UniKeyNT", "UniKey", "EVKey64", "EVKey32", "EVKey", "OpenKey64", "OpenKey32", "OpenKey", "GoTiengViet", "GoTiengViet64" };
 
@@ -160,17 +160,7 @@ namespace NgoSen.Settings
                     if (hit != null && !running.Contains(hit)) running.Add(hit);
                 }
             }
-            var names = string.Join(", ", running.Select(n => n + ".exe"));
-            return new Check
-            {
-                Title = "Không có bộ gõ tiếng Việt khác đang chạy",
-                InstallerFixes = false,
-                Ok = running.Count == 0,
-                Detail = running.Count == 0
-                    ? "Không thấy UniKey, EVKey, OpenKey hay GoTiengViet."
-                    : $"Đang chạy {names}: chữ có thể bị thêm dấu hai lần. Tắt nó (và bỏ khởi động cùng Windows) khi dùng Ngó Sen.",
-                Report = running.Count == 0 ? "no other Vietnamese typing app" : $"running: {names}",
-            };
+            return Check.OtherApps(running);
         }
 
         static Check Registered()

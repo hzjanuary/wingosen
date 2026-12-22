@@ -105,7 +105,7 @@ Mở **"Ngó Sen"** từ Start menu, hoặc nhấp chuột phải vào biểu t�
 - **Phím:** phím chốt chữ và cách đổi Anh/Việt.
 - **Giao diện:** biểu tượng có màu hoặc chữ `V` / `E` đơn giản cạnh đồng hồ.
 - **Sao lưu:** lưu mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên ra một tệp, có thể kèm chữ đã học, rồi khôi phục trên máy này hoặc máy khác. Khôi phục thay cho những gì đang dùng và hoàn tác được. Nhận cả tệp sao lưu của Ngó Sen trên Linux.
-- **Kiểm tra máy:** kiểm tra những gì trình cài đặt đã thiết lập, cảnh báo khi còn bàn phím tiếng Việt khác hoặc có chương trình gõ tiếng Việt đang chạy (UniKey, EVKey, OpenKey, GoTiengViet), bật/tắt ghi nhật ký (`Log`) và sao chép báo cáo.
+- **Kiểm tra máy:** kiểm tra những gì trình cài đặt đã thiết lập, cảnh báo khi còn bàn phím tiếng Việt khác hoặc có bộ gõ khác chạy nền ghi đè phím (UniKey, EVKey, OpenKey, GoTiengViet), bật/tắt ghi nhật ký (`Log`) và sao chép báo cáo.
 - **Giới thiệu:** phiên bản, trang web, nơi báo lỗi và ghi công. Công tắc **Báo khi có bản mới** bật sẵn để chương trình nền nhỏ giữ biểu tượng `V` / `E` hỏi GitHub tối đa một lần mỗi ngày (GitHub chỉ thấy địa chỉ IP như khi mở trang bằng trình duyệt và không nhận chữ đã gõ). Khi có bản mới, biểu tượng báo một lần cho mỗi bản (nhấp vào thông báo để mở trang tải bản đó), menu chuột phải có **"Đã có bản \<version>, tải về…"** ở đầu và trang này hiện **"Đã có Ngó Sen \<version>"** cùng nút **Tải về** để bạn tự tải và cài.
 
 <details>

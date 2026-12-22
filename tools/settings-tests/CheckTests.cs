@@ -30,5 +30,11 @@ static class CheckTests
         Says("Có 2 việc cần sửa", "Làm theo hướng dẫn ở dòng bị lỗi", "sign-in and keyboard", Check.SignIn(), keyboard);
         Says("Có 2 việc cần sửa", "cho các dòng còn lại", "sign-in and installer", Check.SignIn(), installer);
         check(!Check.SignIn().Ok, "a needed sign-in is not ok");
+
+        var apps = Check.OtherApps(new[] { "OpenKey64", "UniKeyNT", "UniKey" });
+        check(!apps.Ok && apps.Title == "Có bộ gõ khác đang ghi đè phím: OpenKey, UniKey", $"other apps, title: {apps.Title}");
+        check(apps.Report == "running: OpenKey64.exe, UniKeyNT.exe, UniKey.exe", $"other apps, report: {apps.Report}");
+        Says("Có 1 việc cần sửa", "Làm theo hướng dẫn ở dòng bị lỗi", "other app", good, apps);
+        check(Check.OtherApps(new string[0]).Ok, "no other app is ok");
     }
 }

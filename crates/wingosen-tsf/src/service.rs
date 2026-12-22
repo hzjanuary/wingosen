@@ -13,7 +13,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, ToUnicodeEx,
-    VK_BACK, VK_CAPITAL,
+    VK_BACK, VK_CAPITAL, VK_PACKET,
     VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
@@ -35,7 +35,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
 use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun, 
-    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, CLICKS_UNKNOWN, CaretGate, Clicks, ModifierTap, Retoned, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
+    ConsoleErase, ConsoleTail, MAX_WORD_CHARS, CLICKS_UNKNOWN, CaretGate, Clicks, ModifierTap, Overwrite, OverwriteKey, Retoned, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
 
@@ -339,6 +339,7 @@ struct Inner {
     /// Ctrl or Shift tapped alone, for the lock key. Ctrl+Shift belongs to
     /// Windows, which switches between its keyboards with it.
     tap: ModifierTap,
+    overwrite: Overwrite,
     /// The key whose tap alone keeps the word as shown, see
     /// `config::lock_word_key`.
     lock_key: Option<TapKey>,
@@ -533,6 +534,7 @@ impl TextService {
                 types_all: config::listed_types_all(),
                 comp_started: None,
                 tap: ModifierTap::new(),
+                overwrite: Overwrite::default(),
                 lock_key: Some(TapKey::Ctrl),
                 convert_key: None,
                 convert_preserved: None,
@@ -5442,6 +5444,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::is_ours(wparam.0) {
                 return Ok(false.into());
             }
+            self.watch_overwrite(wparam.0);
             self.tap_down(wparam.0);
             if !std::mem::replace(&mut self.inner.borrow_mut().key_seen, true) {
                 config::log(&format!("first key after focus, context {}", yes_no(pic.is_some())));
@@ -5475,6 +5478,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if imm::is_ours(wparam.0) {
                 return Ok(false.into());
             }
+            // Not every app tests a key first; seen twice, a key counts once.
+            self.watch_overwrite(wparam.0);
             // Ctrl and Shift come here without OnTestKeyDown.
             self.tap_down(wparam.0);
             let Some(ctx) = pic.as_ref() else { return Ok(false.into()) };
@@ -5973,6 +5978,23 @@ impl TextService_Impl {
             }
         } else if !ending {
             button.detach();
+        }
+    }
+
+    /// Tells the background program when UniKey, EVKey or OpenKey rewrites
+    /// the word being typed. Only what kind of key came is looked at.
+    fn watch_overwrite(&self, vk: usize) {
+        let key = match vk {
+            // VNI types its marks with digits.
+            0x41..=0x5A | 0x30..=0x39 => OverwriteKey::Letter,
+            _ if vk == VK_BACK.0 as usize => OverwriteKey::Backspace,
+            _ if vk == VK_PACKET.0 as usize => OverwriteKey::Foreign,
+            _ if is_toggle_or_shift(vk) => return,
+            _ => OverwriteKey::Other,
+        };
+        if self.inner.borrow_mut().overwrite.key(key, now_ms()) {
+            config::log("keys: another program rewrote the word");
+            crate::tray::tell_overwritten();
         }
     }
 
