@@ -239,8 +239,9 @@ fn run_script(script: &str) -> Option<i32> {
 
 /// As Add-TipToUser in installer/common.ps1 where Vietnamese is gone: the keyboards saved for the
 /// uninstaller went with it, and a new language comes with Windows' own keyboard. That one is listed and
-/// taken off again, or it could stay loaded. Other keyboards stay
-/// as they are, unlike at install. No double quotes: it goes on a command line.
+/// taken off again, or it could stay loaded; when that fails the list goes back to what it was, or the
+/// next repair would take that keyboard for the user's own. Other keyboards stay as they are, unlike at
+/// install. No double quotes: it goes on a command line.
 const ADD: &str = r"
 $ErrorActionPreference = 'Stop'
 try {
@@ -259,10 +260,13 @@ try {
     if ($vi.InputMethodTips -inotcontains $ours) { $vi.InputMethodTips.Add($ours) }
     if ($code -eq 3) {
         $vi.InputMethodTips.Add('042A:0000042A')
-        try { Set-WinUserLanguageList $list -Force }
-        finally { [void]$vi.InputMethodTips.Remove('042A:0000042A') }
-    }
-    Set-WinUserLanguageList $list -Force
+        $was = Get-WinUserLanguageList
+        try {
+            Set-WinUserLanguageList $list -Force
+            [void]$vi.InputMethodTips.Remove('042A:0000042A')
+            Set-WinUserLanguageList $list -Force
+        } catch { Set-WinUserLanguageList $was -Force; throw }
+    } else { Set-WinUserLanguageList $list -Force }
     exit $code
 } catch { exit 1 }";
 const ADDED_VIETNAMESE: i32 = 3;

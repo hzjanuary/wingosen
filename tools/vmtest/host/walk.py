@@ -6,6 +6,7 @@ Parts: tree save words quick convert backup machine about keys type tray look (d
 The user's settings are put back afterwards. No key is sent unless the window is in front: real chat
 apps are signed in on these machines.
 """
+import base64
 import hashlib
 import os
 import sys
@@ -244,12 +245,14 @@ def words():
 def quick():
     """Macros, chat abbreviations and the short typing settings."""
     kept = vm.u(CHAT + "if(Test-Path $F){ [Convert]::ToBase64String([IO.File]::ReadAllBytes($F)) }else{ 'none' }").strip()
-    vm.u(CHAT + 'Remove-Item $F -ea 0')
-    reset()
-    start()
+    if kept != 'none':
+        base64.b64decode(kept, validate=True)
     table = "((Get-ItemProperty $K\\Macros).Table -replace \"`t\",'=') -join '|'"
     add = SET + "function Add($k,$t,$b){ Put 'Chữ tắt' $k; Put 'Thay bằng' $t; Press $b } "
     try:
+        vm.u(CHAT + 'Remove-Item $F -ea 0')
+        reset()
+        start()
         u("Go 'Gõ nhanh'")
         shot('go-nhanh')
         check('macros are added', u(add + f"Add 'vn' 'Việt Nam' 'Thêm'; Add 'hn' 'Hà Nội' 'Thêm'; {table}"), 'vn=Việt Nam|hn=Hà Nội')
@@ -377,12 +380,12 @@ def machine():
     # Word for word what the window users have now says of the same machine.
     reports = []
     for exe, name in ((vm.u(INSTALLED).strip(), 'old'), (EXE, 'new')):
-        code = vm.u(f"(Start-Process '{exe}' -ArgumentList '--report','{DIR}\\{name}.txt' -PassThru -Wait).ExitCode").strip()
+        code = vm.u(f"Remove-Item '{DIR}\\{name}.txt' -ea 0; (Start-Process '{exe}' -ArgumentList '--report','{DIR}\\{name}.txt' -PassThru -Wait).ExitCode").strip()
         text = vm.gget(DIR + f'\\{name}.txt').decode('utf-8-sig')
         open(f'{OUT}/report-{name}.txt', 'w', encoding='utf8').write(text)
         reports.append((code, text.splitlines()))
     check('the report is the same', reports[1], reports[0])
-    print('    lines:', len(reports[0][1]))
+    check('and whole', (reports[0][0], len(reports[0][1]) > 30), ('0', True))
     check('copied', u(SET + "Press 'Chép thông tin máy'; (Get-Clipboard)[0] -match '^Ngó Sen for Windows [0-9.]+ \\(build'"), 'True')
     log = r"($env:LOCALAPPDATA+'\NgoSen\ime.log')"
     # Turning the log on starts all of them afresh, the Store apps' own too.

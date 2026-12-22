@@ -212,7 +212,7 @@ def gget(path):
 # last instead of deleting the file: a delete could take the next call with it.
 _AGENT = r'''
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
-Remove-Item C:\t\go -ea 0; $AgentLast=''
+$AgentLast=''
 while($true){ if(Test-Path C:\t\go){ $AgentOut=''; try{ $AgentOut=[IO.File]::ReadAllText('C:\t\go').Trim() }catch{}
  if($AgentOut -and $AgentOut -ne $AgentLast){ $AgentLast=$AgentOut
  try{ $AgentRes = (. ([scriptblock]::Create([IO.File]::ReadAllText('C:\t\in.ps1'))) 2>&1 | Out-String) }catch{ $AgentRes="EXC $_" }
@@ -237,6 +237,8 @@ Stop-ScheduledTask probe -ea 0
 # Stopping the task ends its conhost, not always the agent under it; an old
 # agent left running would answer calls meant for the new one.
 Get-CimInstance Win32_Process | ? { $_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*-File C:\t\agent.ps1*' } | % { Stop-Process -Id $_.ProcessId -Force -ea 0 }
+# Not by the agent itself: it could take the first new call.
+Remove-Item C:\t\go -ea 0
 Register-ScheduledTask -Force -TaskName probe -Action $a -Principal $p -Settings $s|Out-Null; Start-ScheduledTask probe; (Get-ScheduledTask probe).State''')
 
 
