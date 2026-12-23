@@ -331,7 +331,7 @@ impl Backup {
             parts.push(format!("{} chữ viết tắt để nguyên", k.len()));
         }
         if let Some(a) = self.apps.as_ref().filter(|a| !a.is_empty()) {
-            parts.push(format!("cài đặt riêng của {} ứng dụng", a.len()));
+            parts.push(format!("cài đặt riêng của {} app", a.len()));
         }
         parts.join(", ")
     }
@@ -697,7 +697,7 @@ pub mod tests {
         to.list(apps::NAME, &["c.exe\toff\t\t\tC"]);
         let mut steps = into(&mut to, &file(&one)).unwrap();
         assert_eq!(to.lines(apps::NAME), lines);
-        assert!(read(&file(&one)).unwrap().summary().ends_with("cài đặt riêng của 2 ứng dụng"));
+        assert!(read(&file(&one)).unwrap().summary().ends_with("cài đặt riêng của 2 app"));
         undo(&mut to, &mut steps).unwrap();
         assert_eq!(to.lines(apps::NAME), ["c.exe\toff\t\t\tC"]);
         let some = read(&windows(

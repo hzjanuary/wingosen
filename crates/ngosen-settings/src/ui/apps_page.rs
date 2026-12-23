@@ -1,4 +1,4 @@
-//! What Theo ứng dụng does: the open apps and the saved rules.
+//! What Theo từng app does: the open apps and the saved rules.
 use super::*;
 use crate::apps::{self, App as Program};
 use crate::store::Area;
@@ -56,10 +56,10 @@ pub fn add(hwnd: HWND, row: usize) {
 }
 
 fn choose_file(hwnd: HWND) {
-    let kinds = "Ứng dụng (*.exe)|*.exe";
-    let Some((path, _)) = macros_page::pick_file(hwnd, "Chọn tệp của ứng dụng", kinds, None) else { return };
+    let kinds = "App (*.exe)|*.exe";
+    let Some((path, _)) = macros_page::pick_file(hwnd, "Chọn tệp của app", kinds, None) else { return };
     let Some(exe) = path.file_name().and_then(|n| n.to_str()).and_then(app_exe).filter(|e| e.ends_with(".exe")) else {
-        return macros_page::tell(hwnd, "Hãy chọn tệp .exe của ứng dụng.");
+        return macros_page::tell(hwnd, "Hãy chọn tệp .exe của app.");
     };
     let name = description(&path).unwrap_or_else(|| exe.clone());
     show(hwnd, Program { exe, name });
@@ -116,7 +116,7 @@ pub fn toggle(hwnd: HWND, act: Act) {
 fn write(hwnd: HWND, next: impl FnOnce(&[String]) -> Vec<String>, done: &str) -> bool {
     // Read in the turn: another window may have saved since this one looked.
     let kept = in_turn(|| store::save_list(&mut User, Area::Main, apps::NAME, &next(&saved())));
-    show_saved(hwnd, kept, done, "Không lưu được cài đặt theo ứng dụng: Windows không cho ghi cài đặt.")
+    show_saved(hwnd, kept, done, "Không lưu được cài đặt theo từng app: Windows không cho ghi cài đặt.")
 }
 
 /// Removes what the open app has of its own.

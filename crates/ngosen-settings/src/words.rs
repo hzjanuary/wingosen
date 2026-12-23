@@ -5,7 +5,7 @@ use crate::{apps, keys};
 
 pub const TITLE: &str = "Ngó Sen – Cài đặt";
 pub const PAGES: [&str; 8] =
-    ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Theo ứng dụng", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
+    ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Theo từng app", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
 /// Each page's icon in Segoe MDL2 Assets, which Windows 10 and 11 both have:
 /// keyboard, speed, sliders, list of apps, two arrows, disk, heartbeat, information.
 pub const PAGE_ICONS: [&str; 8] =
