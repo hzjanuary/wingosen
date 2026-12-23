@@ -155,7 +155,7 @@ def put_back(rules):
 def tree():
     start()
     check('pages', u("@(Kind $C::TabItem | % { $_.Current.Name }) -join ', '"),
-          'Gõ chữ, Gõ nhanh, Nâng cao, Theo ứng dụng, Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu')
+          'Gõ chữ, Gõ nhanh, Nâng cao, Theo từng app, Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu')
     check('learning is off with its reason', u("$e=(All 'Học từ chữ bạn gõ')[0].Current; "
                                              "\"$($e.IsEnabled) $($e.HelpText.Substring(0,12))\""), 'False Chỉ học khi')
     check('an off switch refuses', u("try{ (Pat 'Học từ chữ bạn gõ' $T).Toggle(); 'toggled' }catch{ 'refused' }; "
@@ -326,13 +326,13 @@ def apps():
         """Opens or closes an app's row."""
         return f"(Pat '{name}' $E).Expand(); Start-Sleep -m 300; "
     check('typed as all apps', typed(), 'việt vie65t')
-    u("Go 'Theo ứng dụng'")
+    u("Go 'Theo từng app'")
     shot('theo-ung-dung-trong')
     # Closed in the same call: an open list is what Windows then calls the program's main window.
-    items = u("(Pat 'Thêm ứng dụng…' $E).Expand(); Start-Sleep -m 300; (Kind $C::ListItem | % { $_.Current.Name }) -join ' / '; (Pat 'Thêm ứng dụng…' $E).Collapse()")
+    items = u("(Pat 'Thêm app…' $E).Expand(); Start-Sleep -m 300; (Kind $C::ListItem | % { $_.Current.Name }) -join ' / '; (Pat 'Thêm app…' $E).Collapse()")
     print('    open apps:', items)
     check('the open app is offered', 'Notepad (notepad.exe)' in items and items.endswith(' / Chọn tệp…'), True)
-    check('added and open, with nothing saved', u(choose('Thêm ứng dụng…', 'Notepad (notepad.exe)') + f"\"[$({rules})] $({boxes}) $(Foc)\""),
+    check('added and open, with nothing saved', u(choose('Thêm app…', 'Notepad (notepad.exe)') + f"\"[$({rules})] $({boxes}) $(Foc)\""),
           '[] Như chung / Như chung / Như chung Tiếng Việt [ComboBox]')
     u(choose('Kiểu gõ', 'VNI') + 'Start-Sleep -m 500')
     check('saved at once', u(rules), 'notepad.exe||VNI||Notepad')
@@ -352,20 +352,20 @@ def apps():
     check('nothing left is not kept', u(choose('Bảng mã', 'Như chung') + f"Start-Sleep -m 500; \"[$({rules})] $(@(All 'Notepad').Count)\""), '[] 1')
     u(choose('Kiểu gõ', 'VNI') + 'Start-Sleep -m 500')
     check('removed', u("(Pat 'Xoá cài đặt riêng' $I).Invoke(); Start-Sleep -m 500; \"[$(" + rules + ")] $(Foc)\""),
-          '[] Thêm ứng dụng… [Button]')
+          '[] Thêm app… [Button]')
     check('back to all apps', typed(), 'việt vie65t')
     # Typing in the other app may outlast the message with its button.
     vm.u(r"Set-ItemProperty HKCU:\Software\NgoSen AppRules ([string[]]@(\"notepad.exe`toff`t`t`tNotepad\",\"winword.exe`t`tVNI`tTCVN3 (ABC)`tMicrosoft Word\",\"new.exe`t`tTelex + VNI`t`tMicrosoft Visual Studio Code\"))".replace('\\"', '"'))
-    u("Go 'Gõ chữ'; Go 'Theo ứng dụng'")
+    u("Go 'Gõ chữ'; Go 'Theo từng app'")
     shot('theo-ung-dung-ba-app')
     check('one row open at a time', u(row('Microsoft Visual Studio Code') + row('Microsoft Word') + "\"$((Pat 'Microsoft Visual Studio Code' $E).Current.ExpandCollapseState) "
                                       "$((Pat 'Microsoft Word' $E).Current.ExpandCollapseState) $(@(All 'Kiểu gõ' | ? { $_.Current.ControlType -eq $C::ComboBox }).Count)\""), 'Collapsed Expanded 1')
     shot('theo-ung-dung-mo-word')
     check('undo', u("(Pat 'Xoá cài đặt riêng' $I).Invoke(); Start-Sleep -m 500; $a=@((Get-ItemProperty $K).AppRules).Count; "
                     "(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 500; \"$a $(@((Get-ItemProperty $K).AppRules).Count)\""), '2 3')
-    check('an app that is there opens', u(choose('Thêm ứng dụng…', 'Notepad (notepad.exe): đã đặt riêng') + boxes), 'Luôn tắt / – / –')
+    check('an app that is there opens', u(choose('Thêm app…', 'Notepad (notepad.exe): đã đặt riêng') + boxes), 'Luôn tắt / – / –')
     # By the keyboard alone: from the row above, open the list and leave it.
-    u(row('Microsoft Word') + "$w.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition($AE::NameProperty,'Thêm ứng dụng…'))).SetFocus()")
+    u(row('Microsoft Word') + "$w.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition($AE::NameProperty,'Thêm app…'))).SetFocus()")
     front()
     vm.key('TAB'); vm.key('TAB'); vm.key(' ')
     time.sleep(0.4)
@@ -374,8 +374,8 @@ def apps():
     u(row('Microsoft Word') + size.format(640, 480))
     shot('theo-ung-dung-nho')
     vm.u(r"Set-ItemProperty HKCU:\Software\NgoSen AppRules ([string[]](1..12 | % { \"app$_.exe`t`tVNI`t`tỨng dụng số $_ có cái tên rất là dài để xem nó bị cắt ở đâu trong một cửa sổ rộng bình thường\" }))".replace('\\"', '"'))
-    u("Go 'Gõ chữ'; Go 'Theo ứng dụng'; " + size.format(1000, 700))
-    u(choose('Thêm ứng dụng…', 'Notepad (notepad.exe)'))
+    u("Go 'Gõ chữ'; Go 'Theo từng app'; " + size.format(1000, 700))
+    u(choose('Thêm app…', 'Notepad (notepad.exe)'))
     shot('theo-ung-dung-nhieu')
     vm.u('Get-Process notepad -ea 0 | Stop-Process -Force')
 
@@ -398,7 +398,7 @@ def convert():
           'TIENG VIET TIẾNG VIỆT')
     shot('chuyen-ma')
     check('copied', u(SET + "Press 'Chép kết quả'; Get-Clipboard"), 'TIẾNG VIỆT')
-    check('swapped as one change', u(SET + f"Press 'Đổi chiều'; $a={both}; Press 'Hoàn tác'; \"$a / $({both})\""),
+    check('swapped as one change', u(SET + f"Press 'Đảo chiều'; $a={both}; Press 'Hoàn tác'; \"$a / $({both})\""),
           'Unicode > TCVN3 (ABC) / TCVN3 (ABC) > Unicode')
     check('lines pasted from elsewhere', u(SET + "Set-Clipboard \"mét`nhai\"; Press 'Dán'; " + f"({result}) -replace \"[`r`n]+\",'+'"), 'MỘT+HAI')
     check('cleared', u(SET + f"Press 'Xoá'; \"[$({result})] $(Foc)\""), '[] Chữ gốc [Document]')
@@ -514,7 +514,7 @@ def keyboard():
         keys('TAB')
         seen.append(u('Foc'))
     check('tab order', ' > '.join(seen), ' > '.join([
-        'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Phím đổi Anh / Việt [ComboBox]',
+        'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Phím chuyển Anh/Việt [ComboBox]',
         'Báo Anh / Việt trên thanh tác vụ [ComboBox]', 'Sửa chữ gõ sai [Button]',
         'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ thử [Edit]', 'Gõ chữ [TabItem]']))
     shot('focus')

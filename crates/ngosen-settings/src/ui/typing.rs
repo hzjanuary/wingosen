@@ -188,7 +188,7 @@ pub fn pick_switching(hwnd: HWND, id: Id, row: usize) {
                 (true, Some(Style::English)) => "Đã đổi sang kiểu cũ. App đang mở cần mở lại.".to_string(),
                 (true, Some(Style::Windows)) => "Đã đổi về kiểu theo Windows. App đang mở cần mở lại.".to_string(),
                 (true, None) if key == Key::None => "Đã bỏ phím đổi. Win+Space vẫn đổi được.".to_string(),
-                (true, None) => format!("Phím đổi Anh / Việt giờ là {}.", key.name()),
+                (true, None) => format!("Phím chuyển Anh/Việt giờ là {}.", key.name()),
             };
             message(hwnd, &said, false);
         },

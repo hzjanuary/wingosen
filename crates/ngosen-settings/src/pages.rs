@@ -393,7 +393,7 @@ fn typing(s: &State) -> Vec<Block> {
         row("Gõ tiếng Việt", on, "", Side::Toggle(VIETNAMESE)).boxed(),
         Block::Gap(16),
         row("Kiểu gõ", "", method_example(s.value("InputMethod")), Side::Choice("InputMethod")),
-        row("Phím đổi Anh / Việt", "Win+Space lúc nào cũng dùng được.", "", Side::Choice(SWITCH_KEY)),
+        row("Phím chuyển Anh/Việt", "Win+Space lúc nào cũng dùng được.", "", Side::Choice(SWITCH_KEY)),
         row("Báo Anh / Việt trên thanh tác vụ", shown, "", Side::Choice(SWITCH_STYLE)),
         row(
             "Sửa chữ gõ sai",
@@ -609,15 +609,15 @@ fn quick(s: &State) -> Vec<Block> {
 
 fn by_app(s: &State) -> Vec<Block> {
     let mut all = vec![
-        note("Ứng dụng không có ở đây gõ như chung. Đổi là có tác dụng ngay, không cần mở lại ứng dụng."),
+        note("App không có ở đây gõ như chung. Đổi là có tác dụng ngay, không cần mở lại app."),
         Block::Gap(12),
-        Block::Add("Ứng dụng đặt riêng", apps::APP, "Thêm ứng dụng…"),
+        Block::Add("App đặt riêng", apps::APP, "Thêm app…"),
     ];
     if s.rules.is_empty() {
         all.extend([
             Block::Gap(12),
-            note("Chưa có ứng dụng nào. Đặt riêng khi một ứng dụng cần gõ khác đi, ví dụ tắt tiếng Việt trong game."),
-            note("Mở ứng dụng đó lên trước, rồi bấm “Thêm ứng dụng…”."),
+            note("Chưa có app nào. Đặt riêng khi một app cần gõ khác đi, ví dụ tắt tiếng Việt trong game."),
+            note("Mở app đó lên trước, rồi bấm “Thêm app…”."),
         ]);
     }
     for (n, rule) in s.rules.iter().enumerate() {
@@ -633,7 +633,7 @@ fn by_app(s: &State) -> Vec<Block> {
             row("Tiếng Việt", "", "", Side::Choice(apps::VIETNAMESE)),
             row("Kiểu gõ", "", "", Side::Choice(apps::METHOD)),
             row("Bảng mã", charset, "", Side::Choice(apps::CHARSET)).last(),
-            Block::Offer(format!("Tệp của ứng dụng: {}", rule.exe), "app-delete", "Xoá cài đặt riêng"),
+            Block::Offer(format!("Tệp của app: {}", rule.exe), "app-delete", "Xoá cài đặt riêng"),
             Block::Frame(false),
         ]);
     }
@@ -644,7 +644,7 @@ fn backup() -> Vec<Block> {
     vec![
         row(
             "Sao lưu ra tệp",
-            "Mọi cài đặt, cài đặt theo ứng dụng, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên. Ai có tệp cũng đọc được: đừng đưa người khác nếu gõ tắt có địa chỉ hay số tài khoản.",
+            "Mọi cài đặt, cài đặt theo từng app, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên. Ai có tệp cũng đọc được: đừng đưa người khác nếu gõ tắt có địa chỉ hay số tài khoản.",
             "",
             Side::Main("backup-file", "Sao lưu…"),
         )
@@ -656,7 +656,7 @@ fn backup() -> Vec<Block> {
         ),
         row(
             "Khôi phục từ tệp",
-            "Cài đặt và các bảng trong tệp thay cho những gì đang dùng; dùng ngay, hoàn tác được. Nhận cả tệp của Ngó Sen trên Linux. Phím đổi Anh / Việt là của Windows nên không có trong tệp.",
+            "Cài đặt và các bảng trong tệp thay cho những gì đang dùng; dùng ngay, hoàn tác được. Nhận cả tệp của Ngó Sen trên Linux. Phím chuyển Anh/Việt là của Windows nên không có trong tệp.",
             "",
             Side::Push("restore-file", "Khôi phục…"),
         )
@@ -1089,7 +1089,7 @@ mod tests {
         let mut s = defaults();
         let page_ = |s: &State| page(s, APPS, None);
         assert_eq!(stops(&s, &page_(&s)), ["AppPick"]);
-        assert!(texts(&page_(&s)).contains("Chưa có ứng dụng nào"));
+        assert!(texts(&page_(&s)).contains("Chưa có app nào"));
         s.rules = apps::rules(&["b.exe\toff\tVNI\t\tMột".into(), "conhost.exe\t\tVNI\t\tHai".into()]);
         assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "app"]);
         s.open_app = Some("conhost.exe".into());

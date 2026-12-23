@@ -52,7 +52,7 @@ Linux; `ui/` places, draws and answers for it.
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   236px: the wordmark, then each page with its icon. It keeps its width in a small window.
 - Pages, as on Linux since 1.20: Gõ chữ (what everyone needs, on one screen), Gõ nhanh (fewer keys), Nâng cao
-  (what few people change), Theo ứng dụng, then Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu. A long list opens as a page of its own
+  (what few people change), Theo từng app, then Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu. A long list opens as a page of its own
   with a back button beside its title, while the pane keeps its parent lit: Chữ đã học from Gõ chữ, Chữ của tôi
   from Nâng cao. Opening one puts the focus on the back button; going back puts it on the button that led there.
 - Every setting of `keys.tsv` is on one page, checked by a test, but two that Linux left out of its window too:
@@ -65,7 +65,7 @@ Linux; `ui/` places, draws and answers for it.
   keyboard in use, so it has no Undo. It always shows what the tray icon shows; the tray program does
   the switching, for the whole session, and tells the window of changes made elsewhere. While that
   program is not running the switch is disabled and its line says how to start it.
-  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím đổi Anh / Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none) and "Báo Anh / Việt trên thanh tác vụ" (the keyboard listed under Vietnamese, or under English as UniKey users expect; neither is a saved setting, both change Windows' language list or keys aside), "Sửa chữ gõ sai" (FixTypos,
+  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím chuyển Anh/Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none) and "Báo Anh / Việt trên thanh tác vụ" (the keyboard listed under Vietnamese, or under English as UniKey users expect; neither is a saved setting, both change Windows' language list or keys aside), "Sửa chữ gõ sai" (FixTypos,
   off by default) and "Học từ chữ bạn gõ" (LearnDiacritics, on by default) with "Xem chữ đã học". Fixing has no level:
   on, it fixes at its strongest, words two or three keys off included, as on Linux; its line names where it does not
   run. Learning is disabled while neither fixing nor Đoán dấu is on, and its line says so; what was learned can still be
@@ -98,13 +98,13 @@ Linux; `ui/` places, draws and answers for it.
   one listed without any. Nothing is written into what was learned, so forgetting all leaves the
   list. A line says when the switch is off while there are words, or that only guessing uses them while "Tự
   khôi phục từ gõ sai" is off.
-- Theo ứng dụng: settings of single apps, on a page of its own rather than under Nâng cao, laid out as on Linux. A list
+- Theo từng app: settings of single apps, on a page of its own rather than under Nâng cao, laid out as on Linux. A list
   of the apps that have some, each a row with its name and what differs ("VNI · TCVN3 (ABC)", "Luôn tắt tiếng Việt").
   A row opens in place, in a frame with what it opens to, one at a time, to three boxes: Tiếng Việt (Như chung, Luôn tắt), Kiểu gõ and Bảng mã, each with
   "Như chung" first, which follows the other pages. A pick is saved at once, with Undo, as on every page. Luôn tắt
   leaves keys as typed and locks the other two, which keep their values; consoles lock Bảng mã, as they always type
   Unicode. A locked box shows what the app gets. Under the boxes are the program's file and "Xoá cài đặt riêng", in red.
-  "Thêm ứng dụng…" lists the apps with a window open ("Notepad (notepad.exe)", as two programs may share a name), then
+  "Thêm app…" lists the apps with a window open ("Notepad (notepad.exe)", as two programs may share a name), then
   "Chọn tệp…"; one that is there already opens its row. An app added stays on the page until it is left, but is saved
   only once something is picked for it. The rules are AppRules, a REG_MULTI_SZ in the main key
   (`crates/wingosen-typing/src/app_rules.rs`), matched by the program's file name; a WebView2 process counts as the
@@ -207,7 +207,7 @@ Linux; `ui/` places, draws and answers for it.
 ## Keyboard
 
 - Tab: navigation item, then the page's controls from top to bottom, a closed group being one stop (Chuyển mã: Từ bảng mã,
-  Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
+  Đảo chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
   Dán, Xoá, Chép kết quả, Phím chuyển mã; Sao lưu: Kèm chữ đã học, Sao lưu, Khôi phục; Kiểm tra máy: Kiểm
   tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
   Báo khi có bản mới, Chép thông tin máy, Mở Messenger, Báo lỗi trên GitHub). Cards are not stops.
