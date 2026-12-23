@@ -19,7 +19,8 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{GUID, HSTRING, PCWSTR, Result};
 
-use crate::{CLSID_WINGOSEN, LANGID_VIETNAMESE, PROFILE_WINGOSEN, module};
+use crate::{CLSID_WINGOSEN, PROFILE_WINGOSEN, module};
+use wingosen_typing::{FORMER_PROFILE_LANGUAGE, PROFILE_LANGUAGES};
 
 // The name users see; wingosen is only the repository name.
 const DESCRIPTION: &str = "Ngó Sen";
@@ -106,20 +107,32 @@ pub fn register() -> Result<()> {
     unsafe {
         let profiles: ITfInputProcessorProfileMgr =
             CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
-        profiles.RegisterProfile(
+        // An upgrade from a version that registered under Vietnamese.
+        let _ = profiles.UnregisterProfile(
             &CLSID_WINGOSEN,
-            LANGID_VIETNAMESE,
+            FORMER_PROFILE_LANGUAGE,
             &PROFILE_WINGOSEN,
-            &desc,
-            &dll_path(),
             0,
-            // Without a substitute, Windows pairs the TIP with its legacy
-            // Vietnamese layout, which turns the number row into ă â ê ô...
-            US_LAYOUT,
-            0,
-            true,
-            0,
-        )?;
+        );
+        for language in PROFILE_LANGUAGES {
+            profiles.RegisterProfile(
+                &CLSID_WINGOSEN,
+                language,
+                &PROFILE_WINGOSEN,
+                &desc,
+                &dll_path(),
+                0,
+                // The keys are read as on the US layout whichever English
+                // keyboard the profile sits beside.
+                US_LAYOUT,
+                0,
+                // Off until the installer puts it in a user's language list:
+                // enabled by default, Windows 10 loads a keyboard for every
+                // one of these languages, ones the user never added.
+                false,
+                0,
+            )?;
+        }
         let categories: ITfCategoryMgr =
             CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
         for cat in &CATEGORIES {
@@ -147,12 +160,14 @@ pub fn unregister() -> Result<()> {
                 None,
                 CLSCTX_INPROC_SERVER,
             ) {
-                let _ = profiles.UnregisterProfile(
-                    &CLSID_WINGOSEN,
-                    LANGID_VIETNAMESE,
-                    &PROFILE_WINGOSEN,
-                    0,
-                );
+                for language in PROFILE_LANGUAGES.into_iter().chain([FORMER_PROFILE_LANGUAGE]) {
+                    let _ = profiles.UnregisterProfile(
+                        &CLSID_WINGOSEN,
+                        language,
+                        &PROFILE_WINGOSEN,
+                        0,
+                    );
+                }
             }
             // UnregisterProfile leaves the TIP's empty keys under CTF\TIP;
             // the older interface removes the whole entry.
