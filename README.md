@@ -188,7 +188,6 @@ only the repository name. It shares its typing core with [Ngó Sen for Linux](ht
 and offers Telex and VNI, typo fixes and optional diacritic guessing, macros, chat abbreviations and a charset
 converter. English and Vietnamese are switched by Windows (Ctrl+Shift or Win+Space). Download
 `NgoSen-Setup-<version>.exe` from [Releases](https://github.com/ngosen/wingosen/releases) and launch it from the
-Windows account that will use the input method, without manually choosing Run as administrator; on the first
-installation on the PC, Windows prompts for administrator permission to install machine-wide components. It needs
-64-bit Windows 10 or 11. Licensed under GPL-3.0-only.
+Windows account that will use the input method, without manually choosing Run as administrator; Windows prompts
+for administrator permission when installing or updating the machine-wide components. It needs 64-bit Windows 10 or 11. Licensed under GPL-3.0-only.
 The rest of this page is in Vietnamese.
