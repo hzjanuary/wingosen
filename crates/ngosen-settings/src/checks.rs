@@ -349,6 +349,17 @@ try {
     }
     $toggle = 'HKCU:\Keyboard Layout\Toggle'
     if (-not (Test-Path $toggle)) { New-Item $toggle -Force | Out-Null }
+    # What was there before the first change, for the uninstaller to put back
+    # (Restore-WindowsCtrlShift in installer/common.ps1); empty is no value.
+    $savedKey = 'HKCU:\Software\NgoSen\WindowsHotkeys'
+    if (-not (Test-Path $savedKey)) { New-Item $savedKey -Force | Out-Null }
+    $saved = Get-ItemProperty $savedKey
+    foreach ($name in 'Language Hotkey', 'Hotkey', 'Layout Hotkey') {
+        if ($saved.PSObject.Properties[$name]) { continue }
+        $old = (Get-ItemProperty $toggle -Name $name -ErrorAction SilentlyContinue).$name
+        if ($null -eq $old) { $old = '' }
+        Set-ItemProperty $savedKey $name ([string]$old) -Type String
+    }
     Set-ItemProperty $toggle 'Language Hotkey' '{language}' -Type String
     Set-ItemProperty $toggle 'Hotkey' '{language}' -Type String
     Set-ItemProperty $toggle 'Layout Hotkey' '{layout}' -Type String

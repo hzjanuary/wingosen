@@ -76,6 +76,8 @@ function Install-UserPart {
     # between the keyboards of one language, nor over a key the user chose
     # in the settings window.
     $chosen = Get-ItemProperty $SettingsKey -Name 'SwitchKeyChosen' -ErrorAction SilentlyContinue
+    $keys = 'Ctrl+Shift (or Win+Space)'
+    if ((Test-EnglishStyle) -or $chosen) { $keys = 'Win+Space (or the key chosen in the settings window)' }
     if (-not (Test-EnglishStyle) -and -not $chosen) {
         $hotkeys = Get-HotkeyValues
         try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
@@ -85,13 +87,13 @@ function Install-UserPart {
     Start-Tray
     Write-Host "$AppName installed for $env:USERNAME."
     if (-not (Test-SignInPending)) {
-        Write-Host 'Ctrl+Shift (or Win+Space) switches between English and Vietnamese. Apps that were already open may need a restart.'
+        Write-Host "$keys switches between English and Vietnamese. Apps that were already open may need a restart."
         return $ExitDone
     }
     # Windows kept its own Vietnamese layout loaded; until the next sign-in the
     # number row can type Vietnamese letters.
     Write-Host 'Vietnamese was added to your languages. Restart Windows (or sign out and in) once,' -ForegroundColor Yellow
-    Write-Host 'then Ctrl+Shift (or Win+Space) switches between English and Vietnamese.' -ForegroundColor Yellow
+    Write-Host "then $keys switches between English and Vietnamese." -ForegroundColor Yellow
     $ExitRestart
 }
 

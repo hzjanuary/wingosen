@@ -718,16 +718,20 @@ function Restore-WindowsCtrlShift {
     if (-not (Test-Path $SavedHotkeysKey)) { return }
     $saved = Get-ItemProperty $SavedHotkeysKey
     $current = [bool]$saved.PSObject.Properties['Written']
+    # Keys picked in the settings window were picked for Ngo Sen: they go
+    # back to what was there before, whatever they are now.
+    $chosen = Get-ItemProperty $SettingsKey -Name 'SwitchKeyChosen' -ErrorAction SilentlyContinue
     foreach ($p in $saved.PSObject.Properties) {
         if ($p.Name -like 'PS*' -or $p.Name -eq 'Written') { continue }
         # A value the user changed since the install stays as they set it.
         # Installs before the switch moved to Windows set every toggle to 3.
         $ours = if ($current) { Get-OurHotkey $p.Name } else { '3' }
-        if ((Get-HotkeyValue $p.Name) -ne $ours) { continue }
+        if (-not $chosen -and (Get-HotkeyValue $p.Name) -ne $ours) { continue }
         if ($p.Value -eq '') { Remove-ItemProperty $ToggleKey $p.Name -ErrorAction SilentlyContinue }
         else { Set-ItemProperty $ToggleKey $p.Name $p.Value -Type String }
     }
     Remove-Item $SavedHotkeysKey -Recurse -Force
+    Remove-ItemProperty $SettingsKey 'SwitchKeyChosen' -ErrorAction SilentlyContinue
     Update-WindowsHotkeys
 }
 
