@@ -46,6 +46,8 @@ pub struct Edit {
     pub title: String,
     pub button: &'static str,
     pub usable: bool,
+    /// Whether there are saved settings to leave as they were.
+    pub cancel: bool,
     pub hint: String,
 }
 
@@ -96,26 +98,25 @@ impl Form {
         let there = rule.as_ref().is_some_and(|r| rules.iter().any(|x| x.exe == r.exe));
         let full = !there && rules.len() >= MAX_APP_RULES;
         let empty = rule.as_ref().is_none_or(AppRule::is_empty);
+        let (title, button) = match &self.app {
+            Some(app) if there => (format!("Sửa cài đặt của {}", app.name), "Lưu"),
+            _ => ("Thêm ứng dụng".into(), "Thêm"),
+        };
         let mut hint = if full {
             format!("Danh sách đã đủ {} ứng dụng: hãy xoá bớt trước.", count(MAX_APP_RULES))
         } else if rule.is_none() {
-            "Chọn ứng dụng đang mở, hoặc bấm “Chọn tệp…” để tìm tệp .exe của nó.".into()
+            "Chọn ứng dụng đang mở. Chưa mở thì mở nó lên rồi quay lại đây, hoặc bấm “Chọn tệp…”.".into()
         } else if self.off() {
-            "Ngó Sen để nguyên phím trong ứng dụng này.".into()
+            "Ngó Sen không gõ tiếng Việt trong ứng dụng này.".into()
         } else if empty {
             "Chọn ít nhất một mục khác “Như chung”.".into()
         } else {
-            "Có tác dụng ngay, không cần mở lại ứng dụng.".to_string()
+            format!("Bấm “{button}” là có tác dụng ngay, không cần mở lại ứng dụng.")
         };
         if self.console() && !self.off() && !full {
             hint += " Cửa sổ dòng lệnh luôn gõ Unicode.";
         }
-        let (title, button) = match (&self.editing, &self.app) {
-            (Some(_), Some(app)) => (format!("Sửa cài đặt của {}", app.name), "Lưu"),
-            _ if there => ("Ứng dụng này đã có cài đặt riêng".into(), "Thay"),
-            _ => ("Thêm ứng dụng".into(), "Thêm"),
-        };
-        Edit { title, button, usable: !empty && !full, hint }
+        Edit { title, button, usable: !empty && !full, cancel: there, hint }
     }
 }
 
@@ -198,11 +199,11 @@ mod tests {
         assert_eq!(saved.iter().map(|r| r.exe.as_str()).collect::<Vec<_>>(), ["b.exe", "a.exe"]);
         assert!(saved[0].off, "the first line of a program counts, as for the input method");
         let mut f = Form::of(&saved[0]);
-        assert_eq!(f.edit(&saved).button, "Thay");
+        assert_eq!((f.edit(&saved).button, f.edit(&saved).cancel), ("Lưu", true));
         f.editing = Some("b.exe".into());
         assert_eq!((f.edit(&saved).button, f.edit(&saved).title.as_str()), ("Lưu", "Sửa cài đặt của b"));
         f = Form { app: app("c.exe"), vietnamese: 1, ..Form::default() };
-        assert_eq!(f.edit(&saved).button, "Thêm");
+        assert_eq!((f.edit(&saved).button, f.edit(&saved).cancel), ("Thêm", false));
         let full: Vec<AppRule> =
             (0..MAX_APP_RULES).map(|n| AppRule { exe: format!("{n}.exe"), ..saved[0].clone() }).collect();
         assert!(!f.edit(&full).usable && f.edit(&full).hint.contains("đã đủ 500"));

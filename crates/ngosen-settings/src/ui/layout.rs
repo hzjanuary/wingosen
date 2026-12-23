@@ -387,28 +387,45 @@ impl Pen<'_> {
         self.button(push(button), label, label, false, false, self.x + w + gap, mid);
         self.y += h + self.px(12);
     }
-    /// Under each other in a narrow window, where the longest item would not fit.
+    /// Under each other in a narrow window, where the longest item would not fit; each beside its name, as in a row.
     fn boxes(&mut self, all: [(Id, &'static str); 3]) {
         let (h, gap, n) = (self.px(36), self.px(12), all.len() as i32);
-        let narrow = self.w < self.px(560);
-        let w = if narrow { self.w } else { (self.w - gap * (n - 1)) / n };
         let (f, k) = (self.app.fonts.help, self.app.look.soft);
+        if self.w < self.px(560) {
+            let w = self.px(232).min(self.w * 3 / 5);
+            for (id, name) in all {
+                let mid = self.y + h / 2;
+                if self.paint {
+                    self.c.line(name, f, k, self.x, mid, self.w - w - gap);
+                }
+                self.choice(id, name, "", self.x + self.w - w, w, mid);
+                self.y += h + self.px(8);
+            }
+            self.y += self.px(4);
+            return;
+        }
+        let w = (self.w - gap * (n - 1)) / n;
         let top = self.px(4) + self.c.text("Ậg", f, 0, 0, 0, w, false);
         for (i, (id, name)) in all.into_iter().enumerate() {
-            let x = if narrow { self.x } else { self.x + i as i32 * (w + gap) };
+            let x = self.x + i as i32 * (w + gap);
             self.c.text(name, f, k, x, self.y, w, self.paint);
             self.choice(id, name, "", x, w, self.y + top + h / 2);
-            if narrow || i as i32 == n - 1 {
-                self.y += top + h + self.px(12);
-            }
         }
+        self.y += top + h + self.px(12);
+    }
+    /// The room a list's buttons take on the right of a row.
+    fn row_buttons_width(&self, list: &str) -> i32 {
+        let one = |b: &(Id, &str, bool)| if b.2 { self.px(40) } else { self.button_width(b.1) + self.px(4) };
+        row_buttons(list).iter().map(one).sum::<i32>() + self.px(20)
     }
     /// Where the columns of the app list start; None in a narrow window, which says it all under the name.
+    /// Each is as wide as its longest value, and the name takes the rest.
     fn app_columns(&self) -> Option<[i32; 3]> {
-        (self.w >= self.px(560)).then(|| {
-            let (first, w) = (self.w * 36 / 100, self.w - self.px(100));
-            [first, first + (w - first) * 28 / 100, first + (w - first) * 68 / 100]
-        })
+        let end = self.w - self.row_buttons_width("apps");
+        let charset = end - self.px(110);
+        let method = charset - self.px(140);
+        let vietnamese = method - self.px(88);
+        (vietnamese >= self.px(170)).then_some([vietnamese, method, charset])
     }
     /// The columns' names; a row reads them out itself.
     fn app_heads(&mut self) {
@@ -576,11 +593,7 @@ impl Pen<'_> {
         let two = matches!(id, "macros" | "chat");
         let (body, tx) = (self.app.fonts.body, self.px(12));
         let kw = if two { self.px(150).min(self.w / 3) } else { 0 };
-        let btns = row_buttons(id)
-            .iter()
-            .map(|b| if b.2 { self.px(40) } else { self.button_width(b.1) + self.px(4) })
-            .sum::<i32>()
-            + self.px(20);
+        let btns = self.row_buttons_width(id);
         let tw = self.w - btns - tx - kw;
         let key = (tw, shown.clone());
         if self.app.measured.get(id).is_none_or(|m| m.0 != key) {
@@ -594,7 +607,8 @@ impl Pen<'_> {
         }
         let tops = self.app.measured[id].1.clone();
         let all = tops[tops.len() - 1];
-        let view = all.min(self.px(308));
+        // Nothing stands below the apps, so the page scrolls alone.
+        let view = if id == "apps" { all } else { all.min(self.px(308)) };
         let r = RECT { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + view };
         let at = self.app.lists_at.entry(id).or_default();
         *at = (*at).clamp(0, all - view);
@@ -611,6 +625,9 @@ impl Pen<'_> {
             let (a, b) = self.app.entry(id, shown[n]);
             if self.paint {
                 if id == "apps" {
+                    if self.app.state.form.app.as_ref().is_some_and(|f| f.exe == a) {
+                        self.c.fill(RECT { top, bottom, ..r }, 0, k.tint);
+                    }
                     self.app_row(shown[n], RECT { top, bottom, ..r }, r.right - btns);
                 } else {
                     self.c.line(
@@ -637,7 +654,7 @@ impl Pen<'_> {
                 x += self.button(
                     Act { kind: Kind::Push, id: bid, row: n as u32 },
                     label,
-                    &button_name(bid, &a, kept),
+                    &button_name(bid, self.app.called(id, &a), kept),
                     *icon,
                     false,
                     x,

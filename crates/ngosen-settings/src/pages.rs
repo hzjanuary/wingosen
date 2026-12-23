@@ -114,6 +114,12 @@ impl State {
     }
     /// The item a box is at.
     pub fn choice(&self, id: &str) -> String {
+        // A locked box says what the app gets, not the pick it keeps for later.
+        match id {
+            apps::METHOD | apps::CHARSET if self.form.off() => return "–".into(),
+            apps::CHARSET if self.form.console() => return "Unicode".into(),
+            _ => {}
+        }
         self.choices(id).into_iter().nth(self.picked(id)).unwrap_or_default()
     }
     /// Puts an app in the form: its saved rule, or what was picked for one that had none.
@@ -601,11 +607,11 @@ fn quick(s: &State) -> Vec<Block> {
 fn by_app(s: &State) -> Vec<Block> {
     let edit = s.form.edit(&s.rules);
     let mut buttons = vec![("app-save", edit.button)];
-    if s.form.editing.is_some() {
+    if edit.cancel {
         buttons.push(("app-cancel", "Huỷ"));
     }
     vec![
-        note("Đặt riêng cho từng ứng dụng. Ứng dụng không có ở đây dùng cài đặt chung."),
+        note("Cho một ứng dụng gõ khác đi, ví dụ tắt tiếng Việt trong game. Ứng dụng không có ở đây gõ như chung."),
         Block::Gap(12),
         Block::Line(edit.title),
         Block::Pick(apps::APP, "Ứng dụng", ("app-file", "Chọn tệp…")),
@@ -1054,7 +1060,7 @@ mod tests {
         assert_eq!(stops(&s, &page_(&s))[4..], ["AppCharset", "app-save", "apps"]);
         // One with a rule shows it; another after it starts anew.
         s.choose_app(Some(app("b.exe")));
-        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app-file", "AppVietnamese", "app-save", "apps"]);
+        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app-file", "AppVietnamese", "app-save", "app-cancel", "apps"]);
         s.choose_app(Some(app("a.exe")));
         assert_eq!((s.form.vietnamese, s.form.method), (0, 0));
         s.form = apps::Form { editing: Some("b.exe".into()), ..apps::Form::of(&s.rules[0]) };
@@ -1065,6 +1071,13 @@ mod tests {
         assert_eq!(s.choice("AppPick"), "Một (b.exe)");
         s.form = apps::Form { app: Some(app("conhost.exe")), ..apps::Form::default() };
         assert!(!s.enabled("AppCharset") && s.enabled("AppMethod"));
+        // A locked box shows what the app gets, and keeps the pick.
+        s.form.charset = 2;
+        assert_eq!(s.choice("AppCharset"), "Unicode");
+        s.form = apps::Form { app: Some(app("a.exe")), vietnamese: 1, charset: 2, ..apps::Form::default() };
+        assert_eq!((s.choice("AppMethod"), s.choice("AppCharset")), ("–".into(), "–".into()));
+        s.form.vietnamese = 0;
+        assert_eq!(s.choice("AppCharset"), "TCVN3 (ABC)");
     }
 
     #[test]

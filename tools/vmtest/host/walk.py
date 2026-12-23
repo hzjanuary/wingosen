@@ -336,28 +336,48 @@ def apps():
     check('added', u(rules), 'notepad.exe||VNI||Notepad')
     shot('theo-ung-dung-da-them')
     check('the open app types with it', typed(), 'vieejt việt')
-    u("(Pat 'Sửa cài đặt của notepad.exe' $I).Invoke(); Start-Sleep -m 300; " + choose('Kiểu gõ', 'Như chung')
+    u("(Pat 'Sửa cài đặt của Notepad' $I).Invoke(); Start-Sleep -m 300; " + choose('Kiểu gõ', 'Như chung')
       + choose('Bảng mã', 'TCVN3 (ABC)') + "(Pat 'Lưu' $I).Invoke(); Start-Sleep -m 700")
     check('changed', u(rules), 'notepad.exe|||TCVN3 (ABC)|Notepad')
     check('the charset too', typed(), 'viÖt vie65t')
-    u("(Pat 'Sửa cài đặt của notepad.exe' $I).Invoke(); Start-Sleep -m 300; " + choose('Tiếng Việt', 'Luôn tắt'))
+    u("(Pat 'Sửa cài đặt của Notepad' $I).Invoke(); Start-Sleep -m 300; " + choose('Tiếng Việt', 'Luôn tắt'))
     shot('theo-ung-dung-sua')
     check('off locks the other two', u("\"$((All 'Kiểu gõ' | ? { $_.Current.ControlType -eq $C::ComboBox }).Current.IsEnabled) "
                                        "$((All 'Bảng mã' | ? { $_.Current.ControlType -eq $C::ComboBox }).Current.IsEnabled)\""), 'False False')
-    u("(Pat 'Lưu' $I).Invoke(); Start-Sleep -m 700")
+    check('and shows what the app gets', u("\"$((Pat 'Kiểu gõ' $V).Current.Value) $((Pat 'Bảng mã' $V).Current.Value)\""), '– –')
+    check('saving goes back to the row', u("(Pat 'Lưu' $I).Invoke(); Start-Sleep -m 700; Foc"), 'Sửa cài đặt của Notepad [Button]')
     check('off', u(rules), 'notepad.exe|off|||Notepad')
     check('keys pass as typed', typed(), 'vieejt vie65t')
-    check('removed', u("(Pat 'Xoá cài đặt của notepad.exe' $I).Invoke(); Start-Sleep -m 500; \"[$(" + rules + ")] $(Foc)\""),
+    check('removed', u("(Pat 'Xoá cài đặt của Notepad' $I).Invoke(); Start-Sleep -m 500; \"[$(" + rules + ")] $(Foc)\""),
           '[] Ứng dụng [ComboBox]')
     check('back to all apps', typed(), 'việt vie65t')
     # Typing in the other app may outlast the message with its button.
     vm.u(r"Set-ItemProperty HKCU:\Software\NgoSen AppRules ([string[]]@(\"notepad.exe`toff`t`t`tNotepad\",\"winword.exe`t`tVNI`tTCVN3 (ABC)`tMicrosoft Word\",\"new.exe`t`tTelex + VNI`t`tMicrosoft Visual Studio Code\"))".replace('\\"', '"'))
     u("Go 'Gõ chữ'; Go 'Theo ứng dụng'")
     shot('theo-ung-dung-ba-app')
-    check('undo', u("(Pat 'Xoá cài đặt của winword.exe' $I).Invoke(); Start-Sleep -m 500; $a=@((Get-ItemProperty $K).AppRules).Count; "
+    check('undo', u("(Pat 'Xoá cài đặt của Microsoft Word' $I).Invoke(); Start-Sleep -m 500; $a=@((Get-ItemProperty $K).AppRules).Count; "
                     "(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 500; \"$a $(@((Get-ItemProperty $K).AppRules).Count)\""), '2 3')
-    u("$w.GetCurrentPattern([Windows.Automation.TransformPattern]::Pattern).Resize(640,480); Start-Sleep -m 300")
+    u("(Pat 'Sửa cài đặt của Microsoft Word' $I).Invoke(); Start-Sleep -m 300")
+    shot('theo-ung-dung-sua-word')
+    front()
+    vm.key('ESC')
+    time.sleep(0.4)
+    check('Escape leaves editing', u("\"$(@(All 'Huỷ').Count) $(Foc)\""), '0 Sửa cài đặt của Microsoft Word [Button]')
+    check('a row read out', u("(Kind $C::ListItem | % { $_.Current.Name })[0]"), 'Microsoft Visual Studio Code (new.exe): kiểu gõ Telex + VNI')
+    size = "$w.GetCurrentPattern([Windows.Automation.TransformPattern]::Pattern).Resize({},{}); Start-Sleep -m 300"
+    # Just wide enough for the columns, then just not.
+    for width in (960, 900):
+        u(size.format(width, 700))
+        shot(f'theo-ung-dung-{width}')
+    u(size.format(640, 480))
     shot('theo-ung-dung-nho')
+    vm.u(r"Set-ItemProperty HKCU:\Software\NgoSen AppRules ([string[]](1..12 | % { \"app$_.exe`t`tVNI`t`tỨng dụng số $_ có cái tên rất là dài để xem nó bị cắt ở đâu\" }))".replace('\\"', '"'))
+    u("Go 'Gõ chữ'; Go 'Theo ứng dụng'; " + size.format(1000, 700))
+    shot('theo-ung-dung-nhieu')
+    front()
+    vm.key('END')
+    time.sleep(0.4)
+    shot('theo-ung-dung-nhieu-cuoi')
     vm.u('Get-Process notepad -ea 0 | Stop-Process -Force')
 
 

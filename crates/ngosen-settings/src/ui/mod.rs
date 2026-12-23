@@ -304,6 +304,11 @@ impl App {
     fn row_key(&self, list: &str, row: u32) -> String {
         self.state.shown(list).get(row as usize).map(|&i| self.entry(list, i).0).unwrap_or_default()
     }
+    /// What people call the entry a key stands for: an app by its name, not its file.
+    fn called<'a>(&'a self, list: &str, key: &'a str) -> &'a str {
+        let rule = self.state.rules.iter().find(|r| list == "apps" && r.exe == key);
+        rule.map_or(key, |r| &r.name)
+    }
     /// What an action's row is about; empty for one outside the lists.
     fn key_of(&self, act: Act) -> String {
         list_of(act.id).map(|l| self.row_key(l, act.row)).unwrap_or_default()
@@ -928,7 +933,11 @@ fn key(hwnd: HWND, vk: u16) {
         _ => None,
     };
     if vk == VK_ESCAPE {
-        return if with(|a| a.dialog.is_some()) == Some(true) { act(hwnd, push("dialog-cancel")) } else { back(hwnd) };
+        let cancel = with(|a| match a.dialog {
+            Some(_) => Some("dialog-cancel"),
+            None => (a.page == APPS && a.state.form.edit(&a.state.rules).cancel).then_some("app-cancel"),
+        });
+        return if let Some(Some(id)) = cancel { act(hwnd, push(id)) } else { back(hwnd) };
     }
     let Some(f) = focus_ else {
         if let Some(to) = to_scroll {

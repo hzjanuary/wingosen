@@ -111,7 +111,7 @@ pub fn row_buttons(list: &str) -> &'static [(&'static str, &'static str, bool)] 
         "learned" => &[("word-forget", "Quên", false)],
         "mine" => &[("mine-delete", "Xoá", false)],
         "chat" => &[("chat-keep", "Để nguyên", false)],
-        "apps" => &[("app-edit", "\u{E70F}", true), ("app-delete", "\u{E74D}", true)],
+        "apps" => &[("app-edit", "Sửa", false), ("app-delete", "Xoá", false)],
         _ => &[],
     }
 }

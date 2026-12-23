@@ -22,7 +22,19 @@ pub fn read() {
     let open = with(|a| a.popup.is_none()).unwrap_or(false).then(open_apps);
     with(|a| {
         if a.state.rules != rules {
-            let entries = rules.iter().map(|r| (r.exe.clone(), format!("{}: {}", r.name, apps::summary(r)))).collect();
+            let entries = rules
+                .iter()
+                .map(|r| {
+                    (
+                        r.exe.clone(),
+                        format!(
+                            "{}: {}",
+                            Program { exe: r.exe.clone(), name: r.name.clone() }.label(),
+                            apps::summary(r)
+                        ),
+                    )
+                })
+                .collect();
             if a.state.form.editing.as_ref().is_some_and(|e| !rules.iter().any(|r| r.exe == *e)) {
                 a.state.form = Form::default();
             }
@@ -38,6 +50,8 @@ pub fn read() {
 
 /// A pick in one of the form's boxes.
 pub fn pick(hwnd: HWND, id: Id, row: usize) {
+    let hint = |a: &mut App| a.state.form.edit(&a.state.rules).hint;
+    let was = with(hint);
     with(|a| match id {
         apps::APP => {
             let app = row.checked_sub(1).and_then(|n| a.state.apps.get(n)).cloned();
@@ -48,6 +62,10 @@ pub fn pick(hwnd: HWND, id: Id, row: usize) {
         _ => a.state.form.charset = row,
     });
     refresh(hwnd);
+    // The line under the boxes tells why some lock and why the button is off; readers skip both.
+    if let Some(now) = with(hint).filter(|now| was.as_ref() != Some(now)) {
+        access::announce(hwnd, &now);
+    }
 }
 
 pub fn choose_file(hwnd: HWND) {
@@ -83,11 +101,20 @@ pub fn save(hwnd: HWND) {
     }
 }
 
-/// Empties the form, whether a rule was being changed or added.
+/// Empties the form, whether a rule was being changed or added. One changed from the list goes back to its row.
 pub fn stop(hwnd: HWND) {
-    with(|a| a.state.form = Form::default());
+    let row = with(|a| {
+        let exe = std::mem::take(&mut a.state.form).editing?;
+        (0..a.state.shown("apps").len() as u32).find(|&r| a.row_key("apps", r) == exe)
+    });
     refresh(hwnd);
-    to_box(hwnd, apps::APP);
+    match row.flatten() {
+        Some(row) => {
+            let ring = with(|a| a.ring) == Some(true);
+            focus(hwnd, Act { row, ..push("app-edit") }, ring);
+        }
+        None => to_box(hwnd, apps::APP),
+    }
 }
 
 pub fn edit(hwnd: HWND, row: u32) {

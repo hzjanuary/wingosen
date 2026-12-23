@@ -111,6 +111,9 @@ fn name(a: &App, n: Node) -> String {
         Node::List(id) => list_name(id).into(),
         Node::Row(id, r) => {
             let (k, v) = row_name(a, id, r);
+            if id == "apps" {
+                return v;
+            }
             if v.is_empty() { k } else { format!("{k}, {v}") }
         }
         Node::Item(x) if x.kind == Kind::Option => {
@@ -120,7 +123,8 @@ fn name(a: &App, n: Node) -> String {
         Node::Item(x) => match list_of(x.id) {
             Some(l) => {
                 let key = row_name(a, l, x.row).0;
-                button_name(x.id, &key, a.state.is_kept(&key))
+                let kept = a.state.is_kept(&key);
+                button_name(x.id, a.called(l, &key), kept)
             }
             None => hit(a, x).map(|h| h.name.clone()).unwrap_or_default(),
         },
