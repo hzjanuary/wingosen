@@ -1833,6 +1833,9 @@ pub struct ConsoleTail {
     text: String,
     /// `text` starts where Enter left the caret, so nothing is before it.
     line_start: bool,
+    /// A completion list may be open: Enter then picks from it and stays on
+    /// the line.
+    completing: bool,
 }
 
 impl ConsoleTail {
@@ -1872,10 +1875,17 @@ impl ConsoleTail {
         self.line_start = false;
     }
 
+    /// Tab or a shortcut went to the console: it may open a list (Ctrl+Space
+    /// in PowerShell).
+    pub fn complete(&mut self) {
+        self.reset();
+        self.completing = true;
+    }
+
     /// Enter went to the console.
     pub fn new_line(&mut self) {
         self.text.clear();
-        self.line_start = true;
+        self.line_start = !std::mem::take(&mut self.completing);
     }
 
     /// `old`, just before the caret, was rewritten to `new`.
@@ -2970,6 +2980,14 @@ mod tests {
         assert!(!t.ends_with_word("2o"));
         t.replace_end("h2o", "Nước ");
         push(&mut t, "xh2o");
+        assert!(!t.ends_with_word("h2o"));
+        t.new_line();
+        push(&mut t, "h2o");
+        assert!(t.ends_with_word("h2o"));
+        // Enter may only pick from a completion list; the next one runs.
+        t.complete();
+        t.new_line();
+        push(&mut t, "h2o");
         assert!(!t.ends_with_word("h2o"));
         t.new_line();
         push(&mut t, "h2o");

@@ -2712,7 +2712,7 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         inner.tail_at = now_ms();
         if modifier_down() {
-            inner.tail.reset();
+            if is_toggle_or_shift(vk) { inner.tail.reset() } else { inner.tail.complete() }
         } else if let Some(ch) = letter_for(vk) {
             inner.tail.push(ch);
         } else if vk == VK_BACK.0 as usize {
@@ -2728,8 +2728,10 @@ impl TextService_Impl {
             }
         } else if vk == VK_RETURN.0 as usize {
             inner.tail.new_line();
+        } else if vk == VK_TAB.0 as usize {
+            inner.tail.complete();
         } else if !is_toggle_or_shift(vk) {
-            // Arrows, Home, Tab, Escape: the caret may be anywhere now.
+            // Arrows, Home, Escape: the caret may be anywhere now.
             inner.tail.reset();
         }
     }
@@ -3621,8 +3623,12 @@ impl TextService_Impl {
         let done2 = done.clone();
         let ran = self.edit(ctx, true, move |ec| {
             let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
-            edit::replace_before(&ctx2, ec, &sel, 0, &text, TF_ST_CORRECTION)?;
+            let after = edit::write_before(ec, &sel, 0, &text, TF_ST_CORRECTION)?;
+            // Written: a caret that fails to move does not undo that.
             done2.set(true);
+            if let Some(after) = after {
+                let _ = edit::set_caret(&ctx2, ec, &after);
+            }
             Ok(())
         });
         ran && done.get()
