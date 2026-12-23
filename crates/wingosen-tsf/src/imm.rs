@@ -13,7 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::core::{BOOL, PCWSTR, w};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CURSOR_SHOWING, CURSOR_SUPPRESSED, CURSORINFO, EnumChildWindows, EnumThreadWindows, GA_ROOT, GUITHREADINFO, GetAncestor, GetWindowRect, GetCursorInfo, GetGUIThreadInfo,
+    CURSOR_SHOWING, CURSOR_SUPPRESSED, CURSORINFO, EnumChildWindows, EnumThreadWindows, GA_ROOT, GUITHREADINFO, GetAncestor, GetParent, GetWindowRect, GetCursorInfo, GetGUIThreadInfo, InternalGetWindowText,
     IsWindowVisible, GW_OWNER, GetMessageExtraInfo, GetPropW, GetWindow, IsWindowUnicode,
     GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_CLEAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
@@ -381,6 +381,26 @@ fn class_name(hwnd: HWND) -> String {
     let mut class = [0u16; 32];
     let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
     String::from_utf16_lossy(&class[..n]).to_ascii_lowercase()
+}
+
+/// Whether the keyboard focus is where AutoCAD takes commands.
+pub fn in_command_box() -> bool {
+    let mut chain = Vec::new();
+    let mut hwnd = focus();
+    // The docked command bar is five deep.
+    while let Some(h) = hwnd.filter(|_| chain.len() < 8) {
+        let mut title = [0u16; 32];
+        // Kept by Windows for a window of this process: no message to an app
+        // window that may be busy.
+        let n = unsafe { InternalGetWindowText(h, &mut title) }.max(0) as usize;
+        chain.push(wingosen_typing::WindowInfo {
+            class: class_name(h),
+            title: String::from_utf16_lossy(&title[..n]),
+            style: unsafe { GetWindowLongW(h, GWL_STYLE) } as u32,
+        });
+        hwnd = unsafe { GetParent(h) }.ok().filter(|p| !p.is_invalid());
+    }
+    wingosen_typing::is_command_box(&chain)
 }
 
 fn is_plain_edit(hwnd: HWND) -> bool {
