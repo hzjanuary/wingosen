@@ -9,6 +9,7 @@
 # AppRules (REG_MULTI_SZ, main key) holds the settings of single apps, a line each:
 # program file name, "off" when Ngo Sen leaves its keys as typed, input method, charset, name to show,
 # with tabs between; an empty field follows the settings below (crates/wingosen-typing/src/app_rules.rs).
+# InputMethod: Telex + VNI + VIQR, VIQR and Microsoft layout are no longer offered, only kept for those who have one.
 # Convert*: the Linux names; ConvertCase 0 keep, 1 upper, 2 lower, 3 sentence, 4 title.
 # Log: 0 off, 1 events, 2 each key decision too; never the typed text.
 # name	type	default	values (| between them)

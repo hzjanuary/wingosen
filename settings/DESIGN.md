@@ -56,7 +56,7 @@ Linux; `ui/` places, draws and answers for it.
   keyboard in use, so it has no Undo. It always shows what the tray icon shows; the tray program does
   the switching, for the whole session, and tells the window of changes made elsewhere. While that
   program is not running the switch is disabled and its line says how to start it.
-  Then Kiểu gõ, "Phím đổi Anh / Việt" (told, not set: Windows owns Ctrl+Shift), Gõ thử, "Sửa chữ gõ sai" (FixTypos,
+  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím đổi Anh / Việt" (told, not set: Windows owns Ctrl+Shift), Gõ thử, "Sửa chữ gõ sai" (FixTypos,
   off by default) and "Học từ chữ bạn gõ" (LearnDiacritics, on by default) with "Xem chữ đã học". Fixing has no level:
   on, it fixes at its strongest, words two or three keys off included, as on Linux; its line names where it does not
   run. Learning is disabled while neither fixing nor Đoán dấu is on, and its line says so; what was learned can still be
@@ -103,7 +103,7 @@ Linux; `ui/` places, draws and answers for it.
 - Gõ nhanh, as on Linux: under the title, in Telex and VNI only, about how many fewer keys the settings take
   (`savings.rs`, the Linux table). First Gõ tắt (below), then "Bớt phím": "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
   BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
-  and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
+  and Không, as on Linux). Both work with VNI too. Microsoft layout, no longer offered, types ư and ơ on [ ] itself, so the bracket box
   is disabled while it is chosen, with a line that says so.
   Two switches, off as on Linux, "Âm cuối một phím" (ShortFinals, `khoog → không`) and "Phụ âm
   đầu một phím" (ShortOnsets, `zi → đi`). Each line says which English words change too, and follows the input

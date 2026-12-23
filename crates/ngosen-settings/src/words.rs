@@ -26,7 +26,7 @@ pub fn choices(id: &str) -> &'static [&'static str] {
         "ConvertCase" => &["Giữ nguyên", "CHỮ HOA", "chữ thường", "Hoa đầu câu", "Hoa Mỗi Chữ"],
         "ConvertHotkey" => &["Không dùng", "Ctrl+Shift+F9", "Ctrl+Alt+F9"],
         apps::VIETNAMESE => &["Như chung", "Luôn tắt"],
-        apps::METHOD => &["Như chung", "Telex", "VNI", "Telex + VNI", "Telex + VNI + VIQR", "VIQR", "Microsoft layout"],
+        apps::METHOD => &["Như chung", "Telex", "VNI", "Telex + VNI"],
         apps::CHARSET => &["Như chung", "Unicode", "TCVN3 (ABC)", "VNI Windows"],
         _ => keys::spec(id).map_or(&[], |s| s.values.as_slice()),
     }

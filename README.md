@@ -16,7 +16,7 @@
 
 ---
 
-**Ngó Sen cho Windows** là bộ gõ tiếng Việt miễn phí, mã nguồn mở, dùng chung lõi gõ với [Ngó Sen trên Linux](https://github.com/ngosen/ngosen). Bộ gõ hỗ trợ **Telex, VNI, VIQR** và bàn phím Microsoft, chạy trên Windows 10 (1903 trở lên) và Windows 11 mà không cần cài thêm thư viện nào.
+**Ngó Sen cho Windows** là bộ gõ tiếng Việt miễn phí, mã nguồn mở, dùng chung lõi gõ với [Ngó Sen trên Linux](https://github.com/ngosen/ngosen). Bộ gõ hỗ trợ **Telex và VNI**, chạy trên Windows 10 (1903 trở lên) và Windows 11 mà không cần cài thêm thư viện nào.
 
 ### Điểm khác biệt
 
@@ -51,7 +51,7 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 
 ## ✨ Tính năng nổi bật
 
-- **Kiểu gõ:** Telex, VNI, Telex + VNI, Telex + VNI + VIQR, VIQR và bàn phím Microsoft. Mặc định đặt dấu thanh theo kiểu mới (`hoà`, `thuý`); có thể đổi sang kiểu cũ trong cài đặt.
+- **Kiểu gõ:** Telex, VNI hoặc Telex + VNI. Mặc định đặt dấu thanh theo kiểu mới (`hoà`, `thuý`); có thể đổi sang kiểu cũ trong cài đặt.
 - **Chuyển Anh/Việt theo Windows:** Ngó Sen luôn gõ tiếng Việt; muốn gõ tiếng Anh thì chuyển sang bàn phím tiếng Anh (ENG) của Windows. Trình cài đặt đặt `Ctrl+Shift` làm phím đổi ngôn ngữ của Windows (`Win+Space` vẫn dùng được) và trình gỡ cài đặt trả lại như cũ. Biểu tượng cạnh đồng hồ cho biết đang gõ tiếng Việt (`V`) hay tiếng Anh (`E`).
 - **Phím chốt chữ:** nhấp riêng phím `Ctrl` (có thể đổi sang `Shift` hoặc tắt) để giữ nguyên từ đang gõ như đang thấy, để các phím gõ tiếp không ghép dấu vào từ đó. Ở nơi sửa chữ tại chỗ (Notepad, app WPF), nhấp liên tiếp trên một từ chỉ gõ bằng chữ cái sẽ đổi qua lại giữa dạng phím đã gõ và dạng có dấu (`tiếng` ↔ `tieengs`); từ đang hiện dạng phím (`tunx`) được lên dấu ngay ở lần nhấp đầu.
 - **Đổi dấu thanh giữa từ:** đặt con trỏ vào giữa từ rồi bấm phím Telex `s`, `f`, `r`, `x`, `j` hoặc `z` (bỏ dấu) để đổi ngay dấu thanh của cả từ, giữ nguyên vị trí con trỏ mà không cần bôi đen. Bấm lại cùng phím để trả từ về như cũ và chèn chữ cái đó. Dùng được trong Notepad của Windows 11, Firefox, Word và trên các trang web mở bằng trình duyệt nhân Chromium (Chrome, Edge…). Trình soạn mã, terminal, ô mật khẩu, Notepad++ và các ứng dụng chat dùng Electron vẫn chèn chữ như thường.
@@ -185,7 +185,7 @@ GPL-3.0-only. Lõi gõ chữ lấy từ `ngosen-bamboo` trong [ngosen/ngosen](ht
 
 Ngó Sen for Windows is a Vietnamese input method built as a Text Services Framework (TSF) text service; wingosen is
 only the repository name. It shares its typing core with [Ngó Sen for Linux](https://github.com/ngosen/ngosen)
-and offers Telex, VNI and VIQR, typo fixes and optional diacritic guessing, macros, chat abbreviations and a charset
+and offers Telex and VNI, typo fixes and optional diacritic guessing, macros, chat abbreviations and a charset
 converter. English and Vietnamese are switched by Windows (Ctrl+Shift or Win+Space). Download
 `NgoSen-Setup-<version>.exe` from [Releases](https://github.com/ngosen/wingosen/releases) and run it without
 administrator rights; it needs 64-bit Windows 10 or 11. Licensed under GPL-3.0-only.

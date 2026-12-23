@@ -4,7 +4,7 @@
 //! A line is `exe<TAB>off<TAB>input method<TAB>charset<TAB>name to show`; an empty field follows the
 //! settings for all apps.
 
-use crate::{offered_input_method, output_charset};
+use crate::{input_method, output_charset};
 
 pub const MAX_APP_RULES: usize = 500;
 /// The longest file name Windows allows.
@@ -44,7 +44,7 @@ impl AppRule {
         let mut next = || f.next().unwrap_or("");
         let exe = app_exe(next())?;
         let off = next() == "off";
-        let (method, charset) = (offered_input_method(next()), output_charset(next()));
+        let (method, charset) = (input_method(next()), output_charset(next()));
         Some(AppRule { exe, off, method, charset, name: String::new() }.named(next()))
     }
 

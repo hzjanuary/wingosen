@@ -1,7 +1,7 @@
 //! Settings of single apps (AppRules): what the form over the list holds and what the page says.
 
 use crate::words::count;
-use wingosen_typing::{AppRule, MAX_APP_RULES, app_exe, is_console_exe};
+use wingosen_typing::{AppRule, MAX_APP_RULES, app_exe, is_console_exe, offered_input_methods};
 
 pub const NAME: &str = "AppRules";
 
@@ -38,6 +38,8 @@ pub struct Form {
     pub vietnamese: usize,
     pub method: usize,
     pub charset: usize,
+    /// The rule's input method when no longer offered: the last item of its box.
+    pub retired: Option<&'static str>,
 }
 
 pub struct Edit {
@@ -58,11 +60,14 @@ fn place_of(setting: &str, value: Option<&str>) -> usize {
 
 impl Form {
     pub fn of(rule: &AppRule) -> Form {
+        let mut methods = offered_input_methods(rule.method.unwrap_or(""));
+        let place = rule.method.and_then(|m| methods.position(|x| x == m)).map_or(0, |n| n + 1);
         Form {
             app: Some(App { exe: rule.exe.clone(), name: rule.name.clone() }),
             editing: None,
             vietnamese: rule.off as usize,
-            method: place_of("InputMethod", rule.method),
+            method: place,
+            retired: rule.method.filter(|m| !offered_input_methods("").any(|x| x == *m)),
             charset: place_of("OutputCharset", rule.charset),
         }
     }
@@ -76,10 +81,11 @@ impl Form {
     pub fn rule(&self) -> Option<AppRule> {
         let app = self.app.as_ref()?;
         let on = !self.off();
+        let mut methods = offered_input_methods(self.retired.unwrap_or(""));
         let rule = AppRule {
             exe: app_exe(&app.exe)?,
             off: !on,
-            method: value_at("InputMethod", self.method).filter(|_| on),
+            method: self.method.checked_sub(1).and_then(|n| methods.nth(n)).filter(|_| on),
             charset: value_at("OutputCharset", self.charset).filter(|_| on && !self.console()),
             ..AppRule::default()
         };
@@ -157,10 +163,9 @@ mod tests {
 
     #[test]
     fn the_boxes_offer_what_the_settings_do() {
-        for (id, setting) in [(METHOD, "InputMethod"), (CHARSET, "OutputCharset")] {
-            assert_eq!(choices(id)[0], "Như chung");
-            assert_eq!(choices(id)[1..], crate::keys::spec(setting).unwrap().values);
-        }
+        assert_eq!((choices(METHOD)[0], choices(CHARSET)[0]), ("Như chung", "Như chung"));
+        assert_eq!(choices(METHOD)[1..], offered_input_methods("").collect::<Vec<_>>());
+        assert_eq!(choices(CHARSET)[1..], crate::keys::spec("OutputCharset").unwrap().values);
     }
 
     #[test]

@@ -127,7 +127,7 @@ impl ModeButton {
                 }
             }
             id if id >= MENU_METHOD => {
-                if let Some(name) = wingosen_typing::offered_input_methods().nth((id - MENU_METHOD) as usize) {
+                if let Some(name) = wingosen_typing::offered_input_methods(config::input_method()).nth((id - MENU_METHOD) as usize) {
                     run_settings(&["--menu-set", "InputMethod", name]);
                 }
             }
@@ -166,7 +166,7 @@ impl ModeButton {
                 if let Ok(methods) = CreatePopupMenu() {
                     let current = config::input_method();
                     let mut checked = None;
-                    for (i, name) in wingosen_typing::offered_input_methods().enumerate() {
+                    for (i, name) in wingosen_typing::offered_input_methods(current).enumerate() {
                         let id = MENU_METHOD + i as u32;
                         let _ = AppendMenuW(methods, MF_STRING, id as usize, &HSTRING::from(name));
                         if name == current {
@@ -300,7 +300,7 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                 };
                 if let Some(sub) = sub {
                     let current = config::input_method();
-                    for (i, m) in wingosen_typing::offered_input_methods().enumerate() {
+                    for (i, m) in wingosen_typing::offered_input_methods(current).enumerate() {
                         let flags = if m == current { TF_LBMENUF_RADIOCHECKED } else { 0 };
                         let text: Vec<u16> = m.encode_utf16().collect();
                         unsafe {

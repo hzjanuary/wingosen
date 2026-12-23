@@ -55,9 +55,9 @@ fn input_methods_are_the_cores_that_a_us_layout_can_type() {
     let typable: Vec<String> =
         INPUT_METHODS.iter().filter(|m| !m.starts_with("VNI B")).map(|m| m.to_string()).collect();
     assert_eq!(k.values, typable);
-    // The tray menu lists the same ones.
-    let offered: Vec<String> = wingosen_typing::offered_input_methods().map(str::to_string).collect();
-    assert_eq!(offered, k.values);
+    // The tray and the input method take the same ones.
+    let taken: Vec<String> = wingosen_typing::input_methods().map(str::to_string).collect();
+    assert_eq!(taken, k.values);
     assert_eq!(k.default, TypingSettings::default().input_method);
 }
 
