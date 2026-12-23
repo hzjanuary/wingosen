@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -892,7 +892,7 @@ impl TextService_Impl {
     /// fields, which draw any composition underlined, ignoring the plain
     /// display attribute, and read back their edits at once (24/24 words
     /// with overlapping keys, Edge on Windows 11): the address bar, told
-    /// from pages in the same window by its URL input scope (a page's
+    /// from pages in the same window by `url_field` (a page's
     /// `<input type=url>` edits in place too), and bars in popups of their
     /// own such as the find bar. Electron and WebView2 apps, which have
     /// neither, always compose.
@@ -922,7 +922,7 @@ impl TextService_Impl {
                 _ => {
                     // Unread, the field composes: in place only once a URL
                     // field is confirmed.
-                    let url = self.field_has_scope(ctx, &URL_SCOPE) == Some(true);
+                    let url = self.url_field(ctx);
                     self.inner.borrow_mut().url_fields.insert(id, url);
                     url
                 }
@@ -1053,6 +1053,34 @@ impl TextService_Impl {
             own_forget(&mut inner);
         }
         off
+    }
+
+    /// Whether an address is typed here: input scope IS_URL. In Incognito and
+    /// Guest windows Chromium gives IS_PRIVATE alone for every field; there
+    /// the address bar is the one whose caret is outside the page.
+    fn url_field(&self, ctx: &ITfContext) -> bool {
+        self.field_has_scope(ctx, &URL_SCOPE) == Some(true)
+            || (config::browser_process()
+                && self.field_has_scope(ctx, &[IS_PRIVATE]) == Some(true)
+                && self.caret_outside_page(ctx))
+    }
+
+    /// False also when the app does not say where the caret is.
+    fn caret_outside_page(&self, ctx: &ITfContext) -> bool {
+        let Some(focus) = imm::focus() else { return false };
+        let caret = Rc::new(Cell::new(None));
+        let out = caret.clone();
+        let ctx2 = ctx.clone();
+        self.request(ctx, sync_flags(false), move |ec| {
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            let (mut at, mut clipped) = (RECT::default(), BOOL::default());
+            unsafe { ctx2.GetActiveView()?.GetTextExt(ec, &sel, &mut at, &mut clipped)? };
+            out.set(Some(POINT { x: at.left, y: (at.top + at.bottom) / 2 }));
+            Ok(())
+        });
+        let outside = caret.get().is_some_and(|at| imm::outside_web_pages(focus, at));
+        config::detail(&format!("private field: caret read {}, outside the page {outside}", caret.get().is_some()));
+        outside
     }
 
     /// `private_field` for `ctx`, kept through a word. Only a change is
@@ -1416,7 +1444,7 @@ impl TextService_Impl {
         }
         // An address stays as typed, as on Linux, and so does a number: the
         // field may drop the text after the key is gone.
-        if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
+        if self.url_field(ctx) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
             return None;
         }
         let (lead, text) = wingosen_typing::symbol_candidates(&run)
@@ -1670,7 +1698,7 @@ impl TextService_Impl {
             && (self.inner.borrow().console
                 || self.inner.borrow().slash.raw()
                 || self.web_terminal_here()
-                || self.field_has_scope(ctx, &URL_SCOPE) == Some(true));
+                || self.url_field(ctx));
         let edit = self.inner.borrow_mut().quick.key(typed, options, literal)?;
         {
             let inner = self.inner.borrow();
