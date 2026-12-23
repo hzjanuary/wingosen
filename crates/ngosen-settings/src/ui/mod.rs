@@ -84,6 +84,8 @@ fn contrast() -> Colors {
         act: on,
         act_ink: on_ink,
         bad: ink,
+        btn: paper,
+        btn_edge: ink,
         off: c(COLOR_GRAYTEXT),
         off_fill: c(COLOR_GRAYTEXT),
         off_ink: paper,
@@ -226,13 +228,23 @@ struct Fonts {
     help: HFONT,
     typed: HFONT,
     field: HFONT,
+    key: HFONT,
     icon: HFONT,
 }
 impl Drop for Fonts {
     fn drop(&mut self) {
-        for f in
-            [self.wordmark, self.title, self.group, self.label, self.body, self.help, self.typed, self.field, self.icon]
-        {
+        for f in [
+            self.wordmark,
+            self.title,
+            self.group,
+            self.label,
+            self.body,
+            self.help,
+            self.typed,
+            self.field,
+            self.key,
+            self.icon,
+        ] {
             unsafe { DeleteObject(f as _) };
         }
     }
@@ -409,13 +421,14 @@ fn fonts(scale: f32) -> Fonts {
     let ui = w!("Segoe UI");
     Fonts {
         wordmark: f(28.0, 400, ui),
-        title: f(30.0, 600, ui),
-        group: f(18.0, 600, ui),
+        title: f(28.0, 600, ui),
+        group: f(16.0, 600, ui),
         label: f(15.0, 600, ui),
         body: f(15.0, 400, ui),
         help: f(13.0, 400, ui),
-        typed: f(19.0, 400, ui),
-        field: f(21.0, 400, ui),
+        typed: f(16.0, 400, ui),
+        field: f(17.0, 400, ui),
+        key: f(13.0, 600, ui),
         icon: f(16.0, 400, w!("Segoe MDL2 Assets")),
     }
 }

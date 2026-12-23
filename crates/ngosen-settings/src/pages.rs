@@ -282,6 +282,8 @@ pub enum Block {
     Line(String),
     Note(String),
     Gap(i32),
+    /// A thin line across the page.
+    Rule,
 }
 
 fn row(label: &'static str, help: &str, example: &str, side: Side) -> Block {
@@ -357,7 +359,7 @@ fn typing(s: &State) -> Vec<Block> {
     let mut switch_keys = "Windows lo việc đổi này, nên phím dùng được trong mọi app. Win+Space cũng được.".to_string();
     if s.windows10 {
         // Windows 10 lists the keyboard under Vietnamese as its own entry beside Ngó Sen; Windows 11 hides it.
-        switch_keys += "\nTrên Windows 10, Win+Space có thể dừng ở mục “Vietnamese – US keyboard”, không có Ngó Sen. Ngó Sen tự đưa về ngay sau đó.";
+        switch_keys += " Trên Windows 10, Win+Space có thể dừng ở “Vietnamese – US keyboard”; Ngó Sen tự đưa về ngay.";
     }
     let learn = if s.enabled("LearnDiacritics") {
         "Để đoán và sửa đúng hơn, Ngó Sen lưu những chữ có dấu bạn gõ, ngay trên máy này. Không gửi đi đâu."
@@ -373,7 +375,7 @@ fn typing(s: &State) -> Vec<Block> {
         Block::Field("try"),
         row(
             "Sửa chữ gõ sai",
-            "Sửa chữ gõ trượt phím. Gõ Telex thì sửa cả chữ trượt hai, ba phím: rhyws thành thứ. Thỉnh thoảng đổi cả chữ vốn đúng, như env thành ven: bấm Backspace ngay sau dấu cách thì trả lại chữ như đã gõ. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
+            "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
             "xem phmi → xem phim",
             Side::Toggle("FixTypos"),
         ),
@@ -405,8 +407,8 @@ fn advanced(s: &State) -> Vec<Block> {
         "Đoán dấu, tự khôi phục từ gõ sai, phím chốt chữ",
         vec![
             row(
-                "Thêm dấu cho chữ gõ không dấu (Đoán dấu)",
-                "Nó cũng đổi cả chữ bạn cố ý gõ không dấu, như mac, nên được tắt sẵn. Bấm Backspace ngay sau dấu cách thì trả lại chữ như đã gõ. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
+                "Đoán dấu",
+                "Thêm dấu cho chữ gõ không dấu. Đổi cả chữ bạn cố ý gõ không dấu, như mac: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
                 "toi di hoc → toi đi học",
                 Side::Toggle("GuessDiacritics"),
             ),
@@ -435,7 +437,7 @@ fn advanced(s: &State) -> Vec<Block> {
         vec![
             row(
                 "Bảng mã",
-                "Unicode cho mọi việc. Chỉ chọn TCVN3 (ABC) hay VNI Windows khi soạn văn bản dùng font cũ như .VnTime, VNI-Times: ở nơi khác chữ sẽ ra ký tự lạ. Cửa sổ dòng lệnh luôn gõ Unicode.",
+                "Để Unicode. Chỉ đổi sang TCVN3 (ABC) hay VNI Windows khi soạn văn bản bằng font cũ như .VnTime, VNI-Times: ở nơi khác chữ sẽ ra ký tự lạ. Cửa sổ dòng lệnh luôn gõ Unicode.",
                 "",
                 Side::Choice("OutputCharset"),
             ),
@@ -502,7 +504,7 @@ fn quick(s: &State) -> Vec<Block> {
     let edit = s.edit();
     all.extend([
         Block::Heading("Gõ tắt"),
-        row("Gõ tắt", "Gõ chữ tắt rồi dấu cách hoặc dấu câu: ra cả cụm.", "", Side::Toggle("Macros")),
+        row("Dùng gõ tắt", "Gõ chữ tắt rồi dấu cách hoặc dấu câu: ra cả cụm.", "", Side::Toggle("Macros")),
         Block::Gap(16),
         Block::Macro {
             title: s.editing.as_ref().map_or("Thêm gõ tắt".into(), |key| format!("Sửa gõ tắt “{key}”")),
@@ -527,10 +529,12 @@ fn quick(s: &State) -> Vec<Block> {
     let open = s.open.contains("chat-list");
     all.extend([
         Block::Gap(12),
-        note("Gõ tắt không chạy trong ô tìm kiếm của Start và các app chạy cách ly: bảng được giữ riêng, các app đó không đọc được. Đừng lưu mật khẩu vào đây."),
+        note("Gõ tắt không chạy trong ô tìm kiếm của Start và các app chạy cách ly. Đừng lưu mật khẩu vào đây."),
+        Block::Gap(8),
+        Block::Rule,
         row(
             "Bung chữ viết tắt khi chat",
-            "Danh sách có sẵn. Bung bằng dấu cách thì xoá ngay sau đó sẽ ra lại chữ vừa gõ. Chữ nào muốn luôn để nguyên thì chọn trong danh sách. Không bung trong Terminal, kể cả terminal trong VS Code.",
+            "Bung theo danh sách có sẵn. Bung bằng dấu cách rồi xoá ngay thì ra lại chữ vừa gõ; chữ muốn luôn để nguyên thì chọn trong danh sách. Không bung trong Terminal, kể cả terminal trong VS Code.",
             "ko → không    dc → được",
             Side::Both("chat-view", if open { "Ẩn danh sách" } else { "Xem danh sách" }, "ChatShorthand"),
         ),
@@ -645,7 +649,7 @@ fn backup() -> Vec<Block> {
         ),
         row(
             "Khôi phục từ tệp",
-            "Cài đặt và các bảng trong tệp thay cho những gì đang dùng. Dùng ngay, hoàn tác được. Phím chuyển Anh/Việt là của Windows nên không có trong tệp. Nhận cả tệp của Ngó Sen trên Linux.",
+            "Cài đặt và các bảng trong tệp thay cho những gì đang dùng; dùng ngay, hoàn tác được. Nhận cả tệp của Ngó Sen trên Linux. Phím đổi Anh / Việt là của Windows nên không có trong tệp.",
             "",
             Side::Push("restore-file", "Khôi phục…"),
         )
@@ -682,7 +686,7 @@ fn convert(s: &State) -> Vec<Block> {
         )
         .last(),
         note(
-            "Trong Word, chữ nào đậm, nghiêng, màu gì vẫn giữ nguyên. Ở app khác, đoạn có nhiều kiểu chữ sẽ thành một kiểu, theo chữ đầu đoạn: nên chọn từng đoạn cùng kiểu, như chuyển tiêu đề riêng, thân bài riêng.",
+            "Trong Word, chữ đậm, nghiêng, màu vẫn giữ nguyên. Ở app khác, đoạn có nhiều kiểu chữ sẽ thành một kiểu theo chữ đầu đoạn: nên chọn từng đoạn cùng kiểu.",
         ),
     ]
 }
@@ -748,13 +752,13 @@ fn check(s: &State) -> Vec<Block> {
     let log = if s.value("Log") == "1" {
         "Đang ghi sự kiện, chưa ghi từng phím. Tắt rồi bật lại để ghi cả từng phím."
     } else {
-        "Ghi liên tục vào tệp việc bộ gõ làm ở từng phím, cho lỗi cần theo dõi lâu; thường chỉ cần Lưu nhật ký gõ ở trên. Không ghi chữ đã gõ. Bật lên là bắt đầu nhật ký mới; gửi xong thì tắt."
+        "Ghi liên tục việc bộ gõ làm ở từng phím, cho lỗi cần theo dõi lâu; thường chỉ cần Lưu nhật ký gõ ở trên. Không ghi chữ đã gõ. Bật lên là bắt đầu nhật ký mới, gửi xong thì tắt."
     };
     all.extend([
         Block::Heading("Gửi lỗi"),
         row(
             "Lưu nhật ký gõ",
-            "Ngay sau khi gõ bị lỗi, chọn Lưu nhật ký gõ trong menu Ngó Sen (biểu tượng cạnh đồng hồ hoặc nút V) rồi gửi tệp đó. Tệp ghi việc bộ gõ làm trong khoảng nửa phút vừa qua, không có chữ đã gõ.",
+            "Bấm ngay sau khi gõ bị lỗi, rồi gửi tệp đó. Tệp ghi việc bộ gõ làm trong khoảng nửa phút vừa qua, không có chữ đã gõ. Cũng có trong menu Ngó Sen cạnh đồng hồ.",
             "",
             Side::Push("save-log", "Lưu nhật ký gõ"),
         ),

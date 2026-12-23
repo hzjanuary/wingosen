@@ -4,7 +4,12 @@ description: A settings window drawn on plain Windows calls, with an enamel pane
 colors: see crates/ngosen-settings/src/theme.rs
 typography:
   family: "Segoe UI"
-  typed: "17px"
+  title: "28px"
+  group: "16px semibold"
+  label, body: "15px"
+  help: "13px"
+  example: "16px"
+  try: "17px"
 ---
 
 # Design: Ngó Sen settings window on Windows
@@ -24,7 +29,7 @@ Linux; `ui/` places, draws and answers for it.
 3. **Three brand marks.**
    - The app icon (`ngosen.ico`, from the Linux icon).
    - The name "Ngó Sen" at the top of the navigation pane.
-   - Typed text at 17px: the keys-to-result examples, the Gõ thử field, and words and macros in lists.
+   - Typed text: the keys-to-result examples at 16px, never larger than the setting they explain, and Gõ thử at 17px.
 
    The Linux window's fourth mark, the typing-mode row, is left out: on Windows the input method
    picks the way to edit for each app, so there is no mode for the user to choose.
@@ -40,6 +45,10 @@ Linux; `ui/` places, draws and answers for it.
 
 ## Layout
 
+- Space comes in steps of 4, 8, 12, 16, 24 and 32px: 12 above and below a setting, 16 in a tinted card, 24 above a
+  heading. Text beside a control is at most 560px wide. Headings are 16px over a hairline.
+- A button is filled (`btn`), a field is not, so the two are told apart before their words are read. One that cannot be
+  used has only an outline. A key to press is drawn as a key. The page in use has a bar at its left in the pane.
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   236px: the wordmark, then each page with its icon. It keeps its width in a small window.
 - Pages, as on Linux since 1.20: Gõ chữ (what everyone needs, on one screen), Gõ nhanh (fewer keys), Nâng cao
@@ -71,7 +80,7 @@ Linux; `ui/` places, draws and answers for it.
   lưu ở đâu" with what is kept, when and where.
 - Nâng cao: groups that open, "Sửa chữ" open at first; which are open is kept while
   the window is.
-  - Sửa chữ: "Thêm dấu cho chữ gõ không dấu (Đoán dấu)" (off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
+  - Sửa chữ: "Đoán dấu" (GuessDiacritics, off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
     lần; disabled while not learning), "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), and Phím chốt chữ.
     With restoring off, a word that is not Vietnamese keeps the marks its keys made; Đoán dấu still keeps an English word
     from its sentence, as the core does not tie its guesses to this switch, so the line says so.
