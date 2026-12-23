@@ -120,25 +120,57 @@ pub fn candidates(run: &str) -> impl Iterator<Item = &str> {
     run.char_indices().take_while(move |&(at, _)| at <= last).map(move |(at, _)| &run[at..])
 }
 
-/// What a run shows in the field: its letters make words between the symbols
-/// and digits, so `aa1` shows as `â1` in Telex and `a1` as `á` in VNI. Typed
-/// again into a word of its own, which learns nothing.
-pub fn shown(run: &str) -> String {
+/// What the field may show for a run: its letters make words between the
+/// symbols and digits, so `aa1` shows as `â1` in Telex and `a1` as `á` in VNI.
+/// Edits in place, a composition and an app that shows the plain keys differ
+/// (VNI `1a2`), so each has its form. Typed again into words of their own,
+/// which learn nothing.
+pub fn shown_forms(run: &str) -> Vec<String> {
+    let mut forms = vec![shown_in_place(run), shown_composed(run), run.to_string()];
+    forms.dedup();
+    forms
+}
+
+fn builds_words(word: &mut Word, c: char) -> bool {
+    c.is_alphabetic() || word.composes_with(c)
+}
+
+fn shown_in_place(run: &str) -> String {
     let mut word = Word::new();
     let mut doc = String::new();
     for c in run.chars() {
-        let before = trailing_word(&doc).unwrap_or("").to_string();
-        let ends = c == ' ' || c.is_ascii_punctuation();
-        if if ends { word.end_changes(c) } else { word.would_change(c) } {
+        word.sync(trailing_word(&doc).unwrap_or(""));
+        let changes = if builds_words(&mut word, c) {
+            word.would_change(c)
+        } else {
+            // A digit that builds no word goes to the app.
+            word.is_word_end(c) && word.end_changes(c)
+        };
+        if changes {
+            let before = trailing_word(&doc).unwrap_or("").to_string();
             let new = word.type_key(c, &before).to_string();
             doc.truncate(doc.len() - before.len());
             doc.push_str(&new);
         } else {
             doc.push(c);
         }
-        word.sync(trailing_word(&doc).unwrap_or(""));
     }
     doc
+}
+
+fn shown_composed(run: &str) -> String {
+    let mut word = Word::new();
+    let mut done = String::new();
+    for c in run.chars() {
+        if builds_words(&mut word, c) {
+            let before = word.shown().to_owned();
+            word.type_key(c, &before);
+        } else {
+            done.push_str(&word.end_word(c));
+            word.reset();
+        }
+    }
+    done + word.shown()
 }
 
 /// Whether `before`, the text before the caret, ends with `run` typed at a

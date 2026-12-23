@@ -1413,10 +1413,9 @@ impl TextService_Impl {
             .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
         // The field shows the letters as Vietnamese typing made them (`â1`
         // for `aa1`); the symbols before the key stay as typed.
-        let shown = wingosen_typing::symbol_run_shown(&run);
-        let key = shown.strip_prefix(&run[..lead])?.to_string();
-        let edit = SymbolEdit { ctx: ctx_id(ctx), run: shown, key, text };
-        let plan = if is_imm_emulated(ctx) {
+        let mut forms = wingosen_typing::symbol_run_forms(&run);
+        forms.retain(|f| f.starts_with(&run[..lead]));
+        let (plan, shown) = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
                 return None;
             }
@@ -1427,29 +1426,35 @@ impl TextService_Impl {
             if !feed.is_edit_control()
                 || feed.has_selection()
                 || !imm::edit_takes_back(hwnd)
-                || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
             {
                 return None;
             }
-            Plan::WindowSymbol(hwnd.0 as usize)
+            let before = feed.before();
+            let shown = forms.into_iter().find(|f| wingosen_typing::at_word_start(&before, f))?;
+            (Plan::WindowSymbol(hwnd.0 as usize), shown)
         } else {
             if self.has_queue(ctx) || (!composed && !self.sync_now(ctx)) {
                 return None;
             }
-            let ready = Rc::new(Cell::new(false));
-            let ready2 = ready.clone();
+            let found = Rc::new(Cell::new(None));
+            let found2 = found.clone();
             let ctx2 = ctx.clone();
-            let run = edit.run.clone();
             self.edit(ctx, false, move |ec| {
-                ready2.set(symbol_at_caret(&ctx2, ec, &run)?.is_some());
+                for form in forms {
+                    if symbol_at_caret(&ctx2, ec, &form)?.is_some() {
+                        found2.set(Some(form));
+                        break;
+                    }
+                }
                 Ok(())
             });
-            if !ready.get() {
+            let Some(shown) = found.take() else {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return None;
-            }
-            if composed { Plan::ComposedSymbol } else { Plan::Symbol }
+            };
+            (if composed { Plan::ComposedSymbol } else { Plan::Symbol }, shown)
         };
+        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
     }

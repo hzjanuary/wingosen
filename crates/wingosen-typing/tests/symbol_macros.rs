@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 
 use wingosen_typing::{
-    RunKey, SymbolRun, TypingSettings, at_word_start, set_macros, set_settings, symbol_candidates, symbol_keys_on, symbol_run_shown,
+    RunKey, SymbolRun, TypingSettings, at_word_start, set_macros, set_settings, symbol_candidates, symbol_keys_on, symbol_run_forms,
     symbol_text,
 };
 
@@ -73,16 +73,21 @@ fn a_key_with_digits_gives_its_text() {
 #[test]
 fn a_run_shows_as_the_field_shows_it() {
     let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let shown = |method: &str, run: &str| {
+    let forms = |method: &str, run: &str| {
         set_settings(TypingSettings { input_method: method.into(), ..TypingSettings::default() });
-        symbol_run_shown(run)
+        symbol_run_forms(run)
     };
     for key in ["1iqios", "1iqref", "1iqweb", "h2o", "g.h", ">=", "(c)", "123"] {
-        assert_eq!(shown("Telex", key), key);
+        assert_eq!(forms("Telex", key), [key]);
     }
-    assert_eq!(shown("Telex", "aa1"), "â1");
-    assert_eq!(shown("Telex", "(dd2"), "(đ2");
-    assert_eq!(shown("VNI", "a1"), "á");
-    assert_eq!(shown("VNI", "vn1"), "vn1");
+    assert_eq!(forms("Telex", "aa1"), ["â1", "aa1"]);
+    assert_eq!(forms("Telex", "(dd2"), ["(đ2", "(dd2"]);
+    // A digit does not bring the keys of a Telex word back.
+    assert_eq!(forms("Telex", "nguoif1"), ["nguòi1", "nguoif1"]);
+    assert_eq!(forms("VNI", "a1"), ["á", "a1"]);
+    assert_eq!(forms("VNI", "vn1"), ["vn1"]);
+    // The digit before it is in a composition's word, not in one in place.
+    assert!(forms("VNI", "1a2-").contains(&"1a2-".to_string()));
+    assert!(forms("VNI", "1a2-").contains(&"1à-".to_string()));
     set_settings(TypingSettings::default());
 }
