@@ -7,7 +7,9 @@ use crate::words::choice_icon;
 pub fn open_choice(hwnd: HWND, act: Act) {
     let Some(Some((r, now, items))) = with(|a| {
         let h = a.hits.iter().find(|h| h.act == act)?;
-        Some((h.rect, a.state.picked(act.id), a.state.choices(act.id)))
+        // The list of apps to add is a menu: none of them is picked yet.
+        let now = (act.id != crate::apps::APP).then(|| a.state.picked(act.id));
+        Some((h.rect, now, a.state.choices(act.id)))
     }) else {
         return;
     };
@@ -18,11 +20,11 @@ pub fn open_choice(hwnd: HWND, act: Act) {
         hwnd,
         RECT { left: at[0].x, top: at[0].y, right: at[1].x, bottom: at[1].y },
         items,
-        Some(now),
+        now,
         Some(act),
         null_mut(),
     );
-    access::opened(hwnd, act, Act { kind: Kind::Option, id: act.id, row: now as u32 });
+    access::opened(hwnd, act, Act { kind: Kind::Option, id: act.id, row: now.unwrap_or(0) as u32 });
 }
 
 pub fn open_popup(

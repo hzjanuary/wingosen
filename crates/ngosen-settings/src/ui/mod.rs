@@ -304,11 +304,6 @@ impl App {
     fn row_key(&self, list: &str, row: u32) -> String {
         self.state.shown(list).get(row as usize).map(|&i| self.entry(list, i).0).unwrap_or_default()
     }
-    /// What people call the entry a key stands for: an app by its name, not its file.
-    fn called<'a>(&'a self, list: &str, key: &'a str) -> &'a str {
-        let rule = self.state.rules.iter().find(|r| list == "apps" && r.exe == key);
-        rule.map_or(key, |r| &r.name)
-    }
     /// What an action's row is about; empty for one outside the lists.
     fn key_of(&self, act: Act) -> String {
         list_of(act.id).map(|l| self.row_key(l, act.row)).unwrap_or_default()
@@ -347,6 +342,14 @@ impl App {
     fn list_with(&self, act: Act) -> Option<&ListBox> {
         let id = list_of(act.id)?;
         self.lists.iter().find(|l| l.id == id)
+    }
+    /// Whether a group, or an app's row, shows what is in it.
+    fn is_open(&self, act: Act) -> bool {
+        if act.id == apps::ROW {
+            let rule = self.state.rules.get(act.row as usize);
+            return rule.is_some_and(|r| Some(&r.exe) == self.state.open_app.as_ref());
+        }
+        self.state.open.contains(act.id)
     }
     /// Whether the control can be used now.
     fn works(&self, act: Act) -> bool {
@@ -673,6 +676,7 @@ fn open_page(hwnd: HWND, page: usize, sub: Option<Id>) {
         (a.page, a.sub, a.scroll, a.hover) = (page, sub, 0, None);
         // Asked for each time: the words can show what was typed.
         a.state.with_learned = false;
+        (a.state.open_app, a.state.added_app) = (None, None);
         let was = a.focus.replace(Act { kind: Kind::Page, id: "page", row: page as u32 });
         was.is_some_and(|f| f.kind == Kind::Edit)
     });
@@ -705,6 +709,7 @@ fn act(hwnd: HWND, act: Act) {
                 change(hwnd, act.id, if on { "0" } else { "1" });
             }
         }
+        Kind::Group if act.id == apps::ROW => apps_page::toggle(hwnd, act),
         Kind::Group => {
             with(|a| {
                 if !a.state.open.remove(act.id) {
@@ -718,6 +723,9 @@ fn act(hwnd: HWND, act: Act) {
         Kind::Choice => open_choice(hwnd, act),
         Kind::Option => {
             close_popup();
+            if act.id == apps::APP {
+                return apps_page::add(hwnd, act.row as usize);
+            }
             let value = with(|a| a.state.values_of(act.id).get(act.row as usize).copied()).flatten();
             if apps::is_box(act.id) {
                 apps_page::pick(hwnd, act.id, act.row as usize);
@@ -753,11 +761,7 @@ fn pushed(hwnd: HWND, act: Act) {
         "macro-cancel" => macros_page::stop(hwnd),
         "macro-edit" => macros_page::edit(hwnd, act.row),
         "macro-delete" => macros_page::delete(hwnd, act.row),
-        "app-file" => apps_page::choose_file(hwnd),
-        "app-save" => apps_page::save(hwnd),
-        "app-cancel" => apps_page::stop(hwnd),
-        "app-edit" => apps_page::edit(hwnd, act.row),
-        "app-delete" => apps_page::delete(hwnd, act.row),
+        "app-delete" => apps_page::delete(hwnd),
         "import" => macros_page::import(hwnd),
         "export" => macros_page::export(hwnd, None),
         "take-file" => macros_page::take_from_file(hwnd),
@@ -933,11 +937,7 @@ fn key(hwnd: HWND, vk: u16) {
         _ => None,
     };
     if vk == VK_ESCAPE {
-        let cancel = with(|a| match a.dialog {
-            Some(_) => Some("dialog-cancel"),
-            None => (a.page == APPS && a.state.form.edit(&a.state.rules).cancel).then_some("app-cancel"),
-        });
-        return if let Some(Some(id)) = cancel { act(hwnd, push(id)) } else { back(hwnd) };
+        return if with(|a| a.dialog.is_some()) == Some(true) { act(hwnd, push("dialog-cancel")) } else { back(hwnd) };
     }
     let Some(f) = focus_ else {
         if let Some(to) = to_scroll {
@@ -977,6 +977,7 @@ fn key(hwnd: HWND, vk: u16) {
             open_page(hwnd, to, None);
             focus(hwnd, Act { row: to as u32, ..f }, true);
         }
+        (VK_UP | VK_DOWN, Kind::Choice) if f.id == apps::APP => act(hwnd, f),
         (VK_UP | VK_DOWN, Kind::Choice) if with(|a| a.works(f)) == Some(true) => {
             let (now, items) = with(|a| (a.state.picked(f.id), a.state.choices(f.id).len())).unwrap_or((0, 1));
             let to = if vk == VK_UP { now.saturating_sub(1) } else { (now + 1).min(items - 1) };

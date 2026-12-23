@@ -1,6 +1,6 @@
-//! What Theo ứng dụng does: the open apps, the form and the saved rules.
+//! What Theo ứng dụng does: the open apps and the saved rules.
 use super::*;
-use crate::apps::{self, App as Program, Form};
+use crate::apps::{self, App as Program};
 use crate::store::Area;
 use crate::sys::text_at;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVe
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use wingosen_typing::{app_exe, with_app_rule, without_app_rule};
+use wingosen_typing::{AppRule, app_exe, app_rule, without_app_rule};
 
 fn saved() -> Vec<String> {
     store::list(&User, Area::Main, apps::NAME)
@@ -17,75 +17,100 @@ fn saved() -> Vec<String> {
 
 /// The saved rules and the open apps, read again.
 pub fn read() {
-    let rules = apps::rules(&saved());
+    let mut lines = saved();
     // An open list keeps its rows: a click must pick what it shows.
     let open = with(|a| a.popup.is_none()).unwrap_or(false).then(open_apps);
     with(|a| {
-        if a.state.rules != rules {
-            let entries = rules
-                .iter()
-                .map(|r| {
-                    (
-                        r.exe.clone(),
-                        format!(
-                            "{}: {}",
-                            Program { exe: r.exe.clone(), name: r.name.clone() }.label(),
-                            apps::summary(r)
-                        ),
-                    )
-                })
-                .collect();
-            if a.state.form.editing.as_ref().is_some_and(|e| !rules.iter().any(|r| r.exe == *e)) {
-                a.state.form = Form::default();
-            }
-            a.state.rules = rules;
-            lists::fill(a, "apps", entries);
+        if let Some(app) = a.state.added_app.as_ref().filter(|app| app_rule(&lines, &app.exe).is_none()) {
+            lines.push(AppRule { exe: app.exe.clone(), ..AppRule::default() }.named(&app.name).line());
+        }
+        a.state.rules = apps::rules(&lines);
+        if a.state.open_rule().is_none() {
+            a.state.open_app = None;
         }
         if let Some(open) = open {
             a.state.apps = open;
         }
-        a.state.keep_app();
     });
 }
 
-/// A pick in one of the form's boxes.
+/// A pick in one of the open app's boxes, saved at once.
 pub fn pick(hwnd: HWND, id: Id, row: usize) {
-    let hint = |a: &mut App| a.state.form.edit(&a.state.rules).hint;
-    let was = with(hint);
-    with(|a| match id {
-        apps::APP => {
-            let app = row.checked_sub(1).and_then(|n| a.state.apps.get(n)).cloned();
-            a.state.choose_app(app);
-        }
-        apps::VIETNAMESE => a.state.form.vietnamese = row,
-        apps::METHOD => a.state.form.method = row,
-        _ => a.state.form.charset = row,
-    });
-    refresh(hwnd);
-    // The line under the boxes tells why some lock and why the button is off; readers skip both.
-    if let Some(now) = with(hint).filter(|now| was.as_ref() != Some(now)) {
-        access::announce(hwnd, &now);
+    let Some(Some(app)) = with(|a| a.state.open_rule().map(|r| Program { exe: r.exe.clone(), name: r.name.clone() }))
+    else {
+        return;
+    };
+    // It stays on the page when nothing of its own is left, or after Undo.
+    with(|a| a.state.added_app = Some(app.clone()));
+    let next = |all: &[String]| apps::with_pick(all, &app, id, row);
+    let now = app_rule(&next(&saved()), &app.exe).unwrap_or_default();
+    write(hwnd, next, &format!("Đã lưu cho {}: {}.", app.name, apps::summary(&now)));
+}
+
+/// A pick in the list of apps to add; its last item looks for a file.
+pub fn add(hwnd: HWND, row: usize) {
+    match with(|a| a.state.apps.get(row).cloned()).flatten() {
+        Some(app) => show(hwnd, app),
+        None => choose_file(hwnd),
     }
 }
 
-pub fn choose_file(hwnd: HWND) {
+fn choose_file(hwnd: HWND) {
     let kinds = "Ứng dụng (*.exe)|*.exe";
     let Some((path, _)) = macros_page::pick_file(hwnd, "Chọn tệp của ứng dụng", kinds, None) else { return };
     let Some(exe) = path.file_name().and_then(|n| n.to_str()).and_then(app_exe).filter(|e| e.ends_with(".exe")) else {
         return macros_page::tell(hwnd, "Hãy chọn tệp .exe của ứng dụng.");
     };
     let name = description(&path).unwrap_or_else(|| exe.clone());
-    with(|a| {
-        a.state.choose_app(Some(Program { exe, name }));
-        a.state.keep_app();
-    });
-    refresh(hwnd);
-    to_box(hwnd, apps::VIETNAMESE);
+    show(hwnd, Program { exe, name });
 }
 
-fn to_box(hwnd: HWND, id: Id) {
+/// Opens an app's row, a new one if it has none. Nothing is saved until something is picked for it.
+fn show(hwnd: HWND, app: Program) {
+    let exe = app.exe.clone();
+    let refused = with(|a| {
+        if a.state.rules.iter().any(|r| r.exe == app.exe) {
+            return None;
+        }
+        let full = apps::full(&a.state.rules);
+        if full.is_none() {
+            a.state.added_app = Some(app);
+        }
+        full
+    });
+    if let Some(Some(why)) = refused {
+        return message(hwnd, &why, false);
+    }
+    with(|a| a.state.open_app = Some(exe));
+    read();
+    refresh(hwnd);
+    // To the bottom of what opened, then back to its name if both do not fit.
+    let row = with(|a| a.state.rules.iter().position(|r| Some(&r.exe) == a.state.open_app.as_ref())).flatten();
+    for act in [push("app-delete"), Act { kind: Kind::Group, id: apps::ROW, row: row.unwrap_or(0) as u32 }] {
+        reveal(act);
+        refresh(hwnd);
+    }
+    access::changed(hwnd);
     let ring = with(|a| a.ring) == Some(true);
-    focus(hwnd, Act { kind: Kind::Choice, id, row: 0 }, ring);
+    focus(hwnd, Act { kind: Kind::Choice, id: apps::VIETNAMESE, row: 0 }, ring);
+}
+
+/// Opens an app's row, closing the other one, or closes it.
+pub fn toggle(hwnd: HWND, act: Act) {
+    let top = |a: &mut App| a.hits.iter().find(|h| h.act == act).map(|h| h.rect.top);
+    let was = with(top).flatten();
+    with(|a| {
+        let exe = a.state.rules.get(act.row as usize).map(|r| r.exe.clone());
+        a.state.open_app = if a.is_open(act) { None } else { exe };
+    });
+    refresh(hwnd);
+    // The row stays under the pointer when one above it closed.
+    if let (Some(was), Some(now)) = (was, with(top).flatten()) {
+        with(|a| a.scroll = (a.scroll + now - was).max(0));
+        refresh(hwnd);
+    }
+    access::expanded(hwnd, act);
+    access::changed(hwnd);
 }
 
 fn write(hwnd: HWND, next: impl FnOnce(&[String]) -> Vec<String>, done: &str) -> bool {
@@ -94,55 +119,18 @@ fn write(hwnd: HWND, next: impl FnOnce(&[String]) -> Vec<String>, done: &str) ->
     show_saved(hwnd, kept, done, "Không lưu được cài đặt theo ứng dụng: Windows không cho ghi cài đặt.")
 }
 
-pub fn save(hwnd: HWND) {
-    let Some(Some(rule)) = with(|a| a.state.form.rule()) else { return };
-    if write(hwnd, |all| with_app_rule(all, &rule), &format!("Đã lưu cài đặt riêng của {}.", rule.name)) {
-        stop(hwnd);
-    }
-}
-
-/// Empties the form, whether a rule was being changed or added. One changed from the list goes back to its row.
-pub fn stop(hwnd: HWND) {
-    let row = with(|a| {
-        let exe = std::mem::take(&mut a.state.form).editing?;
-        (0..a.state.shown("apps").len() as u32).find(|&r| a.row_key("apps", r) == exe)
-    });
-    refresh(hwnd);
-    match row.flatten() {
-        Some(row) => {
-            let ring = with(|a| a.ring) == Some(true);
-            focus(hwnd, Act { row, ..push("app-edit") }, ring);
-        }
-        None => to_box(hwnd, apps::APP),
-    }
-}
-
-pub fn edit(hwnd: HWND, row: u32) {
-    let found = with(|a| {
-        let exe = a.row_key("apps", row);
-        let Some(rule) = a.state.rules.iter().find(|r| r.exe == exe) else { return false };
-        a.state.form = Form { editing: Some(exe), ..Form::of(rule) };
-        a.state.keep_app();
-        // The form is above the list.
-        a.scroll = 0;
-        true
-    });
-    if found == Some(true) {
-        refresh(hwnd);
-        to_box(hwnd, apps::VIETNAMESE);
-    }
-}
-
-pub fn delete(hwnd: HWND, row: u32) {
-    let Some(Some((exe, name))) = with(|a| {
-        let exe = a.row_key("apps", row);
-        a.state.rules.iter().find(|r| r.exe == exe).map(|r| (exe, r.name.clone()))
-    }) else {
+/// Removes what the open app has of its own.
+pub fn delete(hwnd: HWND) {
+    let Some(Some((exe, name))) = with(|a| a.state.open_rule().map(|r| (r.exe.clone(), r.name.clone()))) else {
         return;
     };
-    // `read` empties the form if this was the one being changed.
-    write(hwnd, |all| without_app_rule(all, &exe), &format!("Đã xoá cài đặt riêng của {name}."));
-    lists::keep_focus(hwnd, "apps");
+    let added = with(|a| a.state.added_app.take()).flatten();
+    if !write(hwnd, |all| without_app_rule(all, &exe), &format!("Đã xoá cài đặt riêng của {name}.")) {
+        with(|a| a.state.added_app = added);
+        return reload(hwnd);
+    }
+    let ring = with(|a| a.ring) == Some(true);
+    focus(hwnd, Act { kind: Kind::Choice, id: apps::APP, row: 0 }, ring);
 }
 
 /// The apps with a window, by name. A window's own process is not always the one typed in: Windows

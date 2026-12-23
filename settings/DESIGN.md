@@ -89,16 +89,16 @@ Linux; `ui/` places, draws and answers for it.
   one listed without any. Nothing is written into what was learned, so forgetting all leaves the
   list. A line says when the switch is off while there are words, or that only guessing uses them while "Tự
   khôi phục từ gõ sai" is off.
-- Theo ứng dụng: settings of single apps, on a page of its own rather than under Nâng cao. A form, then the apps that
-  have some. The app is picked from the ones with a window open ("Notepad (notepad.exe)", as two programs may share a
-  name) or by its file. Three boxes: Tiếng Việt (Như chung, Luôn tắt), Kiểu gõ and Bảng mã, each with "Như chung"
-  first, which follows the other pages. Luôn tắt leaves keys as typed and locks the other two; consoles lock Bảng mã, as
-  they always type Unicode. A line under the boxes says why the button is off or what it will do. A locked box
-  shows what the app gets ("–", or Unicode for a console) and keeps the pick. The button reads Thêm, or Lưu with Huỷ
-  beside it for an app that has settings already, whose row is tinted meanwhile. The list shows the three values, "Như
-  chung" in the soft colour; a narrow window says them under the name instead. Nothing stands below it, so it does not
-  scroll by itself. The rules are AppRules, a REG_MULTI_SZ in the main
-  key (`crates/wingosen-typing/src/app_rules.rs`), matched by the program's file name; a WebView2 process counts as the
+- Theo ứng dụng: settings of single apps, on a page of its own rather than under Nâng cao, laid out as on Linux. A list
+  of the apps that have some, each a row with its name and what differs ("VNI · TCVN3 (ABC)", "Luôn tắt tiếng Việt").
+  A row opens in place, one at a time, to three boxes: Tiếng Việt (Như chung, Luôn tắt), Kiểu gõ and Bảng mã, each with
+  "Như chung" first, which follows the other pages. A pick is saved at once, with Undo, as on every page. Luôn tắt
+  leaves keys as typed and locks the other two, which keep their values; consoles lock Bảng mã, as they always type
+  Unicode. A locked box shows what the app gets. Under the boxes are the program's file and "Xoá cài đặt riêng".
+  "Thêm ứng dụng…" lists the apps with a window open ("Notepad (notepad.exe)", as two programs may share a name), then
+  "Chọn tệp…"; one that is there already opens its row. An app added stays on the page until it is left, but is saved
+  only once something is picked for it. The rules are AppRules, a REG_MULTI_SZ in the main key
+  (`crates/wingosen-typing/src/app_rules.rs`), matched by the program's file name; a WebView2 process counts as the
   app it belongs to. Windows shows a console window as the program in it, but Ngó Sen runs in conhost.exe, so the list
   offers "Cửa sổ dòng lệnh". The V menu keeps its marks on the settings for all apps, which it changes, and names the
   app's own beside them.
@@ -203,7 +203,6 @@ Linux; `ui/` places, draws and answers for it.
   tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
   Báo khi có bản mới, Chép thông tin máy, Mở Messenger, Báo lỗi trên GitHub). Cards are not stops.
 - Gõ tắt: Enter in either field adds or saves; Escape leaves editing.
-- Theo ứng dụng: Escape leaves editing; it and Lưu go back to the row the editing began from.
 - The taskbar icon choice shows the icons themselves, and "Không hiện" for none; the one-colour letters are drawn in the
   label's text colour, so every theme (high contrast included) keeps them visible.
 

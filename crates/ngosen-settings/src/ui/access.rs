@@ -111,9 +111,6 @@ fn name(a: &App, n: Node) -> String {
         Node::List(id) => list_name(id).into(),
         Node::Row(id, r) => {
             let (k, v) = row_name(a, id, r);
-            if id == "apps" {
-                return v;
-            }
             if v.is_empty() { k } else { format!("{k}, {v}") }
         }
         Node::Item(x) if x.kind == Kind::Option => {
@@ -123,8 +120,7 @@ fn name(a: &App, n: Node) -> String {
         Node::Item(x) => match list_of(x.id) {
             Some(l) => {
                 let key = row_name(a, l, x.row).0;
-                let kept = a.state.is_kept(&key);
-                button_name(x.id, a.called(l, &key), kept)
+                button_name(x.id, &key, a.state.is_kept(&key))
             }
             None => hit(a, x).map(|h| h.name.clone()).unwrap_or_default(),
         },
@@ -196,6 +192,7 @@ fn control(n: Node) -> UIA_CONTROLTYPE_ID {
         Node::Row(..) => UIA_ListItemControlTypeId,
         Node::Item(a) => match a.kind {
             Kind::Page => UIA_TabItemControlTypeId,
+            Kind::Choice if a.id == crate::apps::APP => UIA_ButtonControlTypeId,
             Kind::Choice => UIA_ComboBoxControlTypeId,
             Kind::Option => UIA_ListItemControlTypeId,
             Kind::Check => UIA_CheckBoxControlTypeId,
@@ -514,11 +511,7 @@ impl IExpandCollapseProvider_Impl for El_Impl {
     fn ExpandCollapseState(&self) -> Result<ExpandCollapseState> {
         let i = self.item()?;
         let open = with(|a| {
-            if i.kind == Kind::Choice {
-                a.popup.as_ref().is_some_and(|p| p.act == Some(i))
-            } else {
-                a.state.open.contains(i.id)
-            }
+            if i.kind == Kind::Choice { a.popup.as_ref().is_some_and(|p| p.act == Some(i)) } else { a.is_open(i) }
         });
         Ok(if open == Some(true) { ExpandCollapseState_Expanded } else { ExpandCollapseState_Collapsed })
     }
@@ -699,7 +692,7 @@ pub fn expanded(h: HWND, group: Act) {
     if !heard() {
         return;
     }
-    let open = with(|a| a.state.open.contains(group.id)) == Some(true);
+    let open = with(|a| a.is_open(group)) == Some(true);
     let _ = unsafe {
         UiaRaiseAutomationPropertyChangedEvent(
             &simple(h, Node::Item(group)),
