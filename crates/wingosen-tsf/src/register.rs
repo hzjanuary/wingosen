@@ -20,7 +20,7 @@ use windows::Win32::UI::TextServices::{
 use windows_core::{GUID, HSTRING, PCWSTR, Result};
 
 use crate::{CLSID_WINGOSEN, PROFILE_WINGOSEN, module};
-use wingosen_typing::{FORMER_PROFILE_LANGUAGE, PROFILE_LANGUAGES};
+use wingosen_typing::{ENGLISH_PROFILE_LANGUAGES, VIETNAMESE_PROFILE_LANGUAGE};
 
 // The name users see; wingosen is only the repository name.
 const DESCRIPTION: &str = "Ngó Sen";
@@ -107,14 +107,11 @@ pub fn register() -> Result<()> {
     unsafe {
         let profiles: ITfInputProcessorProfileMgr =
             CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
-        // An upgrade from a version that registered under Vietnamese.
-        let _ = profiles.UnregisterProfile(
-            &CLSID_WINGOSEN,
-            FORMER_PROFILE_LANGUAGE,
-            &PROFILE_WINGOSEN,
-            0,
-        );
-        for language in PROFILE_LANGUAGES {
+        // Vietnamese is on for every user, as before. The English ones are
+        // off until a user's language list names one: enabled by default,
+        // Windows 10 loads a keyboard for languages the user never added.
+        let languages = [VIETNAMESE_PROFILE_LANGUAGE].into_iter().chain(ENGLISH_PROFILE_LANGUAGES);
+        for language in languages {
             profiles.RegisterProfile(
                 &CLSID_WINGOSEN,
                 language,
@@ -122,14 +119,13 @@ pub fn register() -> Result<()> {
                 &desc,
                 &dll_path(),
                 0,
-                // The keys are read as on the US layout whichever English
-                // keyboard the profile sits beside.
+                // Without a substitute, Windows pairs the Vietnamese profile
+                // with its legacy layout, which turns the number row into
+                // ă â ê ô; under English the keys stay those of the US layout
+                // whichever English keyboard the profile sits beside.
                 US_LAYOUT,
                 0,
-                // Off until the installer puts it in a user's language list:
-                // enabled by default, Windows 10 loads a keyboard for every
-                // one of these languages, ones the user never added.
-                false,
+                language == VIETNAMESE_PROFILE_LANGUAGE,
                 0,
             )?;
         }
@@ -160,7 +156,7 @@ pub fn unregister() -> Result<()> {
                 None,
                 CLSCTX_INPROC_SERVER,
             ) {
-                for language in PROFILE_LANGUAGES.into_iter().chain([FORMER_PROFILE_LANGUAGE]) {
+                for language in [VIETNAMESE_PROFILE_LANGUAGE].into_iter().chain(ENGLISH_PROFILE_LANGUAGES) {
                     let _ = profiles.UnregisterProfile(
                         &CLSID_WINGOSEN,
                         language,
