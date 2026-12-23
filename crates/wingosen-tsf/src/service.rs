@@ -93,6 +93,9 @@ enum Plan {
     ImmLine,
     /// Rewrite the word in a console by sending DEL characters.
     Console(char),
+    /// A key in AutoCAD's command box behind a word that got marks before the
+    /// box opened: the word's keys come back, then this one (`\n` for Enter).
+    Command(char),
     /// `sent_keys`: a key the app would type before a rewrite still on its
     /// way. Queued behind it as this character.
     Behind(char),
@@ -482,6 +485,10 @@ struct Inner {
     /// This process is listed in SentKeysProcs: a console (`force_console`)
     /// rewritten with queued keys, see `config::listed_sent_keys`.
     sent_keys: bool,
+    /// `sent_keys`: the last word written with marks and its keys. The word
+    /// itself is forgotten when the focus moves, as it does from AutoCAD's
+    /// drawing to its command box behind the first letter.
+    sent_word: Option<(String, String)>,
     /// Rewrites queued for the app and not there yet.
     sent: wingosen_typing::SentKeys,
     /// `sent_keys`: the app calls OnTestKeyDown before OnKeyDown.
@@ -627,6 +634,7 @@ impl TextService {
                 word_document: None,
                 force_console: false,
                 sent_keys: false,
+            sent_word: None,
                 sent: wingosen_typing::SentKeys::default(),
                 asks_first: false,
                 console_erase: ConsoleErase::Del,
@@ -734,6 +742,14 @@ fn is_transitory(ctx: &ITfContext) -> bool {
 /// Whether the window may read letters as keys rather than text.
 fn takes_keys() -> bool {
     imm::plays() || (config::shortcut_app() && imm::no_caret())
+}
+
+/// The keys of `word`, the one before the caret, when it starts as `sent`
+/// says it was written with marks; letters behind that were left as typed.
+fn command_keys(sent: &Option<(String, String)>, word: &str) -> Option<String> {
+    let (shown, keys) = sent.as_ref()?;
+    let rest = word.strip_prefix(shown.as_str()).filter(|r| r.is_ascii())?;
+    Some(format!("{keys}{rest}"))
 }
 
 /// See `shortcuts_at`; none when clicks cannot be watched.
@@ -2078,6 +2094,14 @@ impl TextService_Impl {
             if letter.is_none() && inner.tail.word().is_empty() {
                 return Plan::Pass;
             }
+            if inner.sent_keys && imm::in_command_box() {
+                // Commands and their aliases are typed as they are: `ar` and
+                // `os` are Vietnamese words too, so no word end would bring
+                // them back. The first letter goes to the drawing, which only
+                // then opens the box: `w` may show as `ư` by now.
+                let marked = command_keys(&inner.sent_word, inner.tail.word()).is_some();
+                return if marked { Plan::Command(ch) } else { Plan::Pass };
+            }
             inner.word.sync(inner.tail.word());
             if enter {
                 inner.word.set_line_macros(false);
@@ -2874,6 +2898,27 @@ impl TextService_Impl {
         }
     }
 
+    /// See `Plan::Command`. False leaves the key to the app.
+    fn type_command(&self, ch: char) -> bool {
+        let (old, keys) = {
+            let mut inner = self.inner.borrow_mut();
+            let old = inner.tail.word().to_owned();
+            let Some(keys) = command_keys(&inner.sent_word, &old) else { return false };
+            inner.sent_word = None;
+            (old, keys)
+        };
+        let (backspaces, text) = suffix_edit(&old, &keys);
+        let done = self.queue_keys(backspaces, &format!("{text}{ch}"));
+        let mut inner = self.inner.borrow_mut();
+        inner.tail_at = now_ms();
+        if done {
+            inner.tail.replace_word(&keys);
+        }
+        if ch == '\n' { inner.tail.new_line() } else { inner.tail.push(ch) }
+        config::detail(&format!("command: keys back, delete {backspaces}, {}", yes_no(done)));
+        done
+    }
+
     fn type_console(&self, ctx: &ITfContext, ch: char) -> bool {
         let start = std::time::Instant::now();
         let old = self.inner.borrow().tail.word().to_owned();
@@ -2888,6 +2933,10 @@ impl TextService_Impl {
         {
             let mut inner = self.inner.borrow_mut();
             inner.tail_at = now_ms();
+            inner.sent_word = None;
+            if done && inner.sent_keys {
+                inner.sent_word = inner.word.keys_behind(&new).map(|keys| (new.clone(), keys));
+            }
             if done {
                 inner.tail.replace_word(&new);
             } else {
@@ -4300,7 +4349,7 @@ impl TextService_Impl {
         }
         // Enter that ends the word first needs it, and its lock boundary, as
         // they are: `OnKeyDown` forgets them once the word is written.
-        if matches!(plan, Plan::EndLine | Plan::EndCompositionLine | Plan::ConsoleLine | Plan::TerminalLine | Plan::ImmLine) {
+        if matches!(plan, Plan::EndLine | Plan::EndCompositionLine | Plan::ConsoleLine | Plan::Command('\n') | Plan::TerminalLine | Plan::ImmLine) {
             return;
         }
         if !types_text && !still && !is_toggle_or_shift(vk) {
@@ -6078,6 +6127,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     self.replaced_key(ctx, wparam.0).is_none() && repost::key(HWND(target as *mut _), wparam, lparam)
                 }
                 Plan::Console(ch) => self.type_console(ctx, ch),
+                Plan::Command(ch) => self.type_command(ch),
                 Plan::ConsoleLine if self.inner.borrow().sent_keys => {
                     self.end_console_line(ctx);
                     // Enter went with the word.

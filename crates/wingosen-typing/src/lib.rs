@@ -1334,6 +1334,15 @@ impl Word {
         self.locked = None;
     }
 
+    /// The keys behind `shown`, the word as the field has it, when the engine
+    /// made something else of them ("ư" from `w`). None where the keys are
+    /// not known.
+    pub fn keys_behind(&mut self, shown: &str) -> Option<String> {
+        self.sync(shown);
+        let (start, keys, composed, preedit) = self.typed_forms()?;
+        (preedit == composed).then(|| format!("{start}{keys}"))
+    }
+
     fn swap_locked(&mut self) -> Option<(usize, String)> {
         let locked = self.locked.as_mut()?;
         let (from, to) =
@@ -1823,6 +1832,34 @@ impl Word {
             self.keys = Some(Vec::new());
         }
     }
+}
+
+/// A window as `is_command_box` needs it. The class is in lower case.
+#[derive(Debug, Clone, Default)]
+pub struct WindowInfo {
+    pub class: String,
+    pub title: String,
+    pub style: u32,
+}
+
+/// Whether the focused window is where AutoCAD takes commands, from that
+/// window and the ones around it, innermost first. AutoCAD 2027 has three:
+/// the box at the cursor, the floating command bar and the docked one. Its
+/// palettes and dialogs take names, which may be Vietnamese.
+pub fn is_command_box(chain: &[WindowInfo]) -> bool {
+    const WS_POPUP: u32 = 0x8000_0000;
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    let Some((focused, around)) = chain.split_first() else { return false };
+    if around.iter().any(|w| w.title == "CAcDynInputWndControl" || w.title == "CLI Palette") {
+        return true;
+    }
+    // The floating bar has no name of its own. Palettes sit in a named frame,
+    // dialogs have a title bar.
+    focused.class.starts_with("hwndwrapper[")
+        && focused.title.is_empty()
+        && focused.style & WS_POPUP != 0
+        && focused.style & WS_CAPTION != WS_CAPTION
+        && around.first().is_some_and(|w| w.class.starts_with("afxmdiframe"))
 }
 
 /// Text typed into a console since its caret last moved in a way the input
@@ -2439,6 +2476,56 @@ mod tests {
         let want = if fresh.would_change('a') { fresh.type_key('a', &doc).to_string() } else { format!("{doc}a") };
         let got = if w.would_change('a') { w.type_key('a', &doc).to_string() } else { format!("{doc}a") };
         assert!(got.starts_with("viê"), "left {doc:?}, got {got:?}, fresh {want:?}");
+    }
+
+    fn windows(chain: &[(&str, &str, u32)]) -> Vec<WindowInfo> {
+        let info = |&(class, title, style): &(&str, &str, u32)| WindowInfo { class: class.into(), title: title.into(), style };
+        chain.iter().map(info).collect()
+    }
+
+    /// Read from AutoCAD 2027.
+    #[test]
+    fn autocad_command_boxes_are_told_from_its_other_boxes() {
+        let frame = ("afxmdiframe140u", "Autodesk AutoCAD 2027 - [Drawing1.dwg]", 0x16cf0000);
+        let wrapper = "hwndwrapper[defaultdomain;;3510c";
+        let at_cursor = [("edit", "", 0x50000084), ("afx:00007ff622b00000:803:0000000", "CAcDynInputWndControl", 0x94000000), frame];
+        let floating = [(wrapper, "", 0x96000000), frame];
+        let docked = [
+            (wrapper, "", 0x52000000),
+            ("afxwnd140u", "CLI Palette", 0x50000000),
+            ("afxwnd140u", "CLI PaletteSet", 0x5600f100),
+            ("afxcontrolbar140u", "CLI PaletteSet", 0x56008000),
+            frame,
+        ];
+        for chain in [&at_cursor[..], &floating, &docked] {
+            assert!(is_command_box(&windows(chain)), "{chain:?}");
+        }
+        let canvas = [("afx:00007ff622b00000:28:00000000", "", 0x56000000), ("afx:00007ff622b00000:b:000000000", "Drawing1.dwg", 0x57c7c000), ("mdiclient", "", 0x56000001), frame];
+        let one_line_text = [("afx:00007ff622b00000:8:000000000", "", 0x94000000), frame];
+        let layer_search = [("edit", "", 0x50000080), ("windowsforms10.edit.app.0.3365a", "", 0x560100c0), ("afxwnd140u", "Layer Palette", 0x50000000), ("afxcontrolbar140u", "Layer", 0x54002000), frame];
+        let help_search = [(wrapper, "InfoCenterHwndSource", 0xd2000000), frame];
+        let dialog = [(wrapper, "", 0x96c80000), frame];
+        let dialog_edit = [("edit", "", 0x50010080), ("#32770", "Rename", 0x96c80000), frame];
+        for chain in [&canvas[..], &one_line_text, &layer_search, &help_search, &dialog, &dialog_edit, &[]] {
+            assert!(!is_command_box(&windows(chain)), "{chain:?}");
+        }
+    }
+
+    #[test]
+    fn keys_behind_a_word_with_marks() {
+        let behind = |keys: &str| {
+            let mut w = Word::new();
+            let mut doc = String::new();
+            for c in keys.chars() {
+                doc = w.type_key(c, &doc).to_string();
+            }
+            (w.keys_behind(&doc), doc)
+        };
+        assert_eq!(behind("aa"), (Some("aa".into()), "â".into()));
+        assert_eq!(behind("os"), (Some("os".into()), "ó".into()));
+        assert_eq!(behind("tr"), (None, "tr".into()));
+        // A word this input method did not type has no keys to give back.
+        assert_eq!(Word::new().keys_behind("ó"), None);
     }
 
     /// Types `keys` (`<` for Backspace) as the host does, syncing after each.
