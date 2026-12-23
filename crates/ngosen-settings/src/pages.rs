@@ -382,6 +382,7 @@ fn typing(s: &State) -> Vec<Block> {
         Block::Gap(16),
         row("Kiểu gõ", "", method_example(s.value("InputMethod")), Side::Choice("InputMethod")),
         row("Phím đổi Anh / Việt", &switch_keys, "", Side::Keys("Ctrl+Shift")),
+        row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)),
         row("Gõ thử", "Ô này gõ bằng chính Ngó Sen đang chạy, với cài đặt đang chọn.", "", Side::None).last(),
         Block::Field("try"),
         row(
@@ -390,8 +391,7 @@ fn typing(s: &State) -> Vec<Block> {
             "xem phmi → xem phim",
             Side::Toggle("FixTypos"),
         ),
-        row("Học từ chữ bạn gõ", learn, "", Side::Both("learned", "Xem chữ đã học", "LearnDiacritics")),
-        row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)).last(),
+        row("Học từ chữ bạn gõ", learn, "", Side::Both("learned", "Xem chữ đã học", "LearnDiacritics")).last(),
     ]
 }
 
@@ -889,11 +889,11 @@ mod tests {
     #[test]
     fn tab_goes_down_the_page_past_what_is_off() {
         let mut s = defaults();
-        assert_eq!(stops(&s, &page(&s, 0, None)), [VIETNAMESE, "InputMethod", "try", "FixTypos", "learned", STARTUP]);
+        assert_eq!(stops(&s, &page(&s, 0, None)), [VIETNAMESE, "InputMethod", STARTUP, "try", "FixTypos", "learned"]);
         s.values.insert("FixTypos", "1");
         assert_eq!(
             stops(&s, &page(&s, 0, None)),
-            [VIETNAMESE, "InputMethod", "try", "FixTypos", "learned", "LearnDiacritics", STARTUP]
+            [VIETNAMESE, "InputMethod", STARTUP, "try", "FixTypos", "learned", "LearnDiacritics"]
         );
         s.vietnamese = None;
         assert_eq!(stops(&s, &page(&s, 0, None))[0], "InputMethod");

@@ -495,9 +495,8 @@ def keyboard():
         keys('TAB')
         seen.append(u('Foc'))
     check('tab order', ' > '.join(seen), ' > '.join([
-        'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Gõ thử [Edit]', 'Sửa chữ gõ sai [Button]',
-        'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Khởi động cùng Windows [Button]',
-        'Gõ chữ [TabItem]']))
+        'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Khởi động cùng Windows [Button]', 'Gõ thử [Edit]', 'Sửa chữ gõ sai [Button]',
+        'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ chữ [TabItem]']))
     shot('focus')
     keys('TAB', 'TAB', ' ')
     check('space opens a choice', u('Foc'), 'Telex [ListItem]')
@@ -507,7 +506,7 @@ def keyboard():
     check('enter picks', u("\"$(Val InputMethod) $(Foc)\""), 'VNI Kiểu gõ [ComboBox]')
     keys('CTRL+z')
     check('ctrl+z puts it back', u('Val InputMethod'), 'unset')
-    keys('TAB', 'TAB', ' ')
+    keys('TAB', 'TAB', 'TAB', ' ')
     check('space turns a switch', u('Val FixTypos'), '0')
     keys('TAB', '\n')
     check('enter opens the list', u('Foc'), 'Quay lại [Button]')
