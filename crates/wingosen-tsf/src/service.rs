@@ -1473,6 +1473,9 @@ impl TextService_Impl {
         let mut forms = wingosen_typing::symbol_run_forms(&run);
         let starts_word = self.inner.borrow().symbols.starts_word();
         forms.retain(|f| f.starts_with(&run[..lead]) && (starts_word || *f == run));
+        if composed {
+            forms.extend(forms.iter().filter_map(|f| wingosen_typing::with_capital(f)).collect::<Vec<_>>());
+        }
         let (plan, shown) = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
                 return None;
@@ -1622,18 +1625,19 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         let to = edit.written();
         let end = edit.end;
+        // Word keeps the style of the letters only in an edit of the text
+        // itself, the clipboard kept around it (as in `take_back_in_composition`).
+        let styled = self.rewrites_committed(ctx);
         // The composition ends in an edit of its own: VS Code composes over the
-        // text it had before one that ends in the same edit.
-        if self.inner.borrow().composition.is_some() {
+        // text it had before one that ends in the same edit. Word refuses a
+        // second edit for one key.
+        if !styled && self.inner.borrow().composition.is_some() {
             let this = this.clone();
             self.edit(ctx, true, move |ec| {
                 this.finish_composition(ec);
                 Ok(())
             });
         }
-        // Word keeps the style of the letters only in an edit of the text
-        // itself, the clipboard kept around it (as in `take_back_in_composition`).
-        let styled = self.rewrites_committed(ctx);
         let kept = if styled {
             crate::convert_key::settle_kept();
             match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
@@ -1647,6 +1651,9 @@ impl TextService_Impl {
             None
         };
         self.edit(ctx, true, move |ec| {
+            if this.inner.borrow().composition.is_some() {
+                this.finish_composition(ec);
+            }
             if symbol_at_caret(&ctx2, ec, &edit.run)?.is_none() {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return Ok(());

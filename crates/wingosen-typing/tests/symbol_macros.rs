@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 
 use wingosen_typing::{
-    RunKey, SymbolRun, TypingSettings, at_word_start, set_macros, set_settings, symbol_candidates, symbol_key_starts, symbol_keys_on, symbol_run_forms,
+    RunKey, SymbolRun, TypingSettings, at_word_start, set_macros, set_settings, symbol_candidates, symbol_key_starts, symbol_keys_on, symbol_run_forms, with_capital,
     symbol_text,
 };
 
@@ -107,4 +107,12 @@ fn a_run_shown_never_holds_a_macros_text() {
         }
     }
     set_settings(TypingSettings::default());
+}
+
+#[test]
+fn a_sentence_start_may_get_a_capital() {
+    assert_eq!(with_capital("h2o").as_deref(), Some("H2o"));
+    assert_eq!(with_capital("(â1").as_deref(), Some("(Â1"));
+    assert_eq!(with_capital("H2o"), None);
+    assert_eq!(with_capital(">="), None);
 }

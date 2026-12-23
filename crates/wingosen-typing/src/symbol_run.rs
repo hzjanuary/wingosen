@@ -183,6 +183,16 @@ pub fn shown_forms(run: &str) -> Vec<String> {
     forms
 }
 
+/// `form` as an app shows it that gives a sentence's first letter a capital
+/// while the run is typed (Word's AutoCorrect: `h2o` as `H2o`). None when
+/// that changes nothing.
+pub fn with_capital(form: &str) -> Option<String> {
+    let (at, first) = form.char_indices().find(|(_, c)| c.is_alphabetic())?;
+    let capital: String = first.to_uppercase().collect();
+    let after = &form[at + first.len_utf8()..];
+    (!first.is_uppercase()).then(|| format!("{}{capital}{after}", &form[..at]))
+}
+
 fn builds_words(word: &mut Word, c: char) -> bool {
     c.is_alphabetic() || word.composes_with(c)
 }
