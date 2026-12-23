@@ -5,7 +5,7 @@
 
 use std::mem::size_of;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetFocus, GetKeyState, KEYEVENTF_EXTENDEDKEY, MAPVK_VK_TO_VSC, MapVirtualKeyW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
@@ -13,7 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::core::{BOOL, PCWSTR, w};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CURSOR_SHOWING, CURSOR_SUPPRESSED, CURSORINFO, EnumThreadWindows, GUITHREADINFO, GetCursorInfo, GetGUIThreadInfo,
+    CURSOR_SHOWING, CURSOR_SUPPRESSED, CURSORINFO, EnumChildWindows, EnumThreadWindows, GA_ROOT, GUITHREADINFO, GetAncestor, GetWindowRect, GetCursorInfo, GetGUIThreadInfo,
     IsWindowVisible, GW_OWNER, GetMessageExtraInfo, GetPropW, GetWindow, IsWindowUnicode,
     GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_CLEAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
@@ -143,6 +143,34 @@ pub fn is_chromium(hwnd: HWND) -> bool {
     let mut class = [0u16; 32];
     let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
     String::from_utf16_lossy(&class[..n]).starts_with("Chrome_")
+}
+
+/// Whether a screen point is outside the web pages in the browser window
+/// `hwnd` is part of. Chromium keeps a child window over each page (Chrome
+/// 159). False when there is none to go by.
+pub fn outside_web_pages(hwnd: HWND, at: POINT) -> bool {
+    struct Look {
+        at: POINT,
+        pages: usize,
+        inside: bool,
+    }
+    unsafe extern "system" fn look(hwnd: HWND, l: LPARAM) -> BOOL {
+        let look = unsafe { &mut *(l.0 as *mut Look) };
+        let mut class = [0u16; 32];
+        let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+        let mut page = RECT::default();
+        if String::from_utf16_lossy(&class[..n]) == "Chrome_RenderWidgetHostHWND"
+            && unsafe { IsWindowVisible(hwnd) }.as_bool()
+            && unsafe { GetWindowRect(hwnd, &mut page) }.is_ok()
+        {
+            look.pages += 1;
+            look.inside |= (page.left..page.right).contains(&look.at.x) && (page.top..page.bottom).contains(&look.at.y);
+        }
+        true.into()
+    }
+    let mut found = Look { at, pages: 0, inside: false };
+    let _ = unsafe { EnumChildWindows(Some(GetAncestor(hwnd, GA_ROOT)), Some(look), LPARAM(&raw mut found as isize)) };
+    found.pages > 0 && !found.inside
 }
 
 /// Whether the window is a popup owned by another: in a browser, a bar of
