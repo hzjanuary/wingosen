@@ -372,6 +372,13 @@ fn typing(s: &State) -> Vec<Block> {
     } else {
         "Chương trình nền của Ngó Sen chưa chạy nên chưa đổi được ở đây. Đóng cửa sổ này rồi mở lại Ngó Sen từ menu Start."
     };
+    // Windows has these two without anyone choosing: say so, or the box
+    // reads as something a new user must set.
+    let switch_key = if s.style != Some(Style::English) && s.switch_key == Key::AltShift {
+        "Windows có sẵn Win+Space và Alt+Shift. Quen phím khác thì chọn ở đây."
+    } else {
+        "Win+Space lúc nào cũng dùng được."
+    };
     let shown = match s.style {
         None => "Ngó Sen đang không có trong danh sách bàn phím của Windows. Thêm lại ở trang Kiểm tra máy.",
         Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
@@ -393,7 +400,7 @@ fn typing(s: &State) -> Vec<Block> {
         row("Gõ tiếng Việt", on, "", Side::Toggle(VIETNAMESE)).boxed(),
         Block::Gap(16),
         row("Kiểu gõ", "", method_example(s.value("InputMethod")), Side::Choice("InputMethod")),
-        row("Phím chuyển Anh/Việt", "Win+Space lúc nào cũng dùng được.", "", Side::Choice(SWITCH_KEY)),
+        row("Phím chuyển Anh/Việt", switch_key, "", Side::Choice(SWITCH_KEY)),
         row("Báo Anh / Việt trên thanh tác vụ", shown, "", Side::Choice(SWITCH_STYLE)),
         row(
             "Sửa chữ gõ sai",
@@ -944,6 +951,9 @@ mod tests {
             ("Ctrl+Shift", "Theo Windows (VIE / ENG)")
         );
         assert!(help(&page(&s, 0, None), "Báo Anh / Việt trên thanh tác vụ").contains("VIE khi gõ tiếng Việt"));
+        assert_eq!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt"), "Win+Space lúc nào cũng dùng được.");
+        s.switch_key = Key::AltShift;
+        assert!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Windows có sẵn"));
         (s.style, s.switch_key) = (Some(Style::English), Key::None);
         assert_eq!(
             (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),

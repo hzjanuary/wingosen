@@ -347,6 +347,17 @@ try {
             $tip = '042A' + $suffix
             $vi = $list | Where-Object { $_.LanguageTag -eq 'vi' } | Select-Object -First 1
             if ($vi) {
+                # Other Vietnamese keyboards go off and are saved for the
+                # uninstaller, as at an install: beside Ngo Sen, Windows'
+                # switch would stop at them.
+                $others = @($vi.InputMethodTips | Where-Object { $_ -ilike '042A:*' })
+                if ($others.Count -gt 0) {
+                    if (-not (Test-Path $saveKey)) { New-Item $saveKey -Force | Out-Null }
+                    $kept = @((Get-ItemProperty $saveKey).Removed | Where-Object { $_ })
+                    $all = $kept + @($others | Where-Object { $kept -inotcontains $_ })
+                    Set-ItemProperty $saveKey 'Removed' ([string[]]$all) -Type MultiString
+                    foreach ($o in $others) { [void]$vi.InputMethodTips.Remove($o) }
+                }
                 $vi.InputMethodTips.Add($tip)
                 Set-WinUserLanguageList $list -Force
             } else {
@@ -371,7 +382,8 @@ try {
         # Back in the list now: the uninstaller has nothing left to restore.
         if ($restored -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
         $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
-        if ($default -ilike ('*' + $suffix) -and $default -ine $tip) { Set-WinDefaultInputMethodOverride -InputTip $tip }
+        $gone = $to -eq 'vi' -and $default -ilike '042A:*' -and $default -ine $tip
+        if ($gone -or ($default -ilike ('*' + $suffix) -and $default -ine $tip)) { Set-WinDefaultInputMethodOverride -InputTip $tip }
     }
     $toggle = 'HKCU:\Keyboard Layout\Toggle'
     if (-not (Test-Path $toggle)) { New-Item $toggle -Force | Out-Null }
