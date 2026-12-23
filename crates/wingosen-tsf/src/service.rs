@@ -1448,7 +1448,8 @@ impl TextService_Impl {
         // the clipboard: not in place, nor with one found too big to keep. A web terminal reads keys, which stay as typed.
         if (!composed && self.inner.borrow().composition.is_some())
             || (composed && self.web_terminal_here())
-            || (self.rewrites_committed(ctx) && !(composed && crate::convert_key::clipboard_keepable()))
+            || ((config::word_app() || self.rewrites_committed(ctx))
+                && !(composed && self.rewrites_committed(ctx) && crate::convert_key::clipboard_keepable()))
             || config::excel()
         {
             return None;
@@ -5892,7 +5893,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     _ => {
                         config::log("symbol macro: clipboard cannot be kept, key as usual");
                         self.inner.borrow_mut().symbol_edit = None;
-                        self.keep_behind(wparam.0, self.plan_key(ctx, wparam.0))
+                        let usual = self.plan_quick(ctx, wparam.0).unwrap_or_else(|| self.plan_key(ctx, wparam.0));
+                        self.keep_behind(wparam.0, usual)
                     }
                 }
             } else {

@@ -187,6 +187,11 @@ pub fn browser_process() -> bool {
     *BROWSER.get_or_init(|| listed(&w!("BrowserProcs"), BROWSER_PROCS))
 }
 
+/// Word, whatever the lists say: it may copy while its text is rewritten.
+pub fn word_app() -> bool {
+    exe_name().is_some_and(|exe| exe == "winword.exe")
+}
+
 /// Excel, whatever the lists say: its cell editor takes rewrites only through
 /// the paths made for it.
 pub fn excel() -> bool {
