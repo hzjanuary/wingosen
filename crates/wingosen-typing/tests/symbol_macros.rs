@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 
 use wingosen_typing::{
-    RunKey, SymbolRun, TypingSettings, at_word_start, set_macros, set_settings, symbol_candidates, symbol_keys_on, symbol_run_forms,
+    RunKey, SymbolRun, TypingSettings, at_word_start, set_macros, set_settings, symbol_candidates, symbol_key_starts, symbol_keys_on, symbol_run_forms,
     symbol_text,
 };
 
@@ -66,8 +66,10 @@ fn a_key_with_digits_gives_its_text() {
     assert_eq!(symbol_text("H2O").as_deref(), Some("NƯỚC"));
     assert_eq!(symbol_text("123").as_deref(), Some("Một hai ba"));
     assert_eq!(symbol_text("2026"), None);
+    assert!(symbol_key_starts("H2") && !symbol_key_starts("h2o."));
     set_macros(false, true, vec!["h2o\tNước".into()]);
     assert_eq!(symbol_text("h2o"), None);
+    assert!(!symbol_key_starts("h2o"));
 }
 
 #[test]

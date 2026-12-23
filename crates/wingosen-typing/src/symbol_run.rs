@@ -1,6 +1,7 @@
 //! Macro keys with symbols or digits, as `>=` for ≥, `g.h` for GitHub or
 //! `h2o`: a word ends at each of them, so the keys typed since a word start
-//! are followed here, and Space after them asks for the text.
+//! are followed here, and Space or Enter after them asks for the text, as
+//! punctuation does after a letter or digit (`ended_by`).
 //! Only keys typed in turn count: a run is never read from the field, which
 //! could show an old `>=` the caret was clicked behind. Where the caret may
 //! have moved, the run starts again, and the field read when Space ends it
@@ -18,7 +19,9 @@ pub enum RunKey {
     Typed(char),
     /// Space, which ends a run.
     Space,
-    /// Enter or Tab: what follows starts a word.
+    /// Enter, which ends a run. The caret goes to another line or field.
+    Enter,
+    /// Tab: what follows starts a word.
     Break,
     /// Backspace with nothing selected: the last key typed is taken off,
     /// as on Linux. Where a key typed more than one character or none
@@ -55,8 +58,8 @@ fn symbol(c: char) -> bool {
 impl SymbolRun {
     /// Follows one key. `raw_slash`: a word starting with `/` stays as
     /// typed, so a `/` with no letter before it in the run starts a path,
-    /// not a key. Returns the run that Space ends, when it holds a symbol or
-    /// a digit.
+    /// not a key. Returns the run that Space or Enter ends, when it holds a
+    /// symbol or a digit.
     pub fn key(&mut self, key: RunKey, raw_slash: bool) -> Option<String> {
         match key {
             RunKey::Typed(c) => {
@@ -80,7 +83,12 @@ impl SymbolRun {
                 let run = std::mem::take(&mut self.run);
                 self.may_start = true;
                 self.after_space = true;
-                run.chars().any(|c| symbol(c) || c.is_ascii_digit()).then_some(run)
+                Self::may_be_key(run)
+            }
+            RunKey::Enter => {
+                let run = std::mem::take(&mut self.run);
+                self.forget();
+                Self::may_be_key(run)
             }
             // Tab may complete a word, or go to a field with text in it.
             RunKey::Break => self.forget(),
@@ -98,6 +106,18 @@ impl SymbolRun {
             }
             RunKey::Back | RunKey::Other => self.forget(),
         }
+    }
+
+    fn may_be_key(run: String) -> Option<String> {
+        run.chars().any(|c| symbol(c) || c.is_ascii_digit()).then_some(run)
+    }
+
+    /// The run that the punctuation `c`, not followed yet, ends: one whose
+    /// last key is a letter or digit, as a word. After a symbol `c` may go on
+    /// with it (`>` then `=`).
+    pub fn ended_by(&self, c: char) -> Option<String> {
+        let ends = c.is_ascii_punctuation() && self.run.ends_with(|l: char| l.is_ascii_alphanumeric());
+        ends.then(|| self.run.clone()).and_then(Self::may_be_key)
     }
 
     fn begins(&self) -> bool {
@@ -241,6 +261,24 @@ mod tests {
         assert_eq!(typed(&mut run, "h2o "), Some("h2o".into()));
         // Letters alone are the engine's.
         assert_eq!(typed(&mut run, "vn "), None);
+    }
+
+    #[test]
+    fn enter_and_punctuation_end_a_run_too() {
+        let mut run = SymbolRun::default();
+        typed(&mut run, "x h2o");
+        assert_eq!(run.ended_by(','), Some("h2o".into()));
+        assert_eq!(run.ended_by('p'), None);
+        assert_eq!(run.key(RunKey::Enter, true), Some("h2o".into()));
+        // The caller still asks whether it began a word.
+        assert!(run.starts_word() && run.begins_unknown());
+        typed(&mut run, "vn");
+        assert_eq!((run.ended_by('.'), run.key(RunKey::Enter, true)), (None, None));
+        // A symbol may go on with symbols.
+        typed(&mut run, ">");
+        assert_eq!(run.ended_by('='), None);
+        assert_eq!(run.key(RunKey::Enter, true), Some(">".into()));
+        assert_eq!(run.key(RunKey::Enter, true), None);
     }
 
     #[test]

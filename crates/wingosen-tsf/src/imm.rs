@@ -426,6 +426,14 @@ pub fn clear_edit_selection(hwnd: HWND) {
 /// no key and scroll sideways, so words can be restored there as in an editor.
 const FREE_FIELD: PCWSTR = w!("NgoSen.FreeField");
 
+/// The property on the settings window's field for an abbreviation: one there
+/// is already must not expand while a longer one is typed (`vn.com`).
+const ABBREVIATION_FIELD: PCWSTR = w!("NgoSen.AbbreviationField");
+
+pub fn writes_abbreviation() -> bool {
+    focus().is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ABBREVIATION_FIELD) }.is_invalid())
+}
+
 fn is_free_field(hwnd: HWND) -> bool {
     !unsafe { GetPropW(hwnd, FREE_FIELD) }.is_invalid()
 }
