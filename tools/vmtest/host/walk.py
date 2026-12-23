@@ -292,27 +292,29 @@ def pick(path):
 def apps():
     """Settings of one app: saved, told to the app while it is open, changed, undone and removed."""
     reset()
-    vm.u("Get-Process notepad -ea 0 | ? MainWindowTitle -like '*walk-apps*' | Stop-Process -Force; "
-         f"Set-Content '{DIR}\\walk-apps.txt' ''; Start-Process notepad '{DIR}\\walk-apps.txt'; Start-Sleep 2")
+    # On Windows 11 Notepad opens its last window again beside this one, so no Notepad may be open before.
+    if vm.u('@(Get-Process notepad -ea 0).Count').strip() != '0':
+        raise SystemExit('close Notepad in the VM first')
+    vm.u(f"Set-Content '{DIR}\\walk-apps.txt' ''; Start-Process notepad '{DIR}\\walk-apps.txt'; Start-Sleep 2")
     start()
     u("$x=Pat 'Gõ tiếng Việt' $T; if($x.Current.ToggleState -ne 'On'){$x.Toggle()}; Start-Sleep 2")
     # One word in Telex, one in VNI: each way of typing leaves its own text.
     given = 'vieejt vie65t '
 
     def typed():
-        vm.u("$n=Get-Process notepad | ? MainWindowTitle -like '*walk-apps*'; [void](New-Object -ComObject WScript.Shell).AppActivate($n.Id); Start-Sleep -m 700")
-        if vm.foreground() != 'notepad':
+        vm.u("[void](New-Object -ComObject WScript.Shell).AppActivate('walk-apps'); Start-Sleep -m 700")
+        if vm.foreground().lower() != 'notepad':
             raise SystemExit(f'{vm.foreground()} is in front: no key sent')
         vm.key('CTRL', 'a')
         vm.key('BS')
         time.sleep(0.2)
         vm.type_(given)
         time.sleep(0.5)
-        got = vm.u(r'''if(-not('VmEdit' -as [type])){Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;
-public class VmEdit{[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr FindWindowEx(IntPtr p,IntPtr a,string c,string t);
-[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,StringBuilder t);}'}
-$n=Get-Process notepad | ? MainWindowTitle -like '*walk-apps*'; $b=New-Object Text.StringBuilder 500
-[void][VmEdit]::SendMessage([VmEdit]::FindWindowEx($n.MainWindowHandle,[IntPtr]::Zero,'Edit',$null),13,[IntPtr]500,$b); "[$b]"''')
+        # Read from the file: Notepad's text box is another control on each Windows.
+        vm.key('CTRL', 's')
+        time.sleep(0.7)
+        got = vm.u(f"'[' + [IO.File]::ReadAllText('{DIR}\\walk-apps.txt') + ']'")
+        vm.u(FIND + '[void](New-Object -ComObject WScript.Shell).AppActivate($p.Id); Start-Sleep -m 500')
         front()
         return got.strip()[1:-1].strip()
 
@@ -356,7 +358,7 @@ $n=Get-Process notepad | ? MainWindowTitle -like '*walk-apps*'; $b=New-Object Te
                     "(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 500; \"$a $(@((Get-ItemProperty $K).AppRules).Count)\""), '2 3')
     u("$w.GetCurrentPattern([Windows.Automation.TransformPattern]::Pattern).Resize(640,480); Start-Sleep -m 300")
     shot('theo-ung-dung-nho')
-    vm.u("Get-Process notepad -ea 0 | ? MainWindowTitle -like '*walk-apps*' | Stop-Process -Force")
+    vm.u('Get-Process notepad -ea 0 | Stop-Process -Force')
 
 
 def convert():

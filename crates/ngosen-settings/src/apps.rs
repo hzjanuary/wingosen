@@ -140,6 +140,12 @@ pub fn summary(rule: &AppRule) -> String {
     if all.is_empty() { "như chung".into() } else { all.join(", ") }
 }
 
+/// The first text that names the program: some, as Notepad on Windows 11, give only their file's name.
+pub fn own_name(file: &str, texts: [Option<String>; 2]) -> Option<String> {
+    let named = |s: &String| !s.is_empty() && !s.eq_ignore_ascii_case(file);
+    texts.into_iter().flatten().map(|s| s.trim().to_string()).find(named)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,5 +211,14 @@ mod tests {
         assert_eq!(one("a.exe\toff"), "tiếng Việt luôn tắt");
         assert_eq!(one("a.exe\t\tVNI\tUnicode"), "kiểu gõ VNI, bảng mã Unicode");
         assert_eq!(one("a.exe\t\tnew kind"), "như chung");
+    }
+
+    #[test]
+    fn a_program_is_called_by_its_name_not_its_file() {
+        let name = |file, a: Option<&str>, b: Option<&str>| own_name(file, [a, b].map(|s| s.map(String::from)));
+        assert_eq!(name("Notepad.exe", Some("Notepad.exe"), Some("Notepad")).as_deref(), Some("Notepad"));
+        assert_eq!(name("ms-teams.exe", Some("Microsoft Teams"), Some("Teams")).as_deref(), Some("Microsoft Teams"));
+        assert_eq!(name("a.exe", Some(" "), Some("A.EXE")), None);
+        assert_eq!(name("Time.exe", None, None), None);
     }
 }

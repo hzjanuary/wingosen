@@ -162,7 +162,8 @@ fn program(hwnd: HWND) -> Option<Program> {
     if n <= 0 || owned || style & WS_EX_TOOLWINDOW != 0 {
         return None;
     }
-    let mut from = pid(hwnd);
+    let title = String::from_utf16_lossy(&title[..n as usize]);
+    let (mut from, mut framed) = (pid(hwnd), false);
     if from == unsafe { GetCurrentProcessId() } {
         return None;
     }
@@ -179,18 +180,24 @@ fn program(hwnd: HWND) -> Option<Program> {
                 return None;
             }
             if frame == "ApplicationFrameWindow" {
-                let inner = unsafe { FindWindowExW(hwnd, null_mut(), w!("Windows.UI.Core.CoreWindow"), null()) };
+                let core = w!("Windows.UI.Core.CoreWindow");
+                let mut inner = unsafe { FindWindowExW(hwnd, null_mut(), core, null()) };
+                if inner.is_null() {
+                    // Taken out of the frame while that is minimized; the title is the same.
+                    inner = unsafe { FindWindowExW(null_mut(), null_mut(), core, wide(&title).as_ptr()) };
+                }
                 if inner.is_null() {
                     return None;
                 }
-                from = pid(inner);
+                (from, framed) = (pid(inner), true);
             }
         }
         _ => {}
     }
     let path = program_path(from)?;
     let exe = app_exe(path.file_name()?.to_str()?)?;
-    let name = description(&path).unwrap_or_else(|| exe.clone());
+    // Some Store apps name themselves nowhere but in the title.
+    let name = description(&path).unwrap_or_else(|| if framed { title } else { exe.clone() });
     Some(Program { exe, name })
 }
 
@@ -206,8 +213,8 @@ fn program_path(pid: u32) -> Option<PathBuf> {
     (read != 0).then(|| String::from_utf16_lossy(&path[..n as usize]).into())
 }
 
-/// What the program calls itself, as Task Manager shows it. Kept, as the open apps are listed at each
-/// return to the window.
+/// What the program calls itself: its description, as in Task Manager, or else its product. Kept, as
+/// the open apps are listed at each return to the window.
 fn description(path: &Path) -> Option<String> {
     thread_local!(static KNOWN: RefCell<BTreeMap<PathBuf, Option<String>>> = const { RefCell::new(BTreeMap::new()) });
     KNOWN.with_borrow_mut(|known| known.entry(path.into()).or_insert_with(|| read_description(path)).clone())
@@ -235,7 +242,13 @@ fn read_description(path: &Path) -> Option<String> {
             return None;
         }
         let [language, page] = *at.cast::<[u16; 2]>();
-        let (at, _) = find(&format!(r"\StringFileInfo\{language:04x}{page:04x}\FileDescription"))?;
-        Some(text_at(at.cast()).trim().to_string()).filter(|s| !s.is_empty())
+        let text = |what: &str| {
+            // Notepad and Paint on Windows 11 declare no language but keep their texts under US English.
+            let (at, _) = [(language, page), (0x0409, 0x04b0), (0x0409, 0x04e4)]
+                .into_iter()
+                .find_map(|(l, p)| find(&format!(r"\StringFileInfo\{l:04x}{p:04x}\{what}")))?;
+            Some(text_at(at.cast()))
+        };
+        apps::own_name(path.file_name()?.to_str()?, [text("FileDescription"), text("ProductName")])
     }
 }
