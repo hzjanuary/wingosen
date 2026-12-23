@@ -14,13 +14,13 @@ mod popup;
 mod typing;
 
 use crate::backup;
-use crate::pages::{ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, State, VIETNAMESE};
+use crate::pages::{ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, STARTUP, State, VIETNAMESE};
 use crate::registry::User;
 use crate::store::{self, Change};
 use crate::sys::{self, wide};
 use crate::theme::{Colors, DARK, LIGHT};
 use crate::words::{self, Icon, PAGES, REOPEN, list_of, row_buttons};
-use crate::{apps, keys, tsf};
+use crate::{apps, keys, startup, tsf};
 pub use access::start as start_com;
 use draw::{Canvas, colorref};
 use field::new_field;
@@ -515,6 +515,11 @@ fn reload(hwnd: HWND) {
     let was = with(|a| std::mem::replace(&mut a.state.values, values.clone()));
     lists::read_mine();
     match with(|a| a.page) {
+        // Task Manager may have switched it since.
+        Some(0) => {
+            let starts = startup::read();
+            with(|a| a.state.starts = starts);
+        }
         Some(1) => macros_page::read(),
         Some(APPS) => apps_page::read(),
         Some(CONVERT) => convert_page::run(),
@@ -567,6 +572,21 @@ fn lost_focus(hwnd: HWND) {
 /// Does it while no save from the tray menu runs.
 fn in_turn<T>(work: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
     sys::in_turn(2000, work).unwrap_or_else(|| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
+/// Switches the tray program's start at sign-in, and says so.
+fn start_at_sign_in(hwnd: HWND, act: Act, on: bool) {
+    let done = startup::write(on).is_ok();
+    with(|a| a.state.starts = startup::read());
+    let text = match (done, on) {
+        (false, _) => "Không đổi được “Khởi động cùng Windows”: Windows không cho ghi.",
+        (_, true) => "Ngó Sen sẽ tự bật khi mở máy.",
+        (_, false) => "Ngó Sen sẽ không tự bật khi mở máy. Mở Ngó Sen từ menu Start khi cần.",
+    };
+    message(hwnd, text, false);
+    if done {
+        access::toggled(hwnd, act, !on);
+    }
 }
 
 /// Saves a change and says so with Undo, or why not.
@@ -694,6 +714,8 @@ fn act(hwnd: HWND, act: Act) {
                 typing::switch(hwnd, !on);
                 refresh(hwnd);
                 access::toggled(hwnd, act, on);
+            } else if act.id == STARTUP {
+                start_at_sign_in(hwnd, act, !on);
             } else if act.id == "Log" {
                 check_page::log(hwnd, !on);
             } else {

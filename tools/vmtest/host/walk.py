@@ -491,12 +491,13 @@ def keyboard():
     front()
     # The window opens on the page's own item.
     seen = [u('Foc')]
-    for _ in range(7):
+    for _ in range(8):
         keys('TAB')
         seen.append(u('Foc'))
     check('tab order', ' > '.join(seen), ' > '.join([
         'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Gõ thử [Edit]', 'Sửa chữ gõ sai [Button]',
-        'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ chữ [TabItem]']))
+        'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Khởi động cùng Windows [Button]',
+        'Gõ chữ [TabItem]']))
     shot('focus')
     keys('TAB', 'TAB', ' ')
     check('space opens a choice', u('Foc'), 'Telex [ListItem]')
