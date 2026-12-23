@@ -42,19 +42,18 @@ fn typable_letter(c: char) -> bool {
 /// ends the key, nor a colon, which parts key from text in macro files.
 pub const KEY_SYMBOLS: &str = ",;.\"'!?<>=+-*/\\_~`@#$%^&(){}[]|";
 
-/// A key with symbols, as `>=` for ≥ or `g.h` for GitHub: symbols, maybe
-/// mixed with plain letters and digits, the keys as typed. The engine ends a
-/// word at each symbol, so such a key is replaced once Space ends it. A line
-/// starting with # or ; is a comment in macro files.
+/// A key with symbols or digits, as `>=` for ≥, `g.h` for GitHub or `h2o`:
+/// maybe mixed with plain letters, the keys as typed. A word ends at each of
+/// them here, so such a key is replaced once Space ends it. A line starting
+/// with # or ; is a comment in macro files.
 pub fn symbol_key(key: &str) -> bool {
     !key.starts_with(['#', ';'])
-        && key.chars().any(|c| KEY_SYMBOLS.contains(c))
+        && key.chars().any(|c| KEY_SYMBOLS.contains(c) || c.is_ascii_digit())
         && key.chars().all(|c| KEY_SYMBOLS.contains(c) || c.is_ascii_alphanumeric())
 }
 
 /// An abbreviation the input method can expand: letters that can be typed,
-/// since a digit or a symbol is not part of a word here and the word would
-/// end before it, or a key with symbols (`symbol_key`).
+/// or a key with symbols or digits (`symbol_key`).
 pub fn valid_abbreviation(key: &str) -> bool {
     let n = key.chars().count();
     (1..=MAX_WORD_CHARS).contains(&n)
@@ -117,11 +116,14 @@ struct Source {
 struct Shared {
     source: Option<Source>,
     macros: Option<Macros>,
-    /// The keys with symbols, looked up when Space ends one (`symbol_text`).
+    /// The keys with symbols or digits, looked up when Space ends one
+    /// (`symbol_text`).
     symbols: Option<Macros>,
+    /// Those keys, in lowercase.
+    symbol_keys: Vec<String>,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { source: None, macros: None, symbols: None });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { source: None, macros: None, symbols: None, symbol_keys: Vec::new() });
 
 /// Counts changes to the shared macros; a word compares it with the one it
 /// last gave its engine.
@@ -135,7 +137,9 @@ pub fn set_macros(on: bool, capitalize: bool, lines: Vec<String>) {
     if shared.source.as_ref() == Some(&source) {
         return;
     }
-    let (entries, symbols) = split_entries(parse_table(&source.lines));
+    let table = parse_table(&source.lines);
+    shared.symbol_keys = table.iter().filter(|(key, _)| source.on && symbol_key(key)).map(|(key, _)| key.to_lowercase()).collect();
+    let (entries, symbols) = split_entries(table);
     shared.macros = (source.on && !entries.is_empty()).then(|| Macros::new(entries, source.capitalize));
     shared.symbols = (source.on && !symbols.is_empty()).then(|| Macros::new(symbols, source.capitalize));
     shared.source = Some(source);
@@ -151,16 +155,31 @@ pub(crate) fn generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
 }
 
-/// The keys the words' engines get, and the keys with symbols, which only
-/// the lookup engine gets (`symbol_text`).
+/// The keys the words' engines get, and the keys with symbols or digits,
+/// which only the lookup engine gets (`symbol_text`).
 fn split_entries(entries: Vec<(String, String)>) -> (Vec<(String, String)>, Vec<(String, String)>) {
     let (symbols, words) = entries.into_iter().partition(|(key, _)| symbol_key(key));
-    (words, symbols)
+    let symbols: Vec<(String, String)> = symbols;
+    (words, symbols.into_iter().map(|(key, text)| (lookup_key(&key), text)).collect())
 }
 
-/// Whether any key with symbols may be replaced.
+/// The lookup engine takes only keys that hold a symbol. A colon, which no
+/// key may hold, marks one with digits alone, on both sides of the lookup.
+fn lookup_key(key: &str) -> String {
+    let marked = !key.chars().any(|c| KEY_SYMBOLS.contains(c));
+    if marked { format!("{key}:") } else { key.into() }
+}
+
+/// Whether any key with symbols or digits may be replaced.
 pub fn symbol_keys_on() -> bool {
     SHARED.lock().unwrap_or_else(PoisonError::into_inner).symbols.is_some()
+}
+
+/// Whether a key with symbols or digits starts with `start`: more keys may
+/// make it (`h2o.vn` where `h2o` is a key too).
+pub fn symbol_key_starts(start: &str) -> bool {
+    let start = start.to_lowercase();
+    SHARED.lock().unwrap_or_else(PoisonError::into_inner).symbol_keys.iter().any(|key| key.starts_with(&start))
 }
 
 thread_local! {
@@ -176,6 +195,9 @@ thread_local! {
 /// case the key was typed in when the table says so, `$DATE` and `$TIME`
 /// filled in. None when no such key is on.
 pub fn symbol_text(key: &str) -> Option<String> {
+    if !symbol_key(key) {
+        return None;
+    }
     // One snapshot: `set_macros` changes the table and its generation under
     // this lock.
     let (symbols, generation) = {
@@ -191,7 +213,7 @@ pub fn symbol_text(key: &str) -> Option<String> {
             typing.set_macros(Some(&symbols));
             *cell = Some((generation, settings, typing));
         }
-        cell.as_ref().and_then(|(_, _, typing)| typing.symbol_macro_text(key))
+        cell.as_ref().and_then(|(_, _, typing)| typing.symbol_macro_text(&lookup_key(key)))
     })
 }
 
@@ -246,8 +268,7 @@ mod tests {
     fn lines_that_cannot_expand_are_left_out() {
         let table = parse_table(&lines(&[
             "vn\tViệt Nam",
-            // A digit or a space ends the word before the key is whole.
-            "h2o\tnước",
+            // A space ends the key.
             // A colon parts key from text in macro files; # and ; start comments.
             "a:b\tx",
             "#todo\tx",
@@ -273,10 +294,10 @@ mod tests {
 
     #[test]
     fn a_key_may_be_symbols_mixed_with_plain_letters() {
-        for key in [">=", "+-", "g.h", "c/o", "(c)", "a>b", "vn.com", "@gm", "G.H", "1/2", "->"] {
+        for key in [">=", "+-", "g.h", "c/o", "(c)", "a>b", "vn.com", "@gm", "G.H", "1/2", "->", "h2o", "1iqios", "123", "aa1"] {
             assert!(valid_abbreviation(key), "{key}");
         }
-        for key in ["v n", "a:b", "≥", "a\tb", "#todo", ";;", "đ.t", "g.h ", "h2o", ""] {
+        for key in ["v n", "a:b", "≥", "a\tb", "#todo", ";;", "đ.t", "g.h ", "đ1", ""] {
             assert!(!valid_abbreviation(key), "{key}");
         }
         assert!(valid_abbreviation(&">".repeat(MAX_WORD_CHARS)));
@@ -287,7 +308,7 @@ mod tests {
 
     #[test]
     fn keys_with_symbols_go_to_the_lookup_engine_only() {
-        let (words, symbols) = split_entries(parse_table(&lines(&["vn\tViệt Nam", "w.x\tX", ">=\t≥"])));
+        let (words, symbols) = split_entries(parse_table(&lines(&["vn\tViệt Nam", "w.x\tX", "1w\tY"])));
         assert_eq!(words, [("vn".to_string(), "Việt Nam".to_string())]);
         assert_eq!(symbols.len(), 2);
     }

@@ -81,7 +81,10 @@ pub fn edit_mode() -> EditMode {
 /// Whether this process's executable is in the space-separated list stored
 /// under `name`, or in `default` when the value is absent.
 fn listed(name: &windows_core::PCWSTR, default: &str) -> bool {
-    let list = string_value(name).unwrap_or_else(|| default.to_owned());
+    list_has_this_app(string_value(name).as_deref().unwrap_or(default))
+}
+
+fn list_has_this_app(list: &str) -> bool {
     let Some(exe) = std::env::current_exe().ok().and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
     else {
         return false;
@@ -174,7 +177,8 @@ const AS_KEYS_PROCS: &str = "zalo.exe";
 /// Chromium browsers, whose address bar is a URL field of the browser's
 /// own (`TextService::compose_in_chromium`); Cốc Cốc's is browser.exe.
 /// Electron and WebView2 apps have none.
-const BROWSER_PROCS: &str = "msedge.exe chrome.exe brave.exe vivaldi.exe opera.exe browser.exe";
+const BROWSER_PROCS: &str = "msedge.exe chrome.exe brave.exe vivaldi.exe opera.exe browser.exe \
+     arc.exe avastbrowser.exe chromium.exe comet.exe epic.exe slimjet.exe thorium.exe whale.exe";
 
 /// Whether this process is a Chromium browser (BrowserProcs overrides the
 /// list). Read once: the process does not change.
@@ -183,13 +187,22 @@ pub fn browser_process() -> bool {
     *BROWSER.get_or_init(|| listed(&w!("BrowserProcs"), BROWSER_PROCS))
 }
 
-/// Word, PowerPoint or Excel, whatever the lists say: rewriting committed
-/// text there needs the clipboard kept around it.
-pub fn office_app() -> bool {
+/// Word, whatever the lists say: it may copy while its text is rewritten.
+pub fn word_app() -> bool {
+    runs_as("winword.exe")
+}
+
+/// Excel, whatever the lists say: its cell editor takes rewrites only through
+/// the paths made for it.
+pub fn excel() -> bool {
+    runs_as("excel.exe")
+}
+
+fn runs_as(name: &str) -> bool {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
-        .is_some_and(|exe| matches!(exe.as_str(), "winword.exe" | "powerpnt.exe" | "excel.exe"))
+        .is_some_and(|exe| exe == name)
 }
 
 pub fn listed_as_keys() -> bool {
@@ -227,11 +240,46 @@ pub fn plain_composition() -> bool {
     dword_value(&w!("PlainComposition")) != Some(0)
 }
 
-/// Whether this process is listed in ConsoleProcs (default alacritty.exe):
-/// a space-separated list of executable names to treat as consoles, for
-/// terminals such as Alacritty that drop committed text but do not say so.
+/// Terminals that do not say they are consoles: Alacritty drops committed
+/// text, Git Bash (mintty) shows a composition in the corner of the screen,
+/// PuTTY and its kin KiTTY in a box of Windows' own.
+const CONSOLE_PROCS: &str = "alacritty.exe mintty.exe putty.exe kitty.exe";
+
+/// Whether this process is listed in ConsoleProcs: a space-separated list of
+/// executable names to treat as consoles. Early test installs wrote the
+/// default of their time, which nobody chose.
 pub fn listed_console() -> bool {
-    listed(&w!("ConsoleProcs"), "alacritty.exe")
+    let list = string_value(&w!("ConsoleProcs")).filter(|l| l != "alacritty.exe");
+    list_has_this_app(list.as_deref().unwrap_or(CONSOLE_PROCS))
+}
+
+/// Apps listed in SentKeysProcs (default acad.exe acadlt.exe) show neither
+/// their text nor a composition: AutoCAD crashed on one in its command line
+/// and shows none of its letters in MTEXT (reported by VietTelex and Goxvi).
+/// The word is kept from the keys, as in a console, and rewritten with
+/// Backspaces and characters queued with SendInput.
+const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe";
+
+pub fn listed_sent_keys() -> bool {
+    listed(&w!("SentKeysProcs"), SENT_KEYS_PROCS)
+}
+
+/// Photo and video editors whose shortcuts are plain letters: a letter that
+/// Windows shows in a box of its own there was pressed as a shortcut.
+const SHORTCUT_APPS: [&str; 7] = [
+    "lightroom.exe",
+    "photoshop.exe",
+    "illustrator.exe",
+    "indesign.exe",
+    "adobe premiere pro.exe",
+    "afterfx.exe",
+    "resolve.exe",
+];
+
+/// Whether this process is one of them. Asked at each key, read once.
+pub fn shortcut_app() -> bool {
+    static SHORTCUTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SHORTCUTS.get_or_init(|| SHORTCUT_APPS.iter().any(|name| runs_as(name)))
 }
 
 /// The classic console window is conhost.exe itself, and the input method

@@ -27,6 +27,8 @@ $ExitDone = 0
 $ExitFailed = 1
 $ExitRefused = 2
 $ExitRestart = 3010
+# Another machine part is still running (Windows' ERROR_INSTALL_ALREADY_RUNNING).
+$ExitBusy = 1618
 
 # Set by -Quiet or NGOSEN_QUIET: run unattended, never wait for a key.
 function Test-Quiet([bool]$switch) {
@@ -34,6 +36,7 @@ function Test-Quiet([bool]$switch) {
 }
 
 function Exit-Installer([int]$code, [bool]$quiet) {
+    Unlock-MachinePart
     if (-not $quiet) { Read-Host 'Press Enter to close' | Out-Null }
     exit $code
 }
@@ -87,6 +90,8 @@ function Test-Elevated {
 # script would change that account instead.
 # Runs $script with -Machine elevated and returns its exit code, or $null
 # when the rights were refused. Its window stays open only on failure.
+# Not given the setup window as the prompt's owner: with that window in the
+# background, Windows then leaves the prompt as a shield on the taskbar.
 function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
     if ($elevator) {
         # setup.exe or NgoSen-Uninstall.exe: elevated, it unpacks its own copy
@@ -102,12 +107,64 @@ function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
         if ($quiet) { $argList += '-Quiet' }
     }
     try {
-        $p = Start-Process $file -Verb RunAs -Wait -PassThru -ArgumentList $argList
+        $p = Start-Process $file -Verb RunAs -PassThru -ArgumentList $argList
+        # Opened now: without it ExitCode stays empty once the process is gone.
+        [void]$p.Handle
     } catch {
         # The UAC prompt was cancelled.
         return $null
     }
+    # Also restarts nsExec's clock, which ran while the prompt was open.
+    Write-Host '- allowed, working on this computer'
+    # Elevated, it cannot be stopped from here: only the wait ends.
+    if (-not $p.WaitForExit($MachinePartMinutes * 60000)) {
+        $at = Get-Content -LiteralPath $StepFile -ErrorAction SilentlyContinue | Select-Object -Last 1
+        # Short lines: the setup window cuts them at its width.
+        Write-Host "Still not done after $MachinePartMinutes minutes, at: $("$at" -replace '^\S+ ', '')" -ForegroundColor Red
+        Write-Host 'An antivirus may be holding it. Restart Windows, then try again.' -ForegroundColor Red
+        $script:MachinePartRunning = $true
+        return $ExitFailed
+    }
+    if ($p.ExitCode -eq $ExitBusy) {
+        Write-Host 'An earlier install or uninstall is still running. Restart Windows, then try again.' -ForegroundColor Red
+        $script:MachinePartRunning = $true
+    }
     $p.ExitCode
+}
+$MachinePartMinutes = 5
+# Given up on, but maybe still replacing files.
+$MachinePartRunning = $false
+
+# One machine part at a time: one that was given up on may go on later and
+# undo what a newer one did. Held until Exit-Installer or the process's end.
+$MachineLock = $null
+function Lock-MachinePart {
+    $script:MachineLock = New-Object Threading.Mutex $false, 'Global\NgoSenMachinePart'
+    try { $free = $script:MachineLock.WaitOne(3000) }
+    catch [Threading.AbandonedMutexException] { $free = $true }
+    if (-not $free) {
+        Write-Host 'An earlier install or uninstall is still running. Restart Windows, then try again.' -ForegroundColor Red
+        Exit-Installer $ExitBusy $true
+    }
+}
+
+# The console this ran in may stay open, and would keep the lock.
+function Unlock-MachinePart {
+    if (-not $MachineLock) { return }
+    # Throws when it was never got.
+    try { $MachineLock.ReleaseMutex() } catch { }
+    $MachineLock.Dispose()
+    $script:MachineLock = $null
+}
+
+# What the install is at. The machine part has no window to say it in, so it
+# keeps a file only administrators write, gone once the install is done.
+$StepFile = Join-Path $Dest 'setup-steps.txt'
+function Write-Step([string]$what) {
+    Write-Host "- $what"
+    if ($Machine -and (Test-Path $Dest)) {
+        try { Add-Content -LiteralPath $StepFile "$(Get-Date -Format s) $what" } catch { }
+    }
 }
 
 # The name users see. Built from a code point: these scripts must stay ASCII.
@@ -191,7 +248,14 @@ function Invoke-Regsvr32([string]$dll, [switch]$Unregister, [switch]$X86) {
     $argList = @('/s')
     if ($Unregister) { $argList += '/u' }
     $exe = if ($X86) { $Regsvr32x86 } else { "$env:SystemRoot\System32\regsvr32.exe" }
-    $p = Start-Process $exe -ArgumentList ($argList + "`"$dll`"") -Wait -PassThru
+    $p = Start-Process $exe -ArgumentList ($argList + "`"$dll`"") -PassThru
+    [void]$p.Handle
+    if (-not $p.WaitForExit(120000)) {
+        Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue
+        # Not left running once this process lets the next install start.
+        $p.WaitForExit()
+        throw "regsvr32 $argList $dll did not finish in 2 minutes; an antivirus may be holding it"
+    }
     if ($p.ExitCode -ne 0) { throw "regsvr32 $argList $dll failed with exit code $($p.ExitCode)" }
 }
 
@@ -268,10 +332,10 @@ function Test-SignedInUser {
     try {
         $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session" -ErrorAction Stop)
+        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session" -OperationTimeoutSec 20 -ErrorAction Stop)
         if ($shells.Count -eq 0) { return $false }
         foreach ($shell in $shells) {
-            $owner = Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -ErrorAction Stop
+            $owner = Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -OperationTimeoutSec 20 -ErrorAction Stop
             if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $me) { return $false }
         }
         return $true

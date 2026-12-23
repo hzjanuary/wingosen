@@ -257,7 +257,7 @@ def quick():
         check('macros are added', u(add + f"Add 'vn' 'Việt Nam' 'Thêm'; Add 'hn' 'Hà Nội' 'Thêm'; {table}"), 'vn=Việt Nam|hn=Hà Nội')
         check('the same key replaces', u(add + f"Add 'VN' 'x' 'Thay'; $a={table}; Press 'Hoàn tác'; \"$a / $({table})\""),
               'VN=x|hn=Hà Nội / vn=Việt Nam|hn=Hà Nội')
-        check('a bad key', u(SET + "Put 'Chữ tắt' 'h2o'; Put 'Thay bằng' 'x'; (All 'Thêm')[0].Current.IsEnabled; Put 'Chữ tắt' ''; Put 'Thay bằng' ''"), 'False')
+        check('a bad key', u(SET + "Put 'Chữ tắt' 'h 2'; Put 'Thay bằng' 'x'; (All 'Thêm')[0].Current.IsEnabled; Put 'Chữ tắt' ''; Put 'Thay bằng' ''"), 'False')
         check('a line is changed', u(SET + f"Press 'Sửa gõ tắt hn'; $a=\"$(Foc) $((Pat 'Thay bằng' $V).Current.Value)\"; Put 'Chữ tắt' 'sg'; Put 'Thay bằng' 'Sài Gòn'; "
                                      f"Press 'Lưu'; \"$a | $({table}) | $(Foc)\""), 'Thay bằng [Edit] Hà Nội | vn=Việt Nam|sg=Sài Gòn | Chữ tắt [Edit]')
         check('search', u(SET + "Put 'Tìm gõ tắt' 'sài'; $a=\"$(Told 'Sửa gõ tắt sg') $(Told 'Sửa gõ tắt vn')\"; Put 'Tìm gõ tắt' ''; $a"), '1 0')
