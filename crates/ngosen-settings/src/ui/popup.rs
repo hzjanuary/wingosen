@@ -1,26 +1,30 @@
 //! The list a choice opens, and a text field's menu: a window of our own that never takes the focus.
 //! Windows' menu stays light in the dark theme.
 use super::*;
-use crate::words::{choice_icon, choices};
+use crate::words::choice_icon;
 
 /// The choices of `act` in a list of our own: Windows' menu stays light in the dark theme.
 pub fn open_choice(hwnd: HWND, act: Act) {
-    let Some(Some((r, now))) = with(|a| a.hits.iter().find(|h| h.act == act).map(|h| (h.rect, a.state.picked(act.id))))
-    else {
+    let Some(Some((r, now, items))) = with(|a| {
+        let h = a.hits.iter().find(|h| h.act == act)?;
+        // The list of apps to add is a menu: none of them is picked yet.
+        let now = (act.id != crate::apps::APP).then(|| a.state.picked(act.id));
+        Some((h.rect, now, a.state.choices(act.id)))
+    }) else {
         return;
     };
-    let items = choices(act.id).iter().enumerate().map(|(n, s)| (s.to_string(), n as u32, true)).collect();
+    let items = items.into_iter().enumerate().map(|(n, s)| (s, n as u32, true)).collect();
     let mut at = [POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom }];
     unsafe { MapWindowPoints(hwnd, null_mut(), at.as_mut_ptr(), 2) };
     open_popup(
         hwnd,
         RECT { left: at[0].x, top: at[0].y, right: at[1].x, bottom: at[1].y },
         items,
-        Some(now),
+        now,
         Some(act),
         null_mut(),
     );
-    access::opened(hwnd, act, Act { kind: Kind::Option, id: act.id, row: now as u32 });
+    access::opened(hwnd, act, Act { kind: Kind::Option, id: act.id, row: now.unwrap_or(0) as u32 });
 }
 
 pub fn open_popup(

@@ -1,6 +1,7 @@
 //! The window: its state, what keys and the mouse do, and what a change saves.
 mod about_page;
 mod access;
+mod apps_page;
 mod backup_page;
 mod check_page;
 mod convert_page;
@@ -13,13 +14,16 @@ mod popup;
 mod typing;
 
 use crate::backup;
-use crate::pages::{FIRST_GROUP, Id, State, VIETNAMESE};
+use crate::pages::{
+    ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, STARTUP, SWITCH_KEY, SWITCH_STYLE, State,
+    VIETNAMESE,
+};
 use crate::registry::User;
 use crate::store::{self, Change};
 use crate::sys::{self, wide};
 use crate::theme::{Colors, DARK, LIGHT};
-use crate::words::{self, Icon, PAGES, REOPEN, choices, list_of, row_buttons};
-use crate::{keys, tsf};
+use crate::words::{self, Icon, PAGES, REOPEN, list_of, row_buttons};
+use crate::{apps, keys, startup, tsf};
 pub use access::start as start_com;
 use draw::{Canvas, colorref};
 use field::new_field;
@@ -50,7 +54,6 @@ const CHANGED: u32 = WM_APP + 2;
 const CHECK: u32 = WM_APP + 3;
 /// Work done aside (ui::lists), whose result waits there.
 const DONE: u32 = WM_APP + 4;
-const CHECK_PAGE: usize = 5;
 
 const TIMER_TOAST: usize = 1;
 const TIMER_ASK: usize = 2;
@@ -84,6 +87,8 @@ fn contrast() -> Colors {
         act: on,
         act_ink: on_ink,
         bad: ink,
+        btn: paper,
+        btn_edge: ink,
         off: c(COLOR_GRAYTEXT),
         off_fill: c(COLOR_GRAYTEXT),
         off_ink: paper,
@@ -220,19 +225,31 @@ struct Toast {
 struct Fonts {
     wordmark: HFONT,
     title: HFONT,
+    name: HFONT,
     group: HFONT,
     label: HFONT,
     body: HFONT,
     help: HFONT,
     typed: HFONT,
     field: HFONT,
+    key: HFONT,
     icon: HFONT,
 }
 impl Drop for Fonts {
     fn drop(&mut self) {
-        for f in
-            [self.wordmark, self.title, self.group, self.label, self.body, self.help, self.typed, self.field, self.icon]
-        {
+        for f in [
+            self.wordmark,
+            self.title,
+            self.name,
+            self.group,
+            self.label,
+            self.body,
+            self.help,
+            self.typed,
+            self.field,
+            self.key,
+            self.icon,
+        ] {
             unsafe { DeleteObject(f as _) };
         }
     }
@@ -343,6 +360,14 @@ impl App {
         let id = list_of(act.id)?;
         self.lists.iter().find(|l| l.id == id)
     }
+    /// Whether a group, or an app's row, shows what is in it.
+    fn is_open(&self, act: Act) -> bool {
+        if act.id == apps::ROW {
+            let rule = self.state.rules.get(act.row as usize);
+            return rule.is_some_and(|r| Some(&r.exe) == self.state.open_app.as_ref());
+        }
+        self.state.open.contains(act.id)
+    }
     /// Whether the control can be used now.
     fn works(&self, act: Act) -> bool {
         act.kind == Kind::Page || self.state.enabled(act.id)
@@ -401,13 +426,15 @@ fn fonts(scale: f32) -> Fonts {
     let ui = w!("Segoe UI");
     Fonts {
         wordmark: f(28.0, 400, ui),
-        title: f(30.0, 600, ui),
-        group: f(18.0, 600, ui),
+        title: f(28.0, 600, ui),
+        name: f(22.0, 600, ui),
+        group: f(16.0, 600, ui),
         label: f(15.0, 600, ui),
         body: f(15.0, 400, ui),
         help: f(13.0, 400, ui),
-        typed: f(19.0, 400, ui),
-        field: f(21.0, 400, ui),
+        typed: f(16.0, 400, ui),
+        field: f(17.0, 400, ui),
+        key: f(13.0, 600, ui),
         icon: f(16.0, 400, w!("Segoe MDL2 Assets")),
     }
 }
@@ -515,10 +542,17 @@ fn reload(hwnd: HWND) {
     let was = with(|a| std::mem::replace(&mut a.state.values, values.clone()));
     lists::read_mine();
     match with(|a| a.page) {
+        Some(0) => {
+            typing::read_switching();
+            // Task Manager may have switched it since.
+            let starts = startup::read();
+            with(|a| a.state.starts = starts);
+        }
         Some(1) => macros_page::read(),
-        Some(3) => convert_page::run(),
+        Some(APPS) => apps_page::read(),
+        Some(CONVERT) => convert_page::run(),
         Some(CHECK_PAGE) => check_page::read(),
-        Some(6) => about_page::read(),
+        Some(ABOUT) => about_page::read(),
         _ => {}
     }
     refresh(hwnd);
@@ -566,6 +600,21 @@ fn lost_focus(hwnd: HWND) {
 /// Does it while no save from the tray menu runs.
 fn in_turn<T>(work: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
     sys::in_turn(2000, work).unwrap_or_else(|| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
+/// Switches the tray program's start at sign-in, and says so.
+fn start_at_sign_in(hwnd: HWND, act: Act, on: bool) {
+    let done = startup::write(on).is_ok();
+    with(|a| a.state.starts = startup::read());
+    let text = match (done, on) {
+        (false, _) => "Không đổi được “Khởi động cùng Windows”: Windows không cho ghi.",
+        (_, true) => "Ngó Sen sẽ tự bật khi mở máy.",
+        (_, false) => "Ngó Sen sẽ không tự bật khi mở máy. Mở Ngó Sen từ menu Start khi cần.",
+    };
+    message(hwnd, text, false);
+    if done {
+        access::toggled(hwnd, act, !on);
+    }
 }
 
 /// Saves a change and says so with Undo, or why not.
@@ -667,6 +716,7 @@ fn open_page(hwnd: HWND, page: usize, sub: Option<Id>) {
         (a.page, a.sub, a.scroll, a.hover) = (page, sub, 0, None);
         // Asked for each time: the words can show what was typed.
         a.state.with_learned = false;
+        (a.state.open_app, a.state.added_app) = (None, None);
         let was = a.focus.replace(Act { kind: Kind::Page, id: "page", row: page as u32 });
         was.is_some_and(|f| f.kind == Kind::Edit)
     });
@@ -693,12 +743,15 @@ fn act(hwnd: HWND, act: Act) {
                 typing::switch(hwnd, !on);
                 refresh(hwnd);
                 access::toggled(hwnd, act, on);
+            } else if act.id == STARTUP {
+                start_at_sign_in(hwnd, act, !on);
             } else if act.id == "Log" {
                 check_page::log(hwnd, !on);
             } else {
                 change(hwnd, act.id, if on { "0" } else { "1" });
             }
         }
+        Kind::Group if act.id == apps::ROW => apps_page::toggle(hwnd, act),
         Kind::Group => {
             with(|a| {
                 if !a.state.open.remove(act.id) {
@@ -712,8 +765,15 @@ fn act(hwnd: HWND, act: Act) {
         Kind::Choice => open_choice(hwnd, act),
         Kind::Option => {
             close_popup();
-            let value = keys::spec(act.id).and_then(|s| s.values.get(act.row as usize));
-            if let Some(value) = value {
+            if act.id == apps::APP {
+                return apps_page::add(hwnd, act.row as usize);
+            }
+            let value = with(|a| a.state.values_of(act.id).get(act.row as usize).copied()).flatten();
+            if apps::is_box(act.id) {
+                apps_page::pick(hwnd, act.id, act.row as usize);
+            } else if matches!(act.id, SWITCH_KEY | SWITCH_STYLE) {
+                typing::pick_switching(hwnd, act.id, act.row as usize);
+            } else if let Some(value) = value {
                 change(hwnd, act.id, value);
             }
             access::picked(hwnd, Act { kind: Kind::Choice, row: 0, ..act });
@@ -745,6 +805,7 @@ fn pushed(hwnd: HWND, act: Act) {
         "macro-cancel" => macros_page::stop(hwnd),
         "macro-edit" => macros_page::edit(hwnd, act.row),
         "macro-delete" => macros_page::delete(hwnd, act.row),
+        "app-delete" => apps_page::delete(hwnd),
         "import" => macros_page::import(hwnd),
         "export" => macros_page::export(hwnd, None),
         "take-file" => macros_page::take_from_file(hwnd),
@@ -960,9 +1021,10 @@ fn key(hwnd: HWND, vk: u16) {
             open_page(hwnd, to, None);
             focus(hwnd, Act { row: to as u32, ..f }, true);
         }
+        (VK_UP | VK_DOWN, Kind::Choice) if f.id == apps::APP => act(hwnd, f),
         (VK_UP | VK_DOWN, Kind::Choice) if with(|a| a.works(f)) == Some(true) => {
-            let now = with(|a| a.state.picked(f.id)).unwrap_or(0);
-            let to = if vk == VK_UP { now.saturating_sub(1) } else { (now + 1).min(choices(f.id).len() - 1) };
+            let (now, items) = with(|a| (a.state.picked(f.id), a.state.choices(f.id).len())).unwrap_or((0, 1));
+            let to = if vk == VK_UP { now.saturating_sub(1) } else { (now + 1).min(items - 1) };
             if to != now {
                 act(hwnd, Act { kind: Kind::Option, id: f.id, row: to as u32 });
             }

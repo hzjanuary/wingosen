@@ -1,13 +1,15 @@
 //! What the window says: page names, choices, examples and the names messages use.
 
-use crate::keys;
 use crate::macros::UNIKEY_MAX_KEY;
+use crate::{apps, keys};
 
 pub const TITLE: &str = "Ngó Sen – Cài đặt";
-pub const PAGES: [&str; 7] = ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
+pub const PAGES: [&str; 8] =
+    ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Theo từng app", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
 /// Each page's icon in Segoe MDL2 Assets, which Windows 10 and 11 both have:
-/// keyboard, speed, sliders, two arrows, disk, heartbeat, information.
-pub const PAGE_ICONS: [&str; 7] = ["\u{E765}", "\u{EC4A}", "\u{E9E9}", "\u{E8AB}", "\u{E74E}", "\u{E9D9}", "\u{E946}"];
+/// keyboard, speed, sliders, list of apps, two arrows, disk, heartbeat, information.
+pub const PAGE_ICONS: [&str; 8] =
+    ["\u{E765}", "\u{EC4A}", "\u{E9E9}", "\u{E71D}", "\u{E8AB}", "\u{E74E}", "\u{E9D9}", "\u{E946}"];
 
 /// Added to a message when running apps could not be told.
 pub const REOPEN: &str = " App đang mở cần mở lại mới dùng cài đặt mới.";
@@ -19,10 +21,18 @@ pub fn choices(id: &str) -> &'static [&'static str] {
         "LockWordKey" => &["Ctrl", "Shift", "Tắt"],
         "ModernStyle" => &["Kiểu mới: hoà, thuý", "Kiểu cũ: hòa, thúy"],
         "TrayIcon" => &["Biểu tượng màu", "Chữ một màu", "Không hiện"],
+        "SwitchNotice" => {
+            &["Góc dưới bên phải", "Góc dưới bên trái", "Góc trên bên phải", "Góc trên bên trái", "Không hiện"]
+        }
         "W2U" => &["Không: nhw → nhw", "Trừ đầu chữ: nhw → như", "Cả đầu chữ: w → ư"],
         "BracketTransform" => &["Không", "Trừ đầu chữ: ch]a → chưa", "Cả đầu chữ: [ → ơ"],
         "ConvertCase" => &["Giữ nguyên", "CHỮ HOA", "chữ thường", "Hoa đầu câu", "Hoa Mỗi Chữ"],
         "ConvertHotkey" => &["Không dùng", "Ctrl+Shift+F9", "Ctrl+Alt+F9"],
+        crate::pages::SWITCH_KEY => &["Ctrl+Shift", "Alt+Shift", "Chỉ Win+Space"],
+        crate::pages::SWITCH_STYLE => &["Theo Windows (VIE / ENG)", "Kiểu cũ (như UniKey)"],
+        apps::VIETNAMESE => &["Như chung", "Luôn tắt"],
+        apps::METHOD => &["Như chung", "Telex", "VNI", "Telex + VNI"],
+        apps::CHARSET => &["Như chung", "Unicode", "TCVN3 (ABC)", "VNI Windows"],
         _ => keys::spec(id).map_or(&[], |s| s.values.as_slice()),
     }
 }
@@ -35,13 +45,14 @@ pub fn label(name: &str) -> &str {
         "ModernStyle" => "Cách bỏ dấu",
         "FixTypos" => "Sửa chữ gõ sai",
         "LearnDiacritics" => "Học từ chữ bạn gõ",
-        "GuessDiacritics" => "Thêm dấu cho chữ gõ không dấu",
+        "GuessDiacritics" => "Đoán dấu",
         "KeepAfter" => "Giữ chữ như đã gõ khi trả về",
         "AutoNonVnRestore" => "Tự khôi phục từ gõ sai",
         "LockWordKey" => "Phím chốt chữ",
         "EnableDictionary" => "Chữ của tôi",
         "DoubleHyphenToEmDash" => "Hai gạch nối ra gạch dài",
         "TrayIcon" => "Biểu tượng trên thanh tác vụ",
+        "SwitchNotice" => "Báo khi đổi Anh / Việt",
         "ConvertFrom" | "ConvertTo" => "Bảng mã",
         "ConvertCase" => "Chữ hoa, chữ thường",
         "ConvertStripDiacritics" => "Bỏ dấu",

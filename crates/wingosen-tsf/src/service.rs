@@ -887,9 +887,10 @@ static NUMBER_SCOPES: [InputScope; 5] =
     [IS_NUMBER, IS_NUMBER_FULLWIDTH, IS_DIGITS, IS_TELEPHONE_FULLTELEPHONENUMBER, IS_NUMERIC_PIN];
 
 /// Whether the field set the keyboard-disabled compartment, as browsers do
-/// for password fields.
+/// for password fields, or the user turned Vietnamese off in this app.
 fn keyboard_disabled(ctx: &ITfContext) -> bool {
-    ctx.cast().ok().and_then(|c| compartment(&c, &GUID_COMPARTMENT_KEYBOARD_DISABLED)).is_some_and(|v| v != 0)
+    config::app_off()
+        || ctx.cast().ok().and_then(|c| compartment(&c, &GUID_COMPARTMENT_KEYBOARD_DISABLED)).is_some_and(|v| v != 0)
 }
 
 fn utf16_len_of_last_chars(s: &str, chars: usize) -> usize {
@@ -1069,7 +1070,7 @@ impl TextService_Impl {
         let off = keyboard_disabled(ctx);
         let changed = off != std::mem::replace(&mut self.inner.borrow_mut().keyboard_off, off);
         if changed {
-            config::log(if off { "keys: the field turned the keyboard off, passed as typed" } else { "keys: the field turned the keyboard on" });
+            config::log(if off { "keys: the field or the app's rule turned the keyboard off, passed as typed" } else { "keys: the keyboard is on again" });
             // As at a focus change: the word as shown stays, and nothing typed
             // before the switch is joined, rewritten or taken back after it.
             // The composition may belong to a context under this one.
@@ -5931,6 +5932,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.console_erase = config::console_erase();
                     config::console_may_change();
                     inner.lock_key = config::lock_word_key();
+                    config::load_own_rule();
                     inner.convert_key = config::convert_key();
                     inner.quick_options = config::quick_options();
                     inner.capital_options = config::capital_options();
@@ -6553,6 +6555,7 @@ impl TextService_Impl {
             let (line, _) = self.focus_facts(doc.as_ref(), ctx.as_ref());
             config::log(&line);
         }
+        let switched = config::load_own_rule();
         let typing = config::typing_settings();
         // A save that leaves typing as it was (the taskbar icon, the lock
         // key) keeps the word being typed. Compared with this thread's word:
@@ -6568,7 +6571,8 @@ impl TextService_Impl {
         wingosen_typing::preload_lists(config::dictionary_words);
         let changed = {
             let inner = self.inner.borrow();
-            inner.word.built_for_other(&typing)
+            switched
+                || inner.word.built_for_other(&typing)
                 || inner.guess.fixing != guess.fixing
                 || raw_after_slash != wingosen_typing::raw_after_slash_on()
         };

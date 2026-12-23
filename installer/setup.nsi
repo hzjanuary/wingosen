@@ -86,9 +86,9 @@ Section
   !insertmacro CleanStage
   SetErrorLevel $1
   ${If} $1 = ${EXIT_DONE}
-    StrCpy $Done "Bấm Ctrl+Shift (hoặc Win+Space) để đổi giữa tiếng Anh và tiếng Việt.$\r$\n$\r$\nỨng dụng đang mở có thể cần mở lại mới gõ được tiếng Việt."
+    StrCpy $Done "Bấm Win+Space để đổi giữa tiếng Anh và tiếng Việt. Muốn dùng Ctrl+Shift hay Alt+Shift thì chọn trong cài đặt Ngó Sen, trang Gõ chữ.$\r$\n$\r$\nỨng dụng đang mở có thể cần mở lại mới gõ được tiếng Việt."
   ${ElseIf} $1 = ${EXIT_RESTART}
-    StrCpy $Done "Windows vừa thêm tiếng Việt vào danh sách ngôn ngữ. Hãy khởi động lại máy (hoặc đăng xuất rồi đăng nhập) một lần.$\r$\n$\r$\nSau đó bấm Ctrl+Shift (hoặc Win+Space) để đổi giữa tiếng Anh và tiếng Việt."
+    StrCpy $Done "Windows vừa thêm tiếng Việt vào danh sách ngôn ngữ. Hãy khởi động lại máy (hoặc đăng xuất rồi đăng nhập) một lần.$\r$\n$\r$\nSau đó bấm Win+Space để đổi giữa tiếng Anh và tiếng Việt. Muốn dùng Ctrl+Shift hay Alt+Shift thì chọn trong cài đặt Ngó Sen, trang Gõ chữ."
     SetRebootFlag true
   ${Else}
     SetDetailsView show

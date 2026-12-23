@@ -5,6 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod apps;
 mod backup;
 mod chat;
 mod json;
@@ -15,7 +16,9 @@ mod macros;
 mod mine;
 mod pages;
 mod savings;
+mod startup;
 mod store;
+mod switching;
 mod theme;
 mod update;
 mod words;

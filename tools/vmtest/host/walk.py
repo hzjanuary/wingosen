@@ -1,7 +1,7 @@
 """Walks the settings window (crates/ngosen-settings) on a test VM and checks what it does.
 
 Usage: walk.py <ngosen-settings.exe> <output folder> [part ...]
-Parts: tree save words quick convert backup machine about keys type tray look (default: all but look, which changes the theme).
+Parts: tree save words quick apps convert backup machine about keys type tray look (default: all but look, which changes the theme).
 
 The user's settings are put back afterwards. No key is sent unless the window is in front: real chat
 apps are signed in on these machines.
@@ -123,8 +123,8 @@ def reset(**values):
                    for n, v in values.items())
     vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','LearnDiacritics','GuessDiacritics',"
          "'KeepAfter','AutoNonVnRestore','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
-         "'DoubleHyphenToEmDash','TrayIcon','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros',"
-         "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords',"
+         "'DoubleHyphenToEmDash','TrayIcon','SwitchNotice','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros',"
+         "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords','AppRules',"
          "'ConvertFrom','ConvertTo','ConvertCase','ConvertStripDiacritics','ConvertHotkey','UpdateCheck','Log'){"
          "Remove-ItemProperty $K $n -ea 0}; Remove-ItemProperty $K\\Macros Table -ea 0; Set-ItemProperty $K SettingsVersion 1 -Type DWord; " + rows)
 
@@ -155,7 +155,7 @@ def put_back(rules):
 def tree():
     start()
     check('pages', u("@(Kind $C::TabItem | % { $_.Current.Name }) -join ', '"),
-          'Gõ chữ, Gõ nhanh, Nâng cao, Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu')
+          'Gõ chữ, Gõ nhanh, Nâng cao, Theo từng app, Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu')
     check('learning is off with its reason', u("$e=(All 'Học từ chữ bạn gõ')[0].Current; "
                                              "\"$($e.IsEnabled) $($e.HelpText.Substring(0,12))\""), 'False Chỉ học khi')
     check('an off switch refuses', u("try{ (Pat 'Học từ chữ bạn gõ' $T).Toggle(); 'toggled' }catch{ 'refused' }; "
@@ -164,9 +164,8 @@ def tree():
     check('sub page and back', u("(Pat 'Xem chữ đã học' $I).Invoke(); Start-Sleep -m 500; $a=Foc; "
                                  "(Pat 'Quay lại' $I).Invoke(); Start-Sleep -m 500; \"$a | $(Foc)\""),
           'Quay lại [Button] | Xem chữ đã học [Button]')
-    u("Go 'Nâng cao'; foreach($g in 'Bảng mã và cách bỏ dấu','Chữ của tôi','Dấu câu','Giao diện')"
-      "{(Pat $g $E).Expand(); Start-Sleep -m 100}")
-    check('groups stay open', u("Go 'Gõ chữ'; Go 'Nâng cao'; (Pat 'Giao diện' $E).Current.ExpandCollapseState"), 'Expanded')
+    u("Go 'Nâng cao'; (Pat 'Bảng mã và cách bỏ dấu' $E).Expand(); Start-Sleep -m 100")
+    check('groups stay open', u("Go 'Gõ chữ'; Go 'Nâng cao'; (Pat 'Bảng mã và cách bỏ dấu' $E).Current.ExpandCollapseState"), 'Expanded')
     shot('nang-cao')
     names = u("$bad=@(); foreach($q in 'Gõ chữ','Nâng cao'){ Go $q; foreach($e in $w.FindAll('Descendants',"
               "(New-Object Windows.Automation.PropertyCondition($AE::IsKeyboardFocusableProperty,$true))))"
@@ -182,12 +181,11 @@ def save():
     start()
     for page, switches in (('Gõ chữ', [('Sửa chữ gõ sai', 'FixTypos', '1 0 1'),
                                        ('Học từ chữ bạn gõ', 'LearnDiacritics', 'unset 0 unset')]),
-                           ('Nâng cao', [('Thêm dấu cho chữ gõ không dấu (Đoán dấu)', 'GuessDiacritics', 'unset 1 unset'),
+                           ('Nâng cao', [('Đoán dấu', 'GuessDiacritics', 'unset 1 unset'),
                                          ('Tự khôi phục từ gõ sai', 'AutoNonVnRestore', 'unset 0 unset'),
                                          ('Dùng Chữ của tôi', 'EnableDictionary', 'unset 1 unset'),
                                          ('Hai gạch nối ra gạch dài', 'DoubleHyphenToEmDash', 'unset 1 unset')])):
-        u(f"Go '{page}'; foreach($g in 'Chữ của tôi','Dấu câu','Bảng mã và cách bỏ dấu','Giao diện')"
-          "{$x=Pat $g $E; if($x){$x.Expand()}}")
+        u(f"Go '{page}'; $x=Pat 'Bảng mã và cách bỏ dấu' $E; if($x){{$x.Expand()}}")
         for label, name, want in switches:
             check(f'switch {name}', u(f"$a=Val {name}; (Pat '{label}' $T).Toggle(); $b=Val {name}; "
                                       f"(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 400; \"$a $b $(Val {name})\""), want)
@@ -195,7 +193,8 @@ def save():
                                     ('Phím chốt chữ', 'Shift', 'LockWordKey', 'shift'),
                                     ('Bảng mã', 'TCVN3 (ABC)', 'OutputCharset', 'TCVN3 (ABC)'),
                                     ('Cách bỏ dấu', 'Kiểu cũ: hòa, thúy', 'ModernStyle', '0'),
-                                    ('Biểu tượng trên thanh tác vụ', 'Chữ một màu', 'TrayIcon', 'letters')):
+                                    ('Biểu tượng trên thanh tác vụ', 'Chữ một màu', 'TrayIcon', 'letters'),
+                                    ('Báo khi đổi Anh / Việt', 'Góc trên bên trái', 'SwitchNotice', 'top-left')):
         check(f'choice {name}', u(f"(Pat '{label}' $E).Expand(); Start-Sleep -m 300; (Pat '{item}' $S).Select(); "
                                   f"Start-Sleep -m 200; $b=Val {name}; $s=(Pat '{label}' $V).Current.Value; "
                                   f"(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 400; \"$b | $s | $(Val {name})\""),
@@ -220,7 +219,7 @@ def words():
     """The user's own words and the learned ones."""
     reset(EnableDictionary=1)
     start()
-    u("Go 'Nâng cao'; (Pat 'Chữ của tôi' $E).Expand(); (Pat 'Xem và thêm chữ' $I).Invoke()")
+    u("Go 'Nâng cao'; (Pat 'Xem và thêm chữ' $I).Invoke()")
     box = "'Chữ cần thêm vào Chữ của tôi'"
     listed = "(Get-ItemProperty $K).DictionaryWords -join ','"
     check('a bad word is refused', u(SET + f"Put {box} 'hai chữ'; \"$((All 'Thêm')[0].Current.IsEnabled) $(Told 'Chỉ một chữ tiếng Việt, "
@@ -267,7 +266,7 @@ def quick():
                                         "Press 'Bung lại “ko”'; \"$a $([IO.File]::ReadAllText($F) -match '(?m)^ko\\t')\""), 'True False')
         shot('go-nhanh-chat')
         for label, name in (('Âm cuối một phím', 'ShortFinals'), ('Phụ âm đầu một phím', 'ShortOnsets'), ('Hai dấu cách ra dấu chấm', 'DoubleSpaceToPeriod'),
-                            ('Gõ tắt', 'Macros'), ('Bung chữ viết tắt khi chat', 'ChatShorthand')):
+                            ('Dùng gõ tắt', 'Macros'), ('Bung chữ viết tắt khi chat', 'ChatShorthand')):
             check(f'switch {name}', u(SET + f"$a=Val {name}; (Pat '{label}' $T).Toggle(); $b=Val {name}; Press 'Hoàn tác'; \"$($b -ne $a) $((Val {name}) -eq $a)\""), 'True True')
         many = ''.join(f"m{chr(97 + i // 26)}{chr(97 + i % 26)}:chữ thay số {i}\r\n" for i in range(500)) + 'vn:Viet Nam\r\nbad line\r\n'
         vm.gput(DIR + r'\many.txt', many.encode())
@@ -289,6 +288,98 @@ def pick(path):
     time.sleep(1.5)
 
 
+def apps():
+    """Settings of one app: saved, told to the app while it is open, changed, undone and removed."""
+    reset()
+    # On Windows 11 Notepad opens its last window again beside this one, so no Notepad may be open before.
+    if vm.u('@(Get-Process notepad -ea 0).Count').strip() != '0':
+        raise SystemExit('close Notepad in the VM first')
+    vm.u(f"Set-Content '{DIR}\\walk-apps.txt' ''; Start-Process notepad '{DIR}\\walk-apps.txt'; Start-Sleep 2")
+    start()
+    u("$x=Pat 'Gõ tiếng Việt' $T; if($x.Current.ToggleState -ne 'On'){$x.Toggle()}; Start-Sleep 2")
+    # One word in Telex, one in VNI: each way of typing leaves its own text.
+    given = 'vieejt vie65t '
+
+    def typed():
+        vm.u("[void](New-Object -ComObject WScript.Shell).AppActivate('walk-apps'); Start-Sleep -m 700")
+        if vm.foreground().lower() != 'notepad':
+            raise SystemExit(f'{vm.foreground()} is in front: no key sent')
+        vm.key('CTRL', 'a')
+        vm.key('BS')
+        time.sleep(0.2)
+        vm.type_(given)
+        time.sleep(0.5)
+        # Read from the file: Notepad's text box is another control on each Windows.
+        vm.key('CTRL', 's')
+        time.sleep(0.7)
+        got = vm.u(f"'[' + [IO.File]::ReadAllText('{DIR}\\walk-apps.txt') + ']'")
+        vm.u(FIND + '[void](New-Object -ComObject WScript.Shell).AppActivate($p.Id); Start-Sleep -m 500')
+        front()
+        return got.strip()[1:-1].strip()
+
+    def choose(box, item):
+        return f"(Pat '{box}' $E).Expand(); Start-Sleep -m 200; (Pat '{item}' $S).Select(); Start-Sleep -m 300; "
+    rules = "((Get-ItemProperty $K -ea 0).AppRules -join '/').Replace([string][char]9,'|')"
+    boxes = ("\"$((Pat 'Tiếng Việt' $V).Current.Value) / $((Pat 'Kiểu gõ' $V).Current.Value) / $((Pat 'Bảng mã' $V).Current.Value)\"")
+
+    def row(name):
+        """Opens or closes an app's row."""
+        return f"(Pat '{name}' $E).Expand(); Start-Sleep -m 300; "
+    check('typed as all apps', typed(), 'việt vie65t')
+    u("Go 'Theo từng app'")
+    shot('theo-ung-dung-trong')
+    # Closed in the same call: an open list is what Windows then calls the program's main window.
+    items = u("(Pat 'Thêm app…' $E).Expand(); Start-Sleep -m 300; (Kind $C::ListItem | % { $_.Current.Name }) -join ' / '; (Pat 'Thêm app…' $E).Collapse()")
+    print('    open apps:', items)
+    check('the open app is offered', 'Notepad (notepad.exe)' in items and items.endswith(' / Chọn tệp…'), True)
+    check('added and open, with nothing saved', u(choose('Thêm app…', 'Notepad (notepad.exe)') + f"\"[$({rules})] $({boxes}) $(Foc)\""),
+          '[] Như chung / Như chung / Như chung Tiếng Việt [ComboBox]')
+    u(choose('Kiểu gõ', 'VNI') + 'Start-Sleep -m 500')
+    check('saved at once', u(rules), 'notepad.exe||VNI||Notepad')
+    shot('theo-ung-dung-da-them')
+    check('the open app types with it', typed(), 'vieejt việt')
+    u(choose('Kiểu gõ', 'Như chung') + choose('Bảng mã', 'TCVN3 (ABC)') + 'Start-Sleep -m 500')
+    check('changed', u(rules), 'notepad.exe|||TCVN3 (ABC)|Notepad')
+    check('the charset too', typed(), 'viÖt vie65t')
+    u(choose('Tiếng Việt', 'Luôn tắt') + 'Start-Sleep -m 500')
+    check('off keeps the rest', u(rules), 'notepad.exe|off||TCVN3 (ABC)|Notepad')
+    check('and shows what the app gets', u(boxes), 'Luôn tắt / – / –')
+    check('off locks the other two', u("\"$((All 'Kiểu gõ' | ? { $_.Current.ControlType -eq $C::ComboBox }).Current.IsEnabled) "
+                                       "$((All 'Bảng mã' | ? { $_.Current.ControlType -eq $C::ComboBox }).Current.IsEnabled)\""), 'False False')
+    shot('theo-ung-dung-tat')
+    check('keys pass as typed', typed(), 'vieejt vie65t')
+    check('on again as before', u(choose('Tiếng Việt', 'Như chung') + 'Start-Sleep -m 500; ' + boxes), 'Như chung / Như chung / TCVN3 (ABC)')
+    check('nothing left is not kept', u(choose('Bảng mã', 'Như chung') + f"Start-Sleep -m 500; \"[$({rules})] $(@(All 'Notepad').Count)\""), '[] 1')
+    u(choose('Kiểu gõ', 'VNI') + 'Start-Sleep -m 500')
+    check('removed', u("(Pat 'Xoá cài đặt riêng' $I).Invoke(); Start-Sleep -m 500; \"[$(" + rules + ")] $(Foc)\""),
+          '[] Thêm app… [Button]')
+    check('back to all apps', typed(), 'việt vie65t')
+    # Typing in the other app may outlast the message with its button.
+    vm.u(r"Set-ItemProperty HKCU:\Software\NgoSen AppRules ([string[]]@(\"notepad.exe`toff`t`t`tNotepad\",\"winword.exe`t`tVNI`tTCVN3 (ABC)`tMicrosoft Word\",\"new.exe`t`tTelex + VNI`t`tMicrosoft Visual Studio Code\"))".replace('\\"', '"'))
+    u("Go 'Gõ chữ'; Go 'Theo từng app'")
+    shot('theo-ung-dung-ba-app')
+    check('one row open at a time', u(row('Microsoft Visual Studio Code') + row('Microsoft Word') + "\"$((Pat 'Microsoft Visual Studio Code' $E).Current.ExpandCollapseState) "
+                                      "$((Pat 'Microsoft Word' $E).Current.ExpandCollapseState) $(@(All 'Kiểu gõ' | ? { $_.Current.ControlType -eq $C::ComboBox }).Count)\""), 'Collapsed Expanded 1')
+    shot('theo-ung-dung-mo-word')
+    check('undo', u("(Pat 'Xoá cài đặt riêng' $I).Invoke(); Start-Sleep -m 500; $a=@((Get-ItemProperty $K).AppRules).Count; "
+                    "(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 500; \"$a $(@((Get-ItemProperty $K).AppRules).Count)\""), '2 3')
+    check('an app that is there opens', u(choose('Thêm app…', 'Notepad (notepad.exe): đã đặt riêng') + boxes), 'Luôn tắt / – / –')
+    # By the keyboard alone: from the row above, open the list and leave it.
+    u(row('Microsoft Word') + "$w.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition($AE::NameProperty,'Thêm app…'))).SetFocus()")
+    front()
+    vm.key('TAB'); vm.key('TAB'); vm.key(' ')
+    time.sleep(0.4)
+    check('closed by the keyboard', u("\"$(Foc) $((Pat 'Microsoft Word' $E).Current.ExpandCollapseState)\""), 'Microsoft Word [Button] Collapsed')
+    size = "$w.GetCurrentPattern([Windows.Automation.TransformPattern]::Pattern).Resize({},{}); Start-Sleep -m 300"
+    u(row('Microsoft Word') + size.format(640, 480))
+    shot('theo-ung-dung-nho')
+    vm.u(r"Set-ItemProperty HKCU:\Software\NgoSen AppRules ([string[]](1..12 | % { \"app$_.exe`t`tVNI`t`tỨng dụng số $_ có cái tên rất là dài để xem nó bị cắt ở đâu trong một cửa sổ rộng bình thường\" }))".replace('\\"', '"'))
+    u("Go 'Gõ chữ'; Go 'Theo từng app'; " + size.format(1000, 700))
+    u(choose('Thêm app…', 'Notepad (notepad.exe)'))
+    shot('theo-ung-dung-nhieu')
+    vm.u('Get-Process notepad -ea 0 | Stop-Process -Force')
+
+
 def convert():
     reset()
     start()
@@ -307,7 +398,7 @@ def convert():
           'TIENG VIET TIẾNG VIỆT')
     shot('chuyen-ma')
     check('copied', u(SET + "Press 'Chép kết quả'; Get-Clipboard"), 'TIẾNG VIỆT')
-    check('swapped as one change', u(SET + f"Press 'Đổi chiều'; $a={both}; Press 'Hoàn tác'; \"$a / $({both})\""),
+    check('swapped as one change', u(SET + f"Press 'Đảo chiều'; $a={both}; Press 'Hoàn tác'; \"$a / $({both})\""),
           'Unicode > TCVN3 (ABC) / TCVN3 (ABC) > Unicode')
     check('lines pasted from elsewhere', u(SET + "Set-Clipboard \"mét`nhai\"; Press 'Dán'; " + f"({result}) -replace \"[`r`n]+\",'+'"), 'MỘT+HAI')
     check('cleared', u(SET + f"Press 'Xoá'; \"[$({result})] $(Foc)\""), '[] Chữ gốc [Document]')
@@ -419,12 +510,14 @@ def keyboard():
     front()
     # The window opens on the page's own item.
     seen = [u('Foc')]
-    for _ in range(7):
+    for _ in range(10):
         keys('TAB')
         seen.append(u('Foc'))
     check('tab order', ' > '.join(seen), ' > '.join([
-        'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Gõ thử [Edit]', 'Sửa chữ gõ sai [Button]',
-        'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ chữ [TabItem]']))
+        'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Phím chuyển Anh/Việt [ComboBox]',
+        'Báo Anh / Việt trên thanh tác vụ [ComboBox]', 'Khởi động cùng Windows [Button]',
+        'Sửa chữ gõ sai [Button]',
+        'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ thử [Edit]', 'Gõ chữ [TabItem]']))
     shot('focus')
     keys('TAB', 'TAB', ' ')
     check('space opens a choice', u('Foc'), 'Telex [ListItem]')
@@ -434,7 +527,8 @@ def keyboard():
     check('enter picks', u("\"$(Val InputMethod) $(Foc)\""), 'VNI Kiểu gõ [ComboBox]')
     keys('CTRL+z')
     check('ctrl+z puts it back', u('Val InputMethod'), 'unset')
-    keys('TAB', 'TAB', ' ')
+    # Past the two boxes that change Windows' keys and language list, and the start switch.
+    keys('TAB', 'TAB', 'TAB', 'TAB', ' ')
     check('space turns a switch', u('Val FixTypos'), '0')
     keys('TAB', '\n')
     check('enter opens the list', u('Foc'), 'Quay lại [Button]')
@@ -543,16 +637,16 @@ def look():
             time.sleep(1)
             u("Go 'Gõ chữ'")
             shot(f'{name}-go-chu')
-            u("Go 'Nâng cao'; (Pat 'Giao diện' $E).Expand()")
+            u("Go 'Nâng cao'")
             shot(f'{name}-nang-cao')
             u("(Pat 'Biểu tượng trên thanh tác vụ' $E).Expand(); Start-Sleep -m 300")
             shot(f'{name}-choice')
-            u("(Pat 'Biểu tượng trên thanh tác vụ' $E).Collapse(); (Pat 'Giao diện' $E).Collapse()")
+            u("(Pat 'Biểu tượng trên thanh tác vụ' $E).Collapse()")
     finally:
         vm.u(f"Set-ItemProperty '{key}' AppsUseLightTheme {was}; {tell}")
 
 
-PARTS = {'tree': tree, 'save': save, 'words': words, 'quick': quick, 'convert': convert, 'backup': backup, 'machine': machine, 'about': about,
+PARTS = {'tree': tree, 'save': save, 'words': words, 'quick': quick, 'apps': apps, 'convert': convert, 'backup': backup, 'machine': machine, 'about': about,
          'keys': keyboard, 'type': typing, 'tray': tray, 'look': look}
 
 

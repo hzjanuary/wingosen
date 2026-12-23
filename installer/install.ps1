@@ -82,23 +82,30 @@ function Install-UserPart {
     Add-TipToUser
     # Recorded at once: a later step that fails must not hide the sign-in.
     Update-SignInPending
-    # Last, so a failed install never leaves the toggle keys half changed.
-    Write-Step 'Ctrl+Shift'
-    $hotkeys = Get-HotkeyValues
-    try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
+    # Windows' own keys are left as they are: Win+Space always switches, and
+    # the settings window offers Ctrl+Shift or Alt+Shift. Only an install
+    # from before the switch moved to Windows, which turned every key off,
+    # gets Ctrl+Shift, the key that user had. Last, so a failed install never
+    # leaves the keys half changed.
+    Write-Step 'switch keys'
+    if (Test-HotkeysTurnedOff) {
+        $hotkeys = Get-HotkeyValues
+        try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
+    }
+    $keys = Get-SwitchKeys
 
     Write-Step 'Start menu and tray icon'
     New-SettingsShortcut
     Start-Tray
     Write-Host "$AppName installed for $env:USERNAME."
     if (-not (Test-SignInPending)) {
-        Write-Host 'Ctrl+Shift (or Win+Space) switches between English and Vietnamese. Apps that were already open may need a restart.'
+        Write-Host "$keys switches between English and Vietnamese. Apps that were already open may need a restart."
         return $ExitDone
     }
     # Windows kept its own Vietnamese layout loaded; until the next sign-in the
     # number row can type Vietnamese letters.
     Write-Host 'Vietnamese was added to your languages. Restart Windows (or sign out and in) once,' -ForegroundColor Yellow
-    Write-Host 'then Ctrl+Shift (or Win+Space) switches between English and Vietnamese.' -ForegroundColor Yellow
+    Write-Host "then $keys switches between English and Vietnamese." -ForegroundColor Yellow
     $ExitRestart
 }
 

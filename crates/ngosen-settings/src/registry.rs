@@ -89,6 +89,12 @@ pub fn user_value_names(path: &str) -> Vec<String> {
         names.push(String::from_utf16_lossy(&name[..n as usize]));
     }
 }
+/// Writes a value of the user's outside Ngó Sen's own settings.
+pub fn set_user_value(path: &str, name: &str, value: &Value) -> Result<()> {
+    let k = create(path, KEY_WRITE, null())?;
+    let (name, data) = (wide(name), &value.data);
+    check(unsafe { RegSetValueExW(k.0, name.as_ptr(), 0, value.kind, data.as_ptr(), data.len() as u32) })
+}
 /// Makes a key of the user's that goes at sign-out.
 pub fn create_volatile(path: &str) {
     let mut k = null_mut();

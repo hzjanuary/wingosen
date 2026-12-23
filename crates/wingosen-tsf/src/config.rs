@@ -1,7 +1,7 @@
 //! Per-user settings under HKCU\Software\NgoSen, read when the service
 //! activates and again when the settings window saves.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
@@ -373,10 +373,14 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     let mut settings = wingosen_typing::TypingSettings::default();
     // string_value lowercases; the core wants the name as it lists it.
     if let Some(name) = string_value(&w!("InputMethod")) {
-        match wingosen_typing::offered_input_method(&name) {
+        match wingosen_typing::input_method(&name) {
             Some(m) => settings.input_method = m.to_string(),
-            None => log("InputMethod not offered, typing Telex"),
+            None => log("InputMethod not known, typing Telex"),
         }
+    }
+    let own = own_rule();
+    if let Some(m) = own.as_ref().and_then(|r| r.method) {
+        settings.input_method = m.to_string();
     }
     settings.modern_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
     settings.restore_non_vietnamese = dword_value(&w!("AutoNonVnRestore")) != Some(0);
@@ -389,7 +393,7 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     // Consoles hand text to programs that read Unicode: legacy charsets
     // would only garble them.
     if !console_host() {
-        settings.output_charset = output_charset().to_string();
+        settings.output_charset = own.and_then(|r| r.charset).unwrap_or_else(output_charset).to_string();
     }
     if let Some(value) = string_value(&w!("BracketTransform")) {
         match wingosen_typing::bracket_mode(&value) {
@@ -417,6 +421,9 @@ pub fn convert_settings() -> wingosen_typing::ConvertSettings {
 /// ConvertHotkey: the key that converts the selection in an app, off
 /// unless ctrl+shift+f9 or ctrl+alt+f9.
 pub fn convert_key() -> Option<wingosen_typing::ConvertKey> {
+    if app_off() {
+        return None;
+    }
     wingosen_typing::convert_key(string_value(&w!("ConvertHotkey")).as_deref())
 }
 
@@ -444,8 +451,39 @@ pub fn quick_options() -> wingosen_typing::QuickOptions {
     }
 }
 
-/// The input method `typing_settings` types with, as the tray menu marks it.
-/// OutputCharset: Unicode unless it names one of OUTPUT_CHARSETS.
+/// AppRules: this app's own settings, over the ones for all apps.
+static OWN_RULE: Mutex<Option<wingosen_typing::AppRule>> = Mutex::new(None);
+/// Whether they leave its keys as typed; read at each key.
+static APP_OFF: AtomicBool = AtomicBool::new(false);
+
+/// Reads them again, before the settings they override. True when the app was
+/// turned off or on.
+pub fn load_own_rule() -> bool {
+    let exe = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_str()?.to_owned()));
+    let rule = exe.and_then(|exe| {
+        let args = std::env::args_os().filter_map(|a| a.into_string().ok());
+        let app = wingosen_typing::webview_host(&exe, args).unwrap_or(exe);
+        wingosen_typing::app_rule(&multi_sz(w!("Software\\NgoSen"), w!("AppRules")), &app)
+    });
+    if let Some(r) = &rule {
+        let or_all = |v: Option<&'static str>| v.unwrap_or("as all apps");
+        log(&format!("app rule: off {}, method {}, charset {}", r.off, or_all(r.method), or_all(r.charset)));
+    }
+    let off = rule.as_ref().is_some_and(|r| r.off);
+    *OWN_RULE.lock().unwrap_or_else(PoisonError::into_inner) = rule;
+    APP_OFF.swap(off, Ordering::Relaxed) != off
+}
+
+pub fn own_rule() -> Option<wingosen_typing::AppRule> {
+    OWN_RULE.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+pub fn app_off() -> bool {
+    APP_OFF.load(Ordering::Relaxed)
+}
+
+/// OutputCharset, as the menu marks it: Unicode unless it names one of
+/// OUTPUT_CHARSETS. An app's own rule may type another.
 pub fn output_charset() -> &'static str {
     string_value(&w!("OutputCharset")).and_then(|name| wingosen_typing::output_charset(&name)).unwrap_or("Unicode")
 }
@@ -457,13 +495,14 @@ pub fn console_host() -> bool {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
-        .is_some_and(|n| matches!(n.as_str(), "conhost.exe" | "openconsole.exe" | "windowsterminal.exe"))
+        .is_some_and(|n| wingosen_typing::is_console_exe(&n))
         // Terminals the service types into as consoles (ConsoleProcs).
         || listed_console()
 }
 
+/// InputMethod, as the menu marks it; an app's own rule may type another.
 pub fn input_method() -> &'static str {
-    string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::offered_input_method(&name)).unwrap_or("Telex")
+    string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::input_method(&name)).unwrap_or("Telex")
 }
 
 /// Whether macros are on, as `macro_settings` reads it.
