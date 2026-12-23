@@ -628,7 +628,7 @@ fn start_program(name: &str, args: &[&str]) -> std::result::Result<(), Option<wi
 /// return; the box is shown once that call is done.
 fn show_about_later() {
     show_later(
-        format!("Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.\nCtrl+Shift hoặc Win+Space: đổi Việt/Anh.", env!("CARGO_PKG_VERSION")),
+        format!("Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.\nWin+Space: đổi Việt/Anh. Chọn phím khác trong Cài đặt.", env!("CARGO_PKG_VERSION")),
         MB_ICONINFORMATION,
     );
 }

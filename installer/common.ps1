@@ -404,7 +404,7 @@ function Add-TipToUser {
         $list.Add('en-US')
         if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
         Set-ItemProperty $SettingsKey 'AddedEnglish' 1 -Type DWord
-        Write-Host 'English (US keyboard) was added to your languages, to type English with Ctrl+Shift.'
+        Write-Host 'English (US keyboard) was added to your languages, to type English with.'
     }
     Set-WinUserLanguageList $list -Force
     Repair-HiddenLayout
@@ -712,6 +712,26 @@ function Set-WindowsCtrlShift {
     # installs before the switch moved to Windows wrote.
     Set-ItemProperty $SavedHotkeysKey 'Written' 'ctrl+shift' -Type String
     Update-WindowsHotkeys
+}
+
+# An install from before the switch moved to Windows saved the user's keys
+# and set all three to none; nothing else leaves that record without
+# 'Written'. The settings window's own record has it too, but then with
+# SwitchKeyChosen.
+function Test-HotkeysTurnedOff {
+    if (-not (Test-Path $SavedHotkeysKey)) { return $false }
+    if ((Get-ItemProperty $SavedHotkeysKey).PSObject.Properties['Written']) { return $false }
+    -not (Get-ItemProperty $SettingsKey -Name 'SwitchKeyChosen' -ErrorAction SilentlyContinue)
+}
+
+# The keys that switch English and Ngo Sen now, for the closing message.
+function Get-SwitchKeys {
+    $name = if (Test-EnglishStyle) { 'Layout Hotkey' } else { 'Language Hotkey' }
+    switch (Get-EffectiveHotkey $name) {
+        '1' { 'Win+Space (or Alt+Shift)' }
+        '2' { 'Win+Space (or Ctrl+Shift)' }
+        default { 'Win+Space' }
+    }
 }
 
 function Restore-WindowsCtrlShift {

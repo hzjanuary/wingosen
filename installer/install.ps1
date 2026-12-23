@@ -71,17 +71,16 @@ function Install-UserPart {
     Add-TipToUser
     # Recorded at once: a later step that fails must not hide the sign-in.
     Update-SignInPending
-    # Last, so a failed install never leaves the toggle keys half changed.
-    # Not in the style of UniKey, where Ctrl+Shift stays Windows' switch
-    # between the keyboards of one language, nor over a key the user chose
-    # in the settings window.
-    $chosen = Get-ItemProperty $SettingsKey -Name 'SwitchKeyChosen' -ErrorAction SilentlyContinue
-    $keys = 'Ctrl+Shift (or Win+Space)'
-    if ((Test-EnglishStyle) -or $chosen) { $keys = 'Win+Space (or the key chosen in the settings window)' }
-    if (-not (Test-EnglishStyle) -and -not $chosen) {
+    # Windows' own keys are left as they are: Win+Space always switches, and
+    # the settings window offers Ctrl+Shift or Alt+Shift. Only an install
+    # from before the switch moved to Windows, which turned every key off,
+    # gets Ctrl+Shift, the key that user had. Last, so a failed install never
+    # leaves the keys half changed.
+    if (Test-HotkeysTurnedOff) {
         $hotkeys = Get-HotkeyValues
         try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
     }
+    $keys = Get-SwitchKeys
 
     New-SettingsShortcut
     Start-Tray

@@ -1952,7 +1952,7 @@ fn select(id: usize) {
     match id {
         MENU_ABOUT => message(
             &format!(
-                "Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.\nBấm biểu tượng V/E hoặc Ctrl+Shift để đổi Việt/Anh.",
+                "Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.\nBấm biểu tượng V/E hoặc Win+Space để đổi Việt/Anh. Chọn phím khác trong Cài đặt.",
                 env!("CARGO_PKG_VERSION")
             ),
             MB_ICONINFORMATION,
