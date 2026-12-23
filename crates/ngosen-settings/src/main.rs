@@ -17,6 +17,8 @@ mod mine;
 mod pages;
 mod savings;
 mod store;
+#[allow(dead_code)]
+mod switching;
 mod theme;
 mod update;
 mod words;
