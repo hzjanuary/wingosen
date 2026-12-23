@@ -123,7 +123,7 @@ def reset(**values):
                    for n, v in values.items())
     vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','LearnDiacritics','GuessDiacritics',"
          "'KeepAfter','AutoNonVnRestore','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
-         "'DoubleHyphenToEmDash','TrayIcon','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros',"
+         "'DoubleHyphenToEmDash','TrayIcon','SwitchNotice','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros',"
          "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords','AppRules',"
          "'ConvertFrom','ConvertTo','ConvertCase','ConvertStripDiacritics','ConvertHotkey','UpdateCheck','Log'){"
          "Remove-ItemProperty $K $n -ea 0}; Remove-ItemProperty $K\\Macros Table -ea 0; Set-ItemProperty $K SettingsVersion 1 -Type DWord; " + rows)
@@ -193,7 +193,8 @@ def save():
                                     ('Phím chốt chữ', 'Shift', 'LockWordKey', 'shift'),
                                     ('Bảng mã', 'TCVN3 (ABC)', 'OutputCharset', 'TCVN3 (ABC)'),
                                     ('Cách bỏ dấu', 'Kiểu cũ: hòa, thúy', 'ModernStyle', '0'),
-                                    ('Biểu tượng trên thanh tác vụ', 'Chữ một màu', 'TrayIcon', 'letters')):
+                                    ('Biểu tượng trên thanh tác vụ', 'Chữ một màu', 'TrayIcon', 'letters'),
+                                    ('Báo khi đổi Anh / Việt', 'Góc trên bên trái', 'SwitchNotice', 'top-left')):
         check(f'choice {name}', u(f"(Pat '{label}' $E).Expand(); Start-Sleep -m 300; (Pat '{item}' $S).Select(); "
                                   f"Start-Sleep -m 200; $b=Val {name}; $s=(Pat '{label}' $V).Current.Value; "
                                   f"(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 400; \"$b | $s | $(Val {name})\""),

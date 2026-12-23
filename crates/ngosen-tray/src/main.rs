@@ -20,6 +20,8 @@ mod fetch;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]
+mod notice;
+#[cfg(windows)]
 mod profiles;
 #[cfg(windows)]
 mod savelog;
