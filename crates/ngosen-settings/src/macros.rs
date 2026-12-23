@@ -62,7 +62,9 @@ pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edi
     } else if !room {
         format!("Bảng đã đủ {MAX_ENTRIES} gõ tắt.")
     } else if symbol_key(key) {
-        "Chữ tắt có số hoặc ký hiệu đổi khi gõ ở đầu một từ rồi gõ dấu cách. Trong Word, PowerPoint, Excel thì chưa đổi.".into()
+        // After a symbol, punctuation may go on with the key.
+        let ends = if key.ends_with(|c: char| c.is_ascii_alphanumeric()) { "dấu cách, dấu câu hoặc Enter" } else { "dấu cách hoặc Enter" };
+        format!("Chữ tắt có số hoặc ký hiệu đổi khi gõ ở đầu một từ rồi gõ {ends}. Trong Word, PowerPoint, Excel thì chưa đổi.")
     } else {
         "Chữ tắt gồm chữ cái, số hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.".into()
     };
@@ -403,7 +405,8 @@ mod tests {
         assert!(e(None, "h 2", "x").hint.starts_with("Chữ tắt chỉ gồm") && !e(None, "h 2", "x").usable);
         assert!(e(None, "1iqios", "x").usable);
         assert!(e(None, "a", &long).hint.contains("501"));
-        assert!(e(None, ">=", "≥").hint.contains("số hoặc ký hiệu đổi khi gõ"));
+        assert!(e(None, ">=", "≥").hint.contains("rồi gõ dấu cách hoặc Enter."));
+        assert!(e(None, "h2o", "x").hint.contains("rồi gõ dấu cách, dấu câu hoặc Enter."));
         let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".into())).collect();
         assert!(!edit(&full, None, "vn", "x").usable && edit(&full, None, "ka", "y").usable);
 

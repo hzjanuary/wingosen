@@ -133,8 +133,8 @@ enum Plan {
     /// The same through this window and editor document (Notepad++ swaps
     /// documents in one window when its tab changes).
     WindowTakeBack(usize, isize),
-    /// Space after a macro key with symbols (`>=`, `g.h`): the key, just
-    /// before the caret, is replaced with its text (`Inner::symbol_edit`).
+    /// The end of a macro key with symbols or digits (`>=`, `h2o`): the key,
+    /// just before the caret, is replaced with its text (`Inner::symbol_edit`).
     Symbol,
     /// `Symbol` in a plain Edit control, through its window (the handle).
     WindowSymbol(usize),
@@ -228,6 +228,15 @@ struct SymbolEdit {
     run: String,
     key: String,
     text: String,
+    /// The character that ended the key, typed with the text; None for Enter,
+    /// which goes on to the app.
+    end: Option<char>,
+}
+
+impl SymbolEdit {
+    fn written(&self) -> String {
+        self.text.chars().chain(self.end).collect()
+    }
 }
 
 /// A word composed where the text cannot be read back (a field that hides
@@ -1322,7 +1331,10 @@ impl TextService_Impl {
         if modifier_down() {
             return RunKey::Other;
         }
-        if vk == VK_RETURN.0 as usize || vk == VK_TAB.0 as usize {
+        if vk == VK_RETURN.0 as usize {
+            return RunKey::Enter;
+        }
+        if vk == VK_TAB.0 as usize {
             return RunKey::Break;
         }
         if vk == VK_BACK.0 as usize {
@@ -1342,8 +1354,8 @@ impl TextService_Impl {
         typed.map_or(RunKey::Other, RunKey::Typed)
     }
 
-    /// Space after a macro key with symbols or digits (`>=` for ≥, `h2o`),
-    /// typed from a word start and shown just before the caret: as
+    /// Space or Enter after a macro key with symbols or digits (`>=` for ≥,
+    /// `h2o`), or punctuation after one that ends in a letter or digit, typed from a word start and shown just before the caret: as
     /// on Linux, the key is replaced with its text. Symbols before the key
     /// stay (`(>=` gives `(≥`). Every key goes through here, so the keys are
     /// followed whatever plans them. Only where the field can be read and
@@ -1383,11 +1395,22 @@ impl TextService_Impl {
         let starts = unknown && wingosen_typing::symbol_keys_on() && self.caret_at_word_start(ctx);
         let run = {
             let mut inner = self.inner.borrow_mut();
+            let inner = &mut *inner;
+            let ended = match key {
+                // Not a mark the input method takes into the word (VIQR).
+                RunKey::Typed(c) if !inner.word.composes_with(c) => inner.symbols.ended_by(c),
+                _ => None,
+            };
             let run = inner.symbols.key(key, wingosen_typing::raw_after_slash_on());
             if unknown {
                 inner.symbols.set_starts_word(starts);
             }
-            run?
+            ended.or(run)?
+        };
+        let end = match key {
+            RunKey::Typed(c) => Some(c),
+            RunKey::Enter => None,
+            _ => Some(' '),
         };
         if !wingosen_typing::symbol_keys_on() {
             return None;
@@ -1421,6 +1444,12 @@ impl TextService_Impl {
         }
         let (lead, text) = wingosen_typing::symbol_candidates(&run)
             .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
+        // A longer key may still be coming (`h2o.vn`).
+        if let RunKey::Typed(c) = key
+            && wingosen_typing::symbol_candidates(&run).any(|k| wingosen_typing::symbol_key_starts(&format!("{k}{c}")))
+        {
+            return None;
+        }
         // The field shows the letters as Vietnamese typing made them (`â1`
         // for `aa1`); the symbols before the key stay as typed.
         // Begun inside a word, only the plain keys tell the run from it.
@@ -1466,7 +1495,7 @@ impl TextService_Impl {
             };
             (if composed { Plan::ComposedSymbol } else { Plan::Symbol }, shown)
         };
-        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text };
+        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
     }
@@ -1536,8 +1565,9 @@ impl TextService_Impl {
         let done2 = done.clone();
         let ctx2 = ctx.clone();
         let units = edit.key.encode_utf16().count();
-        let to = format!("{} ", edit.text);
+        let to = edit.written();
         let run = edit.run.clone();
+        let end = edit.end;
         self.edit(ctx, true, move |ec| {
             let Some(sel) = symbol_at_caret(&ctx2, ec, &run)? else { return Ok(()) };
             let r = edit::write_before(ec, &sel, units, &to, 0)?;
@@ -1556,7 +1586,7 @@ impl TextService_Impl {
             Ok(())
         });
         if done.get() {
-            self.symbol_written();
+            self.symbol_written(end);
         }
         done.get()
     }
@@ -1573,7 +1603,8 @@ impl TextService_Impl {
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
         let ctx2 = ctx.clone();
-        let to = format!("{} ", edit.text);
+        let to = edit.written();
+        let end = edit.end;
         self.edit(ctx, true, move |ec| {
             if this.inner.borrow().composition.is_some() {
                 this.finish_composition(ec);
@@ -1601,7 +1632,7 @@ impl TextService_Impl {
             Ok(())
         });
         if done.get() {
-            self.symbol_written();
+            self.symbol_written(end);
         }
         done.get()
     }
@@ -1619,27 +1650,35 @@ impl TextService_Impl {
         {
             return false;
         }
-        let done = imm::replace_in_edit(hwnd, &feed, edit.key.encode_utf16().count(), &format!("{} ", edit.text));
+        let units = edit.key.encode_utf16().count();
+        let to = edit.written();
+        // Room for the line break too: Enter must still type it.
+        if edit.end.is_none() && !imm::edit_fits(hwnd, &feed, units, &format!("{to}\r\n")) {
+            return false;
+        }
+        let done = imm::replace_in_edit(hwnd, &feed, units, &to);
         if done {
-            self.symbol_written();
+            self.symbol_written(edit.end);
         }
         done
     }
 
-    fn symbol_written(&self) {
+    fn symbol_written(&self, end: Option<char>) {
         let mut inner = self.inner.borrow_mut();
         // The engine's word (the `h` of `g.h`) is gone, and a Backspace must
         // not bring keys back over the new text.
         inner.word.forget_take_back();
         inner.word.moved();
         inner.recall = None;
-        // The text ends with the Space: a second one is the pair's second.
+        // The text ends with this key: a second one is the pair's second.
         let options = inner.quick_options;
         inner.quick.forget();
-        let _ = inner.quick.key(Some(' '), options, false);
+        let _ = inner.quick.key(end, options, false);
         // Punctuation in the key (`x!`) is gone from the field: it does not
-        // start a sentence.
-        inner.capital.forget();
+        // start a sentence. A `.` or Enter that ended the key does.
+        if end == Some(' ') {
+            inner.capital.forget();
+        }
         drop(inner);
         config::detail("symbol macro: replaced");
     }
@@ -5848,13 +5887,23 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
                 Plan::Quick(edit) => self.quick_write(ctx, edit),
                 Plan::WindowQuick(edit, hwnd) => self.window_quick(edit, hwnd),
-                Plan::Symbol => self.symbol_write(ctx),
-                Plan::ComposedSymbol => self.symbol_compose(ctx),
+                Plan::Symbol | Plan::ComposedSymbol => {
+                    // The window the key was typed in: the edit may move focus.
+                    let target = imm::focus();
+                    let done = if plan == Plan::Symbol { self.symbol_write(ctx) } else { self.symbol_compose(ctx) };
+                    if wparam.0 == VK_RETURN.0 as usize {
+                        // Enter always goes on to the app, behind the text.
+                        is_imm_emulated(ctx) && target.is_some_and(|h| repost::key(h, wparam, lparam))
+                    } else {
+                        done
+                    }
+                }
                 Plan::WindowSymbol(hwnd) => {
-                    // Not written: Space goes on, sent again, as an IMM32
-                    // app drops a key claimed and handed back.
-                    // Only to the window that claimed it.
-                    self.window_symbol(hwnd)
+                    // Not written: the key goes on, sent again, as an IMM32
+                    // app drops a key claimed and handed back. Enter goes on
+                    // either way. Only to the window that claimed it.
+                    let done = self.window_symbol(hwnd);
+                    (done && wparam.0 != VK_RETURN.0 as usize)
                         || (is_imm_emulated(ctx)
                             && imm::focus().filter(|h| h.0 as usize == hwnd).is_some_and(|h| repost::key(h, wparam, lparam)))
                 }

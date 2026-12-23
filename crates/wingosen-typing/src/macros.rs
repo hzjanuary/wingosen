@@ -119,9 +119,11 @@ struct Shared {
     /// The keys with symbols or digits, looked up when Space ends one
     /// (`symbol_text`).
     symbols: Option<Macros>,
+    /// Those keys, in lowercase.
+    symbol_keys: Vec<String>,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { source: None, macros: None, symbols: None });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { source: None, macros: None, symbols: None, symbol_keys: Vec::new() });
 
 /// Counts changes to the shared macros; a word compares it with the one it
 /// last gave its engine.
@@ -135,7 +137,9 @@ pub fn set_macros(on: bool, capitalize: bool, lines: Vec<String>) {
     if shared.source.as_ref() == Some(&source) {
         return;
     }
-    let (entries, symbols) = split_entries(parse_table(&source.lines));
+    let table = parse_table(&source.lines);
+    shared.symbol_keys = table.iter().filter(|(key, _)| source.on && symbol_key(key)).map(|(key, _)| key.to_lowercase()).collect();
+    let (entries, symbols) = split_entries(table);
     shared.macros = (source.on && !entries.is_empty()).then(|| Macros::new(entries, source.capitalize));
     shared.symbols = (source.on && !symbols.is_empty()).then(|| Macros::new(symbols, source.capitalize));
     shared.source = Some(source);
@@ -169,6 +173,13 @@ fn lookup_key(key: &str) -> String {
 /// Whether any key with symbols or digits may be replaced.
 pub fn symbol_keys_on() -> bool {
     SHARED.lock().unwrap_or_else(PoisonError::into_inner).symbols.is_some()
+}
+
+/// Whether a key with symbols or digits starts with `start`: more keys may
+/// make it (`h2o.vn` where `h2o` is a key too).
+pub fn symbol_key_starts(start: &str) -> bool {
+    let start = start.to_lowercase();
+    SHARED.lock().unwrap_or_else(PoisonError::into_inner).symbol_keys.iter().any(|key| key.starts_with(&start))
 }
 
 thread_local! {
