@@ -238,6 +238,12 @@ kept as KeyboardRemovalTold beside the settings; it does not add Ngó Sen back b
 "Không hiện" (TrayIcon=hidden) leaves out the icon and the input method's own V button; the tray program goes on
 with everything else. A notice then comes from an icon of its own, taken away after 30 seconds or the click.
 
+"Báo khi đổi Anh / Việt" (SwitchNotice, bottom right by default) names the corner where the tray program
+shows a small box, the V or E icon with "Tiếng Việt" or "Tiếng Anh", for 2 seconds. It comes when the keyboard
+is another one than last told, also from moving to an app that types the other language, not at every change of
+app. It takes no focus and lets clicks through; none shows over a full-screen app, on the lock screen or right
+after unlocking. Picking a corner shows the box there at once.
+
 "Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
 window starts it again, as does the next sign-in. Ngó Sen stays in Windows' keyboard list; chosen from
 there meanwhile, it shows the input method's own V button.
