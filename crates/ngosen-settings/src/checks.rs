@@ -419,6 +419,11 @@ pub fn report() -> String {
     // The macro key may be unreadable (a profile restored under another account); the rest still helps.
     let macros = User.read(Area::Macros, "Table").map(|v| v.as_ref().and_then(Value::as_list).map_or(0, |l| l.len()));
     lines.push(format!("  Macro lines: {}", macros.map_or("unreadable".into(), |n| n.to_string())));
+    let own = crate::store::list(&User, Area::Main, crate::apps::NAME);
+    lines.extend(crate::apps::rules(&own).iter().map(|r| {
+        let or_all = |v: Option<&'static str>| v.unwrap_or("as all apps");
+        format!("  {}: off {}, method {}, charset {}", r.exe, r.off, or_all(r.method), or_all(r.charset))
+    }));
     lines.push("[Apps, from the log]".into());
     match app_lines() {
         None => lines.push("  (no log)".into()),

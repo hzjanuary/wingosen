@@ -182,6 +182,7 @@ pub fn keep_focus(hwnd: HWND, list: Id) {
         let field = match list {
             "learned" => "find-word",
             "mine" => "mine-word",
+            "apps" if rows == 0 => return Some(Act { kind: Kind::Choice, id: crate::apps::APP, row: 0 }),
             _ if empty => "macro-key",
             _ => "macro-find",
         };

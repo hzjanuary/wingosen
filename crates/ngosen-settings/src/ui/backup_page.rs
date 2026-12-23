@@ -37,7 +37,7 @@ fn why(problem: Problem) -> &'static str {
 fn busy(hwnd: HWND, button: Id, on: bool) {
     with(|a| a.state.busy = on);
     refresh(hwnd);
-    let here = with(|a| a.page == 4 && a.dialog.is_none()) == Some(true);
+    let here = with(|a| a.page == BACKUP && a.dialog.is_none()) == Some(true);
     if !on && here && unsafe { GetForegroundWindow() } == hwnd {
         let ring = with(|a| a.ring) == Some(true);
         focus(hwnd, push(button), ring);

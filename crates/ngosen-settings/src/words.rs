@@ -1,13 +1,15 @@
 //! What the window says: page names, choices, examples and the names messages use.
 
-use crate::keys;
 use crate::macros::UNIKEY_MAX_KEY;
+use crate::{apps, keys};
 
 pub const TITLE: &str = "Ngó Sen – Cài đặt";
-pub const PAGES: [&str; 7] = ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
+pub const PAGES: [&str; 8] =
+    ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Theo ứng dụng", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
 /// Each page's icon in Segoe MDL2 Assets, which Windows 10 and 11 both have:
-/// keyboard, speed, sliders, two arrows, disk, heartbeat, information.
-pub const PAGE_ICONS: [&str; 7] = ["\u{E765}", "\u{EC4A}", "\u{E9E9}", "\u{E8AB}", "\u{E74E}", "\u{E9D9}", "\u{E946}"];
+/// keyboard, speed, sliders, list of apps, two arrows, disk, heartbeat, information.
+pub const PAGE_ICONS: [&str; 8] =
+    ["\u{E765}", "\u{EC4A}", "\u{E9E9}", "\u{E71D}", "\u{E8AB}", "\u{E74E}", "\u{E9D9}", "\u{E946}"];
 
 /// Added to a message when running apps could not be told.
 pub const REOPEN: &str = " App đang mở cần mở lại mới dùng cài đặt mới.";
@@ -23,6 +25,9 @@ pub fn choices(id: &str) -> &'static [&'static str] {
         "BracketTransform" => &["Không", "Trừ đầu chữ: ch]a → chưa", "Cả đầu chữ: [ → ơ"],
         "ConvertCase" => &["Giữ nguyên", "CHỮ HOA", "chữ thường", "Hoa đầu câu", "Hoa Mỗi Chữ"],
         "ConvertHotkey" => &["Không dùng", "Ctrl+Shift+F9", "Ctrl+Alt+F9"],
+        apps::VIETNAMESE => &["Như chung", "Luôn tắt"],
+        apps::METHOD => &["Như chung", "Telex", "VNI", "Telex + VNI", "Telex + VNI + VIQR", "VIQR", "Microsoft layout"],
+        apps::CHARSET => &["Như chung", "Unicode", "TCVN3 (ABC)", "VNI Windows"],
         _ => keys::spec(id).map_or(&[], |s| s.values.as_slice()),
     }
 }
@@ -106,17 +111,19 @@ pub fn row_buttons(list: &str) -> &'static [(&'static str, &'static str, bool)] 
         "learned" => &[("word-forget", "Quên", false)],
         "mine" => &[("mine-delete", "Xoá", false)],
         "chat" => &[("chat-keep", "Để nguyên", false)],
+        "apps" => &[("app-edit", "\u{E70F}", true), ("app-delete", "\u{E74D}", true)],
         _ => &[],
     }
 }
 pub fn list_of(button: &str) -> Option<&'static str> {
-    ["macros", "learned", "mine", "chat"].into_iter().find(|l| row_buttons(l).iter().any(|b| b.0 == button))
+    ["macros", "learned", "mine", "chat", "apps"].into_iter().find(|l| row_buttons(l).iter().any(|b| b.0 == button))
 }
 pub fn list_name(list: &str) -> &'static str {
     match list {
         "macros" => "Bảng gõ tắt",
         "learned" => "Chữ mới đã học",
         "mine" => "Chữ của tôi",
+        "apps" => "Ứng dụng có cài đặt riêng",
         _ => "Chữ viết tắt khi chat",
     }
 }
@@ -129,6 +136,8 @@ pub fn button_name(id: &str, key: &str, kept: bool) -> String {
     match id {
         "macro-edit" => format!("Sửa gõ tắt {key}"),
         "macro-delete" => format!("Xoá gõ tắt {key}"),
+        "app-edit" => format!("Sửa cài đặt của {key}"),
+        "app-delete" => format!("Xoá cài đặt của {key}"),
         "word-forget" => format!("Quên “{key}”"),
         "mine-delete" => format!("Xoá “{key}”"),
         _ => format!("{} “{key}”", keep_button(kept)),

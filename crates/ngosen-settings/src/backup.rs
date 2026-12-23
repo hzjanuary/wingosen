@@ -1,9 +1,10 @@
-//! Backup files: every setting, the macros, the added words and the chat abbreviations kept as typed, as
-//! JSON.
+//! Backup files: every setting, those of single apps, the macros, the added words and the chat
+//! abbreviations kept as typed, as JSON.
 //!
 //! Everything sits under "windows": the Linux editions take any file with a top-level "config", "macros",
 //! "dictionary" or "learned" for their own and replace the user's lists with what it holds.
 
+use crate::apps;
 use crate::json::Json;
 use crate::keys::{self, CAPITALS, OLD_LINE_START, Spec};
 use crate::linux_backup;
@@ -11,7 +12,9 @@ use crate::macros::Pair;
 use crate::store::{Area, Registry, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Error, ErrorKind, Result};
-use wingosen_typing::{MAX_DICTIONARY_WORDS, MAX_ENTRIES, dictionary_word, valid_abbreviation, valid_text};
+use wingosen_typing::{
+    AppRule, MAX_APP_RULES, MAX_DICTIONARY_WORDS, MAX_ENTRIES, dictionary_word, valid_abbreviation, valid_text,
+};
 
 const VERSION: i32 = 1;
 /// A full macro table at its longest, each letter escaped, takes 12 MB; the rest is for years of learned words.
@@ -44,6 +47,8 @@ pub struct Backup {
     pub macros: Option<Vec<Pair>>,
     pub words: Option<Vec<String>>,
     pub kept: Option<Vec<String>>,
+    /// The settings of single apps.
+    pub apps: Option<Vec<AppRule>>,
     /// What Đoán dấu learned, as the input method wrote it. Not part of `restore`, nor of its undo.
     pub learned: Option<String>,
     /// Entries of the file this version cannot use.
@@ -95,6 +100,17 @@ fn usable_words<S: AsRef<str>>(raw: &[S], skipped: &mut usize) -> Vec<String> {
     words.into_iter().collect()
 }
 
+/// An app whose settings this version does not know is left out, as it would only follow the others.
+fn usable_apps(all: &[Json], skipped: &mut usize) -> Vec<AppRule> {
+    let part = |a: &Json, name: &str| a.get(name).and_then(Json::scalar).unwrap_or("").replace('\t', " ");
+    let line = |a: &Json| ["exe", "vietnamese", "inputMethod", "charset", "name"].map(|n| part(a, n)).join("\t");
+    let read: Vec<AppRule> = all.iter().filter_map(|a| AppRule::read(&line(a))).filter(|r| !r.is_empty()).collect();
+    let mut usable = apps::rules(&read.iter().map(AppRule::line).collect::<Vec<_>>());
+    usable.truncate(MAX_APP_RULES);
+    *skipped += all.len() - usable.len();
+    usable
+}
+
 /// The macros of a file; damaged when an entry is not one at all.
 pub fn macros(all: &[Json], key: &str, text: &str, skipped: &mut usize) -> std::result::Result<Vec<Pair>, String> {
     let part = |m: &Json, name: &str| m.get(name).and_then(Json::scalar).map(String::from);
@@ -139,6 +155,7 @@ impl Backup {
             && self.macros.is_none()
             && self.words.is_none()
             && self.kept.is_none()
+            && self.apps.is_none()
             && self.learned.is_none()
     }
 
@@ -173,6 +190,7 @@ impl Backup {
             macros: Some(usable_macros(table.iter().take(MAX_ENTRIES).filter_map(pair).collect(), &mut skipped)),
             words: Some(usable_words(&lines(place, Area::Main, "DictionaryWords")?, &mut skipped)),
             kept: Some(keys.intersection(&kept).cloned().collect()),
+            apps: Some(apps::rules(&lines(place, Area::Main, apps::NAME)?)),
             ..Backup::default()
         })
     }
@@ -192,6 +210,19 @@ impl Backup {
             ("words", texts(&self.words)),
             ("keptAbbreviations", texts(&self.kept)),
         ]);
+        if let Some(all) = &self.apps {
+            let value = |v: Option<&str>| v.map_or(Json::Null, text);
+            let app = |r: &AppRule| {
+                map(vec![
+                    ("exe", text(&r.exe)),
+                    ("name", text(&r.name)),
+                    ("vietnamese", value(r.off.then_some("off"))),
+                    ("inputMethod", value(r.method)),
+                    ("charset", value(r.charset)),
+                ])
+            };
+            inside.push(("apps", Json::List(all.iter().map(app).collect())));
+        }
         let meta = map(vec![
             ("app", text("ngosen")),
             ("edition", text("windows")),
@@ -265,6 +296,13 @@ impl Backup {
         if let Some(all) = texts("keptAbbreviations")? {
             take_kept(&all, abbreviations, &mut data);
         }
+        if let Some(all) = list("apps")? {
+            let usable = usable_apps(all, &mut data.skipped);
+            if !all.is_empty() && usable.is_empty() {
+                return Err(DAMAGED.into());
+            }
+            data.apps = Some(usable);
+        }
         match part.get("learned") {
             None => {}
             Some(Json::Text(s)) if s.is_empty() || is_learned(s) => {
@@ -291,6 +329,9 @@ impl Backup {
         }
         if let Some(k) = &self.kept {
             parts.push(format!("{} chữ viết tắt để nguyên", k.len()));
+        }
+        if let Some(a) = self.apps.as_ref().filter(|a| !a.is_empty()) {
+            parts.push(format!("cài đặt riêng của {} ứng dụng", a.len()));
         }
         parts.join(", ")
     }
@@ -430,6 +471,9 @@ fn plan(place: &dyn Place, data: &mut Backup, abbreviations: &[&str]) -> Result<
         } else {
             want_list(Area::Main, "DictionaryWords", words)?;
         }
+    }
+    if let Some(all) = &data.apps {
+        want_list(Area::Main, apps::NAME, &all.iter().map(AppRule::line).collect::<Vec<_>>())?;
     }
     if let Some(kept) = &data.kept {
         let now = place.read_kept()?;
@@ -637,7 +681,29 @@ pub mod tests {
     #[test]
     fn a_file_the_earlier_window_wrote() {
         let sample = include_str!("../samples/windows-1.4.0.json");
-        assert_eq!(read(sample).unwrap().write("1.2.0", "2026-12-20T09:05:07"), file(&mine()));
+        let mut old = read(sample).unwrap();
+        assert!(old.apps.replace(vec![]).is_none(), "a file from before leaves the apps alone");
+        assert_eq!(old.write("1.2.0", "2026-12-20T09:05:07"), file(&mine()));
+    }
+
+    #[test]
+    fn settings_of_single_apps_make_the_trip() {
+        let mut one = mine();
+        let lines = ["a.exe\toff\t\t\tApp \"A\"", "b.exe\t\tVNI\tTCVN3 (ABC)\tB"];
+        one.list(apps::NAME, &lines);
+        let mut to = other();
+        to.list(apps::NAME, &["c.exe\toff\t\t\tC"]);
+        let mut steps = into(&mut to, &file(&one)).unwrap();
+        assert_eq!(to.lines(apps::NAME), lines);
+        assert!(read(&file(&one)).unwrap().summary().ends_with("cài đặt riêng của 2 ứng dụng"));
+        undo(&mut to, &mut steps).unwrap();
+        assert_eq!(to.lines(apps::NAME), ["c.exe\toff\t\t\tC"]);
+        let some = read(&windows(
+            r#""apps":[{"exe":"a.exe","vietnamese":"off"},{"exe":"b.exe","inputMethod":"new"},{"name":"x"}]"#,
+        ))
+        .unwrap();
+        assert_eq!((some.apps.unwrap().len(), some.skipped), (1, 2));
+        assert!(read(&windows(r#""apps":[{"exe":"b.exe"}]"#)).is_err());
     }
 
     #[test]

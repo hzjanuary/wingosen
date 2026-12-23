@@ -43,7 +43,7 @@ Linux; `ui/` places, draws and answers for it.
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   236px: the wordmark, then each page with its icon. It keeps its width in a small window.
 - Pages, as on Linux since 1.20: Gõ chữ (what everyone needs, on one screen), Gõ nhanh (fewer keys), Nâng cao
-  (what few people change), then Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu. A long list opens as a page of its own
+  (what few people change), Theo ứng dụng, then Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu. A long list opens as a page of its own
   with a back button beside its title, while the pane keeps its parent lit: Chữ đã học from Gõ chữ, Chữ của tôi
   from Nâng cao. Opening one puts the focus on the back button; going back puts it on the button that led there.
 - Every setting of `keys.tsv` is on one page, checked by a test, but two that Linux left out of its window too:
@@ -89,6 +89,17 @@ Linux; `ui/` places, draws and answers for it.
   one listed without any. Nothing is written into what was learned, so forgetting all leaves the
   list. A line says when the switch is off while there are words, or that only guessing uses them while "Tự
   khôi phục từ gõ sai" is off.
+- Theo ứng dụng: settings of single apps, on a page of its own rather than under Nâng cao. A form, then the apps that
+  have some. The app is picked from the ones with a window open ("Notepad (notepad.exe)", as two programs may share a
+  name) or by its file. Three boxes: Tiếng Việt (Như chung, Luôn tắt), Kiểu gõ and Bảng mã, each with "Như chung"
+  first, which follows the other pages. Luôn tắt leaves keys as typed and locks the other two; consoles lock Bảng mã, as
+  they always type Unicode. A line under the boxes says why the button is off or what it will do. The button reads Thêm,
+  Thay for an app that has settings already, Lưu while one is changed. The list shows the three values, "Như chung" in
+  the soft colour; a narrow window says them under the name instead. The rules are AppRules, a REG_MULTI_SZ in the main
+  key (`crates/wingosen-typing/src/app_rules.rs`), matched by the program's file name; a WebView2 process counts as the
+  app it belongs to. Windows shows a console window as the program in it, but Ngó Sen runs in conhost.exe, so the list
+  offers "Cửa sổ dòng lệnh". The V menu keeps its marks on the settings for all apps, which it changes, and names the
+  app's own beside them.
 - Gõ nhanh, as on Linux: under the title, in Telex and VNI only, about how many fewer keys the settings take
   (`savings.rs`, the Linux table). First Gõ tắt (below), then "Bớt phím": "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
   BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
@@ -140,7 +151,7 @@ Linux; `ui/` places, draws and answers for it.
   VS Code's whole-line copy without a selection. When nothing is converted a notice in the screen's
   corner says why, drawn by the input method: a taskbar balloon showed nothing on Windows 11.
 - Sao lưu: two cards, each with one button. "Sao lưu…" writes a JSON file with every setting of `keys.tsv`
-  but Log, the macro table, "Chữ của tôi" and the chat abbreviations kept as typed; its line warns that
+  but Log, the settings of single apps, the macro table, "Chữ của tôi" and the chat abbreviations kept as typed; its line warns that
   anyone with the file can read it. A setting never changed is null there, and restoring unsets it, so it goes on
   following the default. When any part cannot be read no file is made: an empty list in its place would
   clear the user's on restoring. "Khôi phục…" applies the picked file at once: what it holds replaces what

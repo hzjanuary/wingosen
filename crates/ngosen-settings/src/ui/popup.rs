@@ -1,15 +1,17 @@
 //! The list a choice opens, and a text field's menu: a window of our own that never takes the focus.
 //! Windows' menu stays light in the dark theme.
 use super::*;
-use crate::words::{choice_icon, choices};
+use crate::words::choice_icon;
 
 /// The choices of `act` in a list of our own: Windows' menu stays light in the dark theme.
 pub fn open_choice(hwnd: HWND, act: Act) {
-    let Some(Some((r, now))) = with(|a| a.hits.iter().find(|h| h.act == act).map(|h| (h.rect, a.state.picked(act.id))))
-    else {
+    let Some(Some((r, now, items))) = with(|a| {
+        let h = a.hits.iter().find(|h| h.act == act)?;
+        Some((h.rect, a.state.picked(act.id), a.state.choices(act.id)))
+    }) else {
         return;
     };
-    let items = choices(act.id).iter().enumerate().map(|(n, s)| (s.to_string(), n as u32, true)).collect();
+    let items = items.into_iter().enumerate().map(|(n, s)| (s, n as u32, true)).collect();
     let mut at = [POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom }];
     unsafe { MapWindowPoints(hwnd, null_mut(), at.as_mut_ptr(), 2) };
     open_popup(

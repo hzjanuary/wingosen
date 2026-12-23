@@ -3,11 +3,19 @@
 
 use crate::machine::{self, Check};
 use crate::update::{self, Version};
-use crate::words::{count, lock_example, method_example};
-use crate::{chat, keys, macros, mine, savings};
+use crate::words::{choices, count, lock_example, method_example};
+use crate::{apps, chat, keys, macros, mine, savings};
 use std::collections::{BTreeMap, BTreeSet};
+use wingosen_typing::AppRule;
 
 pub type Id = &'static str;
+
+/// Places of the pages in `words::PAGES` that more than their own code asks for.
+pub const APPS: usize = 3;
+pub const CONVERT: usize = 4;
+pub const BACKUP: usize = 5;
+pub const CHECK: usize = 6;
+pub const ABOUT: usize = 7;
 
 /// The settings as shown, and what is open.
 #[derive(Default)]
@@ -51,6 +59,10 @@ pub struct State {
     pub kept: Option<BTreeSet<String>>,
     /// Why what was pasted for a word was refused.
     pub refused_paste: Option<&'static str>,
+    /// The saved rules of single apps, the apps open now, and what the form holds.
+    pub rules: Vec<AppRule>,
+    pub apps: Vec<apps::App>,
+    pub form: apps::Form,
 }
 
 /// The switch of the keyboard in use: not a saved setting.
@@ -72,7 +84,45 @@ impl State {
     }
     /// Which of its choices a setting is at.
     pub fn picked(&self, id: &str) -> usize {
-        keys::spec(id).and_then(|s| s.values.iter().position(|v| *v == self.value(id))).unwrap_or(0)
+        match id {
+            apps::APP => self.apps.iter().position(|a| Some(a) == self.form.app.as_ref()).map_or(0, |n| n + 1),
+            apps::VIETNAMESE => self.form.vietnamese,
+            apps::METHOD => self.form.method,
+            apps::CHARSET => self.form.charset,
+            _ => keys::spec(id).and_then(|s| s.values.iter().position(|v| *v == self.value(id))).unwrap_or(0),
+        }
+    }
+    /// A box's items.
+    pub fn choices(&self, id: &str) -> Vec<String> {
+        if id == apps::APP {
+            let open = self.apps.iter().map(apps::App::label);
+            return ["Chọn ứng dụng".to_string()].into_iter().chain(open).collect();
+        }
+        choices(id).iter().map(|s| s.to_string()).collect()
+    }
+    /// The item a box is at.
+    pub fn choice(&self, id: &str) -> String {
+        self.choices(id).into_iter().nth(self.picked(id)).unwrap_or_default()
+    }
+    /// Puts an app in the form: its saved rule, or what was picked for one that had none.
+    pub fn choose_app(&mut self, app: Option<apps::App>) {
+        let rule = |app: Option<&apps::App>| self.rules.iter().find(|r| app.is_some_and(|a| a.exe == r.exe));
+        if let Some(rule) = rule(app.as_ref()) {
+            self.form = apps::Form { app, ..apps::Form::of(rule) };
+        } else if rule(self.form.app.as_ref()).is_some() {
+            self.form = apps::Form { app, ..apps::Form::default() };
+        } else {
+            self.form.app = app;
+        }
+    }
+    /// The form's app stays among the open ones, by the name it has there: it may be closed, or a file
+    /// was picked.
+    pub fn keep_app(&mut self) {
+        let Some(app) = &self.form.app else { return };
+        match self.apps.iter().find(|a| a.exe == app.exe) {
+            Some(open) => self.form.app = Some(open.clone()),
+            None => self.apps.insert(0, app.clone()),
+        }
     }
     pub fn enabled(&self, id: &str) -> bool {
         match id {
@@ -92,6 +142,10 @@ impl State {
             "ShortFinals" | "ShortOnsets" => savings::has_short_typing(self.value("InputMethod")),
             "macro-add" => self.edit().usable,
             "export" => !self.entries("macros").is_empty(),
+            apps::APP | "app-file" => self.form.editing.is_none(),
+            apps::METHOD => !self.form.off(),
+            apps::CHARSET => !self.form.off() && !self.form.console(),
+            "app-save" => self.form.edit(&self.rules).usable,
             _ => true,
         }
     }
@@ -191,6 +245,10 @@ pub enum Block {
     },
     /// Two choices with a button between that swaps them.
     Swap([(Id, &'static str); 2]),
+    /// A box as wide as the page, under its name, with a button beside it.
+    Pick(Id, &'static str, (Id, &'static str)),
+    /// Boxes side by side, each under its name.
+    Boxes([(Id, &'static str); 3]),
     /// Two tall fields side by side, each under its name.
     Pair(Id, Id),
     /// Buttons in a row, the main one named; at the right edge or the left.
@@ -244,9 +302,10 @@ pub fn page(s: &State, page: usize, sub: Option<Id>) -> Vec<Block> {
         (None, 0) => typing(s),
         (None, 1) => quick(s),
         (None, 2) => advanced(s),
-        (None, 3) => convert(s),
-        (None, 4) => backup(),
-        (None, 5) => check(s),
+        (None, APPS) => by_app(s),
+        (None, CONVERT) => convert(s),
+        (None, BACKUP) => backup(),
+        (None, CHECK) => check(s),
         (Some("learned"), _) => learned(s),
         (Some(_), _) => my_words(s),
         _ => about(s),
@@ -270,6 +329,8 @@ fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
             all[..if *cancel { 4 } else { 3 }].to_vec()
         }
         Block::Swap([(from, _), (to, _)]) => vec![*from, "swap", *to],
+        Block::Pick(id, _, (button, _)) => vec![*id, *button],
+        Block::Boxes(all) => all.iter().map(|b| b.0).collect(),
         Block::Pair(a, b) => vec![*a, *b],
         Block::Buttons { all, .. } => all.iter().map(|b| b.0).collect(),
         Block::MacroFind => vec!["macro-find", "import", "export"],
@@ -525,11 +586,34 @@ fn quick(s: &State) -> Vec<Block> {
     all
 }
 
+fn by_app(s: &State) -> Vec<Block> {
+    let edit = s.form.edit(&s.rules);
+    let mut buttons = vec![("app-save", edit.button)];
+    if s.form.editing.is_some() {
+        buttons.push(("app-cancel", "Huỷ"));
+    }
+    vec![
+        note("Đặt riêng cho từng ứng dụng. Ứng dụng không có ở đây dùng cài đặt chung."),
+        Block::Gap(12),
+        Block::Line(edit.title),
+        Block::Pick(apps::APP, "Ứng dụng", ("app-file", "Chọn tệp…")),
+        Block::Boxes([(apps::VIETNAMESE, "Tiếng Việt"), (apps::METHOD, "Kiểu gõ"), (apps::CHARSET, "Bảng mã")]),
+        Block::Note(edit.hint),
+        Block::Buttons { all: buttons, main: Some("app-save"), right: false },
+        Block::Gap(20),
+        if s.rules.is_empty() {
+            note("Chưa có ứng dụng nào có cài đặt riêng.")
+        } else {
+            Block::List("apps")
+        },
+    ]
+}
+
 fn backup() -> Vec<Block> {
     vec![
         row(
             "Sao lưu ra tệp",
-            "Mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên. Ai có tệp cũng đọc được: đừng đưa người khác nếu gõ tắt có địa chỉ hay số tài khoản.",
+            "Mọi cài đặt, cài đặt theo ứng dụng, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên. Ai có tệp cũng đọc được: đừng đưa người khác nếu gõ tắt có địa chỉ hay số tài khoản.",
             "",
             Side::Main("backup-file", "Sao lưu…"),
         )
@@ -759,7 +843,6 @@ fn my_words(s: &State) -> Vec<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::words::choices;
 
     fn defaults() -> State {
         State {
@@ -904,12 +987,12 @@ mod tests {
     #[test]
     fn the_backup_page_waits_for_the_learned_words() {
         let mut s = defaults();
-        assert_eq!(stops(&s, &page(&s, 4, None)), ["backup-file", "with-learned", "restore-file"]);
+        assert_eq!(stops(&s, &page(&s, BACKUP, None)), ["backup-file", "with-learned", "restore-file"]);
         assert!(!s.is_on("with-learned"));
         s.with_learned = true;
         assert!(s.is_on("with-learned"));
         s.busy = true;
-        assert!(stops(&s, &page(&s, 4, None)).is_empty());
+        assert!(stops(&s, &page(&s, BACKUP, None)).is_empty());
     }
 
     #[test]
@@ -917,13 +1000,13 @@ mod tests {
         let mut s = defaults();
         let below = ["save-log", "Log", "copy-info"];
         s.checks = vec![Check { ok: true, ..Check::default() }];
-        assert_eq!(stops(&s, &page(&s, 5, None)), [&["recheck"], &below[..]].concat());
+        assert_eq!(stops(&s, &page(&s, CHECK, None)), [&["recheck"], &below[..]].concat());
         s.checks.push(Check { by_hand: true, removable: vec![machine::PLAIN.into()], ..Check::default() });
         s.checks.push(Check { by_hand: true, addable: true, ..Check::default() });
         let all = [&["recheck", "keyboard-remove", "keyboard-add"], &below[..]].concat();
-        assert_eq!(stops(&s, &page(&s, 5, None)), all);
+        assert_eq!(stops(&s, &page(&s, CHECK, None)), all);
         s.fixing = true;
-        assert_eq!(stops(&s, &page(&s, 5, None)), [&["recheck"], &below[..]].concat());
+        assert_eq!(stops(&s, &page(&s, CHECK, None)), [&["recheck"], &below[..]].concat());
         for (value, on) in [("0", false), ("1", true), ("2", true)] {
             s.values.insert("Log", value);
             assert_eq!(s.is_on("Log"), on);
@@ -935,24 +1018,56 @@ mod tests {
         let mut s = defaults();
         let before =
             ["ConvertFrom", "swap", "ConvertTo", "ConvertCase", "ConvertStripDiacritics", "source", "result", "paste"];
-        assert_eq!(stops(&s, &page(&s, 3, None)), [&before[..], &["clear", "ConvertHotkey"]].concat());
+        assert_eq!(stops(&s, &page(&s, CONVERT, None)), [&before[..], &["clear", "ConvertHotkey"]].concat());
         s.texts.insert("result", "x".into());
-        assert_eq!(stops(&s, &page(&s, 3, None)), [&before[..], &["clear", "copy-result", "ConvertHotkey"]].concat());
+        assert_eq!(
+            stops(&s, &page(&s, CONVERT, None)),
+            [&before[..], &["clear", "copy-result", "ConvertHotkey"]].concat()
+        );
+    }
+
+    #[test]
+    fn the_form_for_one_app() {
+        let mut s = defaults();
+        let page_ = |s: &State| page(s, APPS, None);
+        let app = |exe: &str| apps::App { exe: exe.into(), name: "Một".into() };
+        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app-file", "AppVietnamese", "AppMethod", "AppCharset"]);
+        assert!(texts(&page_(&s)).contains("Chưa có ứng dụng nào"));
+        s.apps = vec![app("a.exe"), app("b.exe")];
+        s.rules = apps::rules(&["b.exe\toff\t\t\tMột".into()]);
+        s.fill("apps", vec![("b.exe".into(), String::new())]);
+        s.choose_app(Some(app("a.exe")));
+        s.form.method = 2;
+        assert_eq!((s.picked("AppPick"), s.choice("AppPick").as_str()), (1, "Một (a.exe)"));
+        assert_eq!(stops(&s, &page_(&s))[4..], ["AppCharset", "app-save", "apps"]);
+        // One with a rule shows it; another after it starts anew.
+        s.choose_app(Some(app("b.exe")));
+        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app-file", "AppVietnamese", "app-save", "apps"]);
+        s.choose_app(Some(app("a.exe")));
+        assert_eq!((s.form.vietnamese, s.form.method), (0, 0));
+        s.form = apps::Form { editing: Some("b.exe".into()), ..apps::Form::of(&s.rules[0]) };
+        assert_eq!(stops(&s, &page_(&s)), ["AppVietnamese", "app-save", "app-cancel", "apps"]);
+        // Closed since: still there to show.
+        s.apps.clear();
+        s.keep_app();
+        assert_eq!(s.choice("AppPick"), "Một (b.exe)");
+        s.form = apps::Form { app: Some(app("conhost.exe")), ..apps::Form::default() };
+        assert!(!s.enabled("AppCharset") && s.enabled("AppMethod"));
     }
 
     #[test]
     fn a_newer_release_is_offered_while_the_check_is_on() {
         let mut s = defaults();
         let rest = ["website", "UpdateCheck", "copy-info", "messenger", "github"];
-        assert_eq!(stops(&s, &page(&s, 6, None)), rest);
+        assert_eq!(stops(&s, &page(&s, ABOUT, None)), rest);
         s.update = Some([1, 5, 0]);
-        assert_eq!(stops(&s, &page(&s, 6, None)), [&["download"], &rest[..]].concat());
+        assert_eq!(stops(&s, &page(&s, ABOUT, None)), [&["download"], &rest[..]].concat());
         s.values.insert("UpdateCheck", "0");
-        assert_eq!(stops(&s, &page(&s, 6, None)), rest);
+        assert_eq!(stops(&s, &page(&s, ABOUT, None)), rest);
         s.values.insert("UpdateCheck", "1");
         s.update_off = true;
-        assert_eq!(stops(&s, &page(&s, 6, None)), ["website", "copy-info", "messenger", "github"]);
-        assert!(help(&page(&s, 6, None), "Báo khi có bản mới").starts_with("Quản trị viên"));
+        assert_eq!(stops(&s, &page(&s, ABOUT, None)), ["website", "copy-info", "messenger", "github"]);
+        assert!(help(&page(&s, ABOUT, None), "Báo khi có bản mới").starts_with("Quản trị viên"));
     }
 
     #[test]
@@ -961,7 +1076,7 @@ mod tests {
         // Everything that can be turned off or folded away is not.
         s.open = ["group-fix", "group-charset", "group-mine", "group-dash", "group-look"].into();
         s.values.extend([("FixTypos", "1"), ("LearnDiacritics", "1"), ("InputMethod", "Telex")]);
-        let shown: Vec<Id> = (0..7).flat_map(|n| stops(&s, &page(&s, n, None))).collect();
+        let shown: Vec<Id> = (0..crate::words::PAGES.len()).flat_map(|n| stops(&s, &page(&s, n, None))).collect();
         for spec in keys::ALL.iter() {
             // The first two are kept for backups and the input method; Linux has no switch for them either.
             let hidden = ["RawWordAfterSlash", "CapitalizeMacros"].contains(&spec.name);

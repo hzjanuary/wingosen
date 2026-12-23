@@ -2,7 +2,7 @@
 //! What screen readers and the test scripts see: UI Automation over the drawn controls.
 //! The text fields are real Windows fields and answer for themselves.
 use super::*;
-use crate::words::{TITLE, button_name, choices, list_name, list_of, question, row_buttons, sub_title};
+use crate::words::{TITLE, button_name, list_name, list_of, question, row_buttons, sub_title};
 use windows::Win32::Foundation::{HWND as Wnd, LPARAM as L, WPARAM as W};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, SAFEARRAY,
@@ -83,7 +83,7 @@ fn children(a: &App, n: Node) -> Vec<Node> {
         Node::Item(Act { kind: Kind::Choice, id, .. })
             if a.popup.as_ref().is_some_and(|p| p.act.is_some_and(|c| c.id == id)) =>
         {
-            (0..choices(id).len() as u32).map(|row| Node::Item(Act { kind: Kind::Option, id, row })).collect()
+            (0..a.state.choices(id).len() as u32).map(|row| Node::Item(Act { kind: Kind::Option, id, row })).collect()
         }
         _ => vec![],
     }
@@ -113,7 +113,9 @@ fn name(a: &App, n: Node) -> String {
             let (k, v) = row_name(a, id, r);
             if v.is_empty() { k } else { format!("{k}, {v}") }
         }
-        Node::Item(x) if x.kind == Kind::Option => choices(x.id)[x.row as usize].into(),
+        Node::Item(x) if x.kind == Kind::Option => {
+            a.state.choices(x.id).into_iter().nth(x.row as usize).unwrap_or_default()
+        }
         Node::Item(x) if x.kind == Kind::Page => PAGES[x.row as usize].into(),
         Node::Item(x) => match list_of(x.id) {
             Some(l) => {
@@ -229,7 +231,7 @@ fn property(n: Node, id: UIA_PROPERTY_ID) -> VARIANT {
         UIA_SizeOfSetPropertyId => match n {
             Node::Row(l, _) => VARIANT::from(rows(a, l) as i32),
             Node::Item(x) if x.kind == Kind::Page => VARIANT::from(PAGES.len() as i32),
-            Node::Item(x) if x.kind == Kind::Option => VARIANT::from(choices(x.id).len() as i32),
+            Node::Item(x) if x.kind == Kind::Option => VARIANT::from(a.state.choices(x.id).len() as i32),
             _ => VARIANT::default(),
         },
         _ => VARIANT::default(),
@@ -603,7 +605,7 @@ impl IValueProvider_Impl for El_Impl {
     }
     fn Value(&self) -> Result<BSTR> {
         let i = self.item()?;
-        Ok(BSTR::from(with(|a| choices(i.id).get(a.state.picked(i.id)).copied().unwrap_or("")).unwrap_or("")))
+        Ok(BSTR::from(with(|a| a.state.choice(i.id)).unwrap_or_default()))
     }
     fn IsReadOnly(&self) -> Result<BOOL> {
         Ok(true.into())
@@ -657,7 +659,7 @@ pub fn picked(h: HWND, of: Act) {
     if !heard() {
         return;
     }
-    let now = with(|a| choices(of.id)[a.state.picked(of.id)]).unwrap_or("");
+    let now = with(|a| a.state.choice(of.id)).unwrap_or_default();
     let me = simple(h, Node::Item(of));
     unsafe {
         let _ = UiaRaiseAutomationPropertyChangedEvent(
@@ -679,7 +681,7 @@ pub fn value_changed(h: HWND, of: Act) {
     if !heard() {
         return;
     }
-    let now = with(|a| choices(of.id)[a.state.picked(of.id)]).unwrap_or("");
+    let now = with(|a| a.state.choice(of.id)).unwrap_or_default();
     let _ = unsafe {
         UiaRaiseAutomationPropertyChangedEvent(
             &simple(h, Node::Item(of)),
