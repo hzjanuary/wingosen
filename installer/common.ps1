@@ -353,8 +353,10 @@ function Test-OurTip([string]$tip) {
 # sits under an English language, the taskbar keeps showing English, and
 # Windows' Ctrl+Shift between the keyboards of one language switches the two.
 function Test-EnglishStyle {
-    @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips } |
-        Where-Object { (Test-OurTip $_) -and $_ -ine $Tip }).Count -gt 0
+    $ours = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips } | Where-Object { Test-OurTip $_ })
+    # Vietnamese counts first, as in the settings window: an entry left
+    # under English beside it switches nothing.
+    $ours.Count -gt 0 -and @($ours | Where-Object { $_ -ieq $Tip }).Count -eq 0
 }
 
 function Add-TipToUser {
@@ -436,8 +438,12 @@ function Remove-TipFromUser {
         } else {
             # An English language is the user's own: it stays, with its
             # own keyboard.
+            # Its own layout where Windows has one (0809), the US one
+            # otherwise (0C09).
             $id = $match[0].Substring(0, 4)
-            $lang.InputMethodTips.Add("${id}:0000$id")
+            $own = "0000$id"
+            if (-not (Test-InputMethodPresent "${id}:$own")) { $own = '00000409' }
+            $lang.InputMethodTips.Add("${id}:$own")
         }
     }
     foreach ($e in $emptied) { [void]$list.Remove($e) }

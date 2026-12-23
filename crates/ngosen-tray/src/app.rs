@@ -1013,7 +1013,8 @@ impl App {
             sys::log(&format!("tray: unlocked into another keyboard, back to Ngo Sen after {} ms: {done:?}", self.unlocked_at.elapsed().as_millis()));
             return;
         }
-        if !state::on_plain_vietnamese(known, hkl) {
+        // Under English the plain Vietnamese entry is not Ngo Sen's neighbour.
+        if self.home != state::LANG_VI || !state::on_plain_vietnamese(known, hkl) {
             self.on_before_plain = on;
         } else if !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
@@ -1262,7 +1263,8 @@ impl App {
         let (tid, pid, hkl, window) = self.field();
         let report = self.report(tid, pid);
         let known = report.map(|r| r.on);
-        if !state::on_plain_vietnamese(known, hkl) {
+        // Under English the plain Vietnamese entry is not Ngo Sen's neighbour.
+        if self.home != state::LANG_VI || !state::on_plain_vietnamese(known, hkl) {
             return;
         }
         self.tried = true;

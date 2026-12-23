@@ -87,14 +87,13 @@ pub fn key(style: Style, language: &str, layout: &str) -> Key {
 /// The two values to write, language then layout, for `key` to switch. The other of the two keeps the
 /// user's value unless it is the same key: then, between languages it moves to the other of the two
 /// keys, as someone with a third language still needs one, and between keyboards it goes off.
-pub fn values(style: Style, key: Key, language: &str, layout: &str) -> (&'static str, &'static str) {
-    let kept = |v: &str| Key::from(v).value();
+pub fn values<'a>(style: Style, key: Key, language: &'a str, layout: &'a str) -> (&'a str, &'a str) {
     let clash = |v: &str| key != Key::None && Key::from(v) == key;
     match style {
-        Style::Windows => (key.value(), if clash(layout) { "3" } else { kept(layout) }),
+        Style::Windows => (key.value(), if clash(layout) { "3" } else { layout }),
         Style::English => {
             let other = if key == Key::CtrlShift { Key::AltShift } else { Key::CtrlShift };
-            (if clash(language) { other.value() } else { kept(language) }, key.value())
+            (if clash(language) { other.value() } else { language }, key.value())
         }
     }
 }
@@ -142,6 +141,9 @@ mod tests {
         assert_eq!(values(Style::English, Key::CtrlShift, "1", "2"), ("1", "2"));
         assert_eq!(values(Style::English, Key::AltShift, "1", "2"), ("2", "1"));
         assert_eq!(values(Style::English, Key::None, "2", "2"), ("2", "3"));
+        // The grave accent, which Windows offers for some languages, stays where the user put it.
+        assert_eq!(values(Style::English, Key::AltShift, "4", "2"), ("4", "1"));
+        assert_eq!(values(Style::Windows, Key::CtrlShift, "1", "4"), ("2", "4"));
     }
 
     #[test]

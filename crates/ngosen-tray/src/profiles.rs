@@ -66,7 +66,10 @@ pub fn activate_other(layout: Option<u32>, home: u16) -> Result<Option<HKL>> {
         if p.dwFlags & TF_IPP_FLAG_ENABLED == 0 || p.clsid == CLSID_NGOSEN || (home == LANG_VI && p.langid == LANG_VI && !same_language(&p)) {
             continue;
         }
-        let rank = |p: &TF_INPUTPROCESSORPROFILE| (wanted(p), same_language(p), p.langid == LANG_EN_US);
+        // Under English, the keyboard beside Ngo Sen: the key that switches
+        // the two only goes round that language.
+        let beside = |p: &TF_INPUTPROCESSORPROFILE| home != LANG_VI && p.langid == home;
+        let rank = |p: &TF_INPUTPROCESSORPROFILE| (wanted(p), same_language(p), beside(p), p.langid == LANG_EN_US);
         if best.as_ref().is_none_or(|b| rank(&p) > rank(b)) {
             best = Some(p);
         }

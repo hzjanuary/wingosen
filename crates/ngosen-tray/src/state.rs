@@ -108,7 +108,7 @@ pub fn shows_on(known: Option<Report>, hkl: u32, listed: bool, home: u16) -> boo
     match known {
         Some(Report { on, own: true }) => on && (hkl & 0xFFFF) as u16 == home,
         Some(Report { on, own: false }) => on,
-        None => listed && hkl == HKL_PLAIN,
+        None => listed && home == LANG_VI && hkl == HKL_PLAIN,
     }
 }
 
@@ -719,6 +719,8 @@ mod tests {
         assert!(!shows_on(None, 0x0409_0409, true, 0x0409));
         // In another language of the list it is off whatever was last reported.
         assert!(!shows_on(own(true), 0x0411_0411, true, 0x0409));
+        // The plain Vietnamese entry is another language's keyboard there.
+        assert!(!shows_on(None, HKL_PLAIN, true, 0x0409));
         // After an unlock the layout cannot say that the field is back on Ngo Sen.
         let mut l = Lock::default();
         l.lock(true);

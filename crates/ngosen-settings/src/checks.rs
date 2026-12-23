@@ -287,9 +287,12 @@ const ADDED_VIETNAMESE: i32 = 3;
 const SWITCH: &str = r"
 $ErrorActionPreference = 'Stop'
 $was = $null
+$added = $false
 try {
     $suffix = '{suffix}'
     $to = '{to}'
+    $saveKey = 'HKCU:\Software\NgoSen\WindowsInputMethods'
+    $restored = $false
     $code = 0
     if ($to -ne 'keep') {
         $was = Get-WinUserLanguageList
@@ -300,7 +303,26 @@ try {
             foreach ($o in $ours) { [void]$lang.InputMethodTips.Remove($o) }
             if ($lang.InputMethodTips.Count -gt 0) { continue }
             $id = $ours[0].Substring(0, 4)
-            if ($id -ieq '042A') { [void]$list.Remove($lang) } else { $lang.InputMethodTips.Add($id + ':0000' + $id) }
+            if ($id -ine '042A') {
+                # Its own layout where Windows has one (0809), the US one otherwise (0C09).
+                $own = '0000' + $id
+                if (-not (Test-Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\' + $own))) { $own = '00000409' }
+                $lang.InputMethodTips.Add($id + ':' + $own)
+                continue
+            }
+            # The Vietnamese keyboards the installer took off come back, as at
+            # an uninstall: without Vietnamese in the list there is nowhere to
+            # put them later. With none saved, the language goes.
+            $back = @((Get-ItemProperty $saveKey -ErrorAction SilentlyContinue).Removed | Where-Object { $_ } | Where-Object {
+                if ($_ -match '^[0-9A-Fa-f]{4}:([0-9A-Fa-f]{8})$') {
+                    Test-Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\' + $Matches[1])
+                } elseif ($_ -match '^([0-9A-Fa-f]{4}):(\{[0-9A-Fa-f-]{36}\})(\{[0-9A-Fa-f-]{36}\})$') {
+                    Test-Path ('HKLM:\SOFTWARE\Microsoft\CTF\TIP\' + $Matches[2] + '\LanguageProfile\0x0000' + $Matches[1] + '\' + $Matches[3])
+                } else { $false }
+            })
+            if ($back.Count -eq 0) { [void]$list.Remove($lang); continue }
+            foreach ($b in $back) { $lang.InputMethodTips.Add($b) }
+            $restored = $true
         }
         if ($to -eq 'en') {
             $id = $null
@@ -315,6 +337,7 @@ try {
                 $id = '0409'
                 if (-not (Test-Path 'HKCU:\Software\NgoSen')) { New-Item 'HKCU:\Software\NgoSen' -Force | Out-Null }
                 Set-ItemProperty 'HKCU:\Software\NgoSen' 'AddedEnglish' 1 -Type DWord
+                $added = $true
             }
             $tip = $id + $suffix
             $en.InputMethodTips.Add($tip)
@@ -344,6 +367,9 @@ try {
             if ($try -eq 3) { throw 'not kept' }
             Set-WinUserLanguageList $list -Force
         }
+        $added = $false
+        # Back in the list now: the uninstaller has nothing left to restore.
+        if ($restored -and (Test-Path $saveKey)) { Remove-Item $saveKey -Recurse -Force }
         $default = [string](Get-ItemProperty 'HKCU:\Control Panel\International\User Profile').InputMethodOverride
         if ($default -ilike ('*' + $suffix) -and $default -ine $tip) { Set-WinDefaultInputMethodOverride -InputTip $tip }
     }
@@ -369,6 +395,8 @@ try {
     exit $code
 } catch {
     try { if ($was) { Set-WinUserLanguageList $was -Force } } catch {}
+    # English that did not get into the list is not ours to remove later.
+    if ($added) { Remove-ItemProperty 'HKCU:\Software\NgoSen' 'AddedEnglish' -ErrorAction SilentlyContinue }
     exit 1
 }";
 
