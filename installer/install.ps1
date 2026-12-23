@@ -72,8 +72,12 @@ function Install-UserPart {
     # Recorded at once: a later step that fails must not hide the sign-in.
     Update-SignInPending
     # Last, so a failed install never leaves the toggle keys half changed.
-    $hotkeys = Get-HotkeyValues
-    try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
+    # Not in the style of UniKey: there Ctrl+Shift stays Windows' switch
+    # between the keyboards of one language.
+    if (-not (Test-EnglishStyle)) {
+        $hotkeys = Get-HotkeyValues
+        try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
+    }
 
     New-SettingsShortcut
     Start-Tray

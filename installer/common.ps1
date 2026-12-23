@@ -1,7 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $Clsid = '{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}'
 $ProfileId = '{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'
-$Tip = "042A:$Clsid$ProfileId"
+$TipSuffix = ":$Clsid$ProfileId"
+$Tip = "042A$TipSuffix"
 $Dest = Join-Path $env:ProgramFiles 'NgoSen'
 # 32-bit apps (WPS Office, older tools) load only a 32-bit DLL, registered in
 # the 32-bit view of the registry by the 32-bit regsvr32.
@@ -342,7 +343,23 @@ function Repair-LoadedLayout {
     }
 }
 
+# Ngo Sen under any language: Vietnamese, or the English one the settings
+# window moved it to.
+function Test-OurTip([string]$tip) {
+    $tip.Length -eq 4 + $TipSuffix.Length -and $tip.EndsWith($TipSuffix, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# The user picked the style of UniKey in the settings window: the keyboard
+# sits under an English language, the taskbar keeps showing English, and
+# Windows' Ctrl+Shift between the keyboards of one language switches the two.
+function Test-EnglishStyle {
+    @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips } |
+        Where-Object { (Test-OurTip $_) -and $_ -ine $Tip }).Count -gt 0
+}
+
 function Add-TipToUser {
+    # An install leaves that style as the user set it up.
+    if (Test-EnglishStyle) { return }
     # Set-WinUserLanguageList is what persists the list on Windows 10/11;
     # InstallLayoutOrTip only changes the running session.
     $list = Get-WinUserLanguageList
@@ -410,11 +427,18 @@ function Remove-TipFromUser {
     $restore = @()
     if ($vi) { $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ }) }
     foreach ($lang in $list) {
-        $match = @($lang.InputMethodTips | Where-Object { $_ -ieq $Tip })
+        $match = @($lang.InputMethodTips | Where-Object { Test-OurTip $_ })
         foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m); $changed = $true }
-        # Only a language that we alone kept in the list goes with it.
-        if ($match.Count -gt 0 -and $lang.InputMethodTips.Count -eq 0 -and
-            -not ($restore.Count -gt 0 -and $lang -eq $vi)) { $emptied += $lang }
+        if ($match.Count -eq 0 -or $lang.InputMethodTips.Count -gt 0) { continue }
+        if ($match[0] -ieq $Tip) {
+            # Only a language that we alone kept in the list goes with it.
+            if (-not ($restore.Count -gt 0 -and $lang -eq $vi)) { $emptied += $lang }
+        } else {
+            # An English language is the user's own: it stays, with its
+            # own keyboard.
+            $id = $match[0].Substring(0, 4)
+            $lang.InputMethodTips.Add("${id}:0000$id")
+        }
     }
     foreach ($e in $emptied) { [void]$list.Remove($e) }
     # English that install added, while it still has only the US keyboard.
@@ -434,7 +458,7 @@ function Remove-TipFromUser {
     if ($changed) { Set-WinUserLanguageList $list -Force }
     $saved = Get-ItemProperty $SavedInputMethodsKey -ErrorAction SilentlyContinue
     # Only a default that is still ours goes back; one the user picked since stays.
-    if ((Get-DefaultInputMethod) -ieq $Tip) {
+    if (Test-OurTip (Get-DefaultInputMethod)) {
         if ($saved -and $saved.PSObject.Properties['Default'] -and $saved.Default -and
             ($restore -icontains $saved.Default)) {
             Set-WinDefaultInputMethodOverride -InputTip $saved.Default
