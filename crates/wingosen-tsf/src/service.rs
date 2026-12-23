@@ -458,6 +458,9 @@ struct Inner {
     imm_checked: HashSet<usize>,
     /// Contexts of games: letters are keys there while one is played.
     games: HashSet<usize>,
+    /// Where letters were last found to be shortcuts (`config::shortcut_app`):
+    /// the mouse presses seen by then and the window with the focus.
+    shortcuts_at: Option<(u32, isize)>,
     composition: Option<ITfComposition>,
     /// Set once the first key after a focus change has been logged.
     key_seen: bool,
@@ -612,6 +615,7 @@ impl TextService {
                 via_window: HashSet::new(),
                 imm_checked: HashSet::new(),
                 games: HashSet::new(),
+                shortcuts_at: None,
                 composition: None,
                 key_seen: false,
                 console_del: false,
@@ -723,6 +727,19 @@ const GUID_EMULATED_DOCUMENT_MGR: GUID = GUID::from_u128(0xa94c5fd2_c471_4031_95
 
 fn is_transitory(ctx: &ITfContext) -> bool {
     unsafe { ctx.GetStatus() }.is_ok_and(|s| s.dwStaticFlags & TS_SS_TRANSITORY != 0)
+}
+
+/// Whether the window may read letters as keys rather than text.
+fn takes_keys() -> bool {
+    imm::plays() || (config::shortcut_app() && imm::no_caret())
+}
+
+/// See `shortcuts_at`; none when clicks cannot be watched.
+fn shortcut_place() -> Option<(u32, isize)> {
+    if !config::shortcut_app() || !clickwatch::start() {
+        return None;
+    }
+    Some((clickwatch::presses(), imm::focus()?.0 as isize))
 }
 
 fn is_imm_emulated(ctx: &ITfContext) -> bool {
@@ -1226,26 +1243,67 @@ impl TextService_Impl {
     /// A game that leaves the input method on gets no key that is composed, so
     /// W A S D would not move. It looks like an app that draws its own text
     /// until Windows shows the first letter in a box. With the pointer back,
-    /// for a chat or a menu, letters are composed again.
+    /// for a chat or a menu, letters are composed again. Photo and video
+    /// editors take letters as shortcuts with the pointer shown.
     fn plan_game(&self, ctx: &ITfContext, vk: usize) -> Option<Plan> {
-        let (known, composing, keys) = {
-            let inner = self.inner.borrow();
-            let keys = inner.comp_keys.as_ref();
-            let keys = keys.is_some_and(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric()));
-            (inner.games.contains(&ctx_id(ctx)), inner.composition.is_some(), keys)
-        };
-        if !(known || composing) || self.console_on() || !imm::plays() || !is_imm_emulated(ctx) {
+        let (known, composing) = (self.known_game(ctx), self.inner.borrow().composition.is_some());
+        if !(known || composing) || self.console_on() || !takes_keys() || !is_imm_emulated(ctx) {
             return None;
         }
         if !composing {
             return Some(Plan::Pass);
         }
-        let sendable = keys && !modifier_down() && !is_toggle_or_shift(vk) && vk != VK_PACKET.0 as usize;
+        let sendable = self.composed_from_keys() && !modifier_down() && !is_toggle_or_shift(vk) && vk != VK_PACKET.0 as usize;
         (sendable && (known || imm::composition_box_shown())).then_some(Plan::Game)
     }
 
-    fn type_in_game(&self, ctx: &ITfContext, vk: WPARAM, info: LPARAM) -> bool {
+    /// Whether letters are known to be keys here. In an editor only until a
+    /// click or another window: its type tool then takes text in the same
+    /// context.
+    fn known_game(&self, ctx: &ITfContext) -> bool {
+        let inner = self.inner.borrow();
+        inner.games.contains(&ctx_id(ctx))
+            && (!config::shortcut_app() || (inner.shortcuts_at.is_some() && inner.shortcuts_at == shortcut_place()))
+    }
+
+    /// Whether the open composition holds only letters and digits, which can
+    /// be sent again as keys.
+    fn composed_from_keys(&self) -> bool {
+        let inner = self.inner.borrow();
+        inner.composition.is_some()
+            && inner.comp_keys.as_ref().is_some_and(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric()))
+    }
+
+    /// Whether the key let go was a shortcut of a photo or video editor:
+    /// there may be no next key to find that out at, as there is in a game.
+    /// Let go before the box shows, it is looked at again a moment later.
+    fn shortcut_let_go(&self, ctx: &ITfContext, vk: usize) -> bool {
+        if letter_for(vk).is_none() || !self.may_be_shortcut(ctx) {
+            return false;
+        }
+        let shown = imm::composition_box_shown();
+        if !shown {
+            look_again(self.to_object(), ctx);
+        }
+        shown
+    }
+
+    /// Whether the open composition may be shortcuts of an editor, if Windows
+    /// shows it in a box of its own.
+    fn may_be_shortcut(&self, ctx: &ITfContext) -> bool {
+        config::shortcut_app()
+            && self.composed_from_keys()
+            && !modifier_down()
+            && !self.console_on()
+            && takes_keys()
+            && is_imm_emulated(ctx)
+    }
+
+    /// Sends the letters composed so far as keys, then the key pressed now,
+    /// if any.
+    fn type_in_game(&self, ctx: &ITfContext, last: Option<(WPARAM, LPARAM)>) -> bool {
         let window = imm::focus();
+        self.inner.borrow_mut().shortcuts_at = shortcut_place();
         if self.inner.borrow_mut().games.insert(ctx_id(ctx)) {
             config::log("a game: letters go to it as keys");
         }
@@ -1261,7 +1319,7 @@ impl TextService_Impl {
             Ok(())
         });
         // Ending the composition may let another window take the focus.
-        ended && window.is_some() && imm::focus() == window && imm::send_game_keys(&keys, vk, info)
+        ended && window.is_some() && imm::focus() == window && imm::send_game_keys(&keys, last)
     }
 
     /// Follows the key for auto capitals; true when it is a letter to type
@@ -2226,7 +2284,7 @@ impl TextService_Impl {
     /// a game or a page that turned the keyboard off reads the key itself,
     /// unlike a password field, which turns it off too.
     fn replaced_key(&self, ctx: &ITfContext, vk: usize) -> Option<char> {
-        if modifier_down() || (self.inner.borrow().games.contains(&ctx_id(ctx)) && imm::plays()) {
+        if modifier_down() || (self.known_game(ctx) && takes_keys()) {
             return None;
         }
         let c = replaced_char(vk)?;
@@ -5680,6 +5738,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             self.remove_button(true);
             self.attach_edit_sink(None);
             repost::close();
+            stop_looking();
             clickwatch::on_press(None);
             clickwatch::stop();
             crate::convert_key::cancel();
@@ -5946,7 +6005,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     }
                     self.queue_keys(0, &c.to_string())
                 }
-                Plan::Game => self.type_in_game(ctx, wparam, lparam),
+                Plan::Game => self.type_in_game(ctx, Some((wparam, lparam))),
                 Plan::Cell(letter) => self.end_in_cell(ctx, letter, wparam, lparam),
                 // A digit the old Windows layout would turn into a letter is
                 // left to `type_replaced`.
@@ -6115,7 +6174,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }
             self.tap_up(pic.as_ref(), w.0);
-            Ok(false.into())
+            Ok(pic.as_ref().is_some_and(|ctx| self.shortcut_let_go(ctx, w.0)).into())
         })
     }
 
@@ -6125,7 +6184,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }
             self.tap_up(pic.as_ref(), w.0);
-            Ok(false.into())
+            Ok(match pic.as_ref() {
+                Some(ctx) if self.shortcut_let_go(ctx, w.0) => self.type_in_game(ctx, None),
+                _ => false,
+            }
+            .into())
         })
     }
 
@@ -6255,6 +6318,39 @@ fn forget_switch_held() {
     {
         let _ = unsafe { KillTimer(None, timer) };
     }
+}
+
+/// How long Windows may take to show its box after a very short key press.
+const BOX_MS: u32 = 50;
+
+thread_local! {
+    /// A shortcut let go before the box showed: the timer, and where to look.
+    static LOOK_AGAIN: RefCell<Option<(usize, windows_core::ComObject<TextService>, ITfContext)>> = const { RefCell::new(None) };
+}
+
+fn look_again(service: windows_core::ComObject<TextService>, ctx: &ITfContext) {
+    unsafe extern "system" fn look(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
+        let _ = guard("shortcut check", || {
+            if let Some((service, ctx)) = stop_looking()
+                && service.may_be_shortcut(&ctx)
+                && imm::composition_box_shown()
+            {
+                service.type_in_game(&ctx, None);
+            }
+            Ok(())
+        });
+    }
+    stop_looking();
+    let timer = unsafe { SetTimer(None, 0, BOX_MS, Some(look)) };
+    if timer != 0 {
+        LOOK_AGAIN.set(Some((timer, service, ctx.clone())));
+    }
+}
+
+fn stop_looking() -> Option<(windows_core::ComObject<TextService>, ITfContext)> {
+    let (timer, service, ctx) = LOOK_AGAIN.take()?;
+    let _ = unsafe { KillTimer(None, timer) };
+    Some((service, ctx))
 }
 
 /// The key's physical state: the key sink sees no release of a key pressed

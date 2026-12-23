@@ -264,6 +264,24 @@ pub fn listed_sent_keys() -> bool {
     listed(&w!("SentKeysProcs"), SENT_KEYS_PROCS)
 }
 
+/// Photo and video editors whose shortcuts are plain letters: a letter that
+/// Windows shows in a box of its own there was pressed as a shortcut.
+const SHORTCUT_APPS: [&str; 7] = [
+    "lightroom.exe",
+    "photoshop.exe",
+    "illustrator.exe",
+    "indesign.exe",
+    "adobe premiere pro.exe",
+    "afterfx.exe",
+    "resolve.exe",
+];
+
+/// Whether this process is one of them. Asked at each key, read once.
+pub fn shortcut_app() -> bool {
+    static SHORTCUTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SHORTCUTS.get_or_init(|| SHORTCUT_APPS.iter().any(|name| runs_as(name)))
+}
+
 /// The classic console window is conhost.exe itself, and the input method
 /// runs in it; Windows Terminal and other terminals run it in their own
 /// process.
