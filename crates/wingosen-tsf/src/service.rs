@@ -4079,7 +4079,12 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         let id = ctx_id(ctx);
         let in_place = matches!(plan, Plan::Pass | Plan::Letter(_)) && letter_for(vk).is_some();
-        let watched = in_place && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id);
+        // A browser empties its own address bar on a new tab or a tab switch,
+        // and one context serves every tab: taken for a field that hides its
+        // text, the bar would underline each word until the browser restarts.
+        // In Auto mode only the browser's own fields get here; pages compose.
+        let browser_field = config::browser_process() && imm::focus().is_some_and(imm::is_chromium);
+        let watched = in_place && !browser_field && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id);
         let same_word = matches!(inner.watch_letter, Some((w, _)) if w == id) || inner.vanished_word == Some(id);
         if !watched {
             inner.watch_raw.clear();
