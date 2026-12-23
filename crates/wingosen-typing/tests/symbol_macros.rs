@@ -91,3 +91,18 @@ fn a_run_shows_as_the_field_shows_it() {
     assert!(forms("VNI", "1a2-").contains(&"1à-".to_string()));
     set_settings(TypingSettings::default());
 }
+
+#[test]
+fn a_run_shown_never_holds_a_macros_text() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_macros(true, true, ["id\tuserid", "id.\tX", "id.id.\tY"].map(String::from).to_vec());
+    // After `user`, `id.` shows `userid.`: taken for the run, it would be
+    // replaced with the `user` before it.
+    for method in ["Telex", "VNI"] {
+        set_settings(TypingSettings { input_method: method.into(), ..TypingSettings::default() });
+        for run in ["id.", "id.id."] {
+            assert!(symbol_run_forms(run).iter().all(|f| f == run), "{method} {run}");
+        }
+    }
+    set_settings(TypingSettings::default());
+}

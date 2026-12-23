@@ -124,7 +124,7 @@ pub fn candidates(run: &str) -> impl Iterator<Item = &str> {
 /// symbols and digits, so `aa1` shows as `â1` in Telex and `a1` as `á` in VNI.
 /// Edits in place, a composition and an app that shows the plain keys differ
 /// (VNI `1a2`), so each has its form. Typed again into words of their own,
-/// which learn nothing.
+/// which learn nothing and expand no macro: its text would not be the run.
 pub fn shown_forms(run: &str) -> Vec<String> {
     let mut forms = vec![shown_in_place(run), shown_composed(run), run.to_string()];
     forms.dedup();
@@ -139,6 +139,8 @@ fn shown_in_place(run: &str) -> String {
     let mut word = Word::new();
     let mut doc = String::new();
     for c in run.chars() {
+        // Words joined to others expand no macro.
+        word.set_joined(true);
         word.sync(trailing_word(&doc).unwrap_or(""));
         let changes = if builds_words(&mut word, c) {
             word.would_change(c)
@@ -162,6 +164,8 @@ fn shown_composed(run: &str) -> String {
     let mut word = Word::new();
     let mut done = String::new();
     for c in run.chars() {
+        // Words joined to others expand no macro.
+        word.set_joined(true);
         if builds_words(&mut word, c) {
             let before = word.shown().to_owned();
             word.type_key(c, &before);
