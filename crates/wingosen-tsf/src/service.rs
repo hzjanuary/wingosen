@@ -1460,8 +1460,9 @@ impl TextService_Impl {
         }
         let (lead, text) = wingosen_typing::symbol_candidates(&run)
             .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
-        // A longer key may still be coming (`h2o.vn`).
-        if let Some(c) = punctuation
+        // A longer key may still be coming (`h2o.vn`). Not with a bracket
+        // stepped over, which the run does not take.
+        if let RunKey::Typed(c) = key
             && wingosen_typing::symbol_candidates(&run).any(|k| wingosen_typing::symbol_key_starts(&format!("{k}{c}")))
         {
             return None;
