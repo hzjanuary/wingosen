@@ -187,13 +187,13 @@ pub fn browser_process() -> bool {
     *BROWSER.get_or_init(|| listed(&w!("BrowserProcs"), BROWSER_PROCS))
 }
 
-/// Word, PowerPoint or Excel, whatever the lists say: rewriting committed
-/// text there needs the clipboard kept around it.
-pub fn office_app() -> bool {
+/// Excel, whatever the lists say: its cell editor takes rewrites only through
+/// the paths made for it.
+pub fn excel() -> bool {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
-        .is_some_and(|exe| matches!(exe.as_str(), "winword.exe" | "powerpnt.exe" | "excel.exe"))
+        .is_some_and(|exe| exe == "excel.exe")
 }
 
 pub fn listed_as_keys() -> bool {

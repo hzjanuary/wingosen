@@ -1443,14 +1443,13 @@ impl TextService_Impl {
         }
         let composed = !is_imm_emulated(ctx) && self.uses_composition(ctx);
         // In place, a composition is not open; a composition route ends the
-        // one holding the run's last letters (`h` of `g.h`). Word rewrites
-        // committed text through the clipboard, and a web terminal reads
-        // keys: both keep the keys as typed.
+        // one holding the run's last letters (`h` of `g.h`). Word may copy
+        // while its text is rewritten: not where the clipboard was found too
+        // big to keep. A web terminal reads keys, which stay as typed.
         if (!composed && self.inner.borrow().composition.is_some())
-            || (composed && (self.rewrites_committed(ctx) || self.web_terminal_here()))
-            // Office's fields (Excel's cell editor among them) take rewrites
-            // only through the paths made for them.
-            || config::office_app()
+            || (composed && self.web_terminal_here())
+            || (self.rewrites_committed(ctx) && !crate::convert_key::clipboard_keepable())
+            || config::excel()
         {
             return None;
         }
@@ -1632,13 +1631,33 @@ impl TextService_Impl {
                 Ok(())
             });
         }
+        // Word keeps the style of the letters only in an edit of the text
+        // itself, the clipboard kept around it (as in `take_back_in_composition`).
+        let styled = self.rewrites_committed(ctx);
+        let kept = if styled {
+            crate::convert_key::settle_kept();
+            match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
+                Some(Ok(kept)) => Some(kept),
+                _ => {
+                    config::log("symbol macro: clipboard cannot be kept, left to the app");
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
         self.edit(ctx, true, move |ec| {
             if symbol_at_caret(&ctx2, ec, &edit.run)?.is_none() {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return Ok(());
             }
             let sink: ITfCompositionSink = this.to_interface();
-            match rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to) {
+            let written = if styled {
+                crate::in_place::rewrite_before(&ctx2, ec, &edit.key, &to)
+            } else {
+                rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to)
+            };
+            match written {
                 Ok(Some(true)) => done2.set(true),
                 Ok(Some(false)) => {
                     // The key still there: the app took nothing, and the
@@ -1655,6 +1674,9 @@ impl TextService_Impl {
             }
             Ok(())
         });
+        if let Some(kept) = kept {
+            if done.get() { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
+        }
         if done.get() {
             self.symbol_written(end);
         }
