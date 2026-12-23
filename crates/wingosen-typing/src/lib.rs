@@ -18,6 +18,7 @@ mod profile;
 mod capital;
 mod quick;
 mod retone;
+mod sent;
 mod shorthand;
 mod slash;
 mod symbol_run;
@@ -39,14 +40,15 @@ pub use lists::{
     set_dictionary_words_from,
 };
 pub use macros::{
-    KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz, symbol_key,
+    KEY_SYMBOLS, MAX_ENTRIES, MAX_TEXT_CHARS, VIETNAMESE_LETTERS, capitalize_macros, macros_on, parse_table, set_macros, split_multi_sz, symbol_key, symbol_key_starts,
     symbol_keys_on, symbol_text, valid_abbreviation, valid_text,
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use capital::{CapitalKey, CapitalOptions, Capitalizer, capital_options, start_of_line};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
 pub use retone::{AfterCaret, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_in_word, shortcut_edits};
-pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over};
+pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, with_capital};
+pub use sent::SentKeys;
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
 pub use slash::{SlashRun, raw_after_slash_on, run_in, set_raw_after_slash, starts_with_slash};
 pub use overwrite::{Overwrite, OverwriteKey};
@@ -243,6 +245,8 @@ pub struct Word {
     private: bool,
     /// Whether macros expand at Enter, see `set_line_macros`.
     line_macros: bool,
+    /// Whether macros expand in this field, see `set_macros_here`.
+    macros_here: bool,
     /// Set while Enter ends the word: macros stay off where `line_macros`
     /// is not set.
     ending_line: bool,
@@ -386,6 +390,7 @@ impl Word {
             drop_tail: false,
             gives_back: false,
             line_macros: true,
+            macros_here: true,
             ending_line: false,
             chat: false,
             private: false,
@@ -459,7 +464,7 @@ impl Word {
         // start the engine committed at a non-letter ("file[") is a boundary.
         let whole = !self.committed.chars().next_back().is_some_and(is_word_char)
             && !self.lead.chars().next().is_some_and(joins_word);
-        let line = self.line_macros || !self.ending_line;
+        let line = self.macros_here && (self.line_macros || !self.ending_line);
         let legacy = self.legacy();
         // A word end armed before a switch to a legacy charset must not
         // carry chat abbreviations into the new engine.
@@ -988,6 +993,12 @@ impl Word {
         self.line_macros = on;
     }
 
+    /// Whether macros and chat abbreviations expand in this field: not where
+    /// an abbreviation is itself written.
+    pub fn set_macros_here(&mut self, on: bool) {
+        self.macros_here = on;
+    }
+
     /// The start of the word the engine no longer holds (`committed`): the
     /// rest is the part a composition shows.
     pub fn committed(&self) -> &str {
@@ -1338,6 +1349,15 @@ impl Word {
     /// next tap of the lock key no longer swaps the word.
     pub fn forget_lock(&mut self) {
         self.locked = None;
+    }
+
+    /// The keys behind `shown`, the word as the field has it, when the engine
+    /// made something else of them ("ư" from `w`). None where the keys are
+    /// not known.
+    pub fn keys_behind(&mut self, shown: &str) -> Option<String> {
+        self.sync(shown);
+        let (start, keys, composed, preedit) = self.typed_forms()?;
+        (preedit == composed).then(|| format!("{start}{keys}"))
     }
 
     fn swap_locked(&mut self) -> Option<(usize, String)> {
@@ -1831,12 +1851,45 @@ impl Word {
     }
 }
 
+/// A window as `is_command_box` needs it. The class is in lower case.
+#[derive(Debug, Clone, Default)]
+pub struct WindowInfo {
+    pub class: String,
+    pub title: String,
+    pub style: u32,
+}
+
+/// Whether the focused window is where AutoCAD takes commands, from that
+/// window and the ones around it, innermost first. AutoCAD 2027 has three:
+/// the box at the cursor, the floating command bar and the docked one. Its
+/// palettes and dialogs take names, which may be Vietnamese.
+pub fn is_command_box(chain: &[WindowInfo]) -> bool {
+    const WS_POPUP: u32 = 0x8000_0000;
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    let Some((focused, around)) = chain.split_first() else { return false };
+    if around.iter().any(|w| w.title == "CAcDynInputWndControl" || w.title == "CLI Palette") {
+        return true;
+    }
+    // The floating bar has no name of its own. Palettes sit in a named frame,
+    // dialogs have a title bar.
+    focused.class.starts_with("hwndwrapper[")
+        && focused.title.is_empty()
+        && focused.style & WS_POPUP != 0
+        && focused.style & WS_CAPTION != WS_CAPTION
+        && around.first().is_some_and(|w| w.class.starts_with("afxmdiframe"))
+}
+
 /// Text typed into a console since its caret last moved in a way the input
 /// method cannot follow. Consoles hand text to the shell and drop it from
 /// the TSF context, so this is the only record of the word before the caret.
 #[derive(Default)]
 pub struct ConsoleTail {
     text: String,
+    /// `text` starts where Enter left the caret, so nothing is before it.
+    line_start: bool,
+    /// A completion list may be open: Enter then picks from it and stays on
+    /// the line.
+    completing: bool,
 }
 
 impl ConsoleTail {
@@ -1848,23 +1901,62 @@ impl ConsoleTail {
         trailing_word(&self.text).unwrap_or("")
     }
 
-    /// The console typed `c` itself. A character that is not a letter only
-    /// matters as a word boundary.
+    /// Whether the text ends with `run`, known to begin a word: a space or
+    /// the start of the line is before it.
+    pub fn ends_with_word(&self, run: &str) -> bool {
+        !run.is_empty()
+            && self.text.strip_suffix(run).is_some_and(|before| before.chars().next_back().map_or(self.line_start, char::is_whitespace))
+    }
+
+    /// The console typed `c` itself.
     pub fn push(&mut self, c: char) {
+        // A space takes the pick and closes the list.
+        self.completing &= c != ' ';
         self.text.push(c);
         let extra = self.text.chars().count().saturating_sub(Self::MAX_CHARS);
         if extra > 0 {
             let cut = self.text.char_indices().nth(extra).map_or(self.text.len(), |(i, _)| i);
             self.text.drain(..cut);
+            self.line_start = false;
         }
     }
 
     pub fn back(&mut self) {
-        self.text.pop();
+        // Joined to the line before, or what a program put there.
+        self.line_start &= self.text.pop().is_some();
     }
 
     pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// An arrow or the like went to the console, maybe to an open list.
+    pub fn moved(&mut self) {
         self.text.clear();
+        self.line_start = false;
+    }
+
+    /// Tab or Ctrl+Space went to the console: it may open a list
+    /// (PowerShell).
+    pub fn complete(&mut self) {
+        self.reset();
+        self.completing = true;
+    }
+
+    /// Enter went to the console.
+    pub fn new_line(&mut self) {
+        self.text.clear();
+        self.line_start = !std::mem::take(&mut self.completing);
+    }
+
+    /// `old`, just before the caret, was rewritten to `new`.
+    pub fn replace_end(&mut self, old: &str, new: &str) {
+        if let Some(keep) = self.text.strip_suffix(old).map(str::len) {
+            self.text.truncate(keep);
+        } else {
+            self.reset();
+        }
+        new.chars().for_each(|c| self.push(c));
     }
 
     /// The word before the caret was rewritten to `new`.
@@ -2413,6 +2505,56 @@ mod tests {
         assert!(got.starts_with("viê"), "left {doc:?}, got {got:?}, fresh {want:?}");
     }
 
+    fn windows(chain: &[(&str, &str, u32)]) -> Vec<WindowInfo> {
+        let info = |&(class, title, style): &(&str, &str, u32)| WindowInfo { class: class.into(), title: title.into(), style };
+        chain.iter().map(info).collect()
+    }
+
+    /// Read from AutoCAD 2027.
+    #[test]
+    fn autocad_command_boxes_are_told_from_its_other_boxes() {
+        let frame = ("afxmdiframe140u", "Autodesk AutoCAD 2027 - [Drawing1.dwg]", 0x16cf0000);
+        let wrapper = "hwndwrapper[defaultdomain;;3510c";
+        let at_cursor = [("edit", "", 0x50000084), ("afx:00007ff622b00000:803:0000000", "CAcDynInputWndControl", 0x94000000), frame];
+        let floating = [(wrapper, "", 0x96000000), frame];
+        let docked = [
+            (wrapper, "", 0x52000000),
+            ("afxwnd140u", "CLI Palette", 0x50000000),
+            ("afxwnd140u", "CLI PaletteSet", 0x5600f100),
+            ("afxcontrolbar140u", "CLI PaletteSet", 0x56008000),
+            frame,
+        ];
+        for chain in [&at_cursor[..], &floating, &docked] {
+            assert!(is_command_box(&windows(chain)), "{chain:?}");
+        }
+        let canvas = [("afx:00007ff622b00000:28:00000000", "", 0x56000000), ("afx:00007ff622b00000:b:000000000", "Drawing1.dwg", 0x57c7c000), ("mdiclient", "", 0x56000001), frame];
+        let one_line_text = [("afx:00007ff622b00000:8:000000000", "", 0x94000000), frame];
+        let layer_search = [("edit", "", 0x50000080), ("windowsforms10.edit.app.0.3365a", "", 0x560100c0), ("afxwnd140u", "Layer Palette", 0x50000000), ("afxcontrolbar140u", "Layer", 0x54002000), frame];
+        let help_search = [(wrapper, "InfoCenterHwndSource", 0xd2000000), frame];
+        let dialog = [(wrapper, "", 0x96c80000), frame];
+        let dialog_edit = [("edit", "", 0x50010080), ("#32770", "Rename", 0x96c80000), frame];
+        for chain in [&canvas[..], &one_line_text, &layer_search, &help_search, &dialog, &dialog_edit, &[]] {
+            assert!(!is_command_box(&windows(chain)), "{chain:?}");
+        }
+    }
+
+    #[test]
+    fn keys_behind_a_word_with_marks() {
+        let behind = |keys: &str| {
+            let mut w = Word::new();
+            let mut doc = String::new();
+            for c in keys.chars() {
+                doc = w.type_key(c, &doc).to_string();
+            }
+            (w.keys_behind(&doc), doc)
+        };
+        assert_eq!(behind("aa"), (Some("aa".into()), "â".into()));
+        assert_eq!(behind("os"), (Some("os".into()), "ó".into()));
+        assert_eq!(behind("tr"), (None, "tr".into()));
+        // A word this input method did not type has no keys to give back.
+        assert_eq!(Word::new().keys_behind("ó"), None);
+    }
+
     /// Types `keys` (`<` for Backspace) as the host does, syncing after each.
     fn type_with_backspaces(keys: &str) -> String {
         let mut w = Word::new();
@@ -2428,6 +2570,33 @@ mod tests {
             w.sync(&doc);
         }
         w.end_word(' ')
+    }
+
+    /// Like an app that passes Backspace by: the word meets the text again at the next key only.
+    fn type_unseen_backspaces(keys: &str) -> String {
+        let mut w = Word::new();
+        let mut doc = String::new();
+        for c in keys.chars() {
+            if c == '<' {
+                doc.pop();
+                continue;
+            }
+            w.sync(&doc);
+            if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+        }
+        doc
+    }
+
+    #[test]
+    fn a_tone_undone_in_a_shortened_word_keeps_the_horn() {
+        assert_eq!(type_unseen_backspaces("tuwowngf<<ngf"), "tươngf");
+        assert_eq!(type_unseen_backspaces("TRUWOWNGF<<NGF"), "TRƯƠNGF");
+        assert_eq!(type_unseen_backspaces("tieengs<<ngs"), "tiêngs");
+        assert_eq!(type_unseen_backspaces("tuwowngf<<ng"), "tường");
     }
 
     #[test]
@@ -2945,6 +3114,54 @@ mod tests {
         assert_eq!(trailing_word("a.b"), Some("b"));
         assert_eq!(trailing_word(&"a".repeat(33)), None);
         assert_eq!(trailing_word(&"a".repeat(32)), Some("a".repeat(32).as_str()));
+    }
+
+    #[test]
+    fn console_tail_knows_a_word_start_only_from_the_keys() {
+        let mut t = ConsoleTail::default();
+        let push = |t: &mut ConsoleTail, s: &str| s.chars().for_each(|c| t.push(c));
+        // The caret may be inside a word: a new window, an arrow, Tab.
+        push(&mut t, "h2o");
+        assert!(!t.ends_with_word("h2o"));
+        push(&mut t, " h2o");
+        assert!(t.ends_with_word("h2o"));
+        assert!(!t.ends_with_word("2o"));
+        t.replace_end("h2o", "Nước ");
+        push(&mut t, "xh2o");
+        assert!(!t.ends_with_word("h2o"));
+        t.new_line();
+        push(&mut t, "h2o");
+        assert!(t.ends_with_word("h2o"));
+        // Enter may only pick from a completion list; the next one runs.
+        t.complete();
+        t.moved();
+        t.new_line();
+        push(&mut t, "h2o");
+        assert!(!t.ends_with_word("h2o"));
+        t.complete();
+        push(&mut t, "a ");
+        t.new_line();
+        push(&mut t, "h2o");
+        assert!(t.ends_with_word("h2o"));
+        // Not after a click or another window.
+        t.complete();
+        t.reset();
+        t.new_line();
+        push(&mut t, "h2o");
+        assert!(t.ends_with_word("h2o"));
+        t.new_line();
+        push(&mut t, "h2o");
+        assert!(t.ends_with_word("h2o"));
+        // Backspace past the start of the line.
+        (0..4).for_each(|_| t.back());
+        push(&mut t, "h2o");
+        assert!(!t.ends_with_word("h2o"));
+        // The start is no longer kept.
+        t.new_line();
+        push(&mut t, &"a".repeat(ConsoleTail::MAX_CHARS));
+        push(&mut t, "1");
+        let all = t.text.clone();
+        assert!(!t.ends_with_word(&all));
     }
 
     #[test]

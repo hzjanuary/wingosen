@@ -5,14 +5,16 @@
 
 use std::mem::size_of;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RIGHT, VK_SHIFT,
+    GetAsyncKeyState, GetFocus, GetKeyState, KEYEVENTF_EXTENDEDKEY, MAPVK_VK_TO_VSC, MapVirtualKeyW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_CAPITAL, VK_LEFT, VK_PACKET, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
 };
-use windows::core::{PCWSTR, w};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::core::{BOOL, PCWSTR, w};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GW_OWNER, GetMessageExtraInfo, GetPropW, GetWindow, IsWindowUnicode,
+    CURSOR_SHOWING, CURSOR_SUPPRESSED, CURSORINFO, EnumChildWindows, EnumThreadWindows, GA_ROOT, GUITHREADINFO, GetAncestor, GetParent, GetWindowRect, GetCursorInfo, GetGUIThreadInfo, InternalGetWindowText,
+    IsWindowVisible, GW_OWNER, GetMessageExtraInfo, GetPropW, GetWindow, IsWindowUnicode,
     GWL_STYLE, GetClassNameW, GetWindowLongW, PostMessageW, SendMessageW, WM_CHAR, WM_CLEAR, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN,
     WM_KEYUP,
 };
@@ -93,6 +95,49 @@ pub fn focus() -> Option<HWND> {
     (!hwnd.is_invalid()).then_some(hwnd)
 }
 
+/// Whether this thread's app has hidden the mouse pointer and has no text
+/// caret, as a game being played.
+pub fn plays() -> bool {
+    pointer_hidden() && no_caret()
+}
+
+fn pointer_hidden() -> bool {
+    let mut pointer = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+    if unsafe { GetCursorInfo(&mut pointer) }.is_err()
+        // Hidden while a finger or a pen is used, by Windows.
+        || pointer.flags == CURSOR_SUPPRESSED
+        || (pointer.flags == CURSOR_SHOWING && !pointer.hCursor.is_invalid())
+    {
+        return false;
+    }
+    true
+}
+
+/// Whether this thread's app shows no text caret of Windows'.
+pub fn no_caret() -> bool {
+    let mut thread = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut thread) }.is_ok() && thread.hwndCaret.is_invalid()
+}
+
+/// Whether Windows shows the composition in a box of its own, as it does for
+/// a window that draws none itself.
+pub fn composition_box_shown() -> bool {
+    unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> BOOL {
+        let mut class = [0u16; 32];
+        let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..n]);
+        let shown = matches!(class.as_str(), "CiceroUIWndFrame" | "MSCTFIME Composition")
+            && unsafe { IsWindowVisible(hwnd) }.as_bool();
+        if shown {
+            unsafe { *(found.0 as *mut bool) = true };
+        }
+        (!shown).into()
+    }
+    let mut found = false;
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(look), LPARAM(&raw mut found as isize)) };
+    found
+}
+
 /// Whether the window belongs to Java (AWT and Swing: SunAwtFrame and kin).
 pub fn is_java(hwnd: HWND) -> bool {
     let mut class = [0u16; 16];
@@ -107,6 +152,34 @@ pub fn is_chromium(hwnd: HWND) -> bool {
     let mut class = [0u16; 32];
     let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
     String::from_utf16_lossy(&class[..n]).starts_with("Chrome_")
+}
+
+/// Whether a screen point is outside the web pages in the browser window
+/// `hwnd` is part of. Chromium keeps a child window over each page (Chrome
+/// 159). False when there is none to go by.
+pub fn outside_web_pages(hwnd: HWND, at: POINT) -> bool {
+    struct Look {
+        at: POINT,
+        pages: usize,
+        inside: bool,
+    }
+    unsafe extern "system" fn look(hwnd: HWND, l: LPARAM) -> BOOL {
+        let look = unsafe { &mut *(l.0 as *mut Look) };
+        let mut class = [0u16; 32];
+        let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+        let mut page = RECT::default();
+        if String::from_utf16_lossy(&class[..n]) == "Chrome_RenderWidgetHostHWND"
+            && unsafe { IsWindowVisible(hwnd) }.as_bool()
+            && unsafe { GetWindowRect(hwnd, &mut page) }.is_ok()
+        {
+            look.pages += 1;
+            look.inside |= (page.left..page.right).contains(&look.at.x) && (page.top..page.bottom).contains(&look.at.y);
+        }
+        true.into()
+    }
+    let mut found = Look { at, pages: 0, inside: false };
+    let _ = unsafe { EnumChildWindows(Some(GetAncestor(hwnd, GA_ROOT)), Some(look), LPARAM(&raw mut found as isize)) };
+    found.pages > 0 && !found.inside
 }
 
 /// Whether the window is a popup owned by another: in a browser, a bar of
@@ -304,11 +377,43 @@ pub fn document_feed(hwnd: HWND) -> Option<Feed> {
     Some(Feed { text, caret, selected: 0, edit_control: false })
 }
 
-/// Whether the window is a standard Edit control.
-pub fn is_edit_class(hwnd: HWND) -> bool {
-    let mut class = [0u16; 16];
+fn class_name(hwnd: HWND) -> String {
+    let mut class = [0u16; 32];
     let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
-    String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Edit")
+    String::from_utf16_lossy(&class[..n]).to_ascii_lowercase()
+}
+
+/// Whether the keyboard focus is where AutoCAD takes commands.
+pub fn in_command_box() -> bool {
+    let mut chain = Vec::new();
+    let mut hwnd = focus();
+    // The docked command bar is five deep.
+    while let Some(h) = hwnd.filter(|_| chain.len() < 8) {
+        let mut title = [0u16; 32];
+        // Kept by Windows for a window of this process: no message to an app
+        // window that may be busy.
+        let n = unsafe { InternalGetWindowText(h, &mut title) }.max(0) as usize;
+        chain.push(wingosen_typing::WindowInfo {
+            class: class_name(h),
+            title: String::from_utf16_lossy(&title[..n]),
+            style: unsafe { GetWindowLongW(h, GWL_STYLE) } as u32,
+        });
+        hwnd = unsafe { GetParent(h) }.ok().filter(|p| !p.is_invalid());
+    }
+    wingosen_typing::is_command_box(&chain)
+}
+
+fn is_plain_edit(hwnd: HWND) -> bool {
+    class_name(hwnd) == "edit"
+}
+
+/// Whether the window is a standard Edit control, also under the name a
+/// toolkit gives its text boxes, which are Edit controls all the same.
+pub fn is_edit_class(hwnd: HWND) -> bool {
+    // WinForms ("WindowsForms10.EDIT.app.0.141b42a_r8_ad1"), VB6, Delphi.
+    const NAMES: [&str; 5] = ["edit", "thunderrt6textbox", "thundertextbox", "tedit", "tmemo"];
+    let class = class_name(hwnd);
+    NAMES.contains(&class.as_str()) || class.starts_with("windowsforms10.edit.")
 }
 
 /// Standard Edit controls (rename boxes, Run, file dialogs) do not answer a
@@ -378,6 +483,14 @@ pub fn clear_edit_selection(hwnd: HWND) {
 /// no key and scroll sideways, so words can be restored there as in an editor.
 const FREE_FIELD: PCWSTR = w!("NgoSen.FreeField");
 
+/// The property on the settings window's field for an abbreviation: one there
+/// is already must not expand while a longer one is typed (`vn.com`).
+const ABBREVIATION_FIELD: PCWSTR = w!("NgoSen.AbbreviationField");
+
+pub fn writes_abbreviation() -> bool {
+    focus().is_some_and(|hwnd| !unsafe { GetPropW(hwnd, ABBREVIATION_FIELD) }.is_invalid())
+}
+
 fn is_free_field(hwnd: HWND) -> bool {
     !unsafe { GetPropW(hwnd, FREE_FIELD) }.is_invalid()
 }
@@ -432,12 +545,44 @@ pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> boo
     if !edit_fits(hwnd, feed, units, text) {
         return false;
     }
+    // What stays is not typed again: the first character typed over the
+    // selection then changes the text, which tells `type_over` it was taken.
+    let old = String::from_utf16_lossy(&feed.text[start..feed.caret + feed.selected]);
+    let same: usize = old.chars().zip(text.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
+    let start = start + old[..same].encode_utf16().count();
+    let text = &text[same..];
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
     unsafe {
         SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM((feed.caret + feed.selected) as isize)));
-        SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
+        // A toolkit's box may keep its own copy of the text (a WinForms box
+        // with a mask) and draws that at the next key: typed over the
+        // selection, the change reaches both.
+        if !text.is_empty() && !text.contains(char::is_control) && !is_plain_edit(hwnd) {
+            return type_over(hwnd, text);
+        } else {
+            SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
+        }
     }
+    true
+}
+
+/// Types `text` over the selection, or at the caret. A box that refuses the
+/// first character keeps its text and this is false: the rest typed alone
+/// would leave half a word.
+fn type_over(hwnd: HWND, text: &str) -> bool {
+    // The text, not the selection: a masked box drops that when it refuses.
+    let before = edit_control_feed(hwnd);
+    let first = text.chars().next().map_or(0, char::len_utf8);
+    send_chars(hwnd, &text[..first]);
+    if let Some(old) = before
+        && edit_control_feed(hwnd).is_some_and(|new| new.text == old.text)
+    {
+        let end = old.caret + old.selected;
+        unsafe { SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(end)), Some(LPARAM(end as isize))) };
+        return false;
+    }
+    send_chars(hwnd, &text[first..]);
     true
 }
 
@@ -561,8 +706,46 @@ pub fn send_keys(backspaces: usize, letters: &str) -> bool {
             inputs.push(key(VK_SHIFT, 0, KEYEVENTF_KEYUP));
         }
     }
-    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
-    sent as usize == inputs.len()
+    send_rewrite(inputs)
+}
+
+/// Queues the keys that typed `chars`, then the key pressed now, if any
+/// (`last`, as its message told it), for a game: with scan codes, which games
+/// read, and a key still held stays down. False when a character is no letter
+/// or digit; nothing is sent then.
+pub fn send_game_keys(chars: &str, last: Option<(WPARAM, LPARAM)>) -> bool {
+    if !chars.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let mut keys: Vec<(u16, u16, bool)> = chars
+        .bytes()
+        .map(|c| {
+            let vk = c.to_ascii_uppercase() as u16;
+            (vk, unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16, false)
+        })
+        .collect();
+    if let Some((last, info)) = last {
+        // The first letter held down: a second press would be a double tap.
+        let repeat = info.0 & (1 << 30) != 0 && keys.last().is_some_and(|k| k.0 == last.0 as u16);
+        if !repeat {
+            keys.push((last.0 as u16, (info.0 >> 16) as u16 & 0xFF, info.0 & (1 << 24) != 0));
+        }
+    }
+    let mut inputs = Vec::new();
+    for (i, &(vk, scan, extended)) in keys.iter().enumerate() {
+        let extended = if extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+        let down = unsafe { GetAsyncKeyState(vk as i32) } < 0;
+        if down {
+            // Windows knows it as down: without this the game gets a repeat.
+            inputs.push(key(VIRTUAL_KEY(vk), scan, extended | KEYEVENTF_KEYUP));
+        }
+        inputs.push(key(VIRTUAL_KEY(vk), scan, extended));
+        let held = down && !keys[i + 1..].iter().any(|k| k.0 == vk);
+        if !held {
+            inputs.push(key(VIRTUAL_KEY(vk), scan, extended | KEYEVENTF_KEYUP));
+        }
+    }
+    send_rewrite(inputs)
 }
 
 fn key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
@@ -591,6 +774,55 @@ pub fn send_typed(c: char) -> bool {
     sent as usize == inputs.len()
 }
 
+/// Marks the keys `send_input` and `send_keys` rewrite a word with. They are
+/// handled as before; only `from_us` tells them from another program's.
+const REWRITE: usize = OURS + 1;
+
+fn send_rewrite(mut inputs: Vec<INPUT>) -> bool {
+    for input in &mut inputs {
+        input.Anonymous.ki.dwExtraInfo = REWRITE;
+    }
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    sent as usize == inputs.len()
+}
+
+/// Whether the key being handled is one this input method sent.
+pub fn from_us() -> bool {
+    matches!(unsafe { GetMessageExtraInfo() }.0 as usize, OURS | REWRITE)
+}
+
+/// Queues Backspaces, then `text`; how many key presses went. Space, Enter
+/// and Backspace go as keys: an app may act on the key rather than on the
+/// character (AutoCAD's command line).
+pub fn send_in_order(backspaces: usize, text: &str) -> Option<usize> {
+    let mut inputs = Vec::new();
+    // No scan code: `no_scan_code` tells them from a keyboard's by it.
+    let mut press = |vk: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS| {
+        inputs.push(key(vk, unit, flags));
+        inputs.push(key(vk, unit, flags | KEYEVENTF_KEYUP));
+    };
+    for _ in 0..backspaces {
+        press(VK_BACK, 0, KEYBD_EVENT_FLAGS(0));
+    }
+    for unit in text.encode_utf16() {
+        match unit {
+            0x08 => press(VK_BACK, 0, KEYBD_EVENT_FLAGS(0)),
+            0x0A => press(VK_RETURN, 0, KEYBD_EVENT_FLAGS(0)),
+            0x20 => press(VK_SPACE, 0, KEYBD_EVENT_FLAGS(0)),
+            _ => press(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE),
+        }
+    }
+    let presses = inputs.len() / 2;
+    (inputs.is_empty() || send_rewrite(inputs)).then_some(presses)
+}
+
+/// Whether a key message comes from a program, not a keyboard. In an IMM32
+/// app `from_us` cannot tell in OnTestKeyDown: Windows asks while the app is
+/// still fetching the message, and the mark read is the previous one's.
+pub fn no_scan_code(lparam: LPARAM) -> bool {
+    lparam.0 >> 16 & 0xFF == 0
+}
+
 /// Whether the key being handled was sent by `send_typed`.
 pub fn is_ours(vk: usize) -> bool {
     vk == VK_PACKET.0 as usize && unsafe { GetMessageExtraInfo() }.0 as usize == OURS
@@ -608,6 +840,5 @@ pub fn send_input(backspaces: usize, text: &str) -> bool {
         inputs.push(key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE));
         inputs.push(key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
     }
-    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
-    sent as usize == inputs.len()
+    send_rewrite(inputs)
 }
