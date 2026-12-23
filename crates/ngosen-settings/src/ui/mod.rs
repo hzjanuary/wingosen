@@ -222,6 +222,7 @@ struct Toast {
 struct Fonts {
     wordmark: HFONT,
     title: HFONT,
+    name: HFONT,
     group: HFONT,
     label: HFONT,
     body: HFONT,
@@ -236,6 +237,7 @@ impl Drop for Fonts {
         for f in [
             self.wordmark,
             self.title,
+            self.name,
             self.group,
             self.label,
             self.body,
@@ -422,6 +424,7 @@ fn fonts(scale: f32) -> Fonts {
     Fonts {
         wordmark: f(28.0, 400, ui),
         title: f(28.0, 600, ui),
+        name: f(22.0, 600, ui),
         group: f(16.0, 600, ui),
         label: f(15.0, 600, ui),
         body: f(15.0, 400, ui),

@@ -59,13 +59,13 @@ Linux; `ui/` places, draws and answers for it.
   "Gõ nguyên chữ bắt đầu bằng /" (RawWordAfterSlash) and "Viết hoa theo chữ tắt" (CapitalizeMacros, still in the tray
   menu). A value set before stays in use and in backups. "Cách bỏ dấu" (ModernStyle) stays, unlike on Linux: people
   used to `hòa` look for it.
-- Page: title, then one card per setting (label, one line of help or an example, the control on
-  the right). Gõ thử sits apart below the settings.
+- Page: title, then one row per setting (label, one line of help or an example, the control on
+  the right). Gõ thử is last on Gõ chữ, so that it is tried with the settings above it.
 - Gõ chữ: first "Gõ tiếng Việt", set apart from the settings below it: not a saved setting but the
   keyboard in use, so it has no Undo. It always shows what the tray icon shows; the tray program does
   the switching, for the whole session, and tells the window of changes made elsewhere. While that
   program is not running the switch is disabled and its line says how to start it.
-  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím đổi Anh / Việt" (told, not set: Windows owns Ctrl+Shift), Gõ thử, "Sửa chữ gõ sai" (FixTypos,
+  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím đổi Anh / Việt" (told, not set: Windows owns Ctrl+Shift), "Sửa chữ gõ sai" (FixTypos,
   off by default) and "Học từ chữ bạn gõ" (LearnDiacritics, on by default) with "Xem chữ đã học". Fixing has no level:
   on, it fixes at its strongest, words two or three keys off included, as on Linux; its line names where it does not
   run. Learning is disabled while neither fixing nor Đoán dấu is on, and its line says so; what was learned can still be
@@ -87,9 +87,9 @@ Linux; `ui/` places, draws and answers for it.
   - Bảng mã và cách bỏ dấu: OutputCharset (Unicode, TCVN3 (ABC), VNI Windows) and ModernStyle. The group's line names
     both, so a legacy charset left on is seen while the group is closed; the V icon carries an orange dot then, and the
     tray tip names the charset, as on Linux.
-  - Chữ của tôi (EnableDictionary, off as on Linux): the switch and "Xem và thêm chữ".
-  - Dấu câu: "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as typed in consoles and address bars).
-  - Giao diện: the taskbar icon.
+  - Below the groups, under "Khác", what would be a group of one: Chữ của tôi (EnableDictionary, off as on Linux) with
+    "Xem và thêm chữ", "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as typed in consoles and
+    address bars) and the taskbar icon.
 - Chữ của tôi: a box to add one word (letters only; Enter adds, Escape clears) and the added words with Xoá. The words,
   DictionaryWords, are a REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a
   newer built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
@@ -100,10 +100,10 @@ Linux; `ui/` places, draws and answers for it.
   khôi phục từ gõ sai" is off.
 - Theo ứng dụng: settings of single apps, on a page of its own rather than under Nâng cao, laid out as on Linux. A list
   of the apps that have some, each a row with its name and what differs ("VNI · TCVN3 (ABC)", "Luôn tắt tiếng Việt").
-  A row opens in place, one at a time, to three boxes: Tiếng Việt (Như chung, Luôn tắt), Kiểu gõ and Bảng mã, each with
+  A row opens in place, in a frame with what it opens to, one at a time, to three boxes: Tiếng Việt (Như chung, Luôn tắt), Kiểu gõ and Bảng mã, each with
   "Như chung" first, which follows the other pages. A pick is saved at once, with Undo, as on every page. Luôn tắt
   leaves keys as typed and locks the other two, which keep their values; consoles lock Bảng mã, as they always type
-  Unicode. A locked box shows what the app gets. Under the boxes are the program's file and "Xoá cài đặt riêng".
+  Unicode. A locked box shows what the app gets. Under the boxes are the program's file and "Xoá cài đặt riêng", in red.
   "Thêm ứng dụng…" lists the apps with a window open ("Notepad (notepad.exe)", as two programs may share a name), then
   "Chọn tệp…"; one that is there already opens its row. An app added stays on the page until it is left, but is saved
   only once something is picked for it. The rules are AppRules, a REG_MULTI_SZ in the main key
@@ -143,10 +143,10 @@ Linux; `ui/` places, draws and answers for it.
   apps change it. Both buttons edit that file the way the input method does (opened alone, written
   in place; keeping appends a line), tell apps to read their settings again, and have no Undo: the
   other button puts it back. Backspace after an expansion never keeps an abbreviation.
-- Chuyển mã: Bảng mã (from, a swap button, to; the core's charsets, TCVN3 (ABC) to Unicode by default),
+- Chuyển mã: Từ bảng mã and Sang bảng mã over the two texts they are for, a swap button between (the core's charsets, TCVN3 (ABC) to Unicode by default),
   Chữ hoa, chữ thường (Giữ nguyên, CHỮ HOA, chữ thường, Hoa đầu câu, Hoa Mỗi Chữ) and a Bỏ dấu switch, the
-  Linux ConvertFrom, ConvertTo, ConvertCase and ConvertStripDiacritics. Then one card with Chữ gốc and
-  Kết quả side by side at the typed size, converted as the text changes, a status line, and Dán, Xoá,
+  Linux ConvertFrom, ConvertTo, ConvertCase and ConvertStripDiacritics. Then Chữ gốc and
+  Kết quả side by side at the typed size, converted as the text changes, then a status line beside Dán, Xoá,
   Chép kết quả (the one primary button). The window converts through the installed input method's DLL
   (`NgoSenConvertText`, which reads the saved settings), so the page and the conversion hotkey agree.
   The swap is one change: Undo puts both boxes back.
@@ -196,7 +196,7 @@ Linux; `ui/` places, draws and answers for it.
   Vietnamese, the restart row follows. "Gỡ giúp tôi" takes other Vietnamese keyboards off Windows' list, kept
   for the uninstaller to put back; never done without the click, as some users want both. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
   its size, and "Chép thông tin máy" (the one primary button on the page).
-- Giới thiệu: icon at 64px beside the wordmark, version with the build day, one line on what it
+- Giới thiệu: icon at 64px beside the name at 22px, version with the build day, one line on what it
   is, one on who makes it; while the tray's last check found a newer release (UpdateLatest above the running version),
   a card "Đã có Ngó Sen <version>" with "Tải về" (the one primary button on the page, opening that
   release's page, built from the numbers); cards for the website, for "Báo khi có bản mới"
