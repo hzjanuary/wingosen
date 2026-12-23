@@ -138,6 +138,8 @@ enum Plan {
     Symbol,
     /// `Symbol` in a plain Edit control, through its window (the handle).
     WindowSymbol(usize),
+    /// `Symbol` in a console: the text is known from the keys alone.
+    ConsoleSymbol,
     /// `Symbol` where edits outside a composition are dropped (browsers,
     /// Electron): the key is composed over and its text committed.
     ComposedSymbol,
@@ -1462,9 +1464,12 @@ impl TextService_Impl {
         }
         {
             let inner = self.inner.borrow();
-            if inner.as_keys || inner.console {
+            if inner.as_keys || (inner.console && !self.console_on()) {
                 return None;
             }
+        }
+        if self.console_on() {
+            return self.plan_console_symbol(ctx, key, &run);
         }
         if read_only(ctx) || self.private_here(ctx) || imm::writes_abbreviation() {
             return None;
@@ -1547,6 +1552,51 @@ impl TextService_Impl {
         let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
+    }
+
+    /// A key ended in a console. Its text cannot be read, so only a run typed
+    /// whole behind a Space or Enter counts, as the keys tell it, and only
+    /// Space ends it: Enter runs the line as typed. Not where keys are sent
+    /// (AutoCAD): Space runs a command there.
+    fn plan_console_symbol(&self, ctx: &ITfContext, key: RunKey, run: &str) -> Option<Plan> {
+        if key != RunKey::Space || self.private_here(ctx) || self.inner.borrow().sent_keys {
+            return None;
+        }
+        let (lead, text) = wingosen_typing::symbol_candidates(run)
+            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
+        let mut forms = wingosen_typing::symbol_run_forms(run);
+        forms.retain(|f| f.starts_with(&run[..lead]));
+        let mut inner = self.inner.borrow_mut();
+        // A click or the wheel may have moved the caret since.
+        if inner.console_clicks != clickwatch::count() {
+            return None;
+        }
+        let shown = forms.into_iter().find(|f| inner.tail.ends_with_word(f))?;
+        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end: Some(' ') };
+        inner.symbol_edit = Some(edit);
+        Some(Plan::ConsoleSymbol)
+    }
+
+    fn symbol_console(&self, ctx: &ITfContext) -> bool {
+        let edit = self.inner.borrow_mut().symbol_edit.take().filter(|e| e.ctx == ctx_id(ctx));
+        let Some(edit) = edit else { return false };
+        let to = edit.written();
+        let text = console_rewrite(&edit.key, &to, self.console_erase_for(&edit.key, &to));
+        let done = self.commit_text(ctx, &text);
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.tail_at = now_ms();
+            if done {
+                inner.tail.replace_end(&edit.key, &to);
+            } else {
+                // The Space goes to the console.
+                inner.tail.push(' ');
+            }
+        }
+        if done {
+            self.symbol_written(edit.end);
+        }
+        done
     }
 
     /// Whether nothing or a space is just before the caret, or before the
@@ -2670,10 +2720,18 @@ impl TextService_Impl {
         } else if vk == VK_BACK.0 as usize {
             inner.tail.back();
         } else if is_printable(vk) {
-            // Space, digits, punctuation: only a word boundary matters.
-            inner.tail.push(' ');
+            // Space, digits, punctuation: never a letter for the word (an old
+            // Windows layout has some on the digit keys). A dead key types
+            // nothing known.
+            match typed_char(vk) {
+                Some(c) if !is_word_char(c) => inner.tail.push(c),
+                Some(_) => inner.tail.push(' '),
+                None => inner.tail.reset(),
+            }
+        } else if vk == VK_RETURN.0 as usize {
+            inner.tail.new_line();
         } else if !is_toggle_or_shift(vk) {
-            // Arrows, Home, Enter, Tab, Escape: the caret may be anywhere now.
+            // Arrows, Home, Tab, Escape: the caret may be anywhere now.
             inner.tail.reset();
         }
     }
@@ -2732,14 +2790,14 @@ impl TextService_Impl {
         if self.inner.borrow().sent_keys {
             let (backspaces, tail) = suffix_edit(&old, &new);
             let done = self.queue_keys(backspaces, &format!("{tail}\n"));
-            self.inner.borrow_mut().tail.reset();
+            self.inner.borrow_mut().tail.new_line();
             config::detail(&format!("sent keys: line end, delete {backspaces}, {}", yes_no(done)));
             return;
         }
         let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
         let done = self.commit_text(ctx, &text);
         // A new line starts, rewritten or not, and may start a program.
-        self.inner.borrow_mut().tail.reset();
+        self.inner.borrow_mut().tail.new_line();
         config::console_may_change();
         // Counts only: never the text.
         config::detail(&format!("console: line end, send {} units, {}", text.encode_utf16().count(), yes_no(done)));
@@ -6017,6 +6075,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                         done
                     }
                 }
+                Plan::ConsoleSymbol => self.symbol_console(ctx),
                 Plan::WindowSymbol(hwnd) => {
                     // Not written: the key goes on, sent again, as an IMM32
                     // app drops a key claimed and handed back, unless it is

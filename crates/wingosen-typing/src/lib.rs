@@ -1831,6 +1831,8 @@ impl Word {
 #[derive(Default)]
 pub struct ConsoleTail {
     text: String,
+    /// `text` starts where Enter left the caret, so nothing is before it.
+    line_start: bool,
 }
 
 impl ConsoleTail {
@@ -1842,23 +1844,48 @@ impl ConsoleTail {
         trailing_word(&self.text).unwrap_or("")
     }
 
-    /// The console typed `c` itself. A character that is not a letter only
-    /// matters as a word boundary.
+    /// Whether the text ends with `run`, known to begin a word: a space or
+    /// the start of the line is before it.
+    pub fn ends_with_word(&self, run: &str) -> bool {
+        !run.is_empty()
+            && self.text.strip_suffix(run).is_some_and(|before| before.chars().next_back().map_or(self.line_start, char::is_whitespace))
+    }
+
+    /// The console typed `c` itself.
     pub fn push(&mut self, c: char) {
         self.text.push(c);
         let extra = self.text.chars().count().saturating_sub(Self::MAX_CHARS);
         if extra > 0 {
             let cut = self.text.char_indices().nth(extra).map_or(self.text.len(), |(i, _)| i);
             self.text.drain(..cut);
+            self.line_start = false;
         }
     }
 
     pub fn back(&mut self) {
-        self.text.pop();
+        // Joined to the line before, or what a program put there.
+        self.line_start &= self.text.pop().is_some();
     }
 
     pub fn reset(&mut self) {
         self.text.clear();
+        self.line_start = false;
+    }
+
+    /// Enter went to the console.
+    pub fn new_line(&mut self) {
+        self.text.clear();
+        self.line_start = true;
+    }
+
+    /// `old`, just before the caret, was rewritten to `new`.
+    pub fn replace_end(&mut self, old: &str, new: &str) {
+        if let Some(keep) = self.text.strip_suffix(old).map(str::len) {
+            self.text.truncate(keep);
+        } else {
+            self.reset();
+        }
+        new.chars().for_each(|c| self.push(c));
     }
 
     /// The word before the caret was rewritten to `new`.
@@ -2929,6 +2956,34 @@ mod tests {
         assert_eq!(trailing_word("a.b"), Some("b"));
         assert_eq!(trailing_word(&"a".repeat(33)), None);
         assert_eq!(trailing_word(&"a".repeat(32)), Some("a".repeat(32).as_str()));
+    }
+
+    #[test]
+    fn console_tail_knows_a_word_start_only_from_the_keys() {
+        let mut t = ConsoleTail::default();
+        let push = |t: &mut ConsoleTail, s: &str| s.chars().for_each(|c| t.push(c));
+        // The caret may be inside a word: a new window, an arrow, Tab.
+        push(&mut t, "h2o");
+        assert!(!t.ends_with_word("h2o"));
+        push(&mut t, " h2o");
+        assert!(t.ends_with_word("h2o"));
+        assert!(!t.ends_with_word("2o"));
+        t.replace_end("h2o", "Nước ");
+        push(&mut t, "xh2o");
+        assert!(!t.ends_with_word("h2o"));
+        t.new_line();
+        push(&mut t, "h2o");
+        assert!(t.ends_with_word("h2o"));
+        // Backspace past the start of the line.
+        (0..4).for_each(|_| t.back());
+        push(&mut t, "h2o");
+        assert!(!t.ends_with_word("h2o"));
+        // The start is no longer kept.
+        t.new_line();
+        push(&mut t, &"a".repeat(ConsoleTail::MAX_CHARS));
+        push(&mut t, "1");
+        let all = t.text.clone();
+        assert!(!t.ends_with_word(&all));
     }
 
     #[test]
