@@ -219,8 +219,9 @@ fn leading_word(text: &str) -> Option<&str> {
     (text[..end].chars().count() <= MAX_WORD_CHARS).then_some(&text[..end])
 }
 
-/// A planned replacement of a macro key with symbols: the keys typed since
-/// the word start, the part of them that is the key, and its text.
+/// A planned replacement of a macro key with symbols or digits: what the keys
+/// typed since the word start show, the part of it that is the key, and the
+/// key's text.
 struct SymbolEdit {
     /// The context it was planned in (0 through a window).
     ctx: usize,
@@ -1316,7 +1317,7 @@ impl TextService_Impl {
         start.get()
     }
 
-    /// The key as macro keys with symbols see it.
+    /// The key as macro keys with symbols or digits see it.
     fn run_key(&self, vk: usize) -> RunKey {
         if modifier_down() {
             return RunKey::Other;
@@ -1341,8 +1342,8 @@ impl TextService_Impl {
         typed.map_or(RunKey::Other, RunKey::Typed)
     }
 
-    /// Space after a macro key with symbols (`>=` for ≥, `g.h` for
-    /// GitHub), typed from a word start and shown just before the caret: as
+    /// Space after a macro key with symbols or digits (`>=` for ≥, `h2o`),
+    /// typed from a word start and shown just before the caret: as
     /// on Linux, the key is replaced with its text. Symbols before the key
     /// stay (`(>=` gives `(≥`). Every key goes through here, so the keys are
     /// followed whatever plans them. Only where the field can be read and
@@ -1408,9 +1409,13 @@ impl TextService_Impl {
         if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
             return None;
         }
-        let (key, text) = wingosen_typing::symbol_candidates(&run)
-            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (k.to_string(), t)))?;
-        let edit = SymbolEdit { ctx: ctx_id(ctx), run, key, text };
+        let (lead, text) = wingosen_typing::symbol_candidates(&run)
+            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
+        // The field shows the letters as Vietnamese typing made them (`â1`
+        // for `aa1`); the symbols before the key stay as typed.
+        let shown = wingosen_typing::symbol_run_shown(&run);
+        let key = shown.strip_prefix(&run[..lead])?.to_string();
+        let edit = SymbolEdit { ctx: ctx_id(ctx), run: shown, key, text };
         let plan = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
                 return None;

@@ -1,6 +1,6 @@
-//! Macro keys with symbols, as `>=` for ≥ or `g.h` for GitHub, as on
-//! Linux: the engine ends a word at each symbol, so the keys typed since a
-//! word start are followed here, and Space after them asks for the text.
+//! Macro keys with symbols or digits, as `>=` for ≥, `g.h` for GitHub or
+//! `h2o`: a word ends at each of them, so the keys typed since a word start
+//! are followed here, and Space after them asks for the text.
 //! Only keys typed in turn count: a run is never read from the field, which
 //! could show an old `>=` the caret was clicked behind. Where the caret may
 //! have moved, the run starts again, and the field read when Space ends it
@@ -8,6 +8,7 @@
 
 use crate::MAX_WORD_CHARS;
 use crate::macros::KEY_SYMBOLS;
+use crate::{Word, trailing_word};
 
 /// A key, as the run sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +51,8 @@ fn symbol(c: char) -> bool {
 impl SymbolRun {
     /// Follows one key. `raw_slash`: a word starting with `/` stays as
     /// typed, so a `/` with no letter before it in the run starts a path,
-    /// not a key. Returns the run that Space ends, when it holds a symbol.
+    /// not a key. Returns the run that Space ends, when it holds a symbol or
+    /// a digit.
     pub fn key(&mut self, key: RunKey, raw_slash: bool) -> Option<String> {
         match key {
             RunKey::Typed(c) => {
@@ -70,7 +72,7 @@ impl SymbolRun {
             RunKey::Space => {
                 let run = std::mem::take(&mut self.run);
                 self.may_start = true;
-                run.chars().any(symbol).then_some(run)
+                run.chars().any(|c| symbol(c) || c.is_ascii_digit()).then_some(run)
             }
             RunKey::Break => {
                 self.run.clear();
@@ -118,6 +120,27 @@ pub fn candidates(run: &str) -> impl Iterator<Item = &str> {
     run.char_indices().take_while(move |&(at, _)| at <= last).map(move |(at, _)| &run[at..])
 }
 
+/// What a run shows in the field: its letters make words between the symbols
+/// and digits, so `aa1` shows as `â1` in Telex and `a1` as `á` in VNI. Typed
+/// again into a word of its own, which learns nothing.
+pub fn shown(run: &str) -> String {
+    let mut word = Word::new();
+    let mut doc = String::new();
+    for c in run.chars() {
+        let before = trailing_word(&doc).unwrap_or("").to_string();
+        let ends = c == ' ' || c.is_ascii_punctuation();
+        if if ends { word.end_changes(c) } else { word.would_change(c) } {
+            let new = word.type_key(c, &before).to_string();
+            doc.truncate(doc.len() - before.len());
+            doc.push_str(&new);
+        } else {
+            doc.push(c);
+        }
+        word.sync(trailing_word(&doc).unwrap_or(""));
+    }
+    doc
+}
+
 /// Whether `before`, the text before the caret, ends with `run` typed at a
 /// word start: nothing before it, or a space. Browsers report a space before
 /// the caret as U+00A0.
@@ -146,6 +169,8 @@ mod tests {
         assert_eq!(typed(&mut run, "g.h "), Some("g.h".into()));
         assert_eq!(typed(&mut run, "(c) "), Some("(c)".into()));
         assert_eq!(typed(&mut run, "c/o "), Some("c/o".into()));
+        assert_eq!(typed(&mut run, "1iqios "), Some("1iqios".into()));
+        assert_eq!(typed(&mut run, "h2o "), Some("h2o".into()));
         // Letters alone are the engine's.
         assert_eq!(typed(&mut run, "vn "), None);
     }

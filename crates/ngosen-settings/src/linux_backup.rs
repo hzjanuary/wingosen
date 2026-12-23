@@ -312,19 +312,19 @@ mod tests {
             data.learned.as_deref(),
             Some("timsen-personal 1\n1\t4\tgemini\n1\t3\tzalopay\n2\t2\tgemini\tzalopay\n")
         );
-        // tk1 and the phrase "Ngó Sen".
-        assert_eq!((data.skipped, data.macros.as_ref().unwrap().len()), (2, 3));
+        // The phrase "Ngó Sen".
+        assert_eq!((data.skipped, data.macros.as_ref().unwrap().len()), (1, 4));
 
         let (mut there, was) = (mine(), mine());
         let mut steps = restore(&mut there, &mut data, &ABBREVIATIONS).unwrap();
         assert_eq!((words(&there).as_str(), data.added), ("gemini khum tbong zalo", 2));
-        assert_eq!((there.lines("Table").len(), there.kept.contains("ko")), (3, true));
+        assert_eq!((there.lines("Table").len(), there.kept.contains("ko")), (4, true));
         assert_eq!(
             (there.dword("KeepAfter"), there.dword("Log"), there.dword("ChatShorthand")),
             (Some(3), Some(2), Some(1))
         );
         assert_eq!((there.dword(CAPITALS), there.dword(OLD_LINE_START)), (Some(1), None));
-        assert_eq!(data.summary(), "26 cài đặt, 3 gõ tắt, thêm 2 chữ của tôi");
+        assert_eq!(data.summary(), "26 cài đặt, 4 gõ tắt, thêm 2 chữ của tôi");
         assert_eq!(undo(&mut there, &mut steps).unwrap(), 0);
         assert!(there.same(&was));
     }
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn files_that_are_not_one_to_restore() {
-        let data = read("{\"config\":{\"W2U\":\"Disabled\"},\"macros\":[{\"Key\":\"tk1\",\"Value\":\"x\"}],\"learned\":{\"dictionary\":\"\",\"my_words\":\"ngosen-my-words 1\\n\"}}").unwrap();
+        let data = read("{\"config\":{\"W2U\":\"Disabled\"},\"macros\":[{\"Key\":\"t k\",\"Value\":\"x\"}],\"learned\":{\"dictionary\":\"\",\"my_words\":\"ngosen-my-words 1\\n\"}}").unwrap();
         assert!(data.macros.is_none() && data.words.is_none() && data.learned.is_none() && data.skipped == 1);
         assert!(
             !read("{\"meta\":{\"version\":1},\"config\":{\"W2U\":\"Disabled\"},\"windows\":{\"settings\":{}}}")

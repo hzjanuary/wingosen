@@ -1,7 +1,14 @@
 //! Macro keys with symbols, looked up as the service does when Space ends
 //! one. Its own test binary: the macro table is shared by the process.
 
-use wingosen_typing::{RunKey, SymbolRun, at_word_start, set_macros, symbol_candidates, symbol_keys_on, symbol_text};
+use std::sync::Mutex;
+
+use wingosen_typing::{
+    RunKey, SymbolRun, TypingSettings, at_word_start, set_macros, set_settings, symbol_candidates, symbol_keys_on, symbol_run_shown,
+    symbol_text,
+};
+
+static TURN: Mutex<()> = Mutex::new(());
 
 fn table() {
     let lines = ["vn\tViệt Nam", ">=\t\u{2265}", "g.h\tGitHub", "(c)\t\u{a9}", "w.x\tX"].map(String::from).to_vec();
@@ -29,6 +36,7 @@ fn typed(keys: &str) -> String {
 
 #[test]
 fn space_after_a_symbol_key_gives_its_text() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     table();
     assert!(symbol_keys_on());
     assert_eq!(typed(">= "), "\u{2265} ");
@@ -46,4 +54,35 @@ fn space_after_a_symbol_key_gives_its_text() {
     set_macros(false, true, vec![">=\t\u{2265}".to_string()]);
     assert!(!symbol_keys_on());
     assert_eq!(symbol_text(">="), None);
+}
+
+#[test]
+fn a_key_with_digits_gives_its_text() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_settings(TypingSettings::default());
+    set_macros(true, true, ["1iqios\thttps://a.vn", "h2o\tNước", "123\tMột hai ba", "aa1\tx"].map(String::from).to_vec());
+    assert_eq!(symbol_text("1iqios").as_deref(), Some("https://a.vn"));
+    assert_eq!(symbol_text("h2o").as_deref(), Some("Nước"));
+    assert_eq!(symbol_text("H2O").as_deref(), Some("NƯỚC"));
+    assert_eq!(symbol_text("123").as_deref(), Some("Một hai ba"));
+    assert_eq!(symbol_text("2026"), None);
+    set_macros(false, true, vec!["h2o\tNước".into()]);
+    assert_eq!(symbol_text("h2o"), None);
+}
+
+#[test]
+fn a_run_shows_as_the_field_shows_it() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let shown = |method: &str, run: &str| {
+        set_settings(TypingSettings { input_method: method.into(), ..TypingSettings::default() });
+        symbol_run_shown(run)
+    };
+    for key in ["1iqios", "1iqref", "1iqweb", "h2o", "g.h", ">=", "(c)", "123"] {
+        assert_eq!(shown("Telex", key), key);
+    }
+    assert_eq!(shown("Telex", "aa1"), "â1");
+    assert_eq!(shown("Telex", "(dd2"), "(đ2");
+    assert_eq!(shown("VNI", "a1"), "á");
+    assert_eq!(shown("VNI", "vn1"), "vn1");
+    set_settings(TypingSettings::default());
 }
