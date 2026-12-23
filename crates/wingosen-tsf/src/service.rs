@@ -228,8 +228,9 @@ struct SymbolEdit {
     run: String,
     key: String,
     text: String,
-    /// The character that ended the key, typed with the text; None for Enter,
-    /// which goes on to the app.
+    /// The character that ended the key, typed with the text; None for a key
+    /// that goes on to the app behind it: Enter, or one that an editor may
+    /// step over its own bracket for.
     end: Option<char>,
 }
 
@@ -1355,8 +1356,9 @@ impl TextService_Impl {
     }
 
     /// Space or Enter after a macro key with symbols or digits (`>=` for ≥,
-    /// `h2o`), or punctuation after one that ends in a letter or digit, typed from a word start and shown just before the caret: as
-    /// on Linux, the key is replaced with its text. Symbols before the key
+    /// `h2o`), or punctuation after one that ends in a letter or digit, typed
+    /// from a word start and shown just before the caret: as on Linux, the
+    /// key is replaced with its text. Symbols before the key
     /// stay (`(>=` gives `(≥`). Every key goes through here, so the keys are
     /// followed whatever plans them. Only where the field can be read and
     /// written outside a composition: in place, and in plain Edit controls.
@@ -1365,16 +1367,27 @@ impl TextService_Impl {
             return None;
         }
         let mut key = self.run_key(vk);
+        // It still ends a key before it (`(h2o)`).
+        let mut stepped = None;
         // An editor that paired a bracket or quote steps over its closing
         // one: the key types nothing, and the run must not count it, or Space
         // would delete the editor's character.
         if let RunKey::Typed(c) = key
             && wingosen_typing::may_step_over(c)
             && wingosen_typing::symbol_keys_on()
-            && self.closer_after_caret(ctx, c) != Some(false)
         {
-            key = RunKey::Other;
+            match self.closer_after_caret(ctx, c) {
+                Some(false) => {}
+                there => {
+                    key = RunKey::Other;
+                    stepped = there.map(|_| c);
+                }
+            }
         }
+        let punctuation = match key {
+            RunKey::Typed(c) => Some(c),
+            _ => stepped,
+        };
         let presses = clickwatch::start().then(clickwatch::presses);
         let unknown = {
             let mut inner = self.inner.borrow_mut();
@@ -1396,10 +1409,10 @@ impl TextService_Impl {
         let run = {
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
-            let ended = match key {
+            let ended = match punctuation {
                 // Not a mark the input method takes into the word (VIQR), nor
                 // a bracket it may take there: the word kept can be a key late.
-                RunKey::Typed(c) if !wingosen_typing::composes_inside_words_only(c) && !inner.word.composes_with(c) => {
+                Some(c) if !wingosen_typing::composes_inside_words_only(c) && !inner.word.composes_with(c) => {
                     inner.symbols.ended_by(c)
                 }
                 _ => None,
@@ -1412,8 +1425,8 @@ impl TextService_Impl {
         };
         let end = match key {
             RunKey::Typed(c) => Some(c),
-            RunKey::Enter => None,
-            _ => Some(' '),
+            RunKey::Space => Some(' '),
+            _ => None,
         };
         if !wingosen_typing::symbol_keys_on() {
             return None;
@@ -1448,7 +1461,7 @@ impl TextService_Impl {
         let (lead, text) = wingosen_typing::symbol_candidates(&run)
             .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
         // A longer key may still be coming (`h2o.vn`).
-        if let RunKey::Typed(c) = key
+        if let Some(c) = punctuation
             && wingosen_typing::symbol_candidates(&run).any(|k| wingosen_typing::symbol_key_starts(&format!("{k}{c}")))
         {
             return None;
@@ -1666,6 +1679,11 @@ impl TextService_Impl {
         done
     }
 
+    /// Whether the key that ended the planned macro key goes on to the app.
+    fn symbol_key_goes_on(&self) -> bool {
+        self.inner.borrow().symbol_edit.as_ref().is_some_and(|e| e.end.is_none())
+    }
+
     fn symbol_written(&self, end: Option<char>) {
         let mut inner = self.inner.borrow_mut();
         // The engine's word (the `h` of `g.h`) is gone, and a Backspace must
@@ -1678,10 +1696,16 @@ impl TextService_Impl {
         inner.quick.forget();
         let _ = inner.quick.key(end, options, false);
         // Punctuation in the key (`x!`) is gone from the field: it does not
-        // start a sentence. A `.` or Enter that ended the key does.
-        if end == Some(' ') {
+        // start a sentence. A `.` or Enter that ended the key does, also one
+        // that would have changed the word (`capital_key`).
+        if let Some(c) = end {
+            let options = inner.capital_options;
             inner.capital.forget();
-        } else {
+            if c != ' ' {
+                let _ = inner.capital.key(CapitalKey::Typed(c), options);
+            }
+        }
+        if end != Some(' ') {
             // The keys followed so far are not what the field shows now, and
             // no Space parts them from the next ones.
             inner.symbols.forget();
@@ -5898,23 +5922,27 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Symbol | Plan::ComposedSymbol => {
                     // The window the key was typed in: the edit may move focus.
                     let target = imm::focus();
+                    let goes_on = self.symbol_key_goes_on();
                     let done = if plan == Plan::Symbol { self.symbol_write(ctx) } else { self.symbol_compose(ctx) };
-                    if wparam.0 == VK_RETURN.0 as usize {
-                        // Enter always goes on to the app, behind the text.
-                        is_imm_emulated(ctx) && target.is_some_and(|h| repost::key(h, wparam, lparam))
+                    if goes_on {
+                        is_imm_emulated(ctx)
+                            && self.replaced_key(ctx, wparam.0).is_none()
+                            && target.is_some_and(|h| repost::key(h, wparam, lparam))
                     } else {
                         done
                     }
                 }
                 Plan::WindowSymbol(hwnd) => {
                     // Not written: the key goes on, sent again, as an IMM32
-                    // app drops a key claimed and handed back. Enter goes on
-                    // either way. Only to the window that claimed it, taken
-                    // before the edit, which may move focus.
+                    // app drops a key claimed and handed back, unless it is
+                    // one typed in its place below. Enter goes on either way.
+                    // Only to the window that claimed it, taken before the
+                    // edit, which may move focus.
                     let target = imm::focus().filter(|h| h.0 as usize == hwnd);
+                    let goes_on = self.symbol_key_goes_on();
                     let done = self.window_symbol(hwnd);
-                    (done && wparam.0 != VK_RETURN.0 as usize)
-                        || (is_imm_emulated(ctx) && target.is_some_and(|h| repost::key(h, wparam, lparam)))
+                    (done && !goes_on)
+                        || (is_imm_emulated(ctx) && self.replaced_key(ctx, wparam.0).is_none() && target.is_some_and(|h| repost::key(h, wparam, lparam)))
                 }
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
