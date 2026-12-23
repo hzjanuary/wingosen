@@ -1397,8 +1397,11 @@ impl TextService_Impl {
             let mut inner = self.inner.borrow_mut();
             let inner = &mut *inner;
             let ended = match key {
-                // Not a mark the input method takes into the word (VIQR).
-                RunKey::Typed(c) if !inner.word.composes_with(c) => inner.symbols.ended_by(c),
+                // Not a mark the input method takes into the word (VIQR), nor
+                // a bracket it may take there: the word kept can be a key late.
+                RunKey::Typed(c) if !wingosen_typing::composes_inside_words_only(c) && !inner.word.composes_with(c) => {
+                    inner.symbols.ended_by(c)
+                }
                 _ => None,
             };
             let run = inner.symbols.key(key, wingosen_typing::raw_after_slash_on());
