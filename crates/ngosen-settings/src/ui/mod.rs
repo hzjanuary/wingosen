@@ -713,7 +713,7 @@ fn act(hwnd: HWND, act: Act) {
         Kind::Choice => open_choice(hwnd, act),
         Kind::Option => {
             close_popup();
-            let value = keys::spec(act.id).and_then(|s| s.values.get(act.row as usize));
+            let value = with(|a| a.state.values_of(act.id).get(act.row as usize).copied()).flatten();
             if apps::is_box(act.id) {
                 apps_page::pick(hwnd, act.id, act.row as usize);
             } else if let Some(value) = value {

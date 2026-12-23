@@ -6,7 +6,7 @@ use crate::update::{self, Version};
 use crate::words::{choices, count, lock_example, method_example};
 use crate::{apps, chat, keys, macros, mine, savings};
 use std::collections::{BTreeMap, BTreeSet};
-use wingosen_typing::AppRule;
+use wingosen_typing::{AppRule, offered_input_methods};
 
 pub type Id = &'static str;
 
@@ -89,7 +89,14 @@ impl State {
             apps::VIETNAMESE => self.form.vietnamese,
             apps::METHOD => self.form.method,
             apps::CHARSET => self.form.charset,
-            _ => keys::spec(id).and_then(|s| s.values.iter().position(|v| *v == self.value(id))).unwrap_or(0),
+            _ => self.values_of(id).iter().position(|v| *v == self.value(id)).unwrap_or(0),
+        }
+    }
+    /// The values of a setting's choices, in their order.
+    pub fn values_of(&self, id: &str) -> Vec<&'static str> {
+        match id {
+            "InputMethod" => offered_input_methods(self.value(id)).collect(),
+            _ => keys::spec(id).map_or(vec![], |s| s.values.clone()),
         }
     }
     /// A box's items.
@@ -98,7 +105,12 @@ impl State {
             let open = self.apps.iter().map(apps::App::label);
             return ["Chọn ứng dụng".to_string()].into_iter().chain(open).collect();
         }
-        choices(id).iter().map(|s| s.to_string()).collect()
+        let shown = match id {
+            "InputMethod" => self.values_of(id),
+            apps::METHOD => choices(id).iter().copied().chain(self.form.retired).collect(),
+            _ => choices(id).to_vec(),
+        };
+        shown.into_iter().map(String::from).collect()
     }
     /// The item a box is at.
     pub fn choice(&self, id: &str) -> String {
@@ -1118,13 +1130,24 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_input_method_stays_while_chosen() {
+        let mut s = defaults();
+        assert_eq!(s.choices("InputMethod"), ["Telex", "VNI", "Telex + VNI"]);
+        s.values.insert("InputMethod", "VIQR");
+        assert_eq!((s.choice("InputMethod").as_str(), s.values_of("InputMethod")[3]), ("VIQR", "VIQR"));
+        assert_eq!(s.choices("AppMethod").len(), 4);
+        s.form = apps::Form::of(&AppRule::read("a.exe\t\tMicrosoft layout\t\tA").unwrap());
+        assert_eq!((s.choice("AppMethod").as_str(), s.choices("AppMethod").len()), ("Microsoft layout", 5));
+    }
+
+    #[test]
     fn every_choice_has_items() {
         let mut s = defaults();
         s.open.extend(["group-charset", "group-mine", "group-dash", "group-look"]);
         for p in 0..crate::words::PAGES.len() {
             for b in page(&s, p, None) {
                 if let Block::Row { side: Side::Choice(id), .. } = b {
-                    assert!(s.picked(id) < choices(id).len(), "{id}");
+                    assert!(s.picked(id) < s.choices(id).len(), "{id}");
                 }
             }
         }

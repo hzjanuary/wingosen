@@ -325,9 +325,9 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     let mut settings = wingosen_typing::TypingSettings::default();
     // string_value lowercases; the core wants the name as it lists it.
     if let Some(name) = string_value(&w!("InputMethod")) {
-        match wingosen_typing::offered_input_method(&name) {
+        match wingosen_typing::input_method(&name) {
             Some(m) => settings.input_method = m.to_string(),
-            None => log("InputMethod not offered, typing Telex"),
+            None => log("InputMethod not known, typing Telex"),
         }
     }
     let own = own_rule();
@@ -454,7 +454,7 @@ pub fn console_host() -> bool {
 
 /// InputMethod, as the menu marks it; an app's own rule may type another.
 pub fn input_method() -> &'static str {
-    string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::offered_input_method(&name)).unwrap_or("Telex")
+    string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::input_method(&name)).unwrap_or("Telex")
 }
 
 /// Whether macros are on, as `macro_settings` reads it.

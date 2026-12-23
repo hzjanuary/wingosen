@@ -351,7 +351,7 @@ def apps():
           '[] Ứng dụng [ComboBox]')
     check('back to all apps', typed(), 'việt vie65t')
     # Typing in the other app may outlast the message with its button.
-    vm.u(r"Set-ItemProperty HKCU:\Software\NgoSen AppRules ([string[]]@(\"notepad.exe`toff`t`t`tNotepad\",\"winword.exe`t`tVNI`tTCVN3 (ABC)`tMicrosoft Word\",\"new.exe`t`tTelex + VNI + VIQR`t`tMicrosoft Visual Studio Code\"))".replace('\\"', '"'))
+    vm.u(r"Set-ItemProperty HKCU:\Software\NgoSen AppRules ([string[]]@(\"notepad.exe`toff`t`t`tNotepad\",\"winword.exe`t`tVNI`tTCVN3 (ABC)`tMicrosoft Word\",\"new.exe`t`tTelex + VNI`t`tMicrosoft Visual Studio Code\"))".replace('\\"', '"'))
     u("Go 'Gõ chữ'; Go 'Theo ứng dụng'")
     shot('theo-ung-dung-ba-app')
     check('undo', u("(Pat 'Xoá cài đặt của winword.exe' $I).Invoke(); Start-Sleep -m 500; $a=@((Get-ItemProperty $K).AppRules).Count; "

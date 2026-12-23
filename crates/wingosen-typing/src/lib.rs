@@ -55,17 +55,28 @@ pub use us_keys::{is_stock_vietnamese, us_char};
 
 static SETTINGS: Mutex<Option<TypingSettings>> = Mutex::new(None);
 
-/// The input methods offered to choose from (`settings/keys.tsv`, the tray
-/// menu): the core's, less the French VNI preset, whose é, è, ç, à the US
-/// layout the profile keeps never types.
-pub fn offered_input_methods() -> impl Iterator<Item = &'static str> {
+/// No longer offered, to keep the list short. Still typed for those who chose
+/// one before.
+const RETIRED_INPUT_METHODS: [&str; 3] = ["Telex + VNI + VIQR", "VIQR", "Microsoft layout"];
+
+/// The input methods a saved setting may name (`settings/keys.tsv`): the
+/// core's, less the French VNI preset, whose é, è, ç, à the US layout the
+/// profile keeps never types.
+pub fn input_methods() -> impl Iterator<Item = &'static str> {
     INPUT_METHODS.iter().copied().filter(|m| !m.starts_with("VNI B"))
 }
 
-/// The offered input method a stored `InputMethod` names, in any case; None
-/// when it names none, which types Telex.
-pub fn offered_input_method(stored: &str) -> Option<&'static str> {
-    offered_input_methods().find(|m| m.eq_ignore_ascii_case(stored))
+/// The input methods to choose from in the settings window and the menus.
+/// The one in use is there even if retired, so that the list can mark it.
+pub fn offered_input_methods(current: &str) -> impl Iterator<Item = &'static str> {
+    let retired = |m: &&str| RETIRED_INPUT_METHODS.contains(m);
+    input_methods().filter(move |m| !retired(m)).chain(input_methods().filter(move |m| retired(m) && *m == current))
+}
+
+/// The input method a stored `InputMethod` names, in any case; None when it
+/// names none, which types Telex.
+pub fn input_method(stored: &str) -> Option<&'static str> {
+    input_methods().find(|m| m.eq_ignore_ascii_case(stored))
 }
 
 /// Charsets typing can write out in: Unicode, and the two legacy ones old
@@ -2048,12 +2059,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn offered_input_method_ignores_case_and_refuses_the_french_preset() {
-        assert_eq!(offered_input_method("telex + vni"), Some("Telex + VNI"));
-        assert_eq!(offered_input_method("VNI"), Some("VNI"));
+    fn a_stored_input_method_in_any_case_but_not_the_french_preset() {
+        assert_eq!(input_method("telex + vni"), Some("Telex + VNI"));
+        assert_eq!(input_method("VNI"), Some("VNI"));
+        assert_eq!(input_method("viqr"), Some("VIQR"));
         let french = INPUT_METHODS.iter().find(|m| m.starts_with("VNI B")).expect("core lists the French preset");
-        assert_eq!(offered_input_method(french), None);
-        assert_eq!(offered_input_method("Dvorak"), None);
+        assert_eq!(input_method(french), None);
+        assert_eq!(input_method("Dvorak"), None);
+    }
+
+    #[test]
+    fn a_retired_input_method_is_listed_only_while_in_use() {
+        let list = |current| offered_input_methods(current).collect::<Vec<_>>();
+        assert_eq!(list("VNI"), ["Telex", "VNI", "Telex + VNI"]);
+        for retired in RETIRED_INPUT_METHODS {
+            assert_eq!(list(retired), ["Telex", "VNI", "Telex + VNI", retired]);
+        }
     }
 
     /// Types `keys` the way the host does: plain keys reach the document and

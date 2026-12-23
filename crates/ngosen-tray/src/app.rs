@@ -1791,7 +1791,7 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         if let Ok(methods) = CreatePopupMenu() {
             let current = methods::current(sys::string(w!("InputMethod")).as_deref());
             let mut checked = None;
-            for (i, name) in methods::offered().enumerate() {
+            for (i, name) in methods::offered(current).enumerate() {
                 let id = MENU_METHOD + i;
                 let _ = AppendMenuW(methods, MF_STRING, id, &HSTRING::from(name));
                 if name == current {
@@ -1885,7 +1885,8 @@ fn select(id: usize) {
             }
         }
         id if id >= MENU_METHOD => {
-            if let Some(name) = methods::offered().nth(id - MENU_METHOD) {
+            let current = methods::current(sys::string(w!("InputMethod")).as_deref());
+            if let Some(name) = methods::offered(current).nth(id - MENU_METHOD) {
                 run_settings(&["--menu-set", "InputMethod", name]);
             }
         }
