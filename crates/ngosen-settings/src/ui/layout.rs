@@ -17,6 +17,8 @@ pub struct Pen<'a> {
     x: i32,
     y: i32,
     w: i32,
+    /// Where the row of the open app starts.
+    app_top: i32,
     paint: bool,
 }
 
@@ -80,7 +82,7 @@ impl Pen<'_> {
             } else if !usable {
                 let (c, w) = (self.px(6), self.px(1).max(1));
                 self.c.stroke(r, c, w, k.off_fill);
-            } else if !icon || hot {
+            } else if !icon || hot || act.id == "swap" {
                 self.boxed(r, if hot { k.tint } else { k.btn }, if hot { k.edge } else { k.btn_edge })
             }
             let font = if icon { self.app.fonts.icon } else { self.app.fonts.body };
@@ -92,6 +94,8 @@ impl Pen<'_> {
                     k.off
                 } else if primary {
                     k.act_ink
+                } else if act.id == "app-delete" {
+                    k.bad
                 } else {
                     k.ink
                 },
@@ -302,12 +306,21 @@ impl Pen<'_> {
     }
     /// A setting: its name, what it does, an example as typed, and its control on the right (below, in a narrow window).
     fn row(&mut self, label: &str, help: &str, example: &str, side: Side, inset: i32, line: bool) {
+        let look = if inset > 0 { (self.app.fonts.label, 16, 4) } else { (self.app.fonts.label, 12, 4) };
+        self.row_in(look, [label, help, example], side, inset, line);
+    }
+    /// A row with its own label font, space above and below, and space between its lines.
+    fn row_in(
+        &mut self,
+        (font, pad, gap): (HFONT, i32, i32),
+        [label, help, example]: [&str; 3],
+        side: Side,
+        inset: i32,
+        line: bool,
+    ) {
         let k = self.app.look;
-        let parts = [
-            (label, self.app.fonts.label, k.ink),
-            (help, self.app.fonts.help, k.soft),
-            (example, self.app.fonts.typed, k.accent),
-        ];
+        let parts =
+            [(label, font, k.ink), (help, self.app.fonts.help, k.soft), (example, self.app.fonts.typed, k.accent)];
         let (x, w) = (self.x + inset, self.w - 2 * inset);
         let sw = self.side_width(side);
         let mut tw = w - sw - if sw == 0 { 0 } else { self.px(32) };
@@ -316,14 +329,14 @@ impl Pen<'_> {
             tw = w;
         }
         tw = tw.min(self.px(TEXT));
-        let gap = self.px(4);
+        let gap = self.px(gap);
         let mut h = -gap;
         for (s, f, c) in parts {
             if !s.is_empty() {
                 h += self.c.text(s, f, c, 0, 0, tw, false) + gap;
             }
         }
-        let pad = self.px(if inset > 0 { 16 } else { 12 });
+        let pad = self.px(pad);
         let least = if under || matches!(side, Side::None | Side::Toggle(_) | Side::Keys(_)) { 26 } else { 36 };
         let full = h.max(self.px(least)) + 2 * pad + if under { self.px(48) } else { 0 };
         if inset > 0 && self.paint {
@@ -389,22 +402,28 @@ impl Pen<'_> {
     /// A check of the machine: its state by shape and words, not by colour alone.
     fn machine(&mut self, ok: bool, title: &str, detail: &str, side: Side, line: bool) {
         let (k, m) = (self.app.look, self.px(36));
-        let title_height = self.c.text(title, self.app.fonts.label, 0, 0, 0, self.w - m, false);
-        let one = self.c.text("Ậg", self.app.fonts.label, 0, 0, 0, self.w, false);
-        let mid = self.y + self.px(12) + one.min(title_height) / 2;
+        // What is fine stays quiet; what is not has its name in bold.
+        let f = if ok { self.app.fonts.body } else { self.app.fonts.label };
+        let mid = self.y + self.px(10) + self.c.text("Ậg", f, 0, 0, 0, self.w, false) / 2;
         if self.paint {
             let (mark, color) = if ok { ("\u{E73E}", k.accent) } else { ("\u{E783}", k.bad) };
             self.c.line(mark, self.app.fonts.icon, color, self.x + self.px(4), mid, m);
         }
         (self.x, self.w) = (self.x + m, self.w - m);
-        self.row(title, detail, "", side, 0, line);
+        self.row_in((f, 10, 2), [title, detail, ""], side, 0, line);
         (self.x, self.w) = (self.x - m, self.w + m);
     }
     fn swap(&mut self, [from, to]: [(Id, &'static str); 2]) {
-        self.y -= self.px(6);
         let (h, gap) = (self.px(36), self.px(8));
-        let w = ((self.w - h - 2 * gap) / 2).min(self.px(232));
-        let (x, mid) = (self.x, self.y + h / 2);
+        let w = (self.w - h - 2 * gap) / 2;
+        let (f, k, x) = (self.app.fonts.help, self.app.look.soft, self.x);
+        // Each box says its own name, so these are only drawn.
+        let mut top = 0;
+        for (n, two) in [from, to].into_iter().enumerate() {
+            top = top.max(self.c.text(two.1, f, k, x + n as i32 * (w + h + 2 * gap), self.y, w, self.paint));
+        }
+        self.y += top + self.px(4);
+        let mid = self.y + h / 2;
         self.choice(from.0, from.1, "", x, w, mid);
         self.button(push("swap"), "\u{E8AB}", "Đổi chiều", true, false, x + w + gap, mid);
         self.choice(to.0, to.1, "", x + w + h + 2 * gap, w, mid);
@@ -428,7 +447,12 @@ impl Pen<'_> {
         let r = RECT { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + full };
         let act = Act { kind: Kind::Group, id: apps::ROW, row };
         if self.paint {
-            if self.app.hover == Some(act) {
+            if open {
+                // Rounded above only: its settings go on below.
+                let c = self.px(8);
+                self.c.fill(r, c, k.tint);
+                self.c.fill(RECT { top: r.top + c, ..r }, 0, k.tint);
+            } else if self.app.hover == Some(act) {
                 self.c.fill(r, 0, k.tint);
             }
             let (left, mid, off) = (r.left + self.px(12), self.y + full / 2, self.px(10));
@@ -439,11 +463,54 @@ impl Pen<'_> {
             self.c.chevron(r.right - self.px(18), mid, size, open, k.soft);
         }
         self.hit(r, act, name, summary);
+        if open {
+            self.app_top = self.y;
+        }
         self.y += full;
-        self.rule(k.hair);
+        if !open {
+            self.rule(k.hair);
+        }
+    }
+    fn frame(&mut self, start: bool) {
+        let by = self.px(20);
+        if start {
+            (self.x, self.w) = (self.x + by, self.w - 2 * by);
+            return;
+        }
+        (self.x, self.w) = (self.x - by, self.w + 2 * by);
+        self.y += self.px(4);
+        if self.paint {
+            let r = RECT { left: self.x, top: self.app_top, right: self.x + self.w, bottom: self.y };
+            let (c, thin) = (self.px(8), self.px(1).max(1));
+            self.c.stroke(r, c, thin, self.app.look.btn_edge);
+        }
+        self.y += self.px(8);
+    }
+    fn try_field(&mut self, name: &str, help: &str) {
+        let (label, small) = (self.app.fonts.label, self.app.fonts.help);
+        let (ink, soft) = (self.app.look.ink, self.app.look.soft);
+        self.y += self.px(12);
+        let (nw, hw) = (self.c.width(name, label), self.c.width(help, small));
+        let (x, y, gap) = (self.x, self.y, self.px(12));
+        let h = self.say(name, label, ink, x, y, self.w);
+        let left = x + nw + gap;
+        let room = self.x + self.w - left;
+        self.y += h;
+        if hw < room {
+            let hh = self.c.text(help, small, 0, 0, 0, room, false);
+            self.say(help, small, soft, left, y + (h - hh) * 2 / 3, room);
+        } else {
+            self.y += self.px(4);
+            self.y += self.say(help, small, soft, x, self.y, self.w);
+        }
+        self.y += self.px(8);
+        let r = RECT { left: x, top: self.y, right: x + self.w, bottom: self.y + self.px(44) };
+        self.field("try", r, false);
+        self.y = r.bottom;
     }
     fn pair(&mut self, two: [Id; 2]) {
-        let (gap, h) = (self.px(16), self.px(148));
+        // As far apart as the two charsets above.
+        let (gap, h) = (self.px(52), self.px(148));
         let w = (self.w - gap) / 2;
         let (f, k, y) = (self.app.fonts.label, self.app.look.ink, self.y);
         let top = y + self.c.text("Ậg", f, 0, 0, 0, w, false) + self.px(6);
@@ -452,12 +519,25 @@ impl Pen<'_> {
             self.say(field_name(id).0, f, k, left, y, w);
             self.field(id, RECT { left, top, right: left + w, bottom: top + h }, true);
         }
-        self.y = top + h + self.px(10);
+        self.y = top + h + self.px(12);
     }
-    fn buttons(&mut self, all: &[(Id, &'static str)], main: Option<Id>, right: bool) {
+    fn buttons(&mut self, all: &[(Id, &'static str)], main: Option<Id>, beside: Option<&str>) {
         let (h, gap) = (self.px(36), self.px(8));
         let whole: i32 = all.iter().map(|b| self.button_width(b.1) + gap).sum::<i32>() - gap;
-        let mut x = if right { self.x + (self.w - whole).max(0) } else { self.x };
+        let mut x = self.x;
+        if let Some(s) = beside {
+            let room = self.w - whole - self.px(16);
+            if room < self.px(160) {
+                self.small(s, 8);
+            } else {
+                let (f, k) = (self.app.fonts.help, self.app.look.soft);
+                let th = self.c.text(s, f, 0, 0, 0, room, false);
+                let all = h.max(th);
+                self.say(s, f, k, self.x, self.y + (all - th) / 2, room);
+                self.y += (all - h) / 2;
+            }
+            x += (self.w - whole).max(0);
+        }
         for (id, label) in all {
             // A narrow window takes the rest to another line.
             if x > self.x && x + self.button_width(label) > self.x + self.w {
@@ -475,10 +555,9 @@ impl Pen<'_> {
         }
         let left = s + self.px(20);
         (self.x, self.w) = (x + left, w - left);
-        self.y -= self.px(6);
         for (text, font, color, after) in [
-            ("Ngó Sen", self.app.fonts.title, k.ink, 2),
-            (version, self.app.fonts.body, k.soft, 10),
+            ("Ngó Sen", self.app.fonts.name, k.ink, 2),
+            (version, self.app.fonts.help, k.soft, 8),
             ("Bộ gõ tiếng Việt cho Windows, cùng lõi gõ với Ngó Sen trên Linux.", self.app.fonts.body, k.ink, 4),
             ("Phát triển bởi Nguyen Phi.", self.app.fonts.help, k.soft, 20),
         ] {
@@ -675,12 +754,13 @@ impl Pen<'_> {
                 Block::Group { id, label, help, open } => self.group(id, label, &help, open),
                 Block::Field(id) => {
                     self.y -= self.px(6);
-                    let h = self.px(if id == "try" { 44 } else { 36 });
+                    let h = self.px(36);
                     let r = RECT { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + h };
                     self.field(id, r, false);
                     self.y = r.bottom + self.px(20);
                     self.rule(self.app.look.hair);
                 }
+                Block::Try(name, help) => self.try_field(name, help),
                 Block::Entry(id, button, label) => {
                     let (h, w) = (self.px(36), self.button_width(label));
                     let right = self.x + self.w;
@@ -699,12 +779,9 @@ impl Pen<'_> {
                 Block::Swap(two) => self.swap(two),
                 Block::Add(title, id, label) => self.add(title, id, label),
                 Block::App { row, name, summary, open } => self.app_row(row, &name, &summary, open),
-                Block::Inset(by) => {
-                    let by = self.px(by);
-                    (self.x, self.w) = (self.x + by, self.w - 2 * by);
-                }
+                Block::Frame(start) => self.frame(start),
                 Block::Pair(a, b) => self.pair([a, b]),
-                Block::Buttons { all, main, right } => self.buttons(&all, main, right),
+                Block::Buttons { all, main, beside } => self.buttons(&all, main, beside.as_deref()),
                 Block::Mark(version) => self.mark(&version),
                 Block::Heading(s) => self.heading(s),
                 Block::Macro { title, button, cancel } => self.macro_fields(&title, button, cancel),
@@ -749,7 +826,7 @@ pub fn layout(app: &mut App, c: &mut Canvas, paint: bool) {
     if paint {
         c.fill(whole, 0, k.paper);
     }
-    let mut p = Pen { app, c, x: 0, y: 0, w: 0, paint };
+    let mut p = Pen { app, c, x: 0, y: 0, w: 0, app_top: 0, paint };
     let (nav, thin) = (p.px(NAV), p.px(1).max(1));
     let toast_h = p.app.toast.clone().map_or(0, |t| {
         let buttons = if t.undo { p.button_width("Hoàn tác") + p.px(8) } else { 0 }

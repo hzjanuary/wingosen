@@ -121,6 +121,8 @@ mod tests {
                 (k.accent, k.tint),
                 (k.bad, k.paper),
                 (k.ink, k.btn),
+                (k.bad, k.btn),
+                (k.bad, k.tint),
                 (k.pane_ink, k.pane),
                 (k.pane_soft, k.pane),
                 (k.pane_on_ink, k.pane_on),

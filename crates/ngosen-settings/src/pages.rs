@@ -229,6 +229,8 @@ pub enum Block {
         open: bool,
     },
     Field(Id),
+    /// The field to try typing in, under its name and what it is for.
+    Try(&'static str, &'static str),
     /// A field and the button that takes what is in it.
     Entry(Id, Id, &'static str),
     List(Id),
@@ -255,15 +257,15 @@ pub enum Block {
         summary: String,
         open: bool,
     },
-    /// Moves what follows in from the edges, and back by the same below zero.
-    Inset(i32),
+    /// Starts the frame of the open app's settings, right under its row, and ends it.
+    Frame(bool),
     /// Two tall fields side by side, each under its name.
     Pair(Id, Id),
-    /// Buttons in a row, the main one named; at the right edge or the left.
+    /// Buttons in a row, the main one named: at the left edge, or at the right beside a line of text.
     Buttons {
         all: Vec<(Id, &'static str)>,
         main: Option<Id>,
-        right: bool,
+        beside: Option<String>,
     },
     /// The icon beside the name, the version and what this is.
     Mark(String),
@@ -332,6 +334,7 @@ fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
             Side::None | Side::Keys(_) => vec![],
         },
         Block::Group { id, .. } | Block::Field(id) => vec![*id],
+        Block::Try(..) => vec!["try"],
         Block::List(id) if !s.shown(id).is_empty() => vec![*id],
         Block::Entry(field, button, _) => vec![*field, *button],
         Block::Macro { cancel, .. } => {
@@ -371,15 +374,14 @@ fn typing(s: &State) -> Vec<Block> {
         Block::Gap(16),
         row("Kiểu gõ", "", method_example(s.value("InputMethod")), Side::Choice("InputMethod")),
         row("Phím đổi Anh / Việt", &switch_keys, "", Side::Keys("Ctrl+Shift")),
-        row("Gõ thử", "Ô này gõ bằng chính Ngó Sen đang chạy, với cài đặt đang chọn.", "", Side::None).last(),
-        Block::Field("try"),
         row(
             "Sửa chữ gõ sai",
             "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
             "xem phmi → xem phim",
             Side::Toggle("FixTypos"),
         ),
-        row("Học từ chữ bạn gõ", learn, "", Side::Both("learned", "Xem chữ đã học", "LearnDiacritics")).last(),
+        row("Học từ chữ bạn gõ", learn, "", Side::Both("learned", "Xem chữ đã học", "LearnDiacritics")),
+        Block::Try("Gõ thử", "Ô này gõ bằng chính Ngó Sen đang chạy, với cài đặt đang chọn."),
     ]
 }
 
@@ -393,7 +395,7 @@ fn advanced(s: &State) -> Vec<Block> {
         all.push(Block::Group { id, label, help: help.into(), open });
         if open {
             all.extend(rows);
-            all.push(Block::Gap(20));
+            all.push(Block::Gap(8));
         }
     };
     let keep = if s.enabled("KeepAfter") {
@@ -444,45 +446,27 @@ fn advanced(s: &State) -> Vec<Block> {
             row("Cách bỏ dấu", "Dấu nằm ở đâu khi chữ có hai nguyên âm.", "", Side::Choice("ModernStyle")).last(),
         ],
     );
-    group(
-        "group-mine",
-        "Chữ của tôi",
-        "Những chữ Ngó Sen luôn coi là đúng",
-        vec![
-            row(
-                "Dùng Chữ của tôi",
-                "Không sửa thành chữ khác, cũng không trả chữ có dấu về phím đã gõ.",
-                "",
-                Side::Both("mine", "Xem và thêm chữ", "EnableDictionary"),
-            )
-            .last(),
-        ],
-    );
-    group(
-        "group-dash",
-        "Dấu câu",
-        "Hai gạch nối ra gạch dài",
-        vec![
-            row(
-                "Hai gạch nối ra gạch dài",
-                "Trong cửa sổ dòng lệnh và ô địa chỉ, -- giữ nguyên.",
-                "a--b → a—b",
-                Side::Toggle("DoubleHyphenToEmDash"),
-            )
-            .last(),
-        ],
-    );
     let icon = if s.value("TrayIcon") == "hidden" {
         "Xem ENG/VIE của Windows để biết đang gõ tiếng gì. Mở cài đặt từ menu Start."
     } else {
         "Nằm cạnh đồng hồ, cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E)."
     };
-    group(
-        "group-look",
-        "Giao diện",
-        "Biểu tượng trên thanh tác vụ",
-        vec![row("Biểu tượng trên thanh tác vụ", icon, "", Side::Choice("TrayIcon")).last()],
-    );
+    all.extend([
+        Block::Heading("Khác"),
+        row(
+            "Dùng Chữ của tôi",
+            "Những chữ Ngó Sen luôn coi là đúng: không sửa thành chữ khác, cũng không trả chữ có dấu về phím đã gõ.",
+            "",
+            Side::Both("mine", "Xem và thêm chữ", "EnableDictionary"),
+        ),
+        row(
+            "Hai gạch nối ra gạch dài",
+            "Trong cửa sổ dòng lệnh và ô địa chỉ, -- giữ nguyên.",
+            "a--b → a—b",
+            Side::Toggle("DoubleHyphenToEmDash"),
+        ),
+        row("Biểu tượng trên thanh tác vụ", icon, "", Side::Choice("TrayIcon")).last(),
+    ]);
     all
 }
 
@@ -620,14 +604,12 @@ fn by_app(s: &State) -> Vec<Block> {
         let console = !rule.off && is_console_exe(&rule.exe);
         let charset = if console { "Cửa sổ dòng lệnh luôn gõ Unicode." } else { "" };
         all.extend([
-            Block::Inset(20),
+            Block::Frame(true),
             row("Tiếng Việt", "", "", Side::Choice(apps::VIETNAMESE)),
             row("Kiểu gõ", "", "", Side::Choice(apps::METHOD)),
-            row("Bảng mã", charset, "", Side::Choice(apps::CHARSET)),
-            Block::Gap(12),
+            row("Bảng mã", charset, "", Side::Choice(apps::CHARSET)).last(),
             Block::Offer(format!("Tệp của ứng dụng: {}", rule.exe), "app-delete", "Xoá cài đặt riêng"),
-            Block::Inset(-20),
-            Block::Gap(12),
+            Block::Frame(false),
         ]);
     }
     all
@@ -659,23 +641,17 @@ fn backup() -> Vec<Block> {
 
 fn convert(s: &State) -> Vec<Block> {
     vec![
-        row(
-            "Bảng mã",
-            "Chữ gõ bằng font .VnTime hay VNI-Times dùng bảng mã cũ. Chọn bảng mã gốc của chữ.",
-            "",
-            Side::None,
-        )
-        .last(),
+        note("Chữ gõ bằng font .VnTime hay VNI-Times dùng bảng mã cũ. Chọn bảng mã gốc của chữ."),
+        Block::Gap(8),
         Block::Swap([("ConvertFrom", "Từ bảng mã"), ("ConvertTo", "Sang bảng mã")]),
         row("Chữ hoa, chữ thường", "", "", Side::Choice("ConvertCase")),
-        row("Bỏ dấu", "", "Tiếng Việt → Tieng Viet", Side::Toggle("ConvertStripDiacritics")),
-        Block::Gap(16),
+        row("Bỏ dấu", "", "Tiếng Việt → Tieng Viet", Side::Toggle("ConvertStripDiacritics")).last(),
+        Block::Gap(4),
         Block::Pair("source", "result"),
-        Block::Note(s.convert_status.clone()),
         Block::Buttons {
             all: vec![("paste", "Dán"), ("clear", "Xoá"), ("copy-result", "Chép kết quả")],
             main: Some("copy-result"),
-            right: true,
+            beside: Some(s.convert_status.clone()),
         },
         Block::Heading("Chuyển mã ngay trong app"),
         row(
@@ -725,10 +701,10 @@ fn about(s: &State) -> Vec<Block> {
                 ("github", "Báo lỗi trên GitHub"),
             ],
             main: None,
-            right: false,
+            beside: None,
         },
         Block::Heading("Ghi công"),
-        Block::Gap(14),
+        Block::Gap(8),
         note("Lõi gõ ngosen-bamboo của Ngó Sen trên Linux (LGPL-2.1), dựa trên bamboo-core (MIT)."),
         note("Ngó Sen phát hành theo giấy phép GNU GPL phiên bản 3."),
     ]);
@@ -891,11 +867,11 @@ mod tests {
     #[test]
     fn tab_goes_down_the_page_past_what_is_off() {
         let mut s = defaults();
-        assert_eq!(stops(&s, &page(&s, 0, None)), [VIETNAMESE, "InputMethod", "try", "FixTypos", "learned"]);
+        assert_eq!(stops(&s, &page(&s, 0, None)), [VIETNAMESE, "InputMethod", "FixTypos", "learned", "try"]);
         s.values.insert("FixTypos", "1");
         assert_eq!(
             stops(&s, &page(&s, 0, None)),
-            [VIETNAMESE, "InputMethod", "try", "FixTypos", "learned", "LearnDiacritics"]
+            [VIETNAMESE, "InputMethod", "FixTypos", "learned", "LearnDiacritics", "try"]
         );
         s.vietnamese = None;
         assert_eq!(stops(&s, &page(&s, 0, None))[0], "InputMethod");
@@ -905,9 +881,9 @@ mod tests {
     fn a_closed_group_is_one_stop() {
         let mut s = defaults();
         s.open.clear();
-        let groups = [FIRST_GROUP, "group-charset", "group-mine", "group-dash", "group-look"];
-        assert_eq!(stops(&s, &page(&s, 2, None)), groups);
-        s.open.extend(groups);
+        let below = ["mine", "EnableDictionary", "DoubleHyphenToEmDash", "TrayIcon"];
+        assert_eq!(stops(&s, &page(&s, 2, None)), [&[FIRST_GROUP, "group-charset"], &below[..]].concat());
+        s.open.extend([FIRST_GROUP, "group-charset"]);
         s.values.insert("GuessDiacritics", "1");
         assert_eq!(
             stops(&s, &page(&s, 2, None)),
@@ -920,12 +896,9 @@ mod tests {
                 "group-charset",
                 "OutputCharset",
                 "ModernStyle",
-                "group-mine",
                 "mine",
                 "EnableDictionary",
-                "group-dash",
                 "DoubleHyphenToEmDash",
-                "group-look",
                 "TrayIcon",
             ]
         );
@@ -1087,7 +1060,7 @@ mod tests {
     fn every_setting_has_its_place() {
         let mut s = defaults();
         // Everything that can be turned off or folded away is not.
-        s.open = ["group-fix", "group-charset", "group-mine", "group-dash", "group-look"].into();
+        s.open = ["group-fix", "group-charset"].into();
         s.values.extend([("FixTypos", "1"), ("LearnDiacritics", "1"), ("InputMethod", "Telex")]);
         let shown: Vec<Id> = (0..crate::words::PAGES.len()).flat_map(|n| stops(&s, &page(&s, n, None))).collect();
         for spec in keys::ALL.iter() {

@@ -164,9 +164,8 @@ def tree():
     check('sub page and back', u("(Pat 'Xem chữ đã học' $I).Invoke(); Start-Sleep -m 500; $a=Foc; "
                                  "(Pat 'Quay lại' $I).Invoke(); Start-Sleep -m 500; \"$a | $(Foc)\""),
           'Quay lại [Button] | Xem chữ đã học [Button]')
-    u("Go 'Nâng cao'; foreach($g in 'Bảng mã và cách bỏ dấu','Chữ của tôi','Dấu câu','Giao diện')"
-      "{(Pat $g $E).Expand(); Start-Sleep -m 100}")
-    check('groups stay open', u("Go 'Gõ chữ'; Go 'Nâng cao'; (Pat 'Giao diện' $E).Current.ExpandCollapseState"), 'Expanded')
+    u("Go 'Nâng cao'; (Pat 'Bảng mã và cách bỏ dấu' $E).Expand(); Start-Sleep -m 100")
+    check('groups stay open', u("Go 'Gõ chữ'; Go 'Nâng cao'; (Pat 'Bảng mã và cách bỏ dấu' $E).Current.ExpandCollapseState"), 'Expanded')
     shot('nang-cao')
     names = u("$bad=@(); foreach($q in 'Gõ chữ','Nâng cao'){ Go $q; foreach($e in $w.FindAll('Descendants',"
               "(New-Object Windows.Automation.PropertyCondition($AE::IsKeyboardFocusableProperty,$true))))"
@@ -186,8 +185,7 @@ def save():
                                          ('Tự khôi phục từ gõ sai', 'AutoNonVnRestore', 'unset 0 unset'),
                                          ('Dùng Chữ của tôi', 'EnableDictionary', 'unset 1 unset'),
                                          ('Hai gạch nối ra gạch dài', 'DoubleHyphenToEmDash', 'unset 1 unset')])):
-        u(f"Go '{page}'; foreach($g in 'Chữ của tôi','Dấu câu','Bảng mã và cách bỏ dấu','Giao diện')"
-          "{$x=Pat $g $E; if($x){$x.Expand()}}")
+        u(f"Go '{page}'; $x=Pat 'Bảng mã và cách bỏ dấu' $E; if($x){{$x.Expand()}}")
         for label, name, want in switches:
             check(f'switch {name}', u(f"$a=Val {name}; (Pat '{label}' $T).Toggle(); $b=Val {name}; "
                                       f"(Pat 'Hoàn tác' $I).Invoke(); Start-Sleep -m 400; \"$a $b $(Val {name})\""), want)
@@ -220,7 +218,7 @@ def words():
     """The user's own words and the learned ones."""
     reset(EnableDictionary=1)
     start()
-    u("Go 'Nâng cao'; (Pat 'Chữ của tôi' $E).Expand(); (Pat 'Xem và thêm chữ' $I).Invoke()")
+    u("Go 'Nâng cao'; (Pat 'Xem và thêm chữ' $I).Invoke()")
     box = "'Chữ cần thêm vào Chữ của tôi'"
     listed = "(Get-ItemProperty $K).DictionaryWords -join ','"
     check('a bad word is refused', u(SET + f"Put {box} 'hai chữ'; \"$((All 'Thêm')[0].Current.IsEnabled) $(Told 'Chỉ một chữ tiếng Việt, "
@@ -515,8 +513,8 @@ def keyboard():
         keys('TAB')
         seen.append(u('Foc'))
     check('tab order', ' > '.join(seen), ' > '.join([
-        'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Gõ thử [Edit]', 'Sửa chữ gõ sai [Button]',
-        'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ chữ [TabItem]']))
+        'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Sửa chữ gõ sai [Button]',
+        'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ thử [Edit]', 'Gõ chữ [TabItem]']))
     shot('focus')
     keys('TAB', 'TAB', ' ')
     check('space opens a choice', u('Foc'), 'Telex [ListItem]')
@@ -526,7 +524,7 @@ def keyboard():
     check('enter picks', u("\"$(Val InputMethod) $(Foc)\""), 'VNI Kiểu gõ [ComboBox]')
     keys('CTRL+z')
     check('ctrl+z puts it back', u('Val InputMethod'), 'unset')
-    keys('TAB', 'TAB', ' ')
+    keys('TAB', ' ')
     check('space turns a switch', u('Val FixTypos'), '0')
     keys('TAB', '\n')
     check('enter opens the list', u('Foc'), 'Quay lại [Button]')
@@ -635,11 +633,11 @@ def look():
             time.sleep(1)
             u("Go 'Gõ chữ'")
             shot(f'{name}-go-chu')
-            u("Go 'Nâng cao'; (Pat 'Giao diện' $E).Expand()")
+            u("Go 'Nâng cao'")
             shot(f'{name}-nang-cao')
             u("(Pat 'Biểu tượng trên thanh tác vụ' $E).Expand(); Start-Sleep -m 300")
             shot(f'{name}-choice')
-            u("(Pat 'Biểu tượng trên thanh tác vụ' $E).Collapse(); (Pat 'Giao diện' $E).Collapse()")
+            u("(Pat 'Biểu tượng trên thanh tác vụ' $E).Collapse()")
     finally:
         vm.u(f"Set-ItemProperty '{key}' AppsUseLightTheme {was}; {tell}")
 
