@@ -219,8 +219,9 @@ fn leading_word(text: &str) -> Option<&str> {
     (text[..end].chars().count() <= MAX_WORD_CHARS).then_some(&text[..end])
 }
 
-/// A planned replacement of a macro key with symbols: the keys typed since
-/// the word start, the part of them that is the key, and its text.
+/// A planned replacement of a macro key with symbols or digits: what the keys
+/// typed since the word start show, the part of it that is the key, and the
+/// key's text.
 struct SymbolEdit {
     /// The context it was planned in (0 through a window).
     ctx: usize,
@@ -1316,7 +1317,7 @@ impl TextService_Impl {
         start.get()
     }
 
-    /// The key as macro keys with symbols see it.
+    /// The key as macro keys with symbols or digits see it.
     fn run_key(&self, vk: usize) -> RunKey {
         if modifier_down() {
             return RunKey::Other;
@@ -1341,8 +1342,8 @@ impl TextService_Impl {
         typed.map_or(RunKey::Other, RunKey::Typed)
     }
 
-    /// Space after a macro key with symbols (`>=` for ≥, `g.h` for
-    /// GitHub), typed from a word start and shown just before the caret: as
+    /// Space after a macro key with symbols or digits (`>=` for ≥, `h2o`),
+    /// typed from a word start and shown just before the caret: as
     /// on Linux, the key is replaced with its text. Symbols before the key
     /// stay (`(>=` gives `(≥`). Every key goes through here, so the keys are
     /// followed whatever plans them. Only where the field can be read and
@@ -1363,7 +1364,7 @@ impl TextService_Impl {
             key = RunKey::Other;
         }
         let presses = clickwatch::start().then(clickwatch::presses);
-        let run = {
+        let unknown = {
             let mut inner = self.inner.borrow_mut();
             inner.symbol_edit = None;
             // Clicks cannot be seen: one may have moved the caret into
@@ -1376,7 +1377,17 @@ impl TextService_Impl {
             if std::mem::replace(&mut inner.symbol_presses, presses) != presses {
                 inner.symbols.forget();
             }
-            inner.symbols.key(key, wingosen_typing::raw_after_slash_on())?
+            matches!(key, RunKey::Typed(_)) && inner.symbols.begins_unknown()
+        };
+        // Read before the key goes to the field.
+        let starts = unknown && wingosen_typing::symbol_keys_on() && self.caret_at_word_start(ctx);
+        let run = {
+            let mut inner = self.inner.borrow_mut();
+            let run = inner.symbols.key(key, wingosen_typing::raw_after_slash_on());
+            if unknown {
+                inner.symbols.set_starts_word(starts);
+            }
+            run?
         };
         if !wingosen_typing::symbol_keys_on() {
             return None;
@@ -1408,10 +1419,15 @@ impl TextService_Impl {
         if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
             return None;
         }
-        let (key, text) = wingosen_typing::symbol_candidates(&run)
-            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (k.to_string(), t)))?;
-        let edit = SymbolEdit { ctx: ctx_id(ctx), run, key, text };
-        let plan = if is_imm_emulated(ctx) {
+        let (lead, text) = wingosen_typing::symbol_candidates(&run)
+            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
+        // The field shows the letters as Vietnamese typing made them (`â1`
+        // for `aa1`); the symbols before the key stay as typed.
+        // Begun inside a word, only the plain keys tell the run from it.
+        let mut forms = wingosen_typing::symbol_run_forms(&run);
+        let starts_word = self.inner.borrow().symbols.starts_word();
+        forms.retain(|f| f.starts_with(&run[..lead]) && (starts_word || *f == run));
+        let (plan, shown) = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
                 return None;
             }
@@ -1422,31 +1438,67 @@ impl TextService_Impl {
             if !feed.is_edit_control()
                 || feed.has_selection()
                 || !imm::edit_takes_back(hwnd)
-                || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
             {
                 return None;
             }
-            Plan::WindowSymbol(hwnd.0 as usize)
+            let before = feed.before();
+            let shown = forms.into_iter().find(|f| wingosen_typing::at_word_start(&before, f))?;
+            (Plan::WindowSymbol(hwnd.0 as usize), shown)
         } else {
             if self.has_queue(ctx) || (!composed && !self.sync_now(ctx)) {
                 return None;
             }
-            let ready = Rc::new(Cell::new(false));
-            let ready2 = ready.clone();
+            let found = Rc::new(Cell::new(None));
+            let found2 = found.clone();
             let ctx2 = ctx.clone();
-            let run = edit.run.clone();
             self.edit(ctx, false, move |ec| {
-                ready2.set(symbol_at_caret(&ctx2, ec, &run)?.is_some());
+                for form in forms {
+                    if symbol_at_caret(&ctx2, ec, &form)?.is_some() {
+                        found2.set(Some(form));
+                        break;
+                    }
+                }
                 Ok(())
             });
-            if !ready.get() {
+            let Some(shown) = found.take() else {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return None;
-            }
-            if composed { Plan::ComposedSymbol } else { Plan::Symbol }
+            };
+            (if composed { Plan::ComposedSymbol } else { Plan::Symbol }, shown)
         };
+        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
+    }
+
+    /// Whether nothing or a space is just before the caret, or before the
+    /// selection that the key replaces; false where the field cannot be read now.
+    fn caret_at_word_start(&self, ctx: &ITfContext) -> bool {
+        {
+            let inner = self.inner.borrow();
+            if inner.as_keys || inner.console || inner.composition.is_some() {
+                return false;
+            }
+        }
+        if is_imm_emulated(ctx) {
+            return self.wants_window(ctx)
+                && imm::focus().and_then(imm::document_feed).is_some_and(|feed| {
+                    feed.is_edit_control()
+                        && feed.before().chars().next_back().is_none_or(char::is_whitespace)
+                });
+        }
+        let start = Rc::new(Cell::new(false));
+        let start2 = start.clone();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            if edit::selection_count(&ctx2, ec)? == 1
+                && let Some(sel) = edit::selection(&ctx2, ec)?
+            {
+                start2.set(edit::text_before(&sel, ec, 1)?.chars().next_back().is_none_or(char::is_whitespace));
+            }
+            Ok(())
+        });
+        start.get()
     }
 
     /// Whether `c` is just after the caret, which an editor may step over;

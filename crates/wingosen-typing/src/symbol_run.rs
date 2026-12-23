@@ -1,6 +1,6 @@
-//! Macro keys with symbols, as `>=` for ≥ or `g.h` for GitHub, as on
-//! Linux: the engine ends a word at each symbol, so the keys typed since a
-//! word start are followed here, and Space after them asks for the text.
+//! Macro keys with symbols or digits, as `>=` for ≥, `g.h` for GitHub or
+//! `h2o`: a word ends at each of them, so the keys typed since a word start
+//! are followed here, and Space after them asks for the text.
 //! Only keys typed in turn count: a run is never read from the field, which
 //! could show an old `>=` the caret was clicked behind. Where the caret may
 //! have moved, the run starts again, and the field read when Space ends it
@@ -8,6 +8,7 @@
 
 use crate::MAX_WORD_CHARS;
 use crate::macros::KEY_SYMBOLS;
+use crate::{Word, trailing_word};
 
 /// A key, as the run sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,11 +36,15 @@ pub enum RunKey {
 pub struct SymbolRun {
     run: String,
     may_start: bool,
+    /// The run began, or would begin, right after a Space typed.
+    after_space: bool,
+    /// The run is known to begin a word, see `starts_word`.
+    starts_word: bool,
 }
 
 impl Default for SymbolRun {
     fn default() -> Self {
-        Self { run: String::new(), may_start: true }
+        Self { run: String::new(), may_start: true, after_space: false, starts_word: false }
     }
 }
 
@@ -50,10 +55,14 @@ fn symbol(c: char) -> bool {
 impl SymbolRun {
     /// Follows one key. `raw_slash`: a word starting with `/` stays as
     /// typed, so a `/` with no letter before it in the run starts a path,
-    /// not a key. Returns the run that Space ends, when it holds a symbol.
+    /// not a key. Returns the run that Space ends, when it holds a symbol or
+    /// a digit.
     pub fn key(&mut self, key: RunKey, raw_slash: bool) -> Option<String> {
         match key {
             RunKey::Typed(c) => {
+                if self.begins() {
+                    self.starts_word = self.after_space;
+                }
                 let fits = symbol(c) || c.is_ascii_alphanumeric();
                 let path = c == '/' && raw_slash && !self.run.chars().any(|c| c.is_ascii_alphanumeric());
                 let starts = self.may_start || !self.run.is_empty();
@@ -70,14 +79,16 @@ impl SymbolRun {
             RunKey::Space => {
                 let run = std::mem::take(&mut self.run);
                 self.may_start = true;
-                run.chars().any(symbol).then_some(run)
+                self.after_space = true;
+                run.chars().any(|c| symbol(c) || c.is_ascii_digit()).then_some(run)
             }
-            RunKey::Break => {
-                self.run.clear();
-                self.may_start = true;
-                None
-            }
+            // Tab may complete a word, or go to a field with text in it.
+            RunKey::Break => self.forget(),
             RunKey::Back if !self.run.is_empty() => {
+                // One may take off a letter two keys made, so the caret can be
+                // further back than the keys tell, before the Space even.
+                self.after_space = false;
+                self.starts_word = false;
                 self.run.pop();
                 // Back where the run began: what was before it decides again.
                 if self.run.is_empty() {
@@ -87,6 +98,28 @@ impl SymbolRun {
             }
             RunKey::Back | RunKey::Other => self.forget(),
         }
+    }
+
+    fn begins(&self) -> bool {
+        self.run.is_empty() && self.may_start
+    }
+
+    /// Whether a character typed now begins a run and the keys do not tell
+    /// that it begins a word: the field has to (`set_starts_word`).
+    pub fn begins_unknown(&self) -> bool {
+        self.begins() && !self.after_space
+    }
+
+    /// Whether the run is known to begin a word. Elsewhere letters the field
+    /// held before may be part of the word it shows (`a` there, then `aw`,
+    /// shows `ă` as `aw` alone does). Kept until the next run.
+    pub fn starts_word(&self) -> bool {
+        self.starts_word
+    }
+
+    /// What the field told before the key that began the run.
+    pub fn set_starts_word(&mut self, on: bool) {
+        self.starts_word = on;
     }
 
     /// Whether no key is followed: one typed now would start a run.
@@ -99,6 +132,7 @@ impl SymbolRun {
     pub fn forget(&mut self) -> Option<String> {
         self.run.clear();
         self.may_start = true;
+        self.after_space = false;
         None
     }
 }
@@ -116,6 +150,63 @@ pub fn candidates(run: &str) -> impl Iterator<Item = &str> {
     let first_letter = run.find(|c: char| c.is_ascii_alphanumeric()).unwrap_or(run.len());
     let last = first_letter.min(run.len().saturating_sub(1));
     run.char_indices().take_while(move |&(at, _)| at <= last).map(move |(at, _)| &run[at..])
+}
+
+/// What the field may show for a run: its letters make words between the
+/// symbols and digits, so `aa1` shows as `â1` in Telex and `a1` as `á` in VNI.
+/// Edits in place, a composition and an app that shows the plain keys differ
+/// (VNI `1a2`), so each has its form. Typed again into words of their own,
+/// which learn nothing and expand no macro: its text would not be the run.
+pub fn shown_forms(run: &str) -> Vec<String> {
+    let mut forms = vec![shown_in_place(run), shown_composed(run), run.to_string()];
+    forms.dedup();
+    forms
+}
+
+fn builds_words(word: &mut Word, c: char) -> bool {
+    c.is_alphabetic() || word.composes_with(c)
+}
+
+fn shown_in_place(run: &str) -> String {
+    let mut word = Word::new();
+    let mut doc = String::new();
+    for c in run.chars() {
+        // Words joined to others expand no macro.
+        word.set_joined(true);
+        word.sync(trailing_word(&doc).unwrap_or(""));
+        let changes = if builds_words(&mut word, c) {
+            word.would_change(c)
+        } else {
+            // A digit that builds no word goes to the app.
+            word.is_word_end(c) && word.end_changes(c)
+        };
+        if changes {
+            let before = trailing_word(&doc).unwrap_or("").to_string();
+            let new = word.type_key(c, &before).to_string();
+            doc.truncate(doc.len() - before.len());
+            doc.push_str(&new);
+        } else {
+            doc.push(c);
+        }
+    }
+    doc
+}
+
+fn shown_composed(run: &str) -> String {
+    let mut word = Word::new();
+    let mut done = String::new();
+    for c in run.chars() {
+        // Words joined to others expand no macro.
+        word.set_joined(true);
+        if builds_words(&mut word, c) {
+            let before = word.shown().to_owned();
+            word.type_key(c, &before);
+        } else {
+            done.push_str(&word.end_word(c));
+            word.reset();
+        }
+    }
+    done + word.shown()
 }
 
 /// Whether `before`, the text before the caret, ends with `run` typed at a
@@ -146,6 +237,8 @@ mod tests {
         assert_eq!(typed(&mut run, "g.h "), Some("g.h".into()));
         assert_eq!(typed(&mut run, "(c) "), Some("(c)".into()));
         assert_eq!(typed(&mut run, "c/o "), Some("c/o".into()));
+        assert_eq!(typed(&mut run, "1iqios "), Some("1iqios".into()));
+        assert_eq!(typed(&mut run, "h2o "), Some("h2o".into()));
         // Letters alone are the engine's.
         assert_eq!(typed(&mut run, "vn "), None);
     }
@@ -163,6 +256,47 @@ mod tests {
         assert_eq!(typed(&mut run, ">= "), Some(">=".into()));
         run.key(RunKey::Break, true);
         assert_eq!(typed(&mut run, "+- "), Some("+-".into()));
+    }
+
+    #[test]
+    fn only_a_space_tells_that_a_run_begins_a_word() {
+        let mut run = SymbolRun::default();
+        assert!(run.begins_unknown());
+        typed(&mut run, "x");
+        assert!(!run.begins_unknown() && !run.starts_word());
+        typed(&mut run, " ");
+        assert!(!run.begins_unknown());
+        assert_eq!(typed(&mut run, "aw1 "), Some("aw1".into()));
+        assert!(run.starts_word());
+        for key in [RunKey::Break, RunKey::Other] {
+            typed(&mut run, "x ");
+            run.key(key, true);
+            assert!(run.begins_unknown());
+        }
+    }
+
+    #[test]
+    fn backspace_leaves_the_word_start_unknown() {
+        // `a aa`: one Backspace takes `â` off, the next one the Space.
+        let mut run = SymbolRun::default();
+        typed(&mut run, "a aa");
+        run.key(RunKey::Back, true);
+        run.key(RunKey::Back, true);
+        assert!(run.begins_unknown());
+        assert_eq!(typed(&mut run, "aw1 "), Some("aw1".into()));
+        assert!(!run.starts_word());
+        // With keys still followed, too.
+        typed(&mut run, "aas");
+        run.key(RunKey::Back, true);
+        run.key(RunKey::Back, true);
+        assert_eq!(typed(&mut run, "w1 "), Some("aw1".into()));
+        assert!(!run.starts_word());
+        // The field tells where a new run begins.
+        run.forget();
+        typed(&mut run, "a");
+        run.set_starts_word(true);
+        assert_eq!(typed(&mut run, "a1 "), Some("aa1".into()));
+        assert!(run.starts_word());
     }
 
     #[test]

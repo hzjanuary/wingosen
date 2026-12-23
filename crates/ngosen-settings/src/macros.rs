@@ -38,7 +38,7 @@ pub struct Edit {
 }
 
 pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edit {
-    const RULE: &str = "Chữ tắt chỉ gồm chữ cái, hoặc gồm ký hiệu trên bàn phím như >=, có thể trộn chữ không dấu và số như g.h. Không dùng dấu cách hay dấu hai chấm, không bắt đầu bằng # hoặc ;.";
+    const RULE: &str = "Chữ tắt chỉ gồm chữ cái, hoặc gồm số và ký hiệu như h2o, >=, có thể trộn chữ không dấu. Không dùng dấu cách hay dấu hai chấm, không bắt đầu bằng # hoặc ;.";
     let other = find(table, key);
     let replaces = other.filter(|_| editing.is_none_or(|e| !same_key(e, key)));
     let button = if editing.is_some() {
@@ -62,9 +62,9 @@ pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edi
     } else if !room {
         format!("Bảng đã đủ {MAX_ENTRIES} gõ tắt.")
     } else if symbol_key(key) {
-        "Chữ tắt có ký hiệu đổi khi gõ ở đầu một từ rồi gõ dấu cách. Trong Word, PowerPoint, Excel thì chưa đổi.".into()
+        "Chữ tắt có số hoặc ký hiệu đổi khi gõ ở đầu một từ rồi gõ dấu cách. Trong Word, PowerPoint, Excel thì chưa đổi.".into()
     } else {
-        "Chữ tắt là chữ cái, hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.".into()
+        "Chữ tắt gồm chữ cái, số hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.".into()
     };
     Edit { button, usable: valid_abbreviation(key) && valid_text(text) && room, hint }
 }
@@ -162,7 +162,7 @@ pub struct Merged {
     pub differing: Vec<Pair>,
     /// Keys left out because the table is full.
     pub no_room: usize,
-    /// Added keys with symbols.
+    /// Added keys with symbols or digits.
     pub symbols: usize,
 }
 
@@ -212,7 +212,7 @@ pub fn imported(name: &str, m: &Merged, skipped: &[usize]) -> String {
         said += &format!(" Bỏ qua dòng không phải gõ tắt: {}.", some(skipped));
     }
     if m.symbols > 0 {
-        said += &format!(" {} gõ tắt có ký hiệu chưa đổi trong Word, PowerPoint, Excel.", m.symbols);
+        said += &format!(" {} gõ tắt có số hoặc ký hiệu chưa đổi trong Word, PowerPoint, Excel.", m.symbols);
     }
     said
 }
@@ -336,6 +336,7 @@ mod tests {
     fn rows_are_cut_at_the_first_tab_or_colon() {
         assert_eq!(pairs(&parse("vn\tViệt Nam\n\u{feff}hn\tHà Nội\n")), "vn=Việt Nam|hn=Hà Nội");
         assert_eq!(pairs(&parse("a||b:Example\n")), "a||b=Example");
+        assert_eq!(pairs(&parse("1iqweb:https://a.vn/\n")), "1iqweb=https://a.vn/");
         assert_eq!(pairs(&parse("url\thttps://a.vn\n")), "url=https://a.vn");
         assert_eq!(pairs(&parse("k:a b:c\n")), "k=a b:c");
         assert_eq!(pairs(&parse(" vn :  Việt Nam \n")), "vn=  Việt Nam ");
@@ -399,9 +400,10 @@ mod tests {
         assert_eq!((e(None, "VN", "x").button, e(None, "VN", "x").hint.contains("“vn” đã có")), ("Thay", true));
         assert_eq!((e(Some("vn"), "vn", "x").button, e(Some("vn"), "vn", "x").hint.contains("đã có")), ("Lưu", false));
         assert!(e(Some("vn"), "hn", "x").hint.contains("Bấm Lưu"));
-        assert!(e(None, "h2o", "x").hint.starts_with("Chữ tắt chỉ gồm") && !e(None, "h2o", "x").usable);
+        assert!(e(None, "h 2", "x").hint.starts_with("Chữ tắt chỉ gồm") && !e(None, "h 2", "x").usable);
+        assert!(e(None, "1iqios", "x").usable);
         assert!(e(None, "a", &long).hint.contains("501"));
-        assert!(e(None, ">=", "≥").hint.contains("ký hiệu đổi khi gõ"));
+        assert!(e(None, ">=", "≥").hint.contains("số hoặc ký hiệu đổi khi gõ"));
         let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".into())).collect();
         assert!(!edit(&full, None, "vn", "x").usable && edit(&full, None, "ka", "y").usable);
 
