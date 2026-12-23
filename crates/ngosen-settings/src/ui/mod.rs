@@ -1,6 +1,7 @@
 //! The window: its state, what keys and the mouse do, and what a change saves.
 mod about_page;
 mod access;
+mod apps_page;
 mod backup_page;
 mod check_page;
 mod convert_page;
@@ -13,13 +14,13 @@ mod popup;
 mod typing;
 
 use crate::backup;
-use crate::pages::{FIRST_GROUP, Id, State, VIETNAMESE};
+use crate::pages::{ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, State, VIETNAMESE};
 use crate::registry::User;
 use crate::store::{self, Change};
 use crate::sys::{self, wide};
 use crate::theme::{Colors, DARK, LIGHT};
-use crate::words::{self, Icon, PAGES, REOPEN, choices, list_of, row_buttons};
-use crate::{keys, tsf};
+use crate::words::{self, Icon, PAGES, REOPEN, list_of, row_buttons};
+use crate::{apps, keys, tsf};
 pub use access::start as start_com;
 use draw::{Canvas, colorref};
 use field::new_field;
@@ -50,7 +51,6 @@ const CHANGED: u32 = WM_APP + 2;
 const CHECK: u32 = WM_APP + 3;
 /// Work done aside (ui::lists), whose result waits there.
 const DONE: u32 = WM_APP + 4;
-const CHECK_PAGE: usize = 5;
 
 const TIMER_TOAST: usize = 1;
 const TIMER_ASK: usize = 2;
@@ -516,9 +516,10 @@ fn reload(hwnd: HWND) {
     lists::read_mine();
     match with(|a| a.page) {
         Some(1) => macros_page::read(),
-        Some(3) => convert_page::run(),
+        Some(APPS) => apps_page::read(),
+        Some(CONVERT) => convert_page::run(),
         Some(CHECK_PAGE) => check_page::read(),
-        Some(6) => about_page::read(),
+        Some(ABOUT) => about_page::read(),
         _ => {}
     }
     refresh(hwnd);
@@ -713,7 +714,9 @@ fn act(hwnd: HWND, act: Act) {
         Kind::Option => {
             close_popup();
             let value = keys::spec(act.id).and_then(|s| s.values.get(act.row as usize));
-            if let Some(value) = value {
+            if apps::is_box(act.id) {
+                apps_page::pick(hwnd, act.id, act.row as usize);
+            } else if let Some(value) = value {
                 change(hwnd, act.id, value);
             }
             access::picked(hwnd, Act { kind: Kind::Choice, row: 0, ..act });
@@ -745,6 +748,11 @@ fn pushed(hwnd: HWND, act: Act) {
         "macro-cancel" => macros_page::stop(hwnd),
         "macro-edit" => macros_page::edit(hwnd, act.row),
         "macro-delete" => macros_page::delete(hwnd, act.row),
+        "app-file" => apps_page::choose_file(hwnd),
+        "app-save" => apps_page::save(hwnd),
+        "app-cancel" => apps_page::stop(hwnd),
+        "app-edit" => apps_page::edit(hwnd, act.row),
+        "app-delete" => apps_page::delete(hwnd, act.row),
         "import" => macros_page::import(hwnd),
         "export" => macros_page::export(hwnd, None),
         "take-file" => macros_page::take_from_file(hwnd),
@@ -961,8 +969,8 @@ fn key(hwnd: HWND, vk: u16) {
             focus(hwnd, Act { row: to as u32, ..f }, true);
         }
         (VK_UP | VK_DOWN, Kind::Choice) if with(|a| a.works(f)) == Some(true) => {
-            let now = with(|a| a.state.picked(f.id)).unwrap_or(0);
-            let to = if vk == VK_UP { now.saturating_sub(1) } else { (now + 1).min(choices(f.id).len() - 1) };
+            let (now, items) = with(|a| (a.state.picked(f.id), a.state.choices(f.id).len())).unwrap_or((0, 1));
+            let to = if vk == VK_UP { now.saturating_sub(1) } else { (now + 1).min(items - 1) };
             if to != now {
                 act(hwnd, Act { kind: Kind::Option, id: f.id, row: to as u32 });
             }

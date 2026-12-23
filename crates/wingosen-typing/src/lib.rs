@@ -7,6 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 use ngosen_bamboo::typing::{Guessing, Key, Typing};
 
+mod app_rules;
 mod convert;
 mod guess;
 mod learning;
@@ -23,6 +24,9 @@ mod tap;
 mod terminal;
 mod us_keys;
 pub mod typing_log;
+pub use app_rules::{
+    AppRule, MAX_APP_RULES, app_exe, app_rule, is_console_exe, webview_host, with_app_rule, without_app_rule,
+};
 pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
     copied_without_selection, in_place_edits, letter_edits, not_in_source, one_edit,

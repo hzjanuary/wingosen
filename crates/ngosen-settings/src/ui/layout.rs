@@ -1,9 +1,10 @@
 //! Lays out and draws the window in one pass: the pane, the page's blocks, the message, a question.
 use super::*;
+use crate::apps;
 use crate::pages::{self, Block, Side};
 use crate::words::{
-    PAGE_ICONS, PAGES, Question, button_name, choice_icon, choices, field_name, keep_button, list_of, question,
-    row_buttons, sub_title,
+    PAGE_ICONS, PAGES, Question, button_name, choice_icon, field_name, keep_button, list_of, question, row_buttons,
+    sub_title,
 };
 
 const NAV: i32 = 236;
@@ -147,7 +148,7 @@ impl Pen<'_> {
                 x += size + self.px(8);
             }
             self.c.line(
-                choices(id)[now],
+                &self.app.state.choice(id),
                 self.app.fonts.body,
                 if usable { k.ink } else { k.off },
                 x,
@@ -377,6 +378,67 @@ impl Pen<'_> {
         self.y += h + self.px(16);
         self.rule(self.app.look.hair);
     }
+    fn pick(&mut self, id: Id, name: &'static str, (button, label): (Id, &'static str)) {
+        let (h, gap, bw) = (self.px(36), self.px(8), self.button_width(label));
+        self.y +=
+            self.c.text(name, self.app.fonts.help, self.app.look.soft, self.x, self.y, self.w, self.paint) + self.px(4);
+        let (w, mid) = (self.w - bw - gap, self.y + h / 2);
+        self.choice(id, name, "", self.x, w, mid);
+        self.button(push(button), label, label, false, false, self.x + w + gap, mid);
+        self.y += h + self.px(12);
+    }
+    /// Under each other in a narrow window, where the longest item would not fit.
+    fn boxes(&mut self, all: [(Id, &'static str); 3]) {
+        let (h, gap, n) = (self.px(36), self.px(12), all.len() as i32);
+        let narrow = self.w < self.px(560);
+        let w = if narrow { self.w } else { (self.w - gap * (n - 1)) / n };
+        let (f, k) = (self.app.fonts.help, self.app.look.soft);
+        let top = self.px(4) + self.c.text("Ậg", f, 0, 0, 0, w, false);
+        for (i, (id, name)) in all.into_iter().enumerate() {
+            let x = if narrow { self.x } else { self.x + i as i32 * (w + gap) };
+            self.c.text(name, f, k, x, self.y, w, self.paint);
+            self.choice(id, name, "", x, w, self.y + top + h / 2);
+            if narrow || i as i32 == n - 1 {
+                self.y += top + h + self.px(12);
+            }
+        }
+    }
+    /// Where the columns of the app list start; None in a narrow window, which says it all under the name.
+    fn app_columns(&self) -> Option<[i32; 3]> {
+        (self.w >= self.px(560)).then(|| {
+            let (first, w) = (self.w * 36 / 100, self.w - self.px(100));
+            [first, first + (w - first) * 28 / 100, first + (w - first) * 68 / 100]
+        })
+    }
+    /// The columns' names; a row reads them out itself.
+    fn app_heads(&mut self) {
+        let Some(at) = self.app_columns() else { return self.rule(self.app.look.edge) };
+        let (f, k, h) = (self.app.fonts.help, self.app.look.soft, self.px(28));
+        if self.paint {
+            let starts = [self.px(12), at[0], at[1], at[2]];
+            for (x, name) in starts.into_iter().zip(["Ứng dụng", "Tiếng Việt", "Kiểu gõ", "Bảng mã"]) {
+                self.c.line(name, f, k, self.x + x, self.y + h / 2, self.w);
+            }
+        }
+        self.y += h;
+        self.rule(self.app.look.edge);
+    }
+    fn app_row(&self, row: usize, r: RECT, right: i32) {
+        let Some(rule) = self.app.state.rules.get(row) else { return };
+        let (k, fonts, columns) = (self.app.look, &self.app.fonts, self.app_columns());
+        let (left, mid, gap) = (r.left + self.px(12), (r.top + r.bottom) / 2, self.px(10));
+        let end = columns.map_or(right, |c| r.left + c[0]) - gap;
+        let below = if columns.is_some() { rule.exe.clone() } else { apps::summary(rule) };
+        self.c.line(&rule.name, fonts.label, k.ink, left, mid - gap, end - left);
+        self.c.line(&below, fonts.help, k.soft, left, mid + gap, end - left);
+        let Some(at) = columns else { return };
+        for (n, cell) in apps::cells(rule).into_iter().enumerate() {
+            let x = r.left + at[n];
+            let w = at.get(n + 1).map_or(right, |next| r.left + next) - gap - x;
+            let own = cell.is_some_and(|c| c != "–");
+            self.c.line(cell.unwrap_or("Như chung"), fonts.body, if own { k.ink } else { k.soft }, x, mid, w);
+        }
+    }
     fn pair(&mut self, two: [Id; 2]) {
         let (gap, h) = (self.px(16), self.px(148));
         let w = (self.w - gap) / 2;
@@ -507,6 +569,9 @@ impl Pen<'_> {
     /// A long list in its own box: every row has a place, only those in sight are drawn.
     fn list(&mut self, id: Id) {
         let k = self.app.look;
+        if id == "apps" {
+            self.app_heads();
+        }
         let shown = self.app.state.shown(id).to_vec();
         let two = matches!(id, "macros" | "chat");
         let (body, tx) = (self.app.fonts.body, self.px(12));
@@ -522,7 +587,8 @@ impl Pen<'_> {
             let mut tops = vec![0];
             for &i in &shown {
                 let h = if two { self.c.text(&self.app.entry(id, i).1, body, 0, 0, 0, tw, false) } else { 0 };
-                tops.push(tops[tops.len() - 1] + (h + self.px(18)).max(self.px(44)));
+                let least = self.px(if id == "apps" { 58 } else { 44 });
+                tops.push(tops[tops.len() - 1] + (h + self.px(18)).max(least));
             }
             self.app.measured.insert(id, (key, tops));
         }
@@ -544,14 +610,18 @@ impl Pen<'_> {
             let mid = (top + bottom) / 2;
             let (a, b) = self.app.entry(id, shown[n]);
             if self.paint {
-                self.c.line(
-                    &a,
-                    if two { self.app.fonts.label } else { body },
-                    k.ink,
-                    r.left + tx,
-                    mid,
-                    if two { kw - tx } else { tw },
-                );
+                if id == "apps" {
+                    self.app_row(shown[n], RECT { top, bottom, ..r }, r.right - btns);
+                } else {
+                    self.c.line(
+                        &a,
+                        if two { self.app.fonts.label } else { body },
+                        k.ink,
+                        r.left + tx,
+                        mid,
+                        if two { kw - tx } else { tw },
+                    );
+                }
                 if two {
                     let th = self.c.text(&b, body, 0, 0, 0, tw, false);
                     self.c.text(&b, body, k.ink, r.left + tx + kw, mid - th / 2, tw, true);
@@ -631,6 +701,8 @@ impl Pen<'_> {
                 }
                 Block::Machine { ok, title, detail, side, line } => self.machine(ok, &title, &detail, side, line),
                 Block::Swap(two) => self.swap(two),
+                Block::Pick(id, name, button) => self.pick(id, name, button),
+                Block::Boxes(all) => self.boxes(all),
                 Block::Pair(a, b) => self.pair([a, b]),
                 Block::Buttons { all, main, right } => self.buttons(&all, main, right),
                 Block::Mark(version) => self.mark(&version),

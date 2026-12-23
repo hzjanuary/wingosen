@@ -177,7 +177,7 @@ impl ModeButton {
                         let _ = CheckMenuRadioItem(methods, MENU_METHOD, id, id, MF_BYCOMMAND.0);
                     }
                     // Once attached, DestroyMenu below takes the submenu with it.
-                    if AppendMenuW(menu, MF_POPUP, methods.0 as usize, w!("Kiểu gõ")).is_err() {
+                    if AppendMenuW(menu, MF_POPUP, methods.0 as usize, &HSTRING::from(method_label())).is_err() {
                         let _ = DestroyMenu(methods);
                     }
                 }
@@ -259,6 +259,12 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     fn GetTooltipString(&self) -> Result<BSTR> {
         // Names a legacy charset too, for those who read the button's text.
         guard("GetTooltipString", || {
+            if config::app_off() {
+                return Ok(BSTR::from("Ngó Sen, luôn tắt ở app này"));
+            }
+            if let Some(own) = config::own_rule().and_then(|r| r.charset).filter(|_| !config::console_host()) {
+                return Ok(BSTR::from(format!("Ngó Sen, bảng mã {own} ở app này")));
+            }
             Ok(match config::output_charset() {
                 "Unicode" => BSTR::from("Ngó Sen"),
                 legacy if config::console_host() => BSTR::from(format!("Ngó Sen, Unicode ở dòng lệnh ({legacy} ở app khác)")),
@@ -287,7 +293,7 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
                 unsafe { menu.AddMenuItem(id, flags, HBITMAP::default(), HBITMAP::default(), &text, std::ptr::null_mut()) }
             };
             if !sandboxed() {
-                let name: Vec<u16> = "Kiểu gõ".encode_utf16().collect();
+                let name: Vec<u16> = method_label().encode_utf16().collect();
                 let mut sub = None;
                 unsafe {
                     menu.AddMenuItem(0, TF_LBMENUF_SUBMENU, HBITMAP::default(), HBITMAP::default(), &name, &mut sub)?
@@ -354,8 +360,9 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
 
     fn GetIcon(&self) -> Result<HICON> {
         guard("GetIcon", || {
-            // The saved charset, as the tray shows it, even in a console.
-            let legacy = config::output_charset() != "Unicode";
+            // The app's own charset, else the saved one, as the tray shows it, even in a console.
+            let own = config::own_rule().and_then(|r| r.charset);
+            let legacy = own.unwrap_or_else(config::output_charset) != "Unicode";
             let set = match (config::tray_letters(), light_taskbar(), legacy) {
                 (false, _, false) => &V_COLOUR,
                 (false, _, true) => &V_COLOUR_LEGACY,
@@ -648,10 +655,23 @@ fn show_later(text: String, icon: MESSAGEBOX_STYLE) {
     }
 }
 
+/// The input method submenu's label. The check mark stays on the one for all
+/// apps, which the menu changes; an app with its own says so here.
+fn method_label() -> String {
+    let saved = config::input_method();
+    match config::own_rule().and_then(|r| r.method).filter(|own| *own != saved) {
+        Some(own) => format!("Kiểu gõ: {own} ở app này ({saved} ở app khác)"),
+        None => "Kiểu gõ".into(),
+    }
+}
+
 /// The charset submenu's label: the charset this app types in. A console
 /// types Unicode whatever is saved; the check mark stays on the saved one.
 fn charset_label(saved: &str) -> String {
-    if config::console_host() && saved != "Unicode" {
+    let own = config::own_rule().and_then(|r| r.charset).filter(|own| *own != saved);
+    if let Some(own) = own.filter(|_| !config::console_host()) {
+        format!("Bảng mã: {own} ở app này ({saved} ở app khác)")
+    } else if config::console_host() && saved != "Unicode" {
         format!("Bảng mã: Unicode ở dòng lệnh ({saved} ở app khác)")
     } else {
         format!("Bảng mã: {saved}")
