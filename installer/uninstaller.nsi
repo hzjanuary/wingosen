@@ -79,6 +79,7 @@ Section
 
   DetailPrint "Đang gỡ Ngó Sen…"
   !insertmacro Unpack ScriptFiles
+  !insertmacro TellAboutPrompt
   !insertmacro RunScript uninstall.ps1 '-Quiet -Elevator "$EXEPATH"'
   StrCpy $1 $0
   StrCpy $Ran 1
