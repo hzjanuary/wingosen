@@ -6,7 +6,7 @@ use crate::update::{self, Version};
 use crate::words::{choices, count, lock_example, method_example};
 use crate::{apps, chat, keys, macros, mine, savings};
 use std::collections::{BTreeMap, BTreeSet};
-use wingosen_typing::{AppRule, offered_input_methods};
+use wingosen_typing::{AppRule, is_console_exe, offered_input_methods};
 
 pub type Id = &'static str;
 
@@ -59,10 +59,12 @@ pub struct State {
     pub kept: Option<BTreeSet<String>>,
     /// Why what was pasted for a word was refused.
     pub refused_paste: Option<&'static str>,
-    /// The saved rules of single apps, the apps open now, and what the form holds.
+    /// The rules of single apps, with one just added that has nothing of its own yet; the apps open
+    /// now; and the program whose row is open.
     pub rules: Vec<AppRule>,
     pub apps: Vec<apps::App>,
-    pub form: apps::Form,
+    pub open_app: Option<String>,
+    pub added_app: Option<apps::App>,
 }
 
 /// The switch of the keyboard in use: not a saved setting.
@@ -85,10 +87,7 @@ impl State {
     /// Which of its choices a setting is at.
     pub fn picked(&self, id: &str) -> usize {
         match id {
-            apps::APP => self.apps.iter().position(|a| Some(a) == self.form.app.as_ref()).map_or(0, |n| n + 1),
-            apps::VIETNAMESE => self.form.vietnamese,
-            apps::METHOD => self.form.method,
-            apps::CHARSET => self.form.charset,
+            apps::VIETNAMESE | apps::METHOD | apps::CHARSET => self.open_rule().map_or(0, |r| apps::picked(r, id)),
             _ => self.values_of(id).iter().position(|v| *v == self.value(id)).unwrap_or(0),
         }
     }
@@ -102,39 +101,32 @@ impl State {
     /// A box's items.
     pub fn choices(&self, id: &str) -> Vec<String> {
         if id == apps::APP {
-            let open = self.apps.iter().map(apps::App::label);
-            return ["Chọn ứng dụng".to_string()].into_iter().chain(open).collect();
+            let there = |a: &apps::App| self.rules.iter().any(|r| r.exe == a.exe);
+            let open = self.apps.iter().map(|a| a.label() + if there(a) { ": đã đặt riêng" } else { "" });
+            return open.chain(["Chọn tệp…".to_string()]).collect();
         }
         let shown = match id {
             "InputMethod" => self.values_of(id),
-            apps::METHOD => choices(id).iter().copied().chain(self.form.retired).collect(),
+            apps::METHOD => {
+                let now = self.open_rule().and_then(|r| r.method).unwrap_or("");
+                ["Như chung"].into_iter().chain(offered_input_methods(now)).collect()
+            }
             _ => choices(id).to_vec(),
         };
         shown.into_iter().map(String::from).collect()
     }
     /// The item a box is at.
     pub fn choice(&self, id: &str) -> String {
+        if id == apps::APP {
+            return String::new();
+        }
+        if let Some(s) = self.open_rule().filter(|_| apps::is_box(id)).and_then(|r| apps::shown(r, id)) {
+            return s.into();
+        }
         self.choices(id).into_iter().nth(self.picked(id)).unwrap_or_default()
     }
-    /// Puts an app in the form: its saved rule, or what was picked for one that had none.
-    pub fn choose_app(&mut self, app: Option<apps::App>) {
-        let rule = |app: Option<&apps::App>| self.rules.iter().find(|r| app.is_some_and(|a| a.exe == r.exe));
-        if let Some(rule) = rule(app.as_ref()) {
-            self.form = apps::Form { app, ..apps::Form::of(rule) };
-        } else if rule(self.form.app.as_ref()).is_some() {
-            self.form = apps::Form { app, ..apps::Form::default() };
-        } else {
-            self.form.app = app;
-        }
-    }
-    /// The form's app stays among the open ones, by the name it has there: it may be closed, or a file
-    /// was picked.
-    pub fn keep_app(&mut self) {
-        let Some(app) = &self.form.app else { return };
-        match self.apps.iter().find(|a| a.exe == app.exe) {
-            Some(open) => self.form.app = Some(open.clone()),
-            None => self.apps.insert(0, app.clone()),
-        }
+    pub fn open_rule(&self) -> Option<&AppRule> {
+        self.rules.iter().find(|r| Some(&r.exe) == self.open_app.as_ref())
     }
     pub fn enabled(&self, id: &str) -> bool {
         match id {
@@ -154,10 +146,7 @@ impl State {
             "ShortFinals" | "ShortOnsets" => savings::has_short_typing(self.value("InputMethod")),
             "macro-add" => self.edit().usable,
             "export" => !self.entries("macros").is_empty(),
-            apps::APP | "app-file" => self.form.editing.is_none(),
-            apps::METHOD => !self.form.off(),
-            apps::CHARSET => !self.form.off() && !self.form.console(),
-            "app-save" => self.form.edit(&self.rules).usable,
+            apps::METHOD | apps::CHARSET => self.open_rule().is_some_and(|r| apps::shown(r, id).is_none()),
             _ => true,
         }
     }
@@ -257,10 +246,17 @@ pub enum Block {
     },
     /// Two choices with a button between that swaps them.
     Swap([(Id, &'static str); 2]),
-    /// A box as wide as the page, under its name, with a button beside it.
-    Pick(Id, &'static str, (Id, &'static str)),
-    /// Boxes side by side, each under its name.
-    Boxes([(Id, &'static str); 3]),
+    /// A name over a list, and the button that opens what can be added to it.
+    Add(&'static str, Id, &'static str),
+    /// The row of an app with settings of its own, which opens to them: its place, name, and what they are.
+    App {
+        row: u32,
+        name: String,
+        summary: String,
+        open: bool,
+    },
+    /// Moves what follows in from the edges, and back by the same below zero.
+    Inset(i32),
     /// Two tall fields side by side, each under its name.
     Pair(Id, Id),
     /// Buttons in a row, the main one named; at the right edge or the left.
@@ -341,8 +337,8 @@ fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
             all[..if *cancel { 4 } else { 3 }].to_vec()
         }
         Block::Swap([(from, _), (to, _)]) => vec![*from, "swap", *to],
-        Block::Pick(id, _, (button, _)) => vec![*id, *button],
-        Block::Boxes(all) => all.iter().map(|b| b.0).collect(),
+        Block::Add(_, id, _) => vec![*id],
+        Block::App { .. } => vec![apps::ROW],
         Block::Pair(a, b) => vec![*a, *b],
         Block::Buttons { all, .. } => all.iter().map(|b| b.0).collect(),
         Block::MacroFind => vec!["macro-find", "import", "export"],
@@ -599,26 +595,38 @@ fn quick(s: &State) -> Vec<Block> {
 }
 
 fn by_app(s: &State) -> Vec<Block> {
-    let edit = s.form.edit(&s.rules);
-    let mut buttons = vec![("app-save", edit.button)];
-    if s.form.editing.is_some() {
-        buttons.push(("app-cancel", "Huỷ"));
-    }
-    vec![
-        note("Đặt riêng cho từng ứng dụng. Ứng dụng không có ở đây dùng cài đặt chung."),
+    let mut all = vec![
+        note("Ứng dụng không có ở đây gõ như chung. Đổi là có tác dụng ngay, không cần mở lại ứng dụng."),
         Block::Gap(12),
-        Block::Line(edit.title),
-        Block::Pick(apps::APP, "Ứng dụng", ("app-file", "Chọn tệp…")),
-        Block::Boxes([(apps::VIETNAMESE, "Tiếng Việt"), (apps::METHOD, "Kiểu gõ"), (apps::CHARSET, "Bảng mã")]),
-        Block::Note(edit.hint),
-        Block::Buttons { all: buttons, main: Some("app-save"), right: false },
-        Block::Gap(20),
-        if s.rules.is_empty() {
-            note("Chưa có ứng dụng nào có cài đặt riêng.")
-        } else {
-            Block::List("apps")
-        },
-    ]
+        Block::Add("Ứng dụng đặt riêng", apps::APP, "Thêm ứng dụng…"),
+    ];
+    if s.rules.is_empty() {
+        all.extend([
+            Block::Gap(12),
+            note("Chưa có ứng dụng nào. Đặt riêng khi một ứng dụng cần gõ khác đi, ví dụ tắt tiếng Việt trong game."),
+            note("Mở ứng dụng đó lên trước, rồi bấm “Thêm ứng dụng…”."),
+        ]);
+    }
+    for (n, rule) in s.rules.iter().enumerate() {
+        let open = s.open_app.as_ref() == Some(&rule.exe);
+        all.push(Block::App { row: n as u32, name: rule.name.clone(), summary: apps::summary(rule), open });
+        if !open {
+            continue;
+        }
+        let console = !rule.off && is_console_exe(&rule.exe);
+        let charset = if console { "Cửa sổ dòng lệnh luôn gõ Unicode." } else { "" };
+        all.extend([
+            Block::Inset(20),
+            row("Tiếng Việt", "", "", Side::Choice(apps::VIETNAMESE)),
+            row("Kiểu gõ", "", "", Side::Choice(apps::METHOD)),
+            row("Bảng mã", charset, "", Side::Choice(apps::CHARSET)),
+            Block::Gap(12),
+            Block::Offer(format!("Tệp của ứng dụng: {}", rule.exe), "app-delete", "Xoá cài đặt riêng"),
+            Block::Inset(-20),
+            Block::Gap(12),
+        ]);
+    }
+    all
 }
 
 fn backup() -> Vec<Block> {
@@ -1039,32 +1047,21 @@ mod tests {
     }
 
     #[test]
-    fn the_form_for_one_app() {
+    fn an_app_opens_to_its_boxes() {
         let mut s = defaults();
         let page_ = |s: &State| page(s, APPS, None);
-        let app = |exe: &str| apps::App { exe: exe.into(), name: "Một".into() };
-        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app-file", "AppVietnamese", "AppMethod", "AppCharset"]);
+        assert_eq!(stops(&s, &page_(&s)), ["AppPick"]);
         assert!(texts(&page_(&s)).contains("Chưa có ứng dụng nào"));
-        s.apps = vec![app("a.exe"), app("b.exe")];
-        s.rules = apps::rules(&["b.exe\toff\t\t\tMột".into()]);
-        s.fill("apps", vec![("b.exe".into(), String::new())]);
-        s.choose_app(Some(app("a.exe")));
-        s.form.method = 2;
-        assert_eq!((s.picked("AppPick"), s.choice("AppPick").as_str()), (1, "Một (a.exe)"));
-        assert_eq!(stops(&s, &page_(&s))[4..], ["AppCharset", "app-save", "apps"]);
-        // One with a rule shows it; another after it starts anew.
-        s.choose_app(Some(app("b.exe")));
-        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app-file", "AppVietnamese", "app-save", "apps"]);
-        s.choose_app(Some(app("a.exe")));
-        assert_eq!((s.form.vietnamese, s.form.method), (0, 0));
-        s.form = apps::Form { editing: Some("b.exe".into()), ..apps::Form::of(&s.rules[0]) };
-        assert_eq!(stops(&s, &page_(&s)), ["AppVietnamese", "app-save", "app-cancel", "apps"]);
-        // Closed since: still there to show.
-        s.apps.clear();
-        s.keep_app();
-        assert_eq!(s.choice("AppPick"), "Một (b.exe)");
-        s.form = apps::Form { app: Some(app("conhost.exe")), ..apps::Form::default() };
-        assert!(!s.enabled("AppCharset") && s.enabled("AppMethod"));
+        s.rules = apps::rules(&["b.exe\toff\tVNI\t\tMột".into(), "conhost.exe\t\tVNI\t\tHai".into()]);
+        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "app"]);
+        s.open_app = Some("conhost.exe".into());
+        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "AppVietnamese", "AppMethod", "app-delete", "app"]);
+        assert_eq!((s.choice("AppMethod").as_str(), s.choice("AppCharset").as_str()), ("VNI", "Unicode"));
+        s.open_app = Some("b.exe".into());
+        assert_eq!(stops(&s, &page_(&s)), ["AppPick", "app", "app", "AppVietnamese", "app-delete"]);
+        assert_eq!((s.choice("AppVietnamese").as_str(), s.choice("AppMethod").as_str()), ("Luôn tắt", "–"));
+        s.apps = ["a.exe", "b.exe"].map(|e| apps::App { exe: e.into(), name: "Một".into() }).into();
+        assert_eq!(s.choices("AppPick"), ["Một (a.exe)", "Một (b.exe): đã đặt riêng", "Chọn tệp…"]);
     }
 
     #[test]
@@ -1136,7 +1133,8 @@ mod tests {
         s.values.insert("InputMethod", "VIQR");
         assert_eq!((s.choice("InputMethod").as_str(), s.values_of("InputMethod")[3]), ("VIQR", "VIQR"));
         assert_eq!(s.choices("AppMethod").len(), 4);
-        s.form = apps::Form::of(&AppRule::read("a.exe\t\tMicrosoft layout\t\tA").unwrap());
+        s.rules = apps::rules(&["a.exe\t\tMicrosoft layout\t\tA".into()]);
+        s.open_app = Some("a.exe".into());
         assert_eq!((s.choice("AppMethod").as_str(), s.choices("AppMethod").len()), ("Microsoft layout", 5));
     }
 

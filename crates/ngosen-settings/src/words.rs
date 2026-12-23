@@ -111,19 +111,17 @@ pub fn row_buttons(list: &str) -> &'static [(&'static str, &'static str, bool)] 
         "learned" => &[("word-forget", "Quên", false)],
         "mine" => &[("mine-delete", "Xoá", false)],
         "chat" => &[("chat-keep", "Để nguyên", false)],
-        "apps" => &[("app-edit", "\u{E70F}", true), ("app-delete", "\u{E74D}", true)],
         _ => &[],
     }
 }
 pub fn list_of(button: &str) -> Option<&'static str> {
-    ["macros", "learned", "mine", "chat", "apps"].into_iter().find(|l| row_buttons(l).iter().any(|b| b.0 == button))
+    ["macros", "learned", "mine", "chat"].into_iter().find(|l| row_buttons(l).iter().any(|b| b.0 == button))
 }
 pub fn list_name(list: &str) -> &'static str {
     match list {
         "macros" => "Bảng gõ tắt",
         "learned" => "Chữ mới đã học",
         "mine" => "Chữ của tôi",
-        "apps" => "Ứng dụng có cài đặt riêng",
         _ => "Chữ viết tắt khi chat",
     }
 }
@@ -136,8 +134,6 @@ pub fn button_name(id: &str, key: &str, kept: bool) -> String {
     match id {
         "macro-edit" => format!("Sửa gõ tắt {key}"),
         "macro-delete" => format!("Xoá gõ tắt {key}"),
-        "app-edit" => format!("Sửa cài đặt của {key}"),
-        "app-delete" => format!("Xoá cài đặt của {key}"),
         "word-forget" => format!("Quên “{key}”"),
         "mine-delete" => format!("Xoá “{key}”"),
         _ => format!("{} “{key}”", keep_button(kept)),

@@ -1,15 +1,20 @@
-//! Settings of single apps (AppRules): what the form over the list holds and what the page says.
+//! Settings of single apps (AppRules): what an app's boxes hold and what the page says.
 
 use crate::words::count;
-use wingosen_typing::{AppRule, MAX_APP_RULES, app_exe, is_console_exe, offered_input_methods};
+use wingosen_typing::{
+    AppRule, MAX_APP_RULES, app_rule, is_console_exe, offered_input_methods, with_app_rule, without_app_rule,
+};
 
 pub const NAME: &str = "AppRules";
 
-/// The boxes of the form: not saved settings, but picked and shown the same way.
+/// The list to add an app from and the boxes of the open one: not settings of their own, but picked the same way.
 pub const APP: &str = "AppPick";
 pub const VIETNAMESE: &str = "AppVietnamese";
 pub const METHOD: &str = "AppMethod";
 pub const CHARSET: &str = "AppCharset";
+
+/// The row of an app, which opens and closes it.
+pub const ROW: &str = "app";
 
 pub fn is_box(id: &str) -> bool {
     [APP, VIETNAMESE, METHOD, CHARSET].contains(&id)
@@ -29,94 +34,54 @@ impl App {
     }
 }
 
-#[derive(Default)]
-pub struct Form {
-    pub app: Option<App>,
-    /// The program whose rule is being changed.
-    pub editing: Option<String>,
-    /// Places in the boxes; 0 is "Như chung".
-    pub vietnamese: usize,
-    pub method: usize,
-    pub charset: usize,
-    /// The rule's input method when no longer offered: the last item of its box.
-    pub retired: Option<&'static str>,
+fn charsets() -> &'static [&'static str] {
+    crate::keys::spec("OutputCharset").map_or(&[], |s| &s.values)
 }
 
-pub struct Edit {
-    pub title: String,
-    pub button: &'static str,
-    pub usable: bool,
-    pub hint: String,
+/// The place of a rule's value in one of its boxes; 0 is "Như chung".
+pub fn picked(rule: &AppRule, id: &str) -> usize {
+    let place = |at: Option<usize>| at.map_or(0, |n| n + 1);
+    match id {
+        VIETNAMESE => rule.off as usize,
+        METHOD => place(rule.method.and_then(|m| offered_input_methods(m).position(|x| x == m))),
+        _ => place(rule.charset.and_then(|c| charsets().iter().position(|x| *x == c))),
+    }
 }
 
-/// The value at a place in a box whose first item is "Như chung".
-fn value_at(setting: &str, place: usize) -> Option<&'static str> {
-    crate::keys::spec(setting)?.values.get(place.checked_sub(1)?).copied()
-}
-fn place_of(setting: &str, value: Option<&str>) -> usize {
-    let at = |v: &str| crate::keys::spec(setting)?.values.iter().position(|x| *x == v);
-    value.and_then(at).map_or(0, |n| n + 1)
+/// What the box says. A locked one tells what the app gets, not the value kept for later.
+pub fn shown(rule: &AppRule, id: &str) -> Option<&'static str> {
+    match id {
+        METHOD | CHARSET if rule.off => Some("–"),
+        CHARSET if is_console_exe(&rule.exe) => Some("Unicode"),
+        _ => None,
+    }
 }
 
-impl Form {
-    pub fn of(rule: &AppRule) -> Form {
-        let mut methods = offered_input_methods(rule.method.unwrap_or(""));
-        let place = rule.method.and_then(|m| methods.position(|x| x == m)).map_or(0, |n| n + 1);
-        Form {
-            app: Some(App { exe: rule.exe.clone(), name: rule.name.clone() }),
-            editing: None,
-            vietnamese: rule.off as usize,
-            method: place,
-            retired: rule.method.filter(|m| !offered_input_methods("").any(|x| x == *m)),
-            charset: place_of("OutputCharset", rule.charset),
+/// The saved lines after a pick in one of an app's boxes. A rule that changes nothing is not kept.
+pub fn with_pick(lines: &[String], app: &App, id: &str, place: usize) -> Vec<String> {
+    let old = app_rule(lines, &app.exe);
+    let mut rule = old.clone().unwrap_or(AppRule { exe: app.exe.clone(), ..AppRule::default() }.named(&app.name));
+    match id {
+        VIETNAMESE => rule.off = place == 1,
+        METHOD => {
+            let now = rule.method.unwrap_or("");
+            rule.method = place.checked_sub(1).and_then(|n| offered_input_methods(now).nth(n));
         }
+        _ => rule.charset = place.checked_sub(1).and_then(|n| charsets().get(n).copied()),
     }
-    pub fn off(&self) -> bool {
-        self.vietnamese == 1
+    if old.as_ref() == Some(&rule) {
+        lines.to_vec()
+    } else if rule.is_empty() {
+        without_app_rule(lines, &rule.exe)
+    } else {
+        with_app_rule(lines, &rule)
     }
-    pub fn console(&self) -> bool {
-        self.app.as_ref().is_some_and(|a| is_console_exe(&a.exe))
-    }
-    /// What it would save; the boxes that do nothing for this app are left out.
-    pub fn rule(&self) -> Option<AppRule> {
-        let app = self.app.as_ref()?;
-        let on = !self.off();
-        let mut methods = offered_input_methods(self.retired.unwrap_or(""));
-        let rule = AppRule {
-            exe: app_exe(&app.exe)?,
-            off: !on,
-            method: self.method.checked_sub(1).and_then(|n| methods.nth(n)).filter(|_| on),
-            charset: value_at("OutputCharset", self.charset).filter(|_| on && !self.console()),
-            ..AppRule::default()
-        };
-        Some(rule.named(&app.name))
-    }
-    pub fn edit(&self, rules: &[AppRule]) -> Edit {
-        let rule = self.rule();
-        let there = rule.as_ref().is_some_and(|r| rules.iter().any(|x| x.exe == r.exe));
-        let full = !there && rules.len() >= MAX_APP_RULES;
-        let empty = rule.as_ref().is_none_or(AppRule::is_empty);
-        let mut hint = if full {
-            format!("Danh sách đã đủ {} ứng dụng: hãy xoá bớt trước.", count(MAX_APP_RULES))
-        } else if rule.is_none() {
-            "Chọn ứng dụng đang mở, hoặc bấm “Chọn tệp…” để tìm tệp .exe của nó.".into()
-        } else if self.off() {
-            "Ngó Sen để nguyên phím trong ứng dụng này.".into()
-        } else if empty {
-            "Chọn ít nhất một mục khác “Như chung”.".into()
-        } else {
-            "Có tác dụng ngay, không cần mở lại ứng dụng.".to_string()
-        };
-        if self.console() && !self.off() && !full {
-            hint += " Cửa sổ dòng lệnh luôn gõ Unicode.";
-        }
-        let (title, button) = match (&self.editing, &self.app) {
-            (Some(_), Some(app)) => (format!("Sửa cài đặt của {}", app.name), "Lưu"),
-            _ if there => ("Ứng dụng này đã có cài đặt riêng".into(), "Thay"),
-            _ => ("Thêm ứng dụng".into(), "Thêm"),
-        };
-        Edit { title, button, usable: !empty && !full, hint }
-    }
+}
+
+/// Why no other app can be added.
+pub fn full(rules: &[AppRule]) -> Option<String> {
+    (rules.len() >= MAX_APP_RULES)
+        .then(|| format!("Danh sách đã đủ {} ứng dụng: hãy xoá bớt trước.", count(MAX_APP_RULES)))
 }
 
 /// The saved lines as the page lists them: each program once, by name.
@@ -131,19 +96,14 @@ pub fn rules(lines: &[String]) -> Vec<AppRule> {
     all
 }
 
-/// The three columns of a row; None follows the settings for all apps.
-pub fn cells(rule: &AppRule) -> [Option<&'static str>; 3] {
-    if rule.off { [Some("Luôn tắt"), Some("–"), Some("–")] } else { [None, rule.method, rule.charset] }
-}
-
-/// A row in one line, for a narrow window and for screen readers.
+/// What an app has of its own, in one line.
 pub fn summary(rule: &AppRule) -> String {
     if rule.off {
-        return "tiếng Việt luôn tắt".into();
+        return "Luôn tắt tiếng Việt".into();
     }
-    let parts = [rule.method.map(|m| format!("kiểu gõ {m}")), rule.charset.map(|c| format!("bảng mã {c}"))];
-    let all: Vec<String> = parts.into_iter().flatten().collect();
-    if all.is_empty() { "như chung".into() } else { all.join(", ") }
+    let charset = rule.charset.filter(|_| !is_console_exe(&rule.exe));
+    let all: Vec<&str> = [rule.method, charset].into_iter().flatten().collect();
+    if all.is_empty() { "Như chung".into() } else { all.join(" · ") }
 }
 
 /// The first text that names the program: some, as Notepad on Windows 11, give only their file's name.
@@ -157,10 +117,6 @@ mod tests {
     use super::*;
     use crate::words::choices;
 
-    fn app(exe: &str) -> Option<App> {
-        Some(App { exe: exe.into(), name: "App".into() })
-    }
-
     #[test]
     fn the_boxes_offer_what_the_settings_do() {
         assert_eq!((choices(METHOD)[0], choices(CHARSET)[0]), ("Như chung", "Như chung"));
@@ -168,54 +124,58 @@ mod tests {
         assert_eq!(choices(CHARSET)[1..], crate::keys::spec("OutputCharset").unwrap().values);
     }
 
-    #[test]
-    fn a_rule_goes_through_the_form_unchanged() {
-        for line in ["a.exe\toff\t\t\tA", "a.exe\t\tVIQR\tVNI Windows\tA", "a.exe\t\t\tUnicode\tA"] {
-            let rule = AppRule::read(line).unwrap();
-            assert_eq!(Form::of(&rule).rule(), Some(rule), "{line}");
-        }
+    fn app(exe: &str) -> App {
+        App { exe: exe.into(), name: "App".into() }
     }
 
     #[test]
-    fn only_what_does_something_is_saved() {
-        let mut f = Form::default();
-        assert!(!f.edit(&[]).usable && f.edit(&[]).hint.contains("Chọn tệp"));
-        f.app = app("a.exe");
-        assert!(!f.edit(&[]).usable && f.edit(&[]).hint.contains("ít nhất một"));
-        (f.method, f.charset) = (2, 2);
-        assert_eq!(f.rule().unwrap().line(), "a.exe\t\tVNI\tTCVN3 (ABC)\tApp");
-        assert!(f.edit(&[]).usable);
-        f.vietnamese = 1;
-        assert_eq!(f.rule().unwrap().line(), "a.exe\toff\t\t\tApp");
-        // A console types Unicode whatever is picked.
-        f = Form { app: app("conhost.exe"), charset: 2, ..Form::default() };
-        assert!(!f.edit(&[]).usable && f.edit(&[]).hint.contains("luôn gõ Unicode"));
+    fn a_pick_changes_one_value_and_keeps_the_rest() {
+        let mut lines = with_pick(&["x.exe\toff\t\t\tX".into()], &app("a.exe"), METHOD, 2);
+        assert_eq!(lines, ["x.exe\toff\t\t\tX", "a.exe\t\tVNI\t\tApp"]);
+        lines = with_pick(&lines, &app("a.exe"), CHARSET, 2);
+        lines = with_pick(&lines, &app("a.exe"), VIETNAMESE, 1);
+        assert_eq!(lines[1], "a.exe\toff\tVNI\tTCVN3 (ABC)\tApp");
+        // Off keeps the others for when it is on again.
+        assert_eq!(with_pick(&lines, &app("a.exe"), VIETNAMESE, 0)[1], "a.exe\t\tVNI\tTCVN3 (ABC)\tApp");
+        // The same again is no change, not even of the order.
+        assert_eq!(with_pick(&lines, &app("x.exe"), VIETNAMESE, 1), lines);
     }
 
     #[test]
-    fn the_button_says_what_it_does() {
+    fn a_rule_that_changes_nothing_is_not_kept() {
+        let lines = vec!["a.exe\t\tVNI\t\tApp".to_string()];
+        assert!(with_pick(&lines, &app("a.exe"), METHOD, 0).is_empty());
+        assert!(with_pick(&[], &app("a.exe"), METHOD, 0).is_empty());
+    }
+
+    #[test]
+    fn the_boxes_show_what_the_app_gets() {
+        let rule = |line: &str| AppRule::read(line).unwrap();
+        let r = rule("a.exe\t\tVIQR\tVNI Windows\tA");
+        assert_eq!([VIETNAMESE, METHOD, CHARSET].map(|id| picked(&r, id)), [0, 4, 3]);
+        assert_eq!([METHOD, CHARSET].map(|id| shown(&r, id)), [None, None]);
+        let off = rule("a.exe\toff\tVNI\t\tA");
+        assert_eq!([VIETNAMESE, METHOD, CHARSET].map(|id| shown(&off, id)), [None, Some("–"), Some("–")]);
+        let console = rule("conhost.exe\t\tVNI\tTCVN3 (ABC)\tA");
+        assert_eq!([METHOD, CHARSET].map(|id| shown(&console, id)), [None, Some("Unicode")]);
+        assert_eq!(summary(&console), "VNI");
+    }
+
+    #[test]
+    fn each_program_is_listed_once_by_name() {
         let saved = rules(&["b.exe\toff\t\t\tb".into(), "a.exe\toff\t\t\tZ".into(), "B.exe\t\tVNI\t\tb".into()]);
         assert_eq!(saved.iter().map(|r| r.exe.as_str()).collect::<Vec<_>>(), ["b.exe", "a.exe"]);
         assert!(saved[0].off, "the first line of a program counts, as for the input method");
-        let mut f = Form::of(&saved[0]);
-        assert_eq!(f.edit(&saved).button, "Thay");
-        f.editing = Some("b.exe".into());
-        assert_eq!((f.edit(&saved).button, f.edit(&saved).title.as_str()), ("Lưu", "Sửa cài đặt của b"));
-        f = Form { app: app("c.exe"), vietnamese: 1, ..Form::default() };
-        assert_eq!(f.edit(&saved).button, "Thêm");
-        let full: Vec<AppRule> =
-            (0..MAX_APP_RULES).map(|n| AppRule { exe: format!("{n}.exe"), ..saved[0].clone() }).collect();
-        assert!(!f.edit(&full).usable && f.edit(&full).hint.contains("đã đủ 500"));
-        f.app = app("3.exe");
-        assert!(f.edit(&full).usable);
+        assert!(full(&saved).is_none());
+        assert!(full(&vec![saved[0].clone(); MAX_APP_RULES]).unwrap().contains("đã đủ 500"));
     }
 
     #[test]
     fn a_row_in_one_line() {
         let one = |line: &str| summary(&AppRule::read(line).unwrap());
-        assert_eq!(one("a.exe\toff"), "tiếng Việt luôn tắt");
-        assert_eq!(one("a.exe\t\tVNI\tUnicode"), "kiểu gõ VNI, bảng mã Unicode");
-        assert_eq!(one("a.exe\t\tnew kind"), "như chung");
+        assert_eq!(one("a.exe\toff\tVNI"), "Luôn tắt tiếng Việt");
+        assert_eq!(one("a.exe\t\tVNI\tUnicode"), "VNI · Unicode");
+        assert_eq!(one("a.exe\t\tnew kind"), "Như chung");
     }
 
     #[test]
