@@ -228,6 +228,8 @@ pub struct Word {
     private: bool,
     /// Whether macros expand at Enter, see `set_line_macros`.
     line_macros: bool,
+    /// Whether macros expand in this field, see `set_macros_here`.
+    macros_here: bool,
     /// Set while Enter ends the word: macros stay off where `line_macros`
     /// is not set.
     ending_line: bool,
@@ -371,6 +373,7 @@ impl Word {
             drop_tail: false,
             gives_back: false,
             line_macros: true,
+            macros_here: true,
             ending_line: false,
             chat: false,
             private: false,
@@ -444,7 +447,7 @@ impl Word {
         // start the engine committed at a non-letter ("file[") is a boundary.
         let whole = !self.committed.chars().next_back().is_some_and(is_word_char)
             && !self.lead.chars().next().is_some_and(joins_word);
-        let line = self.line_macros || !self.ending_line;
+        let line = self.macros_here && (self.line_macros || !self.ending_line);
         let legacy = self.legacy();
         // A word end armed before a switch to a legacy charset must not
         // carry chat abbreviations into the new engine.
@@ -971,6 +974,12 @@ impl Word {
     /// `les`), as Space does. Space and punctuation still expand them.
     pub fn set_line_macros(&mut self, on: bool) {
         self.line_macros = on;
+    }
+
+    /// Whether macros and chat abbreviations expand in this field: not where
+    /// an abbreviation is itself written.
+    pub fn set_macros_here(&mut self, on: bool) {
+        self.macros_here = on;
     }
 
     /// The start of the word the engine no longer holds (`committed`): the

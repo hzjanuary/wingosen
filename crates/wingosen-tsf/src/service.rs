@@ -1165,6 +1165,7 @@ impl TextService_Impl {
             let word = &mut self.inner.borrow_mut().word;
             word.set_drop_tail(false);
             word.set_gives_back(false);
+            word.set_macros_here(!imm::writes_abbreviation());
         }
         if vk != VK_BACK.0 as usize {
             self.inner.borrow_mut().word.forget_broken();
@@ -1437,7 +1438,7 @@ impl TextService_Impl {
                 return None;
             }
         }
-        if read_only(ctx) || self.private_here(ctx) {
+        if read_only(ctx) || self.private_here(ctx) || imm::writes_abbreviation() {
             return None;
         }
         let composed = !is_imm_emulated(ctx) && self.uses_composition(ctx);

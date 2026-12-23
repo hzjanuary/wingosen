@@ -35,6 +35,10 @@ pub fn new_field(hwnd: HWND, id: &'static str, multi: bool) -> HWND {
         if !multi {
             SetPropW(h, w!("NgoSen.FreeField"), 1 as _);
         }
+        // And that abbreviations are written here, not expanded.
+        if id == "macro-key" {
+            SetPropW(h, w!("NgoSen.AbbreviationField"), 1 as _);
+        }
         access::name_field(h, field_name(id).0);
         h
     }
