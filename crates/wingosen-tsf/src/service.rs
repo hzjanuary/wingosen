@@ -1581,19 +1581,17 @@ impl TextService_Impl {
         let edit = self.inner.borrow_mut().symbol_edit.take().filter(|e| e.ctx == ctx_id(ctx));
         let Some(edit) = edit else { return false };
         let to = edit.written();
+        // A click since the key was claimed may have moved the caret.
+        if self.inner.borrow().console_clicks != clickwatch::count() {
+            return false;
+        }
         let text = console_rewrite(&edit.key, &to, self.console_erase_for(&edit.key, &to));
         let done = self.commit_text(ctx, &text);
-        {
+        if done {
             let mut inner = self.inner.borrow_mut();
             inner.tail_at = now_ms();
-            if done {
-                inner.tail.replace_end(&edit.key, &to);
-            } else {
-                // The Space goes to the console.
-                inner.tail.push(' ');
-            }
-        }
-        if done {
+            inner.tail.replace_end(&edit.key, &to);
+            drop(inner);
             self.symbol_written(edit.end);
         }
         done
@@ -6075,7 +6073,18 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                         done
                     }
                 }
-                Plan::ConsoleSymbol => self.symbol_console(ctx),
+                Plan::ConsoleSymbol => {
+                    let target = imm::focus();
+                    // Not written: the Space goes on, sent again where an
+                    // IMM32 app drops a key claimed and handed back. That
+                    // one comes back here and is counted then.
+                    self.symbol_console(ctx)
+                        || (is_imm_emulated(ctx) && target.is_some_and(|h| repost::key(h, wparam, lparam)))
+                        || {
+                            self.console_pass(wparam.0);
+                            false
+                        }
+                }
                 Plan::WindowSymbol(hwnd) => {
                     // Not written: the key goes on, sent again, as an IMM32
                     // app drops a key claimed and handed back, unless it is
