@@ -98,6 +98,10 @@ pub fn focus() -> Option<HWND> {
 /// Whether this thread's app has hidden the mouse pointer and has no text
 /// caret, as a game being played.
 pub fn plays() -> bool {
+    pointer_hidden() && no_caret()
+}
+
+fn pointer_hidden() -> bool {
     let mut pointer = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
     if unsafe { GetCursorInfo(&mut pointer) }.is_err()
         // Hidden while a finger or a pen is used, by Windows.
@@ -106,6 +110,11 @@ pub fn plays() -> bool {
     {
         return false;
     }
+    true
+}
+
+/// Whether this thread's app shows no text caret of Windows'.
+pub fn no_caret() -> bool {
     let mut thread = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
     unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut thread) }.is_ok() && thread.hwndCaret.is_invalid()
 }
@@ -680,11 +689,11 @@ pub fn send_keys(backspaces: usize, letters: &str) -> bool {
     send_rewrite(inputs)
 }
 
-/// Queues the keys that typed `chars`, then the key pressed now (`last`, as
-/// its message told it), for a game: with scan codes, which games read, and a
-/// key still held stays down. False when a character is no letter or digit;
-/// nothing is sent then.
-pub fn send_game_keys(chars: &str, last: WPARAM, last_info: LPARAM) -> bool {
+/// Queues the keys that typed `chars`, then the key pressed now, if any
+/// (`last`, as its message told it), for a game: with scan codes, which games
+/// read, and a key still held stays down. False when a character is no letter
+/// or digit; nothing is sent then.
+pub fn send_game_keys(chars: &str, last: Option<(WPARAM, LPARAM)>) -> bool {
     if !chars.chars().all(|c| c.is_ascii_alphanumeric()) {
         return false;
     }
@@ -695,10 +704,12 @@ pub fn send_game_keys(chars: &str, last: WPARAM, last_info: LPARAM) -> bool {
             (vk, unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16, false)
         })
         .collect();
-    // The first letter held down: a second press would be a double tap.
-    let repeat = last_info.0 & (1 << 30) != 0 && keys.last().is_some_and(|k| k.0 == last.0 as u16);
-    if !repeat {
-        keys.push((last.0 as u16, (last_info.0 >> 16) as u16 & 0xFF, last_info.0 & (1 << 24) != 0));
+    if let Some((last, info)) = last {
+        // The first letter held down: a second press would be a double tap.
+        let repeat = info.0 & (1 << 30) != 0 && keys.last().is_some_and(|k| k.0 == last.0 as u16);
+        if !repeat {
+            keys.push((last.0 as u16, (info.0 >> 16) as u16 & 0xFF, info.0 & (1 << 24) != 0));
+        }
     }
     let mut inputs = Vec::new();
     for (i, &(vk, scan, extended)) in keys.iter().enumerate() {
