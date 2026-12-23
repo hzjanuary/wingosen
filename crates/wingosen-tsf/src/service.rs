@@ -2712,7 +2712,7 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         inner.tail_at = now_ms();
         if modifier_down() {
-            if is_toggle_or_shift(vk) { inner.tail.reset() } else { inner.tail.complete() }
+            if vk == 0x20 { inner.tail.complete() } else { inner.tail.reset() }
         } else if let Some(ch) = letter_for(vk) {
             inner.tail.push(ch);
         } else if vk == VK_BACK.0 as usize {
@@ -2732,7 +2732,7 @@ impl TextService_Impl {
             inner.tail.complete();
         } else if !is_toggle_or_shift(vk) {
             // Arrows, Home, Escape: the caret may be anywhere now.
-            inner.tail.reset();
+            inner.tail.moved();
         }
     }
 

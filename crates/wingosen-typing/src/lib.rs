@@ -1871,12 +1871,17 @@ impl ConsoleTail {
     }
 
     pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// An arrow or the like went to the console, maybe to an open list.
+    pub fn moved(&mut self) {
         self.text.clear();
         self.line_start = false;
     }
 
-    /// Tab or a shortcut went to the console: it may open a list (Ctrl+Space
-    /// in PowerShell).
+    /// Tab or Ctrl+Space went to the console: it may open a list
+    /// (PowerShell).
     pub fn complete(&mut self) {
         self.reset();
         self.completing = true;
@@ -2986,9 +2991,16 @@ mod tests {
         assert!(t.ends_with_word("h2o"));
         // Enter may only pick from a completion list; the next one runs.
         t.complete();
+        t.moved();
         t.new_line();
         push(&mut t, "h2o");
         assert!(!t.ends_with_word("h2o"));
+        // Not after a click or another window.
+        t.complete();
+        t.reset();
+        t.new_line();
+        push(&mut t, "h2o");
+        assert!(t.ends_with_word("h2o"));
         t.new_line();
         push(&mut t, "h2o");
         assert!(t.ends_with_word("h2o"));
