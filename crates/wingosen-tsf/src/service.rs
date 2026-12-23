@@ -1627,9 +1627,9 @@ impl TextService_Impl {
         let this = self.to_object();
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
-        // Whether the app may have copied, even if the text is as it was.
-        let wrote = Rc::new(Cell::new(false));
-        let wrote2 = wrote.clone();
+        // The app may have copied even for an edit it refused.
+        let tried = Rc::new(Cell::new(false));
+        let tried2 = tried.clone();
         let ctx2 = ctx.clone();
         let to = edit.written();
         let end = edit.end;
@@ -1647,8 +1647,11 @@ impl TextService_Impl {
             });
         }
         self.edit(ctx, true, move |ec| {
-            if this.inner.borrow().composition.is_some() {
+            if styled {
                 this.finish_composition(ec);
+            } else if this.inner.borrow().composition.is_some() {
+                config::log("symbol macro: the composition did not end, left to the app");
+                return Ok(());
             }
             if symbol_at_caret(&ctx2, ec, &edit.run)?.is_none() {
                 config::detail("symbol macro: the key is not before the caret at a word start");
@@ -1656,11 +1659,11 @@ impl TextService_Impl {
             }
             let sink: ITfCompositionSink = this.to_interface();
             let written = if styled {
+                tried2.set(true);
                 crate::in_place::rewrite_before(&ctx2, ec, &edit.key, &to)
             } else {
                 rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to)
             };
-            wrote2.set(matches!(written, Ok(Some(_))));
             match written {
                 Ok(Some(true)) => done2.set(true),
                 Ok(Some(false)) => {
@@ -1679,7 +1682,7 @@ impl TextService_Impl {
             Ok(())
         });
         if let Some(kept) = kept {
-            if wrote.get() { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
+            if tried.get() { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
         }
         if done.get() {
             self.symbol_written(end);
