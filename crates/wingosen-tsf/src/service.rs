@@ -1471,14 +1471,14 @@ impl TextService_Impl {
         }
         let composed = !is_imm_emulated(ctx) && self.uses_composition(ctx);
         // In place, a composition is not open; a composition route ends the
-        // one holding the run's last letters (`h` of `g.h`). Word rewrites
-        // committed text through the clipboard, and a web terminal reads
-        // keys: both keep the keys as typed.
+        // one holding the run's last letters (`h` of `g.h`). Word may copy
+        // while its text is rewritten, and only the composition route keeps
+        // the clipboard: not in place, nor with one found too big to keep. A web terminal reads keys, which stay as typed.
         if (!composed && self.inner.borrow().composition.is_some())
-            || (composed && (self.rewrites_committed(ctx) || self.web_terminal_here()))
-            // Office's fields (Excel's cell editor among them) take rewrites
-            // only through the paths made for them.
-            || config::office_app()
+            || (composed && self.web_terminal_here())
+            || ((config::word_app() || self.rewrites_committed(ctx))
+                && !(composed && self.rewrites_committed(ctx) && crate::convert_key::clipboard_keepable()))
+            || config::excel()
         {
             return None;
         }
@@ -1502,6 +1502,9 @@ impl TextService_Impl {
         let mut forms = wingosen_typing::symbol_run_forms(&run);
         let starts_word = self.inner.borrow().symbols.starts_word();
         forms.retain(|f| f.starts_with(&run[..lead]) && (starts_word || *f == run));
+        if composed {
+            forms.extend(forms.iter().filter_map(|f| wingosen_typing::with_capital(f)).collect::<Vec<_>>());
+        }
         let (plan, shown) = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
                 return None;
@@ -1640,20 +1643,32 @@ impl TextService_Impl {
     /// `symbol_write` on a composition route: the open composition ends as
     /// shown, then the key is composed over and its text committed. False
     /// leaves the Space to the app.
-    fn symbol_compose(&self, ctx: &ITfContext) -> bool {
-        let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
-        if edit.ctx != ctx_id(ctx) {
+    ///
+    /// `kept` is the clipboard kept around it where `rewrites_committed`.
+    fn symbol_compose(&self, ctx: &ITfContext, kept: Option<crate::convert_key::Kept>) -> bool {
+        let edit = self.inner.borrow_mut().symbol_edit.take().filter(|e| e.ctx == ctx_id(ctx));
+        let Some(edit) = edit else {
+            if kept.is_some() {
+                crate::convert_key::drop_kept();
+            }
             return false;
-        }
+        };
         let this = self.to_object();
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
+        // The app may have copied even for an edit it refused.
+        let tried = Rc::new(Cell::new(false));
+        let tried2 = tried.clone();
         let ctx2 = ctx.clone();
         let to = edit.written();
         let end = edit.end;
+        // Word keeps the style of the letters only in an edit of the text
+        // itself, the clipboard kept around it (as in `take_back_in_composition`).
+        let styled = kept.is_some();
         // The composition ends in an edit of its own: VS Code composes over the
-        // text it had before one that ends in the same edit.
-        if self.inner.borrow().composition.is_some() {
+        // text it had before one that ends in the same edit. Word refuses a
+        // second edit for one key.
+        if !styled && self.inner.borrow().composition.is_some() {
             let this = this.clone();
             self.edit(ctx, true, move |ec| {
                 this.finish_composition(ec);
@@ -1661,12 +1676,24 @@ impl TextService_Impl {
             });
         }
         self.edit(ctx, true, move |ec| {
+            if styled {
+                this.finish_composition(ec);
+            } else if this.inner.borrow().composition.is_some() {
+                config::log("symbol macro: the composition did not end, left to the app");
+                return Ok(());
+            }
             if symbol_at_caret(&ctx2, ec, &edit.run)?.is_none() {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return Ok(());
             }
             let sink: ITfCompositionSink = this.to_interface();
-            match rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to) {
+            let written = if styled {
+                tried2.set(true);
+                crate::in_place::rewrite_before(&ctx2, ec, &edit.key, &to)
+            } else {
+                rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to)
+            };
+            match written {
                 Ok(Some(true)) => done2.set(true),
                 Ok(Some(false)) => {
                     // The key still there: the app took nothing, and the
@@ -1683,6 +1710,9 @@ impl TextService_Impl {
             }
             Ok(())
         });
+        if let Some(kept) = kept {
+            if tried.get() { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
+        }
         if done.get() {
             self.symbol_written(end);
         }
@@ -5879,6 +5909,25 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     (false, plan)
                 }
             };
+            let mut symbol_kept = None;
+            let plan = if plan == Plan::ComposedSymbol && self.rewrites_committed(ctx) {
+                crate::convert_key::settle_kept();
+                match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
+                    Some(Ok(kept)) => {
+                        symbol_kept = Some(kept);
+                        plan
+                    }
+                    // The key then ends the word as it would with no macro.
+                    _ => {
+                        config::log("symbol macro: clipboard cannot be kept, key as usual");
+                        self.inner.borrow_mut().symbol_edit = None;
+                        let usual = self.plan_quick(ctx, wparam.0).unwrap_or_else(|| self.plan_key(ctx, wparam.0));
+                        self.keep_behind(wparam.0, usual)
+                    }
+                }
+            } else {
+                plan
+            };
             let eaten = match plan {
                 Plan::Pass => {
                     if !tested && self.console_on() {
@@ -5959,7 +6008,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     // The window the key was typed in: the edit may move focus.
                     let target = imm::focus();
                     let goes_on = self.symbol_key_goes_on();
-                    let done = if plan == Plan::Symbol { self.symbol_write(ctx) } else { self.symbol_compose(ctx) };
+                    let done = if plan == Plan::Symbol { self.symbol_write(ctx) } else { self.symbol_compose(ctx, symbol_kept.take()) };
                     if goes_on {
                         is_imm_emulated(ctx)
                             && self.replaced_key(ctx, wparam.0).is_none()

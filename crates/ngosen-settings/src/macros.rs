@@ -64,7 +64,7 @@ pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edi
     } else if symbol_key(key) {
         // After a symbol, punctuation may go on with the key.
         let ends = if key.ends_with(|c: char| c.is_ascii_alphanumeric()) { "dấu cách, dấu câu hoặc Enter" } else { "dấu cách hoặc Enter" };
-        format!("Chữ tắt có số hoặc ký hiệu đổi khi gõ ở đầu một từ rồi gõ {ends}. Trong Word, PowerPoint, Excel thì chưa đổi.")
+        format!("Chữ tắt có số hoặc ký hiệu đổi khi gõ ở đầu một từ rồi gõ {ends}. Trong Excel thì chưa đổi.")
     } else {
         "Chữ tắt gồm chữ cái, số hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.".into()
     };
@@ -214,7 +214,7 @@ pub fn imported(name: &str, m: &Merged, skipped: &[usize]) -> String {
         said += &format!(" Bỏ qua dòng không phải gõ tắt: {}.", some(skipped));
     }
     if m.symbols > 0 {
-        said += &format!(" {} gõ tắt có số hoặc ký hiệu chưa đổi trong Word, PowerPoint, Excel.", m.symbols);
+        said += &format!(" {} gõ tắt có số hoặc ký hiệu chưa đổi trong Excel.", m.symbols);
     }
     said
 }
