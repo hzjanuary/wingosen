@@ -374,6 +374,8 @@ struct Inner {
     /// at the last key, and the replacement planned for this Space.
     symbols: SymbolRun,
     symbol_presses: Option<u32>,
+    /// The run in `symbols` began at a word start, by the keys or the field.
+    symbol_starts_word: bool,
     symbol_edit: Option<SymbolEdit>,
     /// Auto capitals: which are on, the keys followed, and whether the
     /// letter being planned is typed as a capital.
@@ -572,6 +574,7 @@ impl TextService {
                 quick_presses: None,
                 symbols: SymbolRun::default(),
                 symbol_presses: None,
+                symbol_starts_word: false,
                 symbol_edit: None,
                 capital_options: CapitalOptions::default(),
                 capital: Capitalizer::default(),
@@ -1364,7 +1367,7 @@ impl TextService_Impl {
             key = RunKey::Other;
         }
         let presses = clickwatch::start().then(clickwatch::presses);
-        let run = {
+        let begins = {
             let mut inner = self.inner.borrow_mut();
             inner.symbol_edit = None;
             // Clicks cannot be seen: one may have moved the caret into
@@ -1377,8 +1380,14 @@ impl TextService_Impl {
             if std::mem::replace(&mut inner.symbol_presses, presses) != presses {
                 inner.symbols.forget();
             }
-            inner.symbols.key(key, wingosen_typing::raw_after_slash_on())?
+            matches!(key, RunKey::Typed(_)) && inner.symbols.begins()
         };
+        if begins {
+            let known = self.inner.borrow().symbols.after_space();
+            let starts = known || (wingosen_typing::symbol_keys_on() && self.caret_at_word_start(ctx));
+            self.inner.borrow_mut().symbol_starts_word = starts;
+        }
+        let run = self.inner.borrow_mut().symbols.key(key, wingosen_typing::raw_after_slash_on())?;
         if !wingosen_typing::symbol_keys_on() {
             return None;
         }
@@ -1413,8 +1422,10 @@ impl TextService_Impl {
             .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
         // The field shows the letters as Vietnamese typing made them (`â1`
         // for `aa1`); the symbols before the key stay as typed.
+        // Begun inside a word, only the plain keys tell the run from it.
         let mut forms = wingosen_typing::symbol_run_forms(&run);
-        forms.retain(|f| f.starts_with(&run[..lead]));
+        let starts_word = self.inner.borrow().symbol_starts_word;
+        forms.retain(|f| f.starts_with(&run[..lead]) && (starts_word || *f == run));
         let (plan, shown) = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
                 return None;
@@ -1457,6 +1468,38 @@ impl TextService_Impl {
         let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
+    }
+
+    /// Whether nothing or a space is just before the caret, with nothing
+    /// selected; false where the field cannot be read now.
+    fn caret_at_word_start(&self, ctx: &ITfContext) -> bool {
+        {
+            let inner = self.inner.borrow();
+            if inner.as_keys || inner.console || inner.composition.is_some() {
+                return false;
+            }
+        }
+        if is_imm_emulated(ctx) {
+            return self.wants_window(ctx)
+                && imm::focus().and_then(imm::document_feed).is_some_and(|feed| {
+                    feed.is_edit_control()
+                        && !feed.has_selection()
+                        && feed.before().chars().next_back().is_none_or(char::is_whitespace)
+                });
+        }
+        let start = Rc::new(Cell::new(false));
+        let start2 = start.clone();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            if edit::selection_count(&ctx2, ec)? == 1
+                && let Some(sel) = edit::selection(&ctx2, ec)?
+                && edit::is_empty(&sel, ec)?
+            {
+                start2.set(edit::text_before(&sel, ec, 1)?.chars().next_back().is_none_or(char::is_whitespace));
+            }
+            Ok(())
+        });
+        start.get()
     }
 
     /// Whether `c` is just after the caret, which an editor may step over;

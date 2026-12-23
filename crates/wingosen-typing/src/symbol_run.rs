@@ -36,11 +36,13 @@ pub enum RunKey {
 pub struct SymbolRun {
     run: String,
     may_start: bool,
+    /// The run began, or would begin, right after a Space typed.
+    after_space: bool,
 }
 
 impl Default for SymbolRun {
     fn default() -> Self {
-        Self { run: String::new(), may_start: true }
+        Self { run: String::new(), may_start: true, after_space: false }
     }
 }
 
@@ -72,13 +74,11 @@ impl SymbolRun {
             RunKey::Space => {
                 let run = std::mem::take(&mut self.run);
                 self.may_start = true;
+                self.after_space = true;
                 run.chars().any(|c| symbol(c) || c.is_ascii_digit()).then_some(run)
             }
-            RunKey::Break => {
-                self.run.clear();
-                self.may_start = true;
-                None
-            }
+            // Tab may complete a word, or go to a field with text in it.
+            RunKey::Break => self.forget(),
             RunKey::Back if !self.run.is_empty() => {
                 self.run.pop();
                 // Back where the run began: what was before it decides again.
@@ -91,6 +91,18 @@ impl SymbolRun {
         }
     }
 
+    /// Whether a character typed now begins a run.
+    pub fn begins(&self) -> bool {
+        self.run.is_empty() && self.may_start
+    }
+
+    /// Whether the run is known to begin a word, as the keys tell. Elsewhere
+    /// letters the field held before may be part of the word it shows (`a`
+    /// there, then `aw`, shows `ă` as `aw` alone does).
+    pub fn after_space(&self) -> bool {
+        self.after_space
+    }
+
     /// Whether no key is followed: one typed now would start a run.
     pub fn is_empty(&self) -> bool {
         self.run.is_empty()
@@ -101,6 +113,7 @@ impl SymbolRun {
     pub fn forget(&mut self) -> Option<String> {
         self.run.clear();
         self.may_start = true;
+        self.after_space = false;
         None
     }
 }
@@ -224,6 +237,28 @@ mod tests {
         assert_eq!(typed(&mut run, ">= "), Some(">=".into()));
         run.key(RunKey::Break, true);
         assert_eq!(typed(&mut run, "+- "), Some("+-".into()));
+    }
+
+    #[test]
+    fn only_a_space_tells_that_a_run_begins_a_word() {
+        let mut run = SymbolRun::default();
+        assert!(run.begins() && !run.after_space());
+        typed(&mut run, "x ");
+        assert!(run.begins() && run.after_space());
+        typed(&mut run, "aw");
+        assert!(!run.begins() && run.after_space());
+        // Taken off whole, the caret is after the Space again; one more takes
+        // the Space.
+        run.key(RunKey::Back, true);
+        run.key(RunKey::Back, true);
+        assert!(run.begins() && run.after_space());
+        run.key(RunKey::Back, true);
+        assert!(run.begins() && !run.after_space());
+        for key in [RunKey::Break, RunKey::Other] {
+            typed(&mut run, "x ");
+            run.key(key, true);
+            assert!(run.begins() && !run.after_space());
+        }
     }
 
     #[test]
