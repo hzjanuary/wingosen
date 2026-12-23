@@ -105,20 +105,35 @@ pub fn plain_vietnamese_listed() -> bool {
 
 const USER_PROFILE: PCWSTR = w!("Control Panel\\International\\User Profile");
 
-/// Whether a language in the user's list holds Ngo Sen, as InUserList in
-/// ngosen-settings/src/checks.rs; None when the list cannot be read. A removed language
-/// can leave its key behind, so only those named in the list count.
-pub fn ngosen_listed() -> Option<bool> {
+/// The language in the user's list that holds Ngo Sen: Vietnamese, or an
+/// English one the settings window moved it to. Some(None) when no language
+/// does, None when the list cannot be read. A removed language can leave its
+/// key behind, so only those named in the list count.
+pub fn ngosen_language() -> Option<Option<u16>> {
     use windows::Win32::System::Registry::{RRF_RT_ANY, RRF_RT_REG_MULTI_SZ};
-    const NGOSEN: PCWSTR = w!("042A:{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}");
+    const SUFFIX: &str = ":{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}";
     let mut buf = [0u16; 2048];
     let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), std::mem::size_of_val(&buf)) };
     let len = read(HKEY_CURRENT_USER, USER_PROFILE, w!("Languages"), RRF_RT_REG_MULTI_SZ, bytes)? / 2;
-    Some(buf[..len].split(|&c| c == 0).filter(|l| !l.is_empty()).any(|language| {
-        let key = HSTRING::from(format!("Control Panel\\International\\User Profile\\{}", String::from_utf16_lossy(language)));
-        let mut value = [0u8; 8];
-        read(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), NGOSEN, RRF_RT_ANY, &mut value).is_some()
-    }))
+    let languages: Vec<String> =
+        buf[..len].split(|&c| c == 0).filter(|l| !l.is_empty()).map(String::from_utf16_lossy).collect();
+    // Vietnamese first: an entry left under English beside it switches nothing.
+    let ids = [crate::state::LANG_VI].into_iter().chain(wingosen_typing::ENGLISH_PROFILE_LANGUAGES);
+    for id in ids {
+        let name = HSTRING::from(format!("{id:04X}{SUFFIX}"));
+        for language in &languages {
+            let key = HSTRING::from(format!("Control Panel\\International\\User Profile\\{language}"));
+            let mut value = [0u8; 8];
+            if read(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), RRF_RT_ANY, &mut value).is_some() {
+                return Some(Some(id));
+            }
+        }
+    }
+    Some(None)
+}
+
+pub fn ngosen_listed() -> Option<bool> {
+    ngosen_language().map(|l| l.is_some())
 }
 
 /// The keyboards loaded in this session, for the log: Windows can offer one

@@ -12,15 +12,52 @@ pub enum Style {
     English,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Key {
+    #[default]
     CtrlShift,
     AltShift,
     /// Win+Space only.
     None,
 }
 
+impl Style {
+    /// In the order of the box's items.
+    pub const ALL: [Style; 2] = [Style::Windows, Style::English];
+}
+
+/// The end of Ngó Sen's entry in a language's keyboards, after the four digits of the language.
+pub const TIP_SUFFIX: &str = ":{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}";
+
+/// Ngó Sen's entry among `tips`, the keyboards of one language.
+pub fn our_tip(tips: &[String]) -> Option<&str> {
+    let ours = |t: &&String| t.len() == 4 + TIP_SUFFIX.len() && t[4..].eq_ignore_ascii_case(TIP_SUFFIX);
+    tips.iter().find(ours).map(String::as_str)
+}
+
+/// Where the keyboard is listed, from each language's keyboards; None when it is in no language.
+/// Vietnamese counts first: an entry left under English beside it does not switch anything.
+pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
+    let ours: Vec<&str> = languages.iter().filter_map(|l| our_tip(&l.1)).collect();
+    if ours.iter().any(|t| t[..4].eq_ignore_ascii_case("042A")) {
+        Some(Style::Windows)
+    } else {
+        (!ours.is_empty()).then_some(Style::English)
+    }
+}
+
 impl Key {
+    /// In the order of the box's items.
+    pub const ALL: [Key; 3] = [Key::CtrlShift, Key::AltShift, Key::None];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Key::CtrlShift => "Ctrl+Shift",
+            Key::AltShift => "Alt+Shift",
+            Key::None => "Win+Space",
+        }
+    }
+
     fn value(self) -> &'static str {
         match self {
             Key::AltShift => "1",
@@ -65,6 +102,21 @@ pub fn values(style: Style, key: Key, language: &str, layout: &str) -> (&'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_style_follows_the_language_that_holds_the_keyboard() {
+        let list = |all: &[(&str, &[&str])]| -> Vec<(String, Vec<String>)> {
+            all.iter().map(|l| (l.0.to_string(), l.1.iter().map(|t| t.to_string()).collect())).collect()
+        };
+        let (vi, en) = (format!("042A{TIP_SUFFIX}"), format!("0809{}", TIP_SUFFIX.to_lowercase()));
+        assert_eq!(style(&list(&[("en-US", &["0409:00000409"]), ("vi", &[&vi])])), Some(Style::Windows));
+        assert_eq!(style(&list(&[("en-GB", &["0809:00000809", &en])])), Some(Style::English));
+        assert_eq!(style(&list(&[("en-GB", &[&en]), ("vi", &[&vi])])), Some(Style::Windows));
+        assert_eq!(style(&list(&[("en-US", &["0409:00000409"]), ("vi", &["042A:0000042A"])])), None);
+        // Another input method's entry is as long but not ours.
+        let other = "042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}";
+        assert_eq!(style(&list(&[("vi", &[other])])), None);
+    }
 
     #[test]
     fn the_key_is_read_from_the_switch_of_its_style() {

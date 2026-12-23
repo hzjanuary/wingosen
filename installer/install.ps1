@@ -72,9 +72,11 @@ function Install-UserPart {
     # Recorded at once: a later step that fails must not hide the sign-in.
     Update-SignInPending
     # Last, so a failed install never leaves the toggle keys half changed.
-    # Not in the style of UniKey: there Ctrl+Shift stays Windows' switch
-    # between the keyboards of one language.
-    if (-not (Test-EnglishStyle)) {
+    # Not in the style of UniKey, where Ctrl+Shift stays Windows' switch
+    # between the keyboards of one language, nor over a key the user chose
+    # in the settings window.
+    $chosen = Get-ItemProperty $SettingsKey -Name 'SwitchKeyChosen' -ErrorAction SilentlyContinue
+    if (-not (Test-EnglishStyle) -and -not $chosen) {
         $hotkeys = Get-HotkeyValues
         try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
     }

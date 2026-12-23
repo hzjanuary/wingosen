@@ -24,11 +24,13 @@ fn manager() -> Result<ITfInputProcessorProfileMgr> {
 
 /// Switches to Ngo Sen (measured to work from a background process on
 /// Windows 10, 2026-12-14).
-pub fn activate_ngosen() -> Result<()> {
+///
+/// `home` is the language Ngo Sen is listed under.
+pub fn activate_ngosen(home: u16) -> Result<()> {
     unsafe {
         manager()?.ActivateProfile(
             TF_PROFILETYPE_INPUTPROCESSOR,
-            LANG_VI,
+            home,
             &CLSID_NGOSEN,
             &PROFILE_NGOSEN,
             HKL::default(),
@@ -43,7 +45,10 @@ pub fn activate_ngosen() -> Result<()> {
 /// those when it is in the list, then any keyboard of its language, another
 /// Vietnamese one included: Windows tells no other program which
 /// one an app uses, so with several the first is taken.
-pub fn activate_other(layout: Option<u32>) -> Result<Option<HKL>> {
+///
+/// With Ngo Sen under an English `home`, the other keyboard may be one of
+/// that same language.
+pub fn activate_other(layout: Option<u32>, home: u16) -> Result<Option<HKL>> {
     let mgr = manager()?;
     let profiles = unsafe { mgr.EnumProfiles(0)? };
     let mut best: Option<TF_INPUTPROCESSORPROFILE> = None;
@@ -58,7 +63,7 @@ pub fn activate_other(layout: Option<u32>) -> Result<Option<HKL>> {
             p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && layout.is_some_and(|l| p.hkl.0 as usize as u32 == l)
         };
         let same_language = |p: &TF_INPUTPROCESSORPROFILE| layout.is_some_and(|l| l as u16 == p.langid);
-        if p.dwFlags & TF_IPP_FLAG_ENABLED == 0 || p.clsid == CLSID_NGOSEN || (p.langid == LANG_VI && !same_language(&p)) {
+        if p.dwFlags & TF_IPP_FLAG_ENABLED == 0 || p.clsid == CLSID_NGOSEN || (home == LANG_VI && p.langid == LANG_VI && !same_language(&p)) {
             continue;
         }
         let rank = |p: &TF_INPUTPROCESSORPROFILE| (wanted(p), same_language(p), p.langid == LANG_EN_US);
