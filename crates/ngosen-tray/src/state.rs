@@ -100,11 +100,15 @@ pub fn switched_in_shell(focused: bool, on: bool, shown: bool) -> bool {
 /// one still has the English layout (seen on the VM). With no report the
 /// layout says nothing while Ngo Sen is off the keyboard list (`listed`):
 /// Windows can keep the plain Vietnamese entry, which has the same one.
-pub fn shows_on(known: Option<Report>, hkl: u32, listed: bool) -> bool {
+///
+/// `home` is the language Ngo Sen is listed under: Vietnamese, or an English
+/// one in the style of UniKey, where the layout is the same for both keyboards
+/// of the language and only the report tells them apart.
+pub fn shows_on(known: Option<Report>, hkl: u32, listed: bool, home: u16) -> bool {
     match known {
-        Some(Report { on, own: true }) => on && (hkl & 0xFFFF) as u16 == LANG_VI,
+        Some(Report { on, own: true }) => on && (hkl & 0xFFFF) as u16 == home,
         Some(Report { on, own: false }) => on,
-        None => listed && hkl == HKL_PLAIN,
+        None => listed && home == LANG_VI && hkl == HKL_PLAIN,
     }
 }
 
@@ -189,8 +193,9 @@ impl Lock {
     /// Another thread's last "on" may be out of date, or the field's layout
     /// behind it (both seen in Windows 11 Notepad): then it is switched on
     /// too, and still owed until the field is seen on it.
-    pub fn give_back(&mut self, on: bool, hkl: u32) -> bool {
-        if (hkl & 0xFFFF) as u16 == LANG_VI {
+    /// Under an English `home` the layout says nothing, and the reports decide.
+    pub fn give_back(&mut self, on: bool, hkl: u32, home: u16) -> bool {
+        if home == LANG_VI && (hkl & 0xFFFF) as u16 == LANG_VI {
             if on && self.early {
                 self.owed = false;
             }
@@ -433,9 +438,9 @@ mod tests {
 
     #[test]
     fn off_the_list_the_leftover_entry_is_not_ngo_sen() {
-        assert!(!shows_on(None, HKL_PLAIN, false));
+        assert!(!shows_on(None, HKL_PLAIN, false, LANG_VI));
         // An app that still has Ngo Sen running says so itself.
-        assert!(shows_on(Some(Report { on: true, own: true }), HKL_PLAIN, false));
+        assert!(shows_on(Some(Report { on: true, own: true }), HKL_PLAIN, false, LANG_VI));
     }
 
     #[test]
@@ -492,9 +497,9 @@ mod tests {
         assert!(l.locked());
         assert!(l.unlock());
         // Seen before Windows changes the keyboard, then after.
-        assert!(!l.give_back(true, HKL_PLAIN));
-        assert!(l.give_back(false, 0x0409_0409));
-        assert!(!l.give_back(false, 0x0409_0409));
+        assert!(!l.give_back(true, HKL_PLAIN, LANG_VI));
+        assert!(l.give_back(false, 0x0409_0409, LANG_VI));
+        assert!(!l.give_back(false, 0x0409_0409, LANG_VI));
     }
 
     #[test]
@@ -502,16 +507,16 @@ mod tests {
         let mut l = Lock::default();
         l.lock(true);
         assert!(l.unlock());
-        assert!(l.give_back(true, 0x0409_0409));
-        assert!(!l.give_back(true, 0x0409_0409));
-        assert!(l.give_back(false, 0x0409_0409));
-        assert!(!l.give_back(false, 0x0409_0409));
+        assert!(l.give_back(true, 0x0409_0409, LANG_VI));
+        assert!(!l.give_back(true, 0x0409_0409, LANG_VI));
+        assert!(l.give_back(false, 0x0409_0409, LANG_VI));
+        assert!(!l.give_back(false, 0x0409_0409, LANG_VI));
         // Seen on it: the next switch is the user's.
         l.lock(true);
         assert!(l.unlock());
-        assert!(l.give_back(true, 0x0409_0409));
-        assert!(!l.give_back(true, HKL_PLAIN));
-        assert!(!l.give_back(false, 0x0409_0409));
+        assert!(l.give_back(true, 0x0409_0409, LANG_VI));
+        assert!(!l.give_back(true, HKL_PLAIN, LANG_VI));
+        assert!(!l.give_back(false, 0x0409_0409, LANG_VI));
     }
 
     #[test]
@@ -521,9 +526,9 @@ mod tests {
         assert!(l.unlock());
         // No switch was made yet: the report says nothing about one.
         l.reported_on();
-        assert!(l.give_back(true, 0x0409_0409));
+        assert!(l.give_back(true, 0x0409_0409, LANG_VI));
         l.reported_on();
-        assert!(!l.give_back(false, 0x0409_0409));
+        assert!(!l.give_back(false, 0x0409_0409, LANG_VI));
     }
 
     #[test]
@@ -531,9 +536,9 @@ mod tests {
         let mut l = Lock::default();
         l.lock(true);
         assert!(l.unlock());
-        assert!(l.give_back(false, 0x0409_0409));
+        assert!(l.give_back(false, 0x0409_0409, LANG_VI));
         l.not_given();
-        assert!(l.give_back(false, 0x0409_0409));
+        assert!(l.give_back(false, 0x0409_0409, LANG_VI));
     }
 
     #[test]
@@ -541,14 +546,14 @@ mod tests {
         let mut l = Lock::default();
         l.lock(false);
         assert!(!l.unlock());
-        assert!(!l.give_back(false, 0x0409_0409));
+        assert!(!l.give_back(false, 0x0409_0409, LANG_VI));
         l.lock(true);
         // A second notice while locked: the first one's state stands.
         l.lock(false);
         assert!(l.unlock());
         assert!(l.settled());
         assert!(!l.settled());
-        assert!(!l.give_back(false, 0x0409_0409));
+        assert!(!l.give_back(false, 0x0409_0409, LANG_VI));
         assert!(!l.unlock());
     }
 
@@ -570,16 +575,16 @@ mod tests {
     fn icon() {
         let own = |on| Some(Report { on, own: true });
         let other = |on| Some(Report { on, own: false });
-        assert!(shows_on(own(true), HKL_PLAIN, true));
+        assert!(shows_on(own(true), HKL_PLAIN, true, LANG_VI));
         // The focused thread's report left from before a switch to English.
-        assert!(!shows_on(own(true), 0x0409_0409, true));
+        assert!(!shows_on(own(true), 0x0409_0409, true, LANG_VI));
         // Another thread's fresh report, the focused thread not switched yet.
-        assert!(shows_on(other(true), 0x0409_0409, true));
-        assert!(!shows_on(own(false), HKL_PLAIN, true));
-        assert!(!shows_on(other(false), HKL_PLAIN, true));
-        assert!(shows_on(None, HKL_PLAIN, true));
-        assert!(!shows_on(None, 0x0409_0409, true));
-        assert!(!shows_on(None, 0x042A_042A, true));
+        assert!(shows_on(other(true), 0x0409_0409, true, LANG_VI));
+        assert!(!shows_on(own(false), HKL_PLAIN, true, LANG_VI));
+        assert!(!shows_on(other(false), HKL_PLAIN, true, LANG_VI));
+        assert!(shows_on(None, HKL_PLAIN, true, LANG_VI));
+        assert!(!shows_on(None, 0x0409_0409, true, LANG_VI));
+        assert!(!shows_on(None, 0x042A_042A, true, LANG_VI));
     }
 
     #[test]
@@ -703,5 +708,24 @@ mod tests {
         c.pressed(false, 0);
         c.pressed(true, 0);
         assert_eq!(c.select(), Selected::Double(None));
+    }
+
+    #[test]
+    fn under_english_the_report_alone_tells_ngo_sen_from_the_other_keyboard() {
+        let own = |on| Some(Report { on, own: true });
+        // Both keyboards of en-US have the US layout.
+        assert!(shows_on(own(true), 0x0409_0409, true, 0x0409));
+        assert!(!shows_on(own(false), 0x0409_0409, true, 0x0409));
+        assert!(!shows_on(None, 0x0409_0409, true, 0x0409));
+        // In another language of the list it is off whatever was last reported.
+        assert!(!shows_on(own(true), 0x0411_0411, true, 0x0409));
+        // The plain Vietnamese entry is another language's keyboard there.
+        assert!(!shows_on(None, HKL_PLAIN, true, 0x0409));
+        // After an unlock the layout cannot say that the field is back on Ngo Sen.
+        let mut l = Lock::default();
+        l.lock(true);
+        l.unlock();
+        assert!(l.give_back(false, 0x0409_0409, 0x0409));
+        assert!(!l.give_back(false, 0x0409_0409, 0x0409));
     }
 }

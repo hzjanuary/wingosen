@@ -17,6 +17,7 @@ mod mine;
 mod pages;
 mod savings;
 mod store;
+mod switching;
 mod theme;
 mod update;
 mod words;

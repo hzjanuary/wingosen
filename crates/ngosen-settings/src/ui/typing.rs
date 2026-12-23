@@ -1,7 +1,7 @@
 //! Whether Ngó Sen types Vietnamese now, as the tray icon shows it. The tray program knows the state
 //! and does the switching: this asks it, by messages between the two windows.
 use super::*;
-use crate::pages::VIETNAMESE;
+use crate::pages::{Id, SWITCH_STYLE, VIETNAMESE};
 use crate::sys::tray_window;
 
 // These must match crates/ngosen-tray/src/app.rs.
@@ -152,4 +152,45 @@ fn show(hwnd: HWND, on: Option<bool>) {
     {
         access::toggled(hwnd, Act { kind: Kind::Toggle, id: VIETNAMESE, row: 0 }, was);
     }
+}
+
+/// Where the keyboard is listed and Windows' key that switches, read again.
+pub fn read_switching() {
+    let (style, key) = crate::checks::switching();
+    with(|a| (a.state.style, a.state.switch_key) = (style, key));
+}
+
+/// A pick in one of the two boxes. Windows can take long over its keyboard list, so that goes aside.
+pub fn pick_switching(hwnd: HWND, id: Id, row: usize) {
+    use crate::switching::{Key, Style};
+    read_switching();
+    let Some((Some(now), key)) = with(|a| (a.state.style, a.state.switch_key)) else {
+        return refresh(hwnd);
+    };
+    let (to, key) = if id == SWITCH_STYLE {
+        (Style::ALL.get(row).copied().filter(|s| *s != now), key)
+    } else {
+        (None, Key::ALL.get(row).copied().unwrap_or(key))
+    };
+    if to.is_none() && with(|a| a.state.switch_key) == Some(key) {
+        return refresh(hwnd);
+    }
+    with(|a| a.state.fixing = true);
+    refresh(hwnd);
+    crate::ui::lists::work(
+        hwnd,
+        move || crate::checks::set_switching(now, to, key),
+        move |hwnd, done| {
+            with(|a| a.state.fixing = false);
+            read_switching();
+            let said = match (done, to) {
+                (false, _) => "Không đổi được. Thử lại, hoặc chạy lại bộ cài Ngó Sen.".to_string(),
+                (true, Some(Style::English)) => "Đã đổi sang kiểu cũ. App đang mở cần mở lại.".to_string(),
+                (true, Some(Style::Windows)) => "Đã đổi về kiểu theo Windows. App đang mở cần mở lại.".to_string(),
+                (true, None) if key == Key::None => "Đã bỏ phím đổi. Win+Space vẫn đổi được.".to_string(),
+                (true, None) => format!("Phím chuyển Anh/Việt giờ là {}.", key.name()),
+            };
+            message(hwnd, &said, false);
+        },
+    );
 }

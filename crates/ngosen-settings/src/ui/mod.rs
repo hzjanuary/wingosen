@@ -14,7 +14,9 @@ mod popup;
 mod typing;
 
 use crate::backup;
-use crate::pages::{ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, State, VIETNAMESE};
+use crate::pages::{
+    ABOUT, APPS, BACKUP, CHECK as CHECK_PAGE, CONVERT, FIRST_GROUP, Id, SWITCH_KEY, SWITCH_STYLE, State, VIETNAMESE,
+};
 use crate::registry::User;
 use crate::store::{self, Change};
 use crate::sys::{self, wide};
@@ -539,6 +541,7 @@ fn reload(hwnd: HWND) {
     let was = with(|a| std::mem::replace(&mut a.state.values, values.clone()));
     lists::read_mine();
     match with(|a| a.page) {
+        Some(0) => typing::read_switching(),
         Some(1) => macros_page::read(),
         Some(APPS) => apps_page::read(),
         Some(CONVERT) => convert_page::run(),
@@ -745,6 +748,8 @@ fn act(hwnd: HWND, act: Act) {
             let value = with(|a| a.state.values_of(act.id).get(act.row as usize).copied()).flatten();
             if apps::is_box(act.id) {
                 apps_page::pick(hwnd, act.id, act.row as usize);
+            } else if matches!(act.id, SWITCH_KEY | SWITCH_STYLE) {
+                typing::pick_switching(hwnd, act.id, act.row as usize);
             } else if let Some(value) = value {
                 change(hwnd, act.id, value);
             }

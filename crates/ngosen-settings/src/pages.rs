@@ -2,6 +2,7 @@
 //! here it can be checked without Windows.
 
 use crate::machine::{self, Check};
+use crate::switching::{Key, Style};
 use crate::update::{self, Version};
 use crate::words::{choices, count, lock_example, method_example};
 use crate::{apps, chat, keys, macros, mine, savings};
@@ -25,6 +26,9 @@ pub struct State {
     /// None while the tray program, which does the switching, is not there.
     pub vietnamese: Option<bool>,
     pub windows10: bool,
+    /// Where the keyboard is listed, None when in no language, and the key of Windows that switches.
+    pub style: Option<Style>,
+    pub switch_key: Key,
     /// What is typed in the fields.
     pub texts: BTreeMap<Id, String>,
     /// The entries of the lists, and which of them the search shows.
@@ -69,6 +73,9 @@ pub struct State {
 
 /// The switch of the keyboard in use: not a saved setting.
 pub const VIETNAMESE: Id = "vietnamese";
+/// Windows' key that switches, and where the keyboard is listed: Windows' settings, not saved ones.
+pub const SWITCH_KEY: Id = "switch-key";
+pub const SWITCH_STYLE: Id = "switch-style";
 
 impl State {
     pub fn value(&self, id: &str) -> &'static str {
@@ -88,6 +95,8 @@ impl State {
     pub fn picked(&self, id: &str) -> usize {
         match id {
             apps::VIETNAMESE | apps::METHOD | apps::CHARSET => self.open_rule().map_or(0, |r| apps::picked(r, id)),
+            SWITCH_KEY => Key::ALL.iter().position(|k| *k == self.switch_key).unwrap_or(0),
+            SWITCH_STYLE => Style::ALL.iter().position(|s| Some(*s) == self.style).unwrap_or(0),
             _ => self.values_of(id).iter().position(|v| *v == self.value(id)).unwrap_or(0),
         }
     }
@@ -137,6 +146,8 @@ impl State {
             "mine-add" => self.candidate().is_ok(),
             "forget" => !self.forgetting,
             "keyboard-add" | "keyboard-remove" => !self.fixing,
+            // Off the keyboard list there is nothing to switch: the check page puts it back.
+            SWITCH_KEY | SWITCH_STYLE => !self.fixing && self.style.is_some(),
             "UpdateCheck" => !self.update_off,
             "copy-result" => !self.text("result").is_empty(),
             "open-folder" => self.has_log_folder,
@@ -205,6 +216,8 @@ pub enum Side {
     None,
     Toggle(Id),
     Choice(Id),
+    /// Keys to press, each drawn as a key. No page has one now.
+    #[allow(dead_code)]
     Keys(&'static str),
     Push(Id, &'static str),
     /// The page's main button.
@@ -359,11 +372,25 @@ fn typing(s: &State) -> Vec<Block> {
     } else {
         "Chương trình nền của Ngó Sen chưa chạy nên chưa đổi được ở đây. Đóng cửa sổ này rồi mở lại Ngó Sen từ menu Start."
     };
-    let mut switch_keys = "Windows lo việc đổi này, nên phím dùng được trong mọi app. Win+Space cũng được.".to_string();
-    if s.windows10 {
+    // Windows has these two without anyone choosing: say so, or the box
+    // reads as something a new user must set.
+    let switch_key = if s.style != Some(Style::English) && s.switch_key == Key::AltShift {
+        "Windows có sẵn Win+Space và Alt+Shift. Quen phím khác thì chọn ở đây."
+    } else {
+        "Win+Space lúc nào cũng dùng được."
+    };
+    let shown = match s.style {
+        None => "Ngó Sen đang không có trong danh sách bàn phím của Windows. Thêm lại ở trang Kiểm tra máy.",
+        Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
+        Some(Style::English) => {
+            "Thanh tác vụ luôn hiện ENG; xem biểu tượng V / E của Ngó Sen cạnh đồng hồ để biết đang gõ tiếng gì."
+        }
         // Windows 10 lists the keyboard under Vietnamese as its own entry beside Ngó Sen; Windows 11 hides it.
-        switch_keys += " Trên Windows 10, Win+Space có thể dừng ở “Vietnamese – US keyboard”; Ngó Sen tự đưa về ngay.";
-    }
+        Some(Style::Windows) if s.windows10 => {
+            "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh. Trên Windows 10, Win+Space có thể dừng ở “Vietnamese – US keyboard”; Ngó Sen tự đưa về ngay."
+        }
+        Some(Style::Windows) => "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh.",
+    };
     let learn = if s.enabled("LearnDiacritics") {
         "Để đoán và sửa đúng hơn, Ngó Sen lưu những chữ có dấu bạn gõ, ngay trên máy này. Không gửi đi đâu."
     } else {
@@ -373,7 +400,8 @@ fn typing(s: &State) -> Vec<Block> {
         row("Gõ tiếng Việt", on, "", Side::Toggle(VIETNAMESE)).boxed(),
         Block::Gap(16),
         row("Kiểu gõ", "", method_example(s.value("InputMethod")), Side::Choice("InputMethod")),
-        row("Phím chuyển Anh/Việt", &switch_keys, "", Side::Keys("Ctrl+Shift")),
+        row("Phím chuyển Anh/Việt", switch_key, "", Side::Choice(SWITCH_KEY)),
+        row("Báo Anh / Việt trên thanh tác vụ", shown, "", Side::Choice(SWITCH_STYLE)),
         row(
             "Sửa chữ gõ sai",
             "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
@@ -446,7 +474,9 @@ fn advanced(s: &State) -> Vec<Block> {
             row("Cách bỏ dấu", "Dấu nằm ở đâu khi chữ có hai nguyên âm.", "", Side::Choice("ModernStyle")).last(),
         ],
     );
-    let icon = if s.value("TrayIcon") == "hidden" {
+    let icon = if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) {
+        "Thanh tác vụ luôn hiện ENG, nên không còn dấu hiệu nào cho biết đang gõ tiếng Việt hay tiếng Anh. Mở cài đặt từ menu Start."
+    } else if s.value("TrayIcon") == "hidden" {
         "Xem ENG/VIE của Windows để biết đang gõ tiếng gì. Mở cài đặt từ menu Start."
     } else {
         "Nằm cạnh đồng hồ, cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E)."
@@ -905,6 +935,44 @@ mod tests {
                 "SwitchNotice",
             ]
         );
+    }
+
+    #[test]
+    fn the_switch_boxes_follow_where_the_keyboard_is_listed() {
+        let mut s = defaults();
+        let first = |s: &State| stops(s, &page(s, 0, None));
+        // In no language: nothing to set, and the line says where to put it back.
+        assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));
+        assert!(help(&page(&s, 0, None), "Báo Anh / Việt trên thanh tác vụ").contains("Kiểm tra máy"));
+        s.style = Some(Style::Windows);
+        assert_eq!(first(&s)[..4], [VIETNAMESE, "InputMethod", SWITCH_KEY, SWITCH_STYLE]);
+        assert_eq!(
+            (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
+            ("Ctrl+Shift", "Theo Windows (VIE / ENG)")
+        );
+        assert!(help(&page(&s, 0, None), "Báo Anh / Việt trên thanh tác vụ").contains("VIE khi gõ tiếng Việt"));
+        assert_eq!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt"), "Win+Space lúc nào cũng dùng được.");
+        s.switch_key = Key::AltShift;
+        assert!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Windows có sẵn"));
+        (s.style, s.switch_key) = (Some(Style::English), Key::None);
+        assert_eq!(
+            (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
+            ("Chỉ Win+Space", "Kiểu cũ (như UniKey)")
+        );
+        assert!(help(&page(&s, 0, None), "Báo Anh / Việt trên thanh tác vụ").contains("luôn hiện ENG"));
+        // While Windows changes its list, neither box answers.
+        s.fixing = true;
+        assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));
+    }
+
+    #[test]
+    fn hiding_the_icon_warns_where_the_taskbar_says_nothing() {
+        let mut s = defaults();
+        s.values.insert("TrayIcon", "hidden");
+        s.style = Some(Style::Windows);
+        assert!(help(&page(&s, 2, None), "Biểu tượng trên thanh tác vụ").starts_with("Xem ENG/VIE"));
+        s.style = Some(Style::English);
+        assert!(help(&page(&s, 2, None), "Biểu tượng trên thanh tác vụ").contains("không còn dấu hiệu nào"));
     }
 
     #[test]

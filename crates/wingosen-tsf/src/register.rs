@@ -19,7 +19,8 @@ use windows::Win32::UI::TextServices::{
 };
 use windows_core::{GUID, HSTRING, PCWSTR, Result};
 
-use crate::{CLSID_WINGOSEN, LANGID_VIETNAMESE, PROFILE_WINGOSEN, module};
+use crate::{CLSID_WINGOSEN, PROFILE_WINGOSEN, module};
+use wingosen_typing::{ENGLISH_PROFILE_LANGUAGES, VIETNAMESE_PROFILE_LANGUAGE};
 
 // The name users see; wingosen is only the repository name.
 const DESCRIPTION: &str = "Ngó Sen";
@@ -106,20 +107,28 @@ pub fn register() -> Result<()> {
     unsafe {
         let profiles: ITfInputProcessorProfileMgr =
             CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
-        profiles.RegisterProfile(
-            &CLSID_WINGOSEN,
-            LANGID_VIETNAMESE,
-            &PROFILE_WINGOSEN,
-            &desc,
-            &dll_path(),
-            0,
-            // Without a substitute, Windows pairs the TIP with its legacy
-            // Vietnamese layout, which turns the number row into ă â ê ô...
-            US_LAYOUT,
-            0,
-            true,
-            0,
-        )?;
+        // Vietnamese is on for every user, as before. The English ones are
+        // off until a user's language list names one: enabled by default,
+        // Windows 10 loads a keyboard for languages the user never added.
+        let languages = [VIETNAMESE_PROFILE_LANGUAGE].into_iter().chain(ENGLISH_PROFILE_LANGUAGES);
+        for language in languages {
+            profiles.RegisterProfile(
+                &CLSID_WINGOSEN,
+                language,
+                &PROFILE_WINGOSEN,
+                &desc,
+                &dll_path(),
+                0,
+                // Without a substitute, Windows pairs the Vietnamese profile
+                // with its legacy layout, which turns the number row into
+                // ă â ê ô; under English the keys stay those of the US layout
+                // whichever English keyboard the profile sits beside.
+                US_LAYOUT,
+                0,
+                language == VIETNAMESE_PROFILE_LANGUAGE,
+                0,
+            )?;
+        }
         let categories: ITfCategoryMgr =
             CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
         for cat in &CATEGORIES {
@@ -147,12 +156,14 @@ pub fn unregister() -> Result<()> {
                 None,
                 CLSCTX_INPROC_SERVER,
             ) {
-                let _ = profiles.UnregisterProfile(
-                    &CLSID_WINGOSEN,
-                    LANGID_VIETNAMESE,
-                    &PROFILE_WINGOSEN,
-                    0,
-                );
+                for language in [VIETNAMESE_PROFILE_LANGUAGE].into_iter().chain(ENGLISH_PROFILE_LANGUAGES) {
+                    let _ = profiles.UnregisterProfile(
+                        &CLSID_WINGOSEN,
+                        language,
+                        &PROFILE_WINGOSEN,
+                        0,
+                    );
+                }
             }
             // UnregisterProfile leaves the TIP's empty keys under CTF\TIP;
             // the older interface removes the whole entry.
