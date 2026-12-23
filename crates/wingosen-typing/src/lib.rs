@@ -2458,6 +2458,33 @@ mod tests {
         w.end_word(' ')
     }
 
+    /// Like an app that passes Backspace by: the word meets the text again at the next key only.
+    fn type_unseen_backspaces(keys: &str) -> String {
+        let mut w = Word::new();
+        let mut doc = String::new();
+        for c in keys.chars() {
+            if c == '<' {
+                doc.pop();
+                continue;
+            }
+            w.sync(&doc);
+            if w.would_change(c) {
+                doc = w.type_key(c, &doc).to_string();
+            } else {
+                doc.push(c);
+            }
+        }
+        doc
+    }
+
+    #[test]
+    fn a_tone_undone_in_a_shortened_word_keeps_the_horn() {
+        assert_eq!(type_unseen_backspaces("tuwowngf<<ngf"), "tươngf");
+        assert_eq!(type_unseen_backspaces("TRUWOWNGF<<NGF"), "TRƯƠNGF");
+        assert_eq!(type_unseen_backspaces("tieengs<<ngs"), "tiêngs");
+        assert_eq!(type_unseen_backspaces("tuwowngf<<ng"), "tường");
+    }
+
     #[test]
     fn backspace_keeps_the_keys_of_what_is_left() {
         // Seven Backspaces in a row keep the keys "issue" needs at its end.
