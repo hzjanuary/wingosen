@@ -1678,6 +1678,11 @@ impl TextService_Impl {
         // start a sentence. A `.` or Enter that ended the key does.
         if end == Some(' ') {
             inner.capital.forget();
+        } else {
+            // The keys followed so far are not what the field shows now, and
+            // no Space parts them from the next ones.
+            inner.symbols.forget();
+            inner.slash.moved();
         }
         drop(inner);
         config::detail("symbol macro: replaced");
@@ -5901,11 +5906,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::WindowSymbol(hwnd) => {
                     // Not written: the key goes on, sent again, as an IMM32
                     // app drops a key claimed and handed back. Enter goes on
-                    // either way. Only to the window that claimed it.
+                    // either way. Only to the window that claimed it, taken
+                    // before the edit, which may move focus.
+                    let target = imm::focus().filter(|h| h.0 as usize == hwnd);
                     let done = self.window_symbol(hwnd);
                     (done && wparam.0 != VK_RETURN.0 as usize)
-                        || (is_imm_emulated(ctx)
-                            && imm::focus().filter(|h| h.0 as usize == hwnd).is_some_and(|h| repost::key(h, wparam, lparam)))
+                        || (is_imm_emulated(ctx) && target.is_some_and(|h| repost::key(h, wparam, lparam)))
                 }
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
