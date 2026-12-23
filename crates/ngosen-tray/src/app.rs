@@ -37,10 +37,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::icons::{Icons, Look};
-use crate::state::{self, Clicks, ListNews, Lock, Selected, Threads};
+use crate::state::{self, Clicks, Corner, ListNews, Lock, Selected, Switches, Threads};
 use crate::update::{self, Version};
 use crate::rivals::Why;
-use crate::{fetch, methods, profiles, rivals, savelog, sys};
+use crate::{fetch, methods, notice, profiles, rivals, savelog, sys};
 
 /// The hidden window the DLL finds. Must match wingosen-tsf's tray.rs.
 const WINDOW_CLASS: PCWSTR = w!("NgoSenTray");
@@ -107,6 +107,9 @@ const LIST_SETTLE_MS: u32 = 3000;
 const REMOVAL_TOLD: PCWSTR = w!("KeyboardRemovalTold");
 /// Takes the notice's icon away again.
 const TIMER_NOTICE_ICON: usize = 11;
+/// The keyboard read last has stood for SETTLE_MS: time to tell of it.
+const TIMER_SETTLED: usize = 12;
+const SETTLE_MS: u32 = 150;
 /// Longer than Windows keeps a notice on screen unless told otherwise. The
 /// notice goes with its icon, from the notification centre too.
 const NOTICE_ICON_MS: u32 = 30_000;
@@ -216,6 +219,8 @@ struct App {
     shown: Option<(bool, &'static str)>,
     /// Ngo Sen is off Windows' keyboard list: no switch can reach it.
     removed: bool,
+    /// The language Ngo Sen is listed under; Vietnamese while it is in none.
+    home: u16,
     /// The last window typed in, outside the taskbar and this program: a
     /// click on the icon makes the taskbar the foreground window.
     last_app: HWND,
@@ -232,6 +237,10 @@ struct App {
     on_before_plain: bool,
     /// Ngo Sen's state as last read, also when the icon could not show it.
     on: bool,
+    /// The keyboard the user knows of, for the corner notice.
+    switches: Switches,
+    /// SwitchNotice as last read.
+    corner: Option<Corner>,
     lock: Lock,
     clicks: Clicks<Before>,
     /// What to put back once the settings window is in front, and since when.
@@ -363,12 +372,15 @@ pub fn main() {
             hidden: icon_hidden(),
             shown: None,
             removed: sys::ngosen_listed() == Some(false),
+            home: home_language(),
             last_app: HWND::default(),
             fg_pid: 0,
             switched_in_shell: None,
             tried: false,
             on_before_plain: false,
             on: false,
+            switches: Switches::default(),
+            corner: notice_corner(),
             clicks: Clicks::default(),
             back: None,
             exiting: None,
@@ -635,9 +647,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         // Vietnamese keyboard, which the layout does not tell.
                         // By the layout: the reports may be out of date.
                         let hkl = app.field().2;
-                        let off = !app.on || (hkl != 0 && (hkl & 0xFFFF) as u16 != state::LANG_VI);
+                        let off = !app.on
+                            || (app.home == state::LANG_VI && hkl != 0 && (hkl & 0xFFFF) as u16 != state::LANG_VI);
                         if app.lock.settled() && off {
-                            let done = profiles::activate_ngosen();
+                            let done = profiles::activate_ngosen(app.home);
                             sys::log(&format!("tray: unlock settled without Ngo Sen, back to it: {done:?}"));
                         }
                     });
@@ -676,6 +689,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 TIMER_NOTICE_ICON => {
                     with(|app| app.end_notice());
                 }
+                TIMER_SETTLED => {
+                    with(|app| app.tell_switch());
+                }
                 TIMER_LIST => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_LIST);
@@ -696,6 +712,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with(|app| {
                 app.follow_hidden();
                 app.show(true);
+                app.follow_corner();
             });
             LRESULT(0)
         }
@@ -914,13 +931,13 @@ impl App {
     fn typing_on(&self) -> bool {
         let (tid, pid, hkl, _) = self.field();
         let report = self.report(tid, pid);
-        types_ngosen(report, hkl, !self.removed)
+        types_ngosen(report, hkl, !self.removed, self.home)
     }
 
     /// As `typing_on`, for a window that may no longer be in front. A window
     /// that closed types nothing.
     fn typing_on_in(&self, window: HWND) -> bool {
-        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| types_ngosen(self.threads.latest(tid, pid), hkl, !self.removed))
+        self.keyboard_in(window).is_some_and(|(tid, pid, hkl)| types_ngosen(self.threads.latest(tid, pid), hkl, !self.removed, self.home))
     }
 
     /// The thread, process and layout of a window's field.
@@ -942,7 +959,9 @@ impl App {
     /// thread may report off while the app stays on Ngo Sen.
     fn followed(&self, window: HWND, on: bool) -> bool {
         let vietnamese = |hkl: u32| hkl == 0 || (hkl & 0xFFFF) as u16 == state::LANG_VI;
-        self.typing_on_in(window) == on && (on || self.keyboard_in(window).is_some_and(|(_, _, hkl)| !vietnamese(hkl)))
+        // Under English the layout is the same on and off.
+        let left = || self.home != state::LANG_VI || self.keyboard_in(window).is_some_and(|(_, _, hkl)| !vietnamese(hkl));
+        self.typing_on_in(window) == on && (on || left())
     }
 
     /// Shows the field's state; `relook` redraws the icons first.
@@ -964,7 +983,7 @@ impl App {
         let (tid, pid, hkl, _) = self.field();
         let report = self.report(tid, pid);
         let known = report.map(|r| r.on);
-        let on = state::shows_on(report, hkl, !self.removed);
+        let on = state::shows_on(report, hkl, !self.removed, self.home);
         sys::log(&format!("tray: show thread {tid} of {pid} hkl {hkl:08x} known {report:?} -> {}", if on { 'V' } else { 'E' }));
         self.on = on;
         if self.asked.is_some_and(|(window, want, _)| self.followed(window, want)) {
@@ -972,24 +991,71 @@ impl App {
             self.asked = None;
         }
         self.set_icon(on);
+        unsafe {
+            if self.switches.news(on) {
+                // Each read starts the wait again.
+                SetTimer(Some(self.hwnd), TIMER_SETTLED, SETTLE_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_SETTLED);
+            }
+        }
         self.tell_settings(0);
         if self.removed {
             return;
         }
-        if hkl != 0 && self.lock.give_back(on, hkl) {
+        if hkl != 0 && self.lock.give_back(on, hkl, self.home) {
             // Windows moved, not the user on the way out (see `fix_up`).
             self.on_before_plain = false;
-            let done = profiles::activate_ngosen();
+            let done = profiles::activate_ngosen(self.home);
             if done.is_err() {
                 self.lock.not_given();
             }
             sys::log(&format!("tray: unlocked into another keyboard, back to Ngo Sen after {} ms: {done:?}", self.unlocked_at.elapsed().as_millis()));
             return;
         }
-        if !state::on_plain_vietnamese(known, hkl) {
+        // Under English the plain Vietnamese entry is not Ngo Sen's neighbour.
+        if self.home != state::LANG_VI || !state::on_plain_vietnamese(known, hkl) {
             self.on_before_plain = on;
         } else if !self.tried {
             unsafe { SetTimer(Some(self.hwnd), TIMER_FIX, FIX_DELAY_MS, None) };
+        }
+    }
+
+    /// The keyboard settled: a notice in the corner when it is another one.
+    fn tell_switch(&mut self) {
+        // What the field says now, not when the timer was set.
+        self.show(false);
+        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_SETTLED) };
+        if self.lock.locked() {
+            return;
+        }
+        // Right after an unlock Windows switches, and this program back.
+        let quiet = self.removed
+            || self.exiting.is_some()
+            || self.unlocked_at.elapsed() < Duration::from_millis(UNLOCK_MS.into())
+            || sys::full_screen();
+        if self.switches.settled(self.on, quiet)
+            && let Some(corner) = self.corner
+        {
+            self.show_notice(corner);
+        }
+    }
+
+    fn show_notice(&self, corner: Corner) {
+        let legacy = self.icons.as_ref().is_some_and(|i| i.look.charset != "Unicode");
+        notice::show(self.on, legacy, corner, unsafe { GetForegroundWindow() });
+    }
+
+    /// SwitchNotice was saved: the notice shows where it will come from now on.
+    fn follow_corner(&mut self) {
+        let corner = notice_corner();
+        if corner == self.corner {
+            return;
+        }
+        self.corner = corner;
+        match corner {
+            Some(c) if !self.removed && !self.lock.locked() => self.show_notice(c),
+            _ => notice::hide(),
         }
     }
 
@@ -1164,10 +1230,13 @@ impl App {
         // A double-click still waiting: the keyboard before it is the user's.
         let on = self.back.take().and_then(|(before, _)| before).map_or(self.on, |b| b.on);
         self.lock.lock(on);
+        self.switches.forget();
+        notice::hide();
         sys::log(&format!("tray: locked, Ngo Sen on {on}"));
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FIX);
             let _ = KillTimer(Some(self.hwnd), TIMER_UNLOCK);
+            let _ = KillTimer(Some(self.hwnd), TIMER_SETTLED);
         }
     }
 
@@ -1194,7 +1263,8 @@ impl App {
         let (tid, pid, hkl, window) = self.field();
         let report = self.report(tid, pid);
         let known = report.map(|r| r.on);
-        if !state::on_plain_vietnamese(known, hkl) {
+        // Under English the plain Vietnamese entry is not Ngo Sen's neighbour.
+        if self.home != state::LANG_VI || !state::on_plain_vietnamese(known, hkl) {
             return;
         }
         self.tried = true;
@@ -1203,14 +1273,14 @@ impl App {
         // left when the entry follows it (Windows 11 lists it there).
         // After an unlock it was Windows that moved, not the user.
         if self.lock.owed() || state::leave_plain_for_ngosen(self.on_before_plain, report) {
-            let done = profiles::activate_ngosen();
+            let done = profiles::activate_ngosen(self.home);
             if done.is_ok() {
                 // Given back: the next switch is the user's.
                 self.lock.settled();
             }
             sys::log(&format!("tray: plain Vietnamese keyboard, back to Ngo Sen: {done:?}"));
         } else {
-            let done = profiles::activate_other(None);
+            let done = profiles::activate_other(None, self.home);
             if let Ok(Some(hkl)) = done
                 && !hkl.is_invalid()
             {
@@ -1224,6 +1294,14 @@ impl App {
     fn list_changed(&mut self) {
         let told = sys::dword(REMOVAL_TOLD) == Some(1);
         let news = state::list_news(sys::ngosen_listed(), told);
+        let home = home_language();
+        if home != self.home {
+            // The settings window moved it between Vietnamese and English.
+            sys::log(&format!("tray: Ngo Sen listed under {home:04x}"));
+            self.home = home;
+            self.shown = None;
+            self.show(true);
+        }
         let Some(news) = news else { return };
         let removed = news != ListNews::Listed;
         if removed != self.removed {
@@ -1374,6 +1452,10 @@ impl App {
     }
 }
 
+fn notice_corner() -> Option<Corner> {
+    Corner::from_setting(sys::string(w!("SwitchNotice")).as_deref())
+}
+
 fn icon_hidden() -> bool {
     wingosen_typing::tray_hidden(sys::string(w!("TrayIcon")).as_deref())
 }
@@ -1407,11 +1489,16 @@ fn open_release(v: Version) {
 /// taskbar, the desktop, and the keyboard list Win+Space and Ctrl+Shift pop
 /// up on Windows 10. They take the front for a moment; the icon keeps showing
 /// the app the keys go back to.
-fn types_ngosen(report: Option<state::Report>, hkl: u32, listed: bool) -> bool {
+fn types_ngosen(report: Option<state::Report>, hkl: u32, listed: bool, home: u16) -> bool {
     // Without a report the layout alone says Ngo Sen, unless the user made the
     // plain Vietnamese keyboard, which has the same one, the default.
-    state::shows_on(report, hkl, listed)
+    state::shows_on(report, hkl, listed, home)
         && !(state::on_plain_vietnamese(report.map(|r| r.on), hkl) && sys::plain_vietnamese_default())
+}
+
+/// The language Ngo Sen is listed under, Vietnamese when in none or unknown.
+fn home_language() -> u16 {
+    sys::ngosen_language().flatten().unwrap_or(state::LANG_VI)
 }
 
 fn shell_window(hwnd: HWND) -> bool {
@@ -1641,7 +1728,9 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
         }
         sys::log(&format!("tray: switched in the taskbar before, app there after {} ms", since.elapsed().as_millis()));
     }
-    let switched = if on { profiles::activate_other(layout) } else { profiles::activate_ngosen().map(|_| None) };
+    let home = with(|app| app.home).unwrap_or(state::LANG_VI);
+    let switched =
+        if on { profiles::activate_other(layout, home) } else { profiles::activate_ngosen(home).map(|_| None) };
     sys::log(&format!("tray: click, Ngo Sen was on {on}, app in front {back}, switched {switched:?}"));
     if !back {
         give_focus(last);
@@ -1791,7 +1880,7 @@ fn show_menu(hwnd: HWND, pt: POINT) {
         if let Ok(methods) = CreatePopupMenu() {
             let current = methods::current(sys::string(w!("InputMethod")).as_deref());
             let mut checked = None;
-            for (i, name) in methods::offered().enumerate() {
+            for (i, name) in methods::offered(current).enumerate() {
                 let id = MENU_METHOD + i;
                 let _ = AppendMenuW(methods, MF_STRING, id, &HSTRING::from(name));
                 if name == current {
@@ -1865,7 +1954,7 @@ fn select(id: usize) {
     match id {
         MENU_ABOUT => message(
             &format!(
-                "Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.\nBấm biểu tượng V/E hoặc Ctrl+Shift để đổi Việt/Anh.",
+                "Ngó Sen {}\n\nBộ gõ tiếng Việt cho Windows.\nBấm biểu tượng V/E hoặc Win+Space để đổi Việt/Anh. Chọn phím khác trong Cài đặt.",
                 env!("CARGO_PKG_VERSION")
             ),
             MB_ICONINFORMATION,
@@ -1885,7 +1974,8 @@ fn select(id: usize) {
             }
         }
         id if id >= MENU_METHOD => {
-            if let Some(name) = methods::offered().nth(id - MENU_METHOD) {
+            let current = methods::current(sys::string(w!("InputMethod")).as_deref());
+            if let Some(name) = methods::offered(current).nth(id - MENU_METHOD) {
                 run_settings(&["--menu-set", "InputMethod", name]);
             }
         }

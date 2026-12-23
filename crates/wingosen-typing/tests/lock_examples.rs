@@ -41,7 +41,7 @@ fn each_input_method_has_an_example_the_lock_key_changes() {
     let examples = examples();
     let methods: Vec<&str> = examples.iter().map(|e| e.0.as_str()).collect();
     let typable: Vec<&str> = INPUT_METHODS.iter().copied().filter(|m| !m.starts_with("VNI B")).collect();
-    assert_eq!(methods, typable, "one example per input method the window offers");
+    assert_eq!(methods, typable, "one example per input method a setting may name");
     for (method, first, then, locked) in examples {
         set_settings(TypingSettings { input_method: method.clone(), ..TypingSettings::default() });
         assert_eq!(typed(&first, true, &then), locked, "{method}: with the tap");

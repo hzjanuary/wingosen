@@ -28,37 +28,47 @@ if ($why) {
 # Program files and registration. Throws on failure.
 function Install-MachinePart {
     $src = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf-*.dll' | Select-Object -First 1
+    Lock-MachinePart
     if (-not $src) { throw 'ngosen-tsf-*.dll not found next to install.ps1' }
     $src32 = Get-ChildItem $PSScriptRoot -Filter 'ngosen-tsf32-*.dll' | Select-Object -First 1
 
+    New-Item -ItemType Directory -Force $Dest | Out-Null
+    Remove-Item -LiteralPath $StepFile -Force -ErrorAction SilentlyContinue
+    Write-Step 'closing the old program'
     Test-SettingsWindowReady (Join-Path $PSScriptRoot 'settings')
     # Cleared before anything shared changes, written again only at the end.
     Remove-MachinePartDone
-    New-Item -ItemType Directory -Force $Dest | Out-Null
+    Write-Step 'copying files'
     Install-SettingsWindow (Join-Path $PSScriptRoot 'settings')
     Install-DiacriticsFiles $PSScriptRoot
+    Write-Step 'unregistering the old input method'
     Unregister-All
 
     if ($src32 -and (Test-Path $Regsvr32x86)) {
         New-Item -ItemType Directory -Force $Dest32 | Out-Null
         $dll32 = Get-FreeDllPath $Dest32 $src32.Name
         Copy-Item $src32.FullName $dll32 -Force
+        Write-Step 'registering for 32-bit apps'
         Invoke-Regsvr32 $dll32 -X86
     }
     # The 64-bit DLL registers last: the profile's icon then comes from it.
     New-Item -ItemType Directory -Force $Dest | Out-Null
     $dll = Get-FreeDllPath $Dest $src.Name
     Copy-Item $src.FullName $dll -Force
+    Write-Step 'registering for 64-bit apps'
     Invoke-Regsvr32 $dll
+    Write-Step 'removing old files'
     Remove-OldFiles
     [void](Remove-OldInstall)
     Install-UninstallEntry $PSScriptRoot $dll
     Set-MachinePartDone $dll
+    Remove-Item -LiteralPath $StepFile -Force -ErrorAction SilentlyContinue
     Write-Host "$AppName installed for this computer: $dll"
 }
 
 # What is the signed-in user's own. Returns the exit code.
 function Install-UserPart {
+    Write-Step 'your settings'
     Move-OldSettings
     Move-OldData
     Update-SettingsVersion
@@ -68,24 +78,34 @@ function Install-UserPart {
     New-ShorthandFile
     Remove-LegacyLogs
 
+    Write-Step 'your languages'
     Add-TipToUser
     # Recorded at once: a later step that fails must not hide the sign-in.
     Update-SignInPending
-    # Last, so a failed install never leaves the toggle keys half changed.
-    $hotkeys = Get-HotkeyValues
-    try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
+    # Windows' own keys are left as they are: Win+Space always switches, and
+    # the settings window offers Ctrl+Shift or Alt+Shift. Only an install
+    # from before the switch moved to Windows, which turned every key off,
+    # gets Ctrl+Shift, the key that user had. Last, so a failed install never
+    # leaves the keys half changed.
+    Write-Step 'switch keys'
+    if (Test-HotkeysTurnedOff) {
+        $hotkeys = Get-HotkeyValues
+        try { Set-WindowsCtrlShift } catch { Set-HotkeyValues $hotkeys; throw }
+    }
+    $keys = Get-SwitchKeys
 
+    Write-Step 'Start menu and tray icon'
     New-SettingsShortcut
     Start-Tray
     Write-Host "$AppName installed for $env:USERNAME."
     if (-not (Test-SignInPending)) {
-        Write-Host 'Ctrl+Shift (or Win+Space) switches between English and Vietnamese. Apps that were already open may need a restart.'
+        Write-Host "$keys switches between English and Vietnamese. Apps that were already open may need a restart."
         return $ExitDone
     }
     # Windows kept its own Vietnamese layout loaded; until the next sign-in the
     # number row can type Vietnamese letters.
     Write-Host 'Vietnamese was added to your languages. Restart Windows (or sign out and in) once,' -ForegroundColor Yellow
-    Write-Host 'then Ctrl+Shift (or Win+Space) switches between English and Vietnamese.' -ForegroundColor Yellow
+    Write-Host "then $keys switches between English and Vietnamese." -ForegroundColor Yellow
     $ExitRestart
 }
 
@@ -133,7 +153,7 @@ try {
             Exit-Installer $ExitRefused $quiet
         }
         if ($machineCode -ne $ExitDone) {
-            Restart-Tray
+            if (-not $MachinePartRunning) { Restart-Tray }
             Write-Host "Not installed: the part for this computer did not finish (exit code $machineCode)." -ForegroundColor Red
             $code = if ($machineCode -eq $ExitRefused) { $ExitRefused } else { $ExitFailed }
             Exit-Installer $code $quiet

@@ -1,7 +1,7 @@
 //! Per-user settings under HKCU\Software\NgoSen, read when the service
 //! activates and again when the settings window saves.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
@@ -81,7 +81,10 @@ pub fn edit_mode() -> EditMode {
 /// Whether this process's executable is in the space-separated list stored
 /// under `name`, or in `default` when the value is absent.
 fn listed(name: &windows_core::PCWSTR, default: &str) -> bool {
-    let list = string_value(name).unwrap_or_else(|| default.to_owned());
+    list_has_this_app(string_value(name).as_deref().unwrap_or(default))
+}
+
+fn list_has_this_app(list: &str) -> bool {
     let Some(exe) = std::env::current_exe().ok().and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
     else {
         return false;
@@ -174,7 +177,8 @@ const AS_KEYS_PROCS: &str = "zalo.exe";
 /// Chromium browsers, whose address bar is a URL field of the browser's
 /// own (`TextService::compose_in_chromium`); Cốc Cốc's is browser.exe.
 /// Electron and WebView2 apps have none.
-const BROWSER_PROCS: &str = "msedge.exe chrome.exe brave.exe vivaldi.exe opera.exe browser.exe";
+const BROWSER_PROCS: &str = "msedge.exe chrome.exe brave.exe vivaldi.exe opera.exe browser.exe \
+     arc.exe avastbrowser.exe chromium.exe comet.exe epic.exe slimjet.exe thorium.exe whale.exe";
 
 /// Whether this process is a Chromium browser (BrowserProcs overrides the
 /// list). Read once: the process does not change.
@@ -183,13 +187,22 @@ pub fn browser_process() -> bool {
     *BROWSER.get_or_init(|| listed(&w!("BrowserProcs"), BROWSER_PROCS))
 }
 
-/// Word, PowerPoint or Excel, whatever the lists say: rewriting committed
-/// text there needs the clipboard kept around it.
-pub fn office_app() -> bool {
+/// Word, whatever the lists say: it may copy while its text is rewritten.
+pub fn word_app() -> bool {
+    runs_as("winword.exe")
+}
+
+/// Excel, whatever the lists say: its cell editor takes rewrites only through
+/// the paths made for it.
+pub fn excel() -> bool {
+    runs_as("excel.exe")
+}
+
+fn runs_as(name: &str) -> bool {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
-        .is_some_and(|exe| matches!(exe.as_str(), "winword.exe" | "powerpnt.exe" | "excel.exe"))
+        .is_some_and(|exe| exe == name)
 }
 
 pub fn listed_as_keys() -> bool {
@@ -227,11 +240,46 @@ pub fn plain_composition() -> bool {
     dword_value(&w!("PlainComposition")) != Some(0)
 }
 
-/// Whether this process is listed in ConsoleProcs (default alacritty.exe):
-/// a space-separated list of executable names to treat as consoles, for
-/// terminals such as Alacritty that drop committed text but do not say so.
+/// Terminals that do not say they are consoles: Alacritty drops committed
+/// text, Git Bash (mintty) shows a composition in the corner of the screen,
+/// PuTTY and its kin KiTTY in a box of Windows' own.
+const CONSOLE_PROCS: &str = "alacritty.exe mintty.exe putty.exe kitty.exe";
+
+/// Whether this process is listed in ConsoleProcs: a space-separated list of
+/// executable names to treat as consoles. Early test installs wrote the
+/// default of their time, which nobody chose.
 pub fn listed_console() -> bool {
-    listed(&w!("ConsoleProcs"), "alacritty.exe")
+    let list = string_value(&w!("ConsoleProcs")).filter(|l| l != "alacritty.exe");
+    list_has_this_app(list.as_deref().unwrap_or(CONSOLE_PROCS))
+}
+
+/// Apps listed in SentKeysProcs (default acad.exe acadlt.exe) show neither
+/// their text nor a composition: AutoCAD crashed on one in its command line
+/// and shows none of its letters in MTEXT (reported by VietTelex and Goxvi).
+/// The word is kept from the keys, as in a console, and rewritten with
+/// Backspaces and characters queued with SendInput.
+const SENT_KEYS_PROCS: &str = "acad.exe acadlt.exe";
+
+pub fn listed_sent_keys() -> bool {
+    listed(&w!("SentKeysProcs"), SENT_KEYS_PROCS)
+}
+
+/// Photo and video editors whose shortcuts are plain letters: a letter that
+/// Windows shows in a box of its own there was pressed as a shortcut.
+const SHORTCUT_APPS: [&str; 7] = [
+    "lightroom.exe",
+    "photoshop.exe",
+    "illustrator.exe",
+    "indesign.exe",
+    "adobe premiere pro.exe",
+    "afterfx.exe",
+    "resolve.exe",
+];
+
+/// Whether this process is one of them. Asked at each key, read once.
+pub fn shortcut_app() -> bool {
+    static SHORTCUTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SHORTCUTS.get_or_init(|| SHORTCUT_APPS.iter().any(|name| runs_as(name)))
 }
 
 /// The classic console window is conhost.exe itself, and the input method
@@ -325,10 +373,14 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     let mut settings = wingosen_typing::TypingSettings::default();
     // string_value lowercases; the core wants the name as it lists it.
     if let Some(name) = string_value(&w!("InputMethod")) {
-        match wingosen_typing::offered_input_method(&name) {
+        match wingosen_typing::input_method(&name) {
             Some(m) => settings.input_method = m.to_string(),
-            None => log("InputMethod not offered, typing Telex"),
+            None => log("InputMethod not known, typing Telex"),
         }
+    }
+    let own = own_rule();
+    if let Some(m) = own.as_ref().and_then(|r| r.method) {
+        settings.input_method = m.to_string();
     }
     settings.modern_tone_place = dword_value(&w!("ModernStyle")) != Some(0);
     settings.restore_non_vietnamese = dword_value(&w!("AutoNonVnRestore")) != Some(0);
@@ -341,7 +393,7 @@ pub fn typing_settings() -> wingosen_typing::TypingSettings {
     // Consoles hand text to programs that read Unicode: legacy charsets
     // would only garble them.
     if !console_host() {
-        settings.output_charset = output_charset().to_string();
+        settings.output_charset = own.and_then(|r| r.charset).unwrap_or_else(output_charset).to_string();
     }
     if let Some(value) = string_value(&w!("BracketTransform")) {
         match wingosen_typing::bracket_mode(&value) {
@@ -369,6 +421,9 @@ pub fn convert_settings() -> wingosen_typing::ConvertSettings {
 /// ConvertHotkey: the key that converts the selection in an app, off
 /// unless ctrl+shift+f9 or ctrl+alt+f9.
 pub fn convert_key() -> Option<wingosen_typing::ConvertKey> {
+    if app_off() {
+        return None;
+    }
     wingosen_typing::convert_key(string_value(&w!("ConvertHotkey")).as_deref())
 }
 
@@ -396,8 +451,39 @@ pub fn quick_options() -> wingosen_typing::QuickOptions {
     }
 }
 
-/// The input method `typing_settings` types with, as the tray menu marks it.
-/// OutputCharset: Unicode unless it names one of OUTPUT_CHARSETS.
+/// AppRules: this app's own settings, over the ones for all apps.
+static OWN_RULE: Mutex<Option<wingosen_typing::AppRule>> = Mutex::new(None);
+/// Whether they leave its keys as typed; read at each key.
+static APP_OFF: AtomicBool = AtomicBool::new(false);
+
+/// Reads them again, before the settings they override. True when the app was
+/// turned off or on.
+pub fn load_own_rule() -> bool {
+    let exe = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_str()?.to_owned()));
+    let rule = exe.and_then(|exe| {
+        let args = std::env::args_os().filter_map(|a| a.into_string().ok());
+        let app = wingosen_typing::webview_host(&exe, args).unwrap_or(exe);
+        wingosen_typing::app_rule(&multi_sz(w!("Software\\NgoSen"), w!("AppRules")), &app)
+    });
+    if let Some(r) = &rule {
+        let or_all = |v: Option<&'static str>| v.unwrap_or("as all apps");
+        log(&format!("app rule: off {}, method {}, charset {}", r.off, or_all(r.method), or_all(r.charset)));
+    }
+    let off = rule.as_ref().is_some_and(|r| r.off);
+    *OWN_RULE.lock().unwrap_or_else(PoisonError::into_inner) = rule;
+    APP_OFF.swap(off, Ordering::Relaxed) != off
+}
+
+pub fn own_rule() -> Option<wingosen_typing::AppRule> {
+    OWN_RULE.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+pub fn app_off() -> bool {
+    APP_OFF.load(Ordering::Relaxed)
+}
+
+/// OutputCharset, as the menu marks it: Unicode unless it names one of
+/// OUTPUT_CHARSETS. An app's own rule may type another.
 pub fn output_charset() -> &'static str {
     string_value(&w!("OutputCharset")).and_then(|name| wingosen_typing::output_charset(&name)).unwrap_or("Unicode")
 }
@@ -409,13 +495,14 @@ pub fn console_host() -> bool {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name()?.to_str().map(str::to_ascii_lowercase))
-        .is_some_and(|n| matches!(n.as_str(), "conhost.exe" | "openconsole.exe" | "windowsterminal.exe"))
+        .is_some_and(|n| wingosen_typing::is_console_exe(&n))
         // Terminals the service types into as consoles (ConsoleProcs).
         || listed_console()
 }
 
+/// InputMethod, as the menu marks it; an app's own rule may type another.
 pub fn input_method() -> &'static str {
-    string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::offered_input_method(&name)).unwrap_or("Telex")
+    string_value(&w!("InputMethod")).and_then(|name| wingosen_typing::input_method(&name)).unwrap_or("Telex")
 }
 
 /// Whether macros are on, as `macro_settings` reads it.

@@ -1,0 +1,161 @@
+//! Which of Windows' own keys switches between English and Ngó Sen, in each of the two places the
+//! keyboard can be listed. Windows keeps two keys, one between languages and one between the keyboards
+//! of a language (`Keyboard Layout\Toggle`): "1" is Alt+Shift, "2" Ctrl+Shift, "3" none.
+
+/// Where the keyboard is listed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Style {
+    /// Under Vietnamese: the taskbar shows VIE and ENG, and the key between languages switches.
+    Windows,
+    /// Under an English language, as UniKey users expect: the taskbar keeps showing ENG, and the key
+    /// between the keyboards of a language switches.
+    English,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Key {
+    #[default]
+    CtrlShift,
+    AltShift,
+    /// Win+Space only.
+    None,
+}
+
+impl Style {
+    /// In the order of the box's items.
+    pub const ALL: [Style; 2] = [Style::Windows, Style::English];
+}
+
+/// The end of Ngó Sen's entry in a language's keyboards, after the four digits of the language.
+pub const TIP_SUFFIX: &str = ":{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}";
+
+/// Ngó Sen's entry among `tips`, the keyboards of one language.
+pub fn our_tip(tips: &[String]) -> Option<&str> {
+    let ours = |t: &&String| t.len() == 4 + TIP_SUFFIX.len() && t[4..].eq_ignore_ascii_case(TIP_SUFFIX);
+    tips.iter().find(ours).map(String::as_str)
+}
+
+/// Where the keyboard is listed, from each language's keyboards; None when it is in no language.
+/// Vietnamese counts first: an entry left under English beside it does not switch anything.
+pub fn style(languages: &[(String, Vec<String>)]) -> Option<Style> {
+    let ours: Vec<&str> = languages.iter().filter_map(|l| our_tip(&l.1)).collect();
+    if ours.iter().any(|t| t[..4].eq_ignore_ascii_case("042A")) {
+        Some(Style::Windows)
+    } else {
+        (!ours.is_empty()).then_some(Style::English)
+    }
+}
+
+impl Key {
+    /// In the order of the box's items.
+    pub const ALL: [Key; 3] = [Key::CtrlShift, Key::AltShift, Key::None];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Key::CtrlShift => "Ctrl+Shift",
+            Key::AltShift => "Alt+Shift",
+            Key::None => "Win+Space",
+        }
+    }
+
+    fn value(self) -> &'static str {
+        match self {
+            Key::AltShift => "1",
+            Key::CtrlShift => "2",
+            Key::None => "3",
+        }
+    }
+
+    /// Any other value, such as the grave accent Windows offers for some languages, is no key here.
+    fn from(value: &str) -> Key {
+        match value {
+            "1" => Key::AltShift,
+            "2" => Key::CtrlShift,
+            _ => Key::None,
+        }
+    }
+}
+
+/// The key that switches now, from the two values in effect.
+pub fn key(style: Style, language: &str, layout: &str) -> Key {
+    match style {
+        Style::Windows => Key::from(language),
+        Style::English => Key::from(layout),
+    }
+}
+
+/// The two values to write, language then layout, for `key` to switch. The other of the two keeps the
+/// user's value unless it is the same key: then, between languages it moves to the other of the two
+/// keys, as someone with a third language still needs one, and between keyboards it goes off.
+pub fn values<'a>(style: Style, key: Key, language: &'a str, layout: &'a str) -> (&'a str, &'a str) {
+    let clash = |v: &str| key != Key::None && Key::from(v) == key;
+    match style {
+        Style::Windows => (key.value(), if clash(layout) { "3" } else { layout }),
+        Style::English => {
+            let other = if key == Key::CtrlShift { Key::AltShift } else { Key::CtrlShift };
+            (if clash(language) { other.value() } else { language }, key.value())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_style_follows_the_language_that_holds_the_keyboard() {
+        let list = |all: &[(&str, &[&str])]| -> Vec<(String, Vec<String>)> {
+            all.iter().map(|l| (l.0.to_string(), l.1.iter().map(|t| t.to_string()).collect())).collect()
+        };
+        let (vi, en) = (format!("042A{TIP_SUFFIX}"), format!("0809{}", TIP_SUFFIX.to_lowercase()));
+        assert_eq!(style(&list(&[("en-US", &["0409:00000409"]), ("vi", &[&vi])])), Some(Style::Windows));
+        assert_eq!(style(&list(&[("en-GB", &["0809:00000809", &en])])), Some(Style::English));
+        assert_eq!(style(&list(&[("en-GB", &[&en]), ("vi", &[&vi])])), Some(Style::Windows));
+        assert_eq!(style(&list(&[("en-US", &["0409:00000409"]), ("vi", &["042A:0000042A"])])), None);
+        // Another input method's entry is as long but not ours.
+        let other = "042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}";
+        assert_eq!(style(&list(&[("vi", &[other])])), None);
+    }
+
+    #[test]
+    fn the_key_is_read_from_the_switch_of_its_style() {
+        assert_eq!(key(Style::Windows, "2", "3"), Key::CtrlShift);
+        assert_eq!(key(Style::Windows, "1", "2"), Key::AltShift);
+        assert_eq!(key(Style::English, "1", "2"), Key::CtrlShift);
+        assert_eq!(key(Style::English, "2", "3"), Key::None);
+        assert_eq!(key(Style::Windows, "4", "2"), Key::None);
+    }
+
+    #[test]
+    fn the_windows_style_takes_the_key_from_the_layout_switch() {
+        // Windows' defaults: Alt+Shift between languages, Ctrl+Shift between keyboards.
+        assert_eq!(values(Style::Windows, Key::CtrlShift, "1", "2"), ("2", "3"));
+        assert_eq!(values(Style::Windows, Key::AltShift, "2", "3"), ("1", "3"));
+        assert_eq!(values(Style::Windows, Key::AltShift, "2", "2"), ("1", "2"));
+        assert_eq!(values(Style::Windows, Key::None, "2", "3"), ("3", "3"));
+    }
+
+    #[test]
+    fn the_english_style_leaves_a_key_between_languages() {
+        assert_eq!(values(Style::English, Key::CtrlShift, "2", "3"), ("1", "2"));
+        assert_eq!(values(Style::English, Key::CtrlShift, "1", "2"), ("1", "2"));
+        assert_eq!(values(Style::English, Key::AltShift, "1", "2"), ("2", "1"));
+        assert_eq!(values(Style::English, Key::None, "2", "2"), ("2", "3"));
+        // The grave accent, which Windows offers for some languages, stays where the user put it.
+        assert_eq!(values(Style::English, Key::AltShift, "4", "2"), ("4", "1"));
+        assert_eq!(values(Style::Windows, Key::CtrlShift, "1", "4"), ("2", "4"));
+    }
+
+    #[test]
+    fn what_is_written_reads_back_as_the_key() {
+        for style in [Style::Windows, Style::English] {
+            for k in [Key::CtrlShift, Key::AltShift, Key::None] {
+                for (language, layout) in [("1", "2"), ("2", "3"), ("3", "3"), ("2", "2"), ("1", "1")] {
+                    let (a, b) = values(style, k, language, layout);
+                    assert_eq!(key(style, a, b), k, "{style:?} {k:?} from {language} {layout}");
+                    assert!(a != b || a == "3", "{style:?} {k:?} from {language} {layout}: both {a}");
+                }
+            }
+        }
+    }
+}

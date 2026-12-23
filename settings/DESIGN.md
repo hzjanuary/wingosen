@@ -4,7 +4,12 @@ description: A settings window drawn on plain Windows calls, with an enamel pane
 colors: see crates/ngosen-settings/src/theme.rs
 typography:
   family: "Segoe UI"
-  typed: "17px"
+  title: "28px"
+  group: "16px semibold"
+  label, body: "15px"
+  help: "13px"
+  example: "16px"
+  try: "17px"
 ---
 
 # Design: Ngó Sen settings window on Windows
@@ -24,7 +29,7 @@ Linux; `ui/` places, draws and answers for it.
 3. **Three brand marks.**
    - The app icon (`ngosen.ico`, from the Linux icon).
    - The name "Ngó Sen" at the top of the navigation pane.
-   - Typed text at 17px: the keys-to-result examples, the Gõ thử field, and words and macros in lists.
+   - Typed text: the keys-to-result examples at 16px, never larger than the setting they explain, and Gõ thử at 17px.
 
    The Linux window's fourth mark, the typing-mode row, is left out: on Windows the input method
    picks the way to edit for each app, so there is no mode for the user to choose.
@@ -40,23 +45,27 @@ Linux; `ui/` places, draws and answers for it.
 
 ## Layout
 
+- Space comes in steps of 4, 8, 12, 16, 24 and 32px: 12 above and below a setting, 16 in a tinted card, 24 above a
+  heading. Text beside a control is at most 560px wide. Headings are 16px over a hairline.
+- A button is filled (`btn`), a field is not, so the two are told apart before their words are read. One that cannot be
+  used has only an outline. A key to press is drawn as a key. The page in use has a bar at its left in the pane.
 - Window 1040×700 (min 640×480, or the work area if smaller), title bar 40px, navigation pane
   236px: the wordmark, then each page with its icon. It keeps its width in a small window.
 - Pages, as on Linux since 1.20: Gõ chữ (what everyone needs, on one screen), Gõ nhanh (fewer keys), Nâng cao
-  (what few people change), then Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu. A long list opens as a page of its own
+  (what few people change), Theo từng app, then Chuyển mã, Sao lưu, Kiểm tra máy, Giới thiệu. A long list opens as a page of its own
   with a back button beside its title, while the pane keeps its parent lit: Chữ đã học from Gõ chữ, Chữ của tôi
   from Nâng cao. Opening one puts the focus on the back button; going back puts it on the button that led there.
 - Every setting of `keys.tsv` is on one page, checked by a test, but two that Linux left out of its window too:
   "Gõ nguyên chữ bắt đầu bằng /" (RawWordAfterSlash) and "Viết hoa theo chữ tắt" (CapitalizeMacros, still in the tray
   menu). A value set before stays in use and in backups. "Cách bỏ dấu" (ModernStyle) stays, unlike on Linux: people
   used to `hòa` look for it.
-- Page: title, then one card per setting (label, one line of help or an example, the control on
-  the right). Gõ thử sits apart below the settings.
+- Page: title, then one row per setting (label, one line of help or an example, the control on
+  the right). Gõ thử is last on Gõ chữ, so that it is tried with the settings above it.
 - Gõ chữ: first "Gõ tiếng Việt", set apart from the settings below it: not a saved setting but the
   keyboard in use, so it has no Undo. It always shows what the tray icon shows; the tray program does
   the switching, for the whole session, and tells the window of changes made elsewhere. While that
   program is not running the switch is disabled and its line says how to start it.
-  Then Kiểu gõ, "Phím đổi Anh / Việt" (told, not set: Windows owns Ctrl+Shift), Gõ thử, "Sửa chữ gõ sai" (FixTypos,
+  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím chuyển Anh/Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none) and "Báo Anh / Việt trên thanh tác vụ" (the keyboard listed under Vietnamese, or under English as UniKey users expect; neither is a saved setting, both change Windows' language list or keys aside), "Sửa chữ gõ sai" (FixTypos,
   off by default) and "Học từ chữ bạn gõ" (LearnDiacritics, on by default) with "Xem chữ đã học". Fixing has no level:
   on, it fixes at its strongest, words two or three keys off included, as on Linux; its line names where it does not
   run. Learning is disabled while neither fixing nor Đoán dấu is on, and its line says so; what was learned can still be
@@ -71,16 +80,16 @@ Linux; `ui/` places, draws and answers for it.
   lưu ở đâu" with what is kept, when and where.
 - Nâng cao: groups that open, "Sửa chữ" open at first; which are open is kept while
   the window is.
-  - Sửa chữ: "Thêm dấu cho chữ gõ không dấu (Đoán dấu)" (off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
+  - Sửa chữ: "Đoán dấu" (GuessDiacritics, off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
     lần; disabled while not learning), "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), and Phím chốt chữ.
     With restoring off, a word that is not Vietnamese keeps the marks its keys made; Đoán dấu still keeps an English word
     from its sentence, as the core does not tie its guesses to this switch, so the line says so.
   - Bảng mã và cách bỏ dấu: OutputCharset (Unicode, TCVN3 (ABC), VNI Windows) and ModernStyle. The group's line names
     both, so a legacy charset left on is seen while the group is closed; the V icon carries an orange dot then, and the
     tray tip names the charset, as on Linux.
-  - Chữ của tôi (EnableDictionary, off as on Linux): the switch and "Xem và thêm chữ".
-  - Dấu câu: "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as typed in consoles and address bars).
-  - Giao diện: the taskbar icon.
+  - Below the groups, under "Khác", what would be a group of one: Chữ của tôi (EnableDictionary, off as on Linux) with
+    "Xem và thêm chữ", "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as typed in consoles and
+    address bars) and the taskbar icon.
 - Chữ của tôi: a box to add one word (letters only; Enter adds, Escape clears) and the added words with Xoá. The words,
   DictionaryWords, are a REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a
   newer built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.
@@ -89,10 +98,23 @@ Linux; `ui/` places, draws and answers for it.
   one listed without any. Nothing is written into what was learned, so forgetting all leaves the
   list. A line says when the switch is off while there are words, or that only guessing uses them while "Tự
   khôi phục từ gõ sai" is off.
+- Theo từng app: settings of single apps, on a page of its own rather than under Nâng cao, laid out as on Linux. A list
+  of the apps that have some, each a row with its name and what differs ("VNI · TCVN3 (ABC)", "Luôn tắt tiếng Việt").
+  A row opens in place, in a frame with what it opens to, one at a time, to three boxes: Tiếng Việt (Như chung, Luôn tắt), Kiểu gõ and Bảng mã, each with
+  "Như chung" first, which follows the other pages. A pick is saved at once, with Undo, as on every page. Luôn tắt
+  leaves keys as typed and locks the other two, which keep their values; consoles lock Bảng mã, as they always type
+  Unicode. A locked box shows what the app gets. Under the boxes are the program's file and "Xoá cài đặt riêng", in red.
+  "Thêm app…" lists the apps with a window open ("Notepad (notepad.exe)", as two programs may share a name), then
+  "Chọn tệp…"; one that is there already opens its row. An app added stays on the page until it is left, but is saved
+  only once something is picked for it. The rules are AppRules, a REG_MULTI_SZ in the main key
+  (`crates/wingosen-typing/src/app_rules.rs`), matched by the program's file name; a WebView2 process counts as the
+  app it belongs to. Windows shows a console window as the program in it, but Ngó Sen runs in conhost.exe, so the list
+  offers "Cửa sổ dòng lệnh". The V menu keeps its marks on the settings for all apps, which it changes, and names the
+  app's own beside them.
 - Gõ nhanh, as on Linux: under the title, in Telex and VNI only, about how many fewer keys the settings take
   (`savings.rs`, the Linux table). First Gõ tắt (below), then "Bớt phím": "Gõ w ra ư" and "Gõ [ ] ra ơ ư", the Linux W2U and
   BracketTransform: Không, Trừ đầu chữ, Cả đầu chữ, each item with an example (defaults Trừ đầu chữ
-  and Không, as on Linux). Both work with VNI too. Microsoft layout types ư and ơ on [ ] itself, so the bracket box
+  and Không, as on Linux). Both work with VNI too. Microsoft layout, no longer offered, types ư and ơ on [ ] itself, so the bracket box
   is disabled while it is chosen, with a line that says so.
   Two switches, off as on Linux, "Âm cuối một phím" (ShortFinals, `khoog → không`) and "Phụ âm
   đầu một phím" (ShortOnsets, `zi → đi`). Each line says which English words change too, and follows the input
@@ -121,10 +143,10 @@ Linux; `ui/` places, draws and answers for it.
   apps change it. Both buttons edit that file the way the input method does (opened alone, written
   in place; keeping appends a line), tell apps to read their settings again, and have no Undo: the
   other button puts it back. Backspace after an expansion never keeps an abbreviation.
-- Chuyển mã: Bảng mã (from, a swap button, to; the core's charsets, TCVN3 (ABC) to Unicode by default),
+- Chuyển mã: Từ bảng mã and Sang bảng mã over the two texts they are for, a swap button between (the core's charsets, TCVN3 (ABC) to Unicode by default),
   Chữ hoa, chữ thường (Giữ nguyên, CHỮ HOA, chữ thường, Hoa đầu câu, Hoa Mỗi Chữ) and a Bỏ dấu switch, the
-  Linux ConvertFrom, ConvertTo, ConvertCase and ConvertStripDiacritics. Then one card with Chữ gốc and
-  Kết quả side by side at the typed size, converted as the text changes, a status line, and Dán, Xoá,
+  Linux ConvertFrom, ConvertTo, ConvertCase and ConvertStripDiacritics. Then Chữ gốc and
+  Kết quả side by side at the typed size, converted as the text changes, then a status line beside Dán, Xoá,
   Chép kết quả (the one primary button). The window converts through the installed input method's DLL
   (`NgoSenConvertText`, which reads the saved settings), so the page and the conversion hotkey agree.
   The swap is one change: Undo puts both boxes back.
@@ -140,7 +162,7 @@ Linux; `ui/` places, draws and answers for it.
   VS Code's whole-line copy without a selection. When nothing is converted a notice in the screen's
   corner says why, drawn by the input method: a taskbar balloon showed nothing on Windows 11.
 - Sao lưu: two cards, each with one button. "Sao lưu…" writes a JSON file with every setting of `keys.tsv`
-  but Log, the macro table, "Chữ của tôi" and the chat abbreviations kept as typed; its line warns that
+  but Log, the settings of single apps, the macro table, "Chữ của tôi" and the chat abbreviations kept as typed; its line warns that
   anyone with the file can read it. A setting never changed is null there, and restoring unsets it, so it goes on
   following the default. When any part cannot be read no file is made: an empty list in its place would
   clear the user's on restoring. "Khôi phục…" applies the picked file at once: what it holds replaces what
@@ -174,7 +196,7 @@ Linux; `ui/` places, draws and answers for it.
   Vietnamese, the restart row follows. "Gỡ giúp tôi" takes other Vietnamese keyboards off Windows' list, kept
   for the uninstaller to put back; never done without the click, as some users want both. Below, under "Gửi lỗi": the Log switch (on writes 2), the log folder with
   its size, and "Chép thông tin máy" (the one primary button on the page).
-- Giới thiệu: icon at 64px beside the wordmark, version with the build day, one line on what it
+- Giới thiệu: icon at 64px beside the name at 22px, version with the build day, one line on what it
   is, one on who makes it; while the tray's last check found a newer release (UpdateLatest above the running version),
   a card "Đã có Ngó Sen <version>" with "Tải về" (the one primary button on the page, opening that
   release's page, built from the numbers); cards for the website, for "Báo khi có bản mới"
@@ -185,7 +207,7 @@ Linux; `ui/` places, draws and answers for it.
 ## Keyboard
 
 - Tab: navigation item, then the page's controls from top to bottom, a closed group being one stop (Chuyển mã: Từ bảng mã,
-  Đổi chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
+  Đảo chiều, Sang bảng mã, Chữ hoa chữ thường, Bỏ dấu, Chữ gốc, Kết quả,
   Dán, Xoá, Chép kết quả, Phím chuyển mã; Sao lưu: Kèm chữ đã học, Sao lưu, Khôi phục; Kiểm tra máy: Kiểm
   tra lại, Gỡ giúp tôi when shown, the Log switch, Mở thư mục, Chép thông tin máy; Giới thiệu: Tải về when shown, Mở website,
   Báo khi có bản mới, Chép thông tin máy, Mở Messenger, Báo lỗi trên GitHub). Cards are not stops.
@@ -215,6 +237,12 @@ kept as KeyboardRemovalTold beside the settings; it does not add Ngó Sen back b
 
 "Không hiện" (TrayIcon=hidden) leaves out the icon and the input method's own V button; the tray program goes on
 with everything else. A notice then comes from an icon of its own, taken away after 30 seconds or the click.
+
+"Báo khi đổi Anh / Việt" (SwitchNotice, bottom right by default) names the corner where the tray program
+shows a small box, the V or E icon with "Tiếng Việt" or "Tiếng Anh", for 2 seconds. It comes when the keyboard
+is another one than last told, also from moving to an app that types the other language, not at every change of
+app. It takes no focus and lets clicks through; none shows over a full-screen app, on the lock screen or right
+after unlocking. Picking a corner shows the box there at once.
 
 "Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
 window starts it again, as does the next sign-in. Ngó Sen stays in Windows' keyboard list; chosen from

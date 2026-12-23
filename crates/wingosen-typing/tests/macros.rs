@@ -388,3 +388,18 @@ fn a_console_line_end_brings_english_back() {
     // back: a command keeps `peks` as shown.
     assert!(!console_line("peks").0);
 }
+
+#[test]
+fn a_field_that_writes_abbreviations_expands_none() {
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_settings(TypingSettings::default());
+    set_macros(true, true, table());
+    let mut w = Word::new();
+    w.set_macros_here(false);
+    assert_eq!(type_keys(&mut w, "vn.hn\n"), "vn.hn\n");
+    // Vietnamese still types.
+    assert_eq!(type_keys(&mut Word::new(), "ddc "), "được ");
+    let mut w = Word::new();
+    w.set_macros_here(false);
+    assert_eq!(type_keys(&mut w, "ddc "), "đc ");
+}

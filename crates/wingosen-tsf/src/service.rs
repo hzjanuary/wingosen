@@ -8,13 +8,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, ToUnicodeEx,
     VK_BACK, VK_CAPITAL, VK_PACKET,
-    VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
+    VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use windows::Win32::UI::TextServices::{
@@ -93,9 +93,24 @@ enum Plan {
     ImmLine,
     /// Rewrite the word in a console by sending DEL characters.
     Console(char),
+    /// A key in AutoCAD's command box behind a word that got marks before the
+    /// box opened: the word's keys come back, then this one (`\n` for Enter).
+    Command(char),
+    /// `sent_keys`: a key the app would type before a rewrite still on its
+    /// way. Queued behind it as this character.
+    Behind(char),
     /// Enter in a console that brings an English word back: rewritten as
     /// for `Console`, then Enter goes on to the console.
     ConsoleLine,
+    /// The first key in the text box a WinForms table opened for a word: the
+    /// word is ended there, with this letter.
+    Cell(char),
+    /// Another first key there, the word already ended: sent to this window
+    /// behind it.
+    SendAgain(usize),
+    /// A key for a game: the letters composed so far and this key go to it as
+    /// keys.
+    Game,
     /// Enter in a code editor's terminal that brings an English word back:
     /// finish the composition with it, then wait before Enter goes on, so
     /// the terminal reads the whole word before it runs the line.
@@ -121,15 +136,20 @@ enum Plan {
     /// The same through this window and editor document (Notepad++ swaps
     /// documents in one window when its tab changes).
     WindowTakeBack(usize, isize),
-    /// Space after a macro key with symbols (`>=`, `g.h`): the key, just
-    /// before the caret, is replaced with its text (`Inner::symbol_edit`).
+    /// The end of a macro key with symbols or digits (`>=`, `h2o`): the key,
+    /// just before the caret, is replaced with its text (`Inner::symbol_edit`).
     Symbol,
     /// `Symbol` in a plain Edit control, through its window (the handle).
     WindowSymbol(usize),
+    /// `Symbol` in a console: the text is known from the keys alone.
+    ConsoleSymbol,
     /// `Symbol` where edits outside a composition are dropped (browsers,
     /// Electron): the key is composed over and its text committed.
     ComposedSymbol,
 }
+
+/// A focus change this soon after a letter is the app's doing, not the user's.
+const MOVED_LETTER_MS: u64 = 200;
 
 /// A tone key planned for the word around the caret, see `Inner::retone_plan`.
 struct RetonePlan {
@@ -204,14 +224,25 @@ fn leading_word(text: &str) -> Option<&str> {
     (text[..end].chars().count() <= MAX_WORD_CHARS).then_some(&text[..end])
 }
 
-/// A planned replacement of a macro key with symbols: the keys typed since
-/// the word start, the part of them that is the key, and its text.
+/// A planned replacement of a macro key with symbols or digits: what the keys
+/// typed since the word start show, the part of it that is the key, and the
+/// key's text.
 struct SymbolEdit {
     /// The context it was planned in (0 through a window).
     ctx: usize,
     run: String,
     key: String,
     text: String,
+    /// The character that ended the key, typed with the text; None for a key
+    /// that goes on to the app behind it: Enter, or one that an editor may
+    /// step over its own bracket for.
+    end: Option<char>,
+}
+
+impl SymbolEdit {
+    fn written(&self) -> String {
+        self.text.chars().chain(self.end).collect()
+    }
 }
 
 /// A word composed where the text cannot be read back (a field that hides
@@ -430,6 +461,11 @@ struct Inner {
     via_window: HashSet<usize>,
     /// Contexts already checked for an IMM32 window that hides its text.
     imm_checked: HashSet<usize>,
+    /// Contexts of games: letters are keys there while one is played.
+    games: HashSet<usize>,
+    /// Where letters were last found to be shortcuts (`config::shortcut_app`):
+    /// the mouse presses seen by then and the window with the focus.
+    shortcuts_at: Option<(u32, isize)>,
     composition: Option<ITfComposition>,
     /// Set once the first key after a focus change has been logged.
     key_seen: bool,
@@ -446,12 +482,25 @@ struct Inner {
     word_document: Option<(isize, isize)>,
     /// This process is listed in ConsoleProcs.
     force_console: bool,
+    /// This process is listed in SentKeysProcs: a console (`force_console`)
+    /// rewritten with queued keys, see `config::listed_sent_keys`.
+    sent_keys: bool,
+    /// `sent_keys`: the last word written with marks and its keys. The word
+    /// itself is forgotten when the focus moves, as it does from AutoCAD's
+    /// drawing to its command box behind the first letter.
+    sent_word: Option<(String, String)>,
+    /// Rewrites queued for the app and not there yet.
+    sent: wingosen_typing::SentKeys,
+    /// `sent_keys`: the app calls OnTestKeyDown before OnKeyDown.
+    asks_first: bool,
     /// How this process's console erases a character.
     console_erase: ConsoleErase,
     /// The focused thread activated TSF for a console (TF_TMAE_CONSOLE).
     console: bool,
     /// What the console typed since its caret last jumped.
     tail: ConsoleTail,
+    /// When `tail` last took a key, see `focus_changed`.
+    tail_at: u64,
     /// The text from the last word break to the caret, to type a word that
     /// starts with `/` as it is: built from the keys, read from the field
     /// when they no longer tell.
@@ -574,6 +623,8 @@ impl TextService {
                 verified: HashSet::new(),
                 via_window: HashSet::new(),
                 imm_checked: HashSet::new(),
+                games: HashSet::new(),
+                shortcuts_at: None,
                 composition: None,
                 key_seen: false,
                 console_del: false,
@@ -582,9 +633,14 @@ impl TextService {
                 word_watch: 0,
                 word_document: None,
                 force_console: false,
+                sent_keys: false,
+            sent_word: None,
+                sent: wingosen_typing::SentKeys::default(),
+                asks_first: false,
                 console_erase: ConsoleErase::Del,
                 console: false,
                 tail: ConsoleTail::default(),
+                tail_at: 0,
                 slash: SlashRun::default(),
                 slash_clicks: (0, 0),
                 tested: None,
@@ -681,6 +737,27 @@ const GUID_EMULATED_DOCUMENT_MGR: GUID = GUID::from_u128(0xa94c5fd2_c471_4031_95
 
 fn is_transitory(ctx: &ITfContext) -> bool {
     unsafe { ctx.GetStatus() }.is_ok_and(|s| s.dwStaticFlags & TS_SS_TRANSITORY != 0)
+}
+
+/// Whether the window may read letters as keys rather than text.
+fn takes_keys() -> bool {
+    imm::plays() || (config::shortcut_app() && imm::no_caret())
+}
+
+/// The keys of `word`, the one before the caret, when it starts as `sent`
+/// says it was written with marks; letters behind that were left as typed.
+fn command_keys(sent: &Option<(String, String)>, word: &str) -> Option<String> {
+    let (shown, keys) = sent.as_ref()?;
+    let rest = word.strip_prefix(shown.as_str()).filter(|r| r.is_ascii())?;
+    Some(format!("{keys}{rest}"))
+}
+
+/// See `shortcuts_at`; none when clicks cannot be watched.
+fn shortcut_place() -> Option<(u32, isize)> {
+    if !config::shortcut_app() || !clickwatch::start() {
+        return None;
+    }
+    Some((clickwatch::presses(), imm::focus()?.0 as isize))
 }
 
 fn is_imm_emulated(ctx: &ITfContext) -> bool {
@@ -810,9 +887,10 @@ static NUMBER_SCOPES: [InputScope; 5] =
     [IS_NUMBER, IS_NUMBER_FULLWIDTH, IS_DIGITS, IS_TELEPHONE_FULLTELEPHONENUMBER, IS_NUMERIC_PIN];
 
 /// Whether the field set the keyboard-disabled compartment, as browsers do
-/// for password fields.
+/// for password fields, or the user turned Vietnamese off in this app.
 fn keyboard_disabled(ctx: &ITfContext) -> bool {
-    ctx.cast().ok().and_then(|c| compartment(&c, &GUID_COMPARTMENT_KEYBOARD_DISABLED)).is_some_and(|v| v != 0)
+    config::app_off()
+        || ctx.cast().ok().and_then(|c| compartment(&c, &GUID_COMPARTMENT_KEYBOARD_DISABLED)).is_some_and(|v| v != 0)
 }
 
 fn utf16_len_of_last_chars(s: &str, chars: usize) -> usize {
@@ -860,7 +938,7 @@ impl TextService_Impl {
     /// fields, which draw any composition underlined, ignoring the plain
     /// display attribute, and read back their edits at once (24/24 words
     /// with overlapping keys, Edge on Windows 11): the address bar, told
-    /// from pages in the same window by its URL input scope (a page's
+    /// from pages in the same window by `url_field` (a page's
     /// `<input type=url>` edits in place too), and bars in popups of their
     /// own such as the find bar. Electron and WebView2 apps, which have
     /// neither, always compose.
@@ -890,7 +968,7 @@ impl TextService_Impl {
                 _ => {
                     // Unread, the field composes: in place only once a URL
                     // field is confirmed.
-                    let url = self.field_has_scope(ctx, &URL_SCOPE) == Some(true);
+                    let url = self.url_field(ctx);
                     self.inner.borrow_mut().url_fields.insert(id, url);
                     url
                 }
@@ -992,7 +1070,7 @@ impl TextService_Impl {
         let off = keyboard_disabled(ctx);
         let changed = off != std::mem::replace(&mut self.inner.borrow_mut().keyboard_off, off);
         if changed {
-            config::log(if off { "keys: the field turned the keyboard off, passed as typed" } else { "keys: the field turned the keyboard on" });
+            config::log(if off { "keys: the field or the app's rule turned the keyboard off, passed as typed" } else { "keys: the keyboard is on again" });
             // As at a focus change: the word as shown stays, and nothing typed
             // before the switch is joined, rewritten or taken back after it.
             // The composition may belong to a context under this one.
@@ -1021,6 +1099,34 @@ impl TextService_Impl {
             own_forget(&mut inner);
         }
         off
+    }
+
+    /// Whether an address is typed here: input scope IS_URL. In Incognito and
+    /// Guest windows Chromium gives IS_PRIVATE alone for every field; there
+    /// the address bar is the one whose caret is outside the page.
+    fn url_field(&self, ctx: &ITfContext) -> bool {
+        self.field_has_scope(ctx, &URL_SCOPE) == Some(true)
+            || (config::browser_process()
+                && self.field_has_scope(ctx, &[IS_PRIVATE]) == Some(true)
+                && self.caret_outside_page(ctx))
+    }
+
+    /// False also when the app does not say where the caret is.
+    fn caret_outside_page(&self, ctx: &ITfContext) -> bool {
+        let Some(focus) = imm::focus() else { return false };
+        let caret = Rc::new(Cell::new(None));
+        let out = caret.clone();
+        let ctx2 = ctx.clone();
+        self.request(ctx, sync_flags(false), move |ec| {
+            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+            let (mut at, mut clipped) = (RECT::default(), BOOL::default());
+            unsafe { ctx2.GetActiveView()?.GetTextExt(ec, &sel, &mut at, &mut clipped)? };
+            out.set(Some(POINT { x: at.left, y: (at.top + at.bottom) / 2 }));
+            Ok(())
+        });
+        let outside = caret.get().is_some_and(|at| imm::outside_web_pages(focus, at));
+        config::detail(&format!("private field: caret read {}, outside the page {outside}", caret.get().is_some()));
+        outside
     }
 
     /// `private_field` for `ctx`, kept through a word. Only a change is
@@ -1112,6 +1218,9 @@ impl TextService_Impl {
 
     fn plan(&self, ctx: &ITfContext, vk: usize) -> Plan {
         self.inner.borrow_mut().retone_plan = None;
+        if let Some(plan) = self.plan_game(ctx, vk) {
+            return plan;
+        }
         // Only routes that can take a word end back turn these on (in place,
         // Scintilla, multiline Edit controls, Chromium compositions):
         // elsewhere Space drops no keys
@@ -1120,6 +1229,7 @@ impl TextService_Impl {
             let word = &mut self.inner.borrow_mut().word;
             word.set_drop_tail(false);
             word.set_gives_back(false);
+            word.set_macros_here(!imm::writes_abbreviation());
         }
         if vk != VK_BACK.0 as usize {
             self.inner.borrow_mut().word.forget_broken();
@@ -1147,6 +1257,88 @@ impl TextService_Impl {
             inner.window_back_at = None;
         }
         plan
+    }
+
+    /// A game that leaves the input method on gets no key that is composed, so
+    /// W A S D would not move. It looks like an app that draws its own text
+    /// until Windows shows the first letter in a box. With the pointer back,
+    /// for a chat or a menu, letters are composed again. Photo and video
+    /// editors take letters as shortcuts with the pointer shown.
+    fn plan_game(&self, ctx: &ITfContext, vk: usize) -> Option<Plan> {
+        let (known, composing) = (self.known_game(ctx), self.inner.borrow().composition.is_some());
+        if !(known || composing) || self.console_on() || !takes_keys() || !is_imm_emulated(ctx) {
+            return None;
+        }
+        if !composing {
+            return Some(Plan::Pass);
+        }
+        let sendable = self.composed_from_keys() && !modifier_down() && !is_toggle_or_shift(vk) && vk != VK_PACKET.0 as usize;
+        (sendable && (known || imm::composition_box_shown())).then_some(Plan::Game)
+    }
+
+    /// Whether letters are known to be keys here. In an editor only until a
+    /// click or another window: its type tool then takes text in the same
+    /// context.
+    fn known_game(&self, ctx: &ITfContext) -> bool {
+        let inner = self.inner.borrow();
+        inner.games.contains(&ctx_id(ctx))
+            && (!config::shortcut_app() || (inner.shortcuts_at.is_some() && inner.shortcuts_at == shortcut_place()))
+    }
+
+    /// Whether the open composition holds only letters and digits, which can
+    /// be sent again as keys.
+    fn composed_from_keys(&self) -> bool {
+        let inner = self.inner.borrow();
+        inner.composition.is_some()
+            && inner.comp_keys.as_ref().is_some_and(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric()))
+    }
+
+    /// Whether the key let go was a shortcut of a photo or video editor:
+    /// there may be no next key to find that out at, as there is in a game.
+    /// Let go before the box shows, it is looked at again a moment later.
+    fn shortcut_let_go(&self, ctx: &ITfContext, vk: usize) -> bool {
+        if letter_for(vk).is_none() || !self.may_be_shortcut(ctx) {
+            return false;
+        }
+        let shown = imm::composition_box_shown();
+        if !shown {
+            look_again(self.to_object(), ctx);
+        }
+        shown
+    }
+
+    /// Whether the open composition may be shortcuts of an editor, if Windows
+    /// shows it in a box of its own.
+    fn may_be_shortcut(&self, ctx: &ITfContext) -> bool {
+        config::shortcut_app()
+            && self.composed_from_keys()
+            && !modifier_down()
+            && !self.console_on()
+            && takes_keys()
+            && is_imm_emulated(ctx)
+    }
+
+    /// Sends the letters composed so far as keys, then the key pressed now,
+    /// if any.
+    fn type_in_game(&self, ctx: &ITfContext, last: Option<(WPARAM, LPARAM)>) -> bool {
+        let window = imm::focus();
+        self.inner.borrow_mut().shortcuts_at = shortcut_place();
+        if self.inner.borrow_mut().games.insert(ctx_id(ctx)) {
+            config::log("a game: letters go to it as keys");
+        }
+        let keys = self.inner.borrow().comp_keys.clone().unwrap_or_default();
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let ended = self.edit(ctx, true, move |ec| {
+            let comp = this.inner.borrow().composition.clone();
+            if let Some(comp) = comp {
+                set_composition_text(&ctx2, ec, &comp, "")?;
+            }
+            this.finish_composition(ec);
+            Ok(())
+        });
+        // Ending the composition may let another window take the focus.
+        ended && window.is_some() && imm::focus() == window && imm::send_game_keys(&keys, last)
     }
 
     /// Follows the key for auto capitals; true when it is a letter to type
@@ -1241,12 +1433,15 @@ impl TextService_Impl {
         start.get()
     }
 
-    /// The key as macro keys with symbols see it.
+    /// The key as macro keys with symbols or digits see it.
     fn run_key(&self, vk: usize) -> RunKey {
         if modifier_down() {
             return RunKey::Other;
         }
-        if vk == VK_RETURN.0 as usize || vk == VK_TAB.0 as usize {
+        if vk == VK_RETURN.0 as usize {
+            return RunKey::Enter;
+        }
+        if vk == VK_TAB.0 as usize {
             return RunKey::Break;
         }
         if vk == VK_BACK.0 as usize {
@@ -1266,9 +1461,10 @@ impl TextService_Impl {
         typed.map_or(RunKey::Other, RunKey::Typed)
     }
 
-    /// Space after a macro key with symbols (`>=` for ≥, `g.h` for
-    /// GitHub), typed from a word start and shown just before the caret: as
-    /// on Linux, the key is replaced with its text. Symbols before the key
+    /// Space or Enter after a macro key with symbols or digits (`>=` for ≥,
+    /// `h2o`), or punctuation after one that ends in a letter or digit, typed
+    /// from a word start and shown just before the caret: as on Linux, the
+    /// key is replaced with its text. Symbols before the key
     /// stay (`(>=` gives `(≥`). Every key goes through here, so the keys are
     /// followed whatever plans them. Only where the field can be read and
     /// written outside a composition: in place, and in plain Edit controls.
@@ -1277,18 +1473,29 @@ impl TextService_Impl {
             return None;
         }
         let mut key = self.run_key(vk);
+        // It still ends a key before it (`(h2o)`).
+        let mut stepped = None;
         // An editor that paired a bracket or quote steps over its closing
         // one: the key types nothing, and the run must not count it, or Space
         // would delete the editor's character.
         if let RunKey::Typed(c) = key
             && wingosen_typing::may_step_over(c)
             && wingosen_typing::symbol_keys_on()
-            && self.closer_after_caret(ctx, c) != Some(false)
         {
-            key = RunKey::Other;
+            match self.closer_after_caret(ctx, c) {
+                Some(false) => {}
+                there => {
+                    key = RunKey::Other;
+                    stepped = there.map(|_| c);
+                }
+            }
         }
+        let punctuation = match key {
+            RunKey::Typed(c) => Some(c),
+            _ => stepped,
+        };
         let presses = clickwatch::start().then(clickwatch::presses);
-        let run = {
+        let unknown = {
             let mut inner = self.inner.borrow_mut();
             inner.symbol_edit = None;
             // Clicks cannot be seen: one may have moved the caret into
@@ -1301,42 +1508,84 @@ impl TextService_Impl {
             if std::mem::replace(&mut inner.symbol_presses, presses) != presses {
                 inner.symbols.forget();
             }
-            inner.symbols.key(key, wingosen_typing::raw_after_slash_on())?
+            matches!(key, RunKey::Typed(_)) && inner.symbols.begins_unknown()
+        };
+        // Read before the key goes to the field.
+        let starts = unknown && wingosen_typing::symbol_keys_on() && self.caret_at_word_start(ctx);
+        let run = {
+            let mut inner = self.inner.borrow_mut();
+            let inner = &mut *inner;
+            let ended = match punctuation {
+                // Not a mark the input method takes into the word (VIQR), nor
+                // a bracket it may take there: the word kept can be a key late.
+                Some(c) if !wingosen_typing::composes_inside_words_only(c) && !inner.word.composes_with(c) => {
+                    inner.symbols.ended_by(c)
+                }
+                _ => None,
+            };
+            let run = inner.symbols.key(key, wingosen_typing::raw_after_slash_on());
+            if unknown {
+                inner.symbols.set_starts_word(starts);
+            }
+            ended.or(run)?
+        };
+        let end = match key {
+            RunKey::Typed(c) => Some(c),
+            RunKey::Space => Some(' '),
+            _ => None,
         };
         if !wingosen_typing::symbol_keys_on() {
             return None;
         }
         {
             let inner = self.inner.borrow();
-            if inner.as_keys || inner.console {
+            if inner.as_keys || (inner.console && !self.console_on()) {
                 return None;
             }
         }
-        if read_only(ctx) || self.private_here(ctx) {
+        if self.console_on() {
+            return self.plan_console_symbol(ctx, key, &run);
+        }
+        if read_only(ctx) || self.private_here(ctx) || imm::writes_abbreviation() {
             return None;
         }
         let composed = !is_imm_emulated(ctx) && self.uses_composition(ctx);
         // In place, a composition is not open; a composition route ends the
-        // one holding the run's last letters (`h` of `g.h`). Word rewrites
-        // committed text through the clipboard, and a web terminal reads
-        // keys: both keep the keys as typed.
+        // one holding the run's last letters (`h` of `g.h`). Word may copy
+        // while its text is rewritten, and only the composition route keeps
+        // the clipboard: not in place, nor with one found too big to keep. A web terminal reads keys, which stay as typed.
         if (!composed && self.inner.borrow().composition.is_some())
-            || (composed && (self.rewrites_committed(ctx) || self.web_terminal_here()))
-            // Office's fields (Excel's cell editor among them) take rewrites
-            // only through the paths made for them.
-            || config::office_app()
+            || (composed && self.web_terminal_here())
+            || ((config::word_app() || self.rewrites_committed(ctx))
+                && !(composed && self.rewrites_committed(ctx) && crate::convert_key::clipboard_keepable()))
+            || config::excel()
         {
             return None;
         }
         // An address stays as typed, as on Linux, and so does a number: the
         // field may drop the text after the key is gone.
-        if self.field_has_scope(ctx, &URL_SCOPE) == Some(true) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
+        if self.url_field(ctx) || self.field_has_scope(ctx, &NUMBER_SCOPES) == Some(true) {
             return None;
         }
-        let (key, text) = wingosen_typing::symbol_candidates(&run)
-            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (k.to_string(), t)))?;
-        let edit = SymbolEdit { ctx: ctx_id(ctx), run, key, text };
-        let plan = if is_imm_emulated(ctx) {
+        let (lead, text) = wingosen_typing::symbol_candidates(&run)
+            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
+        // A longer key may still be coming (`h2o.vn`). Not with a bracket
+        // stepped over, which the run does not take.
+        if let RunKey::Typed(c) = key
+            && wingosen_typing::symbol_candidates(&run).any(|k| wingosen_typing::symbol_key_starts(&format!("{k}{c}")))
+        {
+            return None;
+        }
+        // The field shows the letters as Vietnamese typing made them (`â1`
+        // for `aa1`); the symbols before the key stay as typed.
+        // Begun inside a word, only the plain keys tell the run from it.
+        let mut forms = wingosen_typing::symbol_run_forms(&run);
+        let starts_word = self.inner.borrow().symbols.starts_word();
+        forms.retain(|f| f.starts_with(&run[..lead]) && (starts_word || *f == run));
+        if composed {
+            forms.extend(forms.iter().filter_map(|f| wingosen_typing::with_capital(f)).collect::<Vec<_>>());
+        }
+        let (plan, shown) = if is_imm_emulated(ctx) {
             if !self.wants_window(ctx) {
                 return None;
             }
@@ -1347,31 +1596,110 @@ impl TextService_Impl {
             if !feed.is_edit_control()
                 || feed.has_selection()
                 || !imm::edit_takes_back(hwnd)
-                || !wingosen_typing::at_word_start(&feed.before(), &edit.run)
             {
                 return None;
             }
-            Plan::WindowSymbol(hwnd.0 as usize)
+            let before = feed.before();
+            let shown = forms.into_iter().find(|f| wingosen_typing::at_word_start(&before, f))?;
+            (Plan::WindowSymbol(hwnd.0 as usize), shown)
         } else {
             if self.has_queue(ctx) || (!composed && !self.sync_now(ctx)) {
                 return None;
             }
-            let ready = Rc::new(Cell::new(false));
-            let ready2 = ready.clone();
+            let found = Rc::new(Cell::new(None));
+            let found2 = found.clone();
             let ctx2 = ctx.clone();
-            let run = edit.run.clone();
             self.edit(ctx, false, move |ec| {
-                ready2.set(symbol_at_caret(&ctx2, ec, &run)?.is_some());
+                for form in forms {
+                    if symbol_at_caret(&ctx2, ec, &form)?.is_some() {
+                        found2.set(Some(form));
+                        break;
+                    }
+                }
                 Ok(())
             });
-            if !ready.get() {
+            let Some(shown) = found.take() else {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return None;
-            }
-            if composed { Plan::ComposedSymbol } else { Plan::Symbol }
+            };
+            (if composed { Plan::ComposedSymbol } else { Plan::Symbol }, shown)
         };
+        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
+    }
+
+    /// A key ended in a console. Its text cannot be read, so only a run typed
+    /// whole behind a Space or Enter counts, as the keys tell it, and only
+    /// Space ends it: Enter runs the line as typed. Not where keys are sent
+    /// (AutoCAD): Space runs a command there.
+    fn plan_console_symbol(&self, ctx: &ITfContext, key: RunKey, run: &str) -> Option<Plan> {
+        if key != RunKey::Space || self.private_here(ctx) || self.inner.borrow().sent_keys {
+            return None;
+        }
+        let (lead, text) = wingosen_typing::symbol_candidates(run)
+            .find_map(|k| wingosen_typing::symbol_text(k).map(|t| (run.len() - k.len(), t)))?;
+        let mut forms = wingosen_typing::symbol_run_forms(run);
+        forms.retain(|f| f.starts_with(&run[..lead]));
+        let mut inner = self.inner.borrow_mut();
+        // A click or the wheel may have moved the caret since.
+        if inner.console_clicks != clickwatch::count() {
+            return None;
+        }
+        let shown = forms.into_iter().find(|f| inner.tail.ends_with_word(f))?;
+        let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end: Some(' ') };
+        inner.symbol_edit = Some(edit);
+        Some(Plan::ConsoleSymbol)
+    }
+
+    fn symbol_console(&self, ctx: &ITfContext) -> bool {
+        let edit = self.inner.borrow_mut().symbol_edit.take().filter(|e| e.ctx == ctx_id(ctx));
+        let Some(edit) = edit else { return false };
+        let to = edit.written();
+        // A click since the key was claimed may have moved the caret.
+        if self.inner.borrow().console_clicks != clickwatch::count() {
+            return false;
+        }
+        let text = console_rewrite(&edit.key, &to, self.console_erase_for(&edit.key, &to));
+        let done = self.commit_text(ctx, &text);
+        if done {
+            let mut inner = self.inner.borrow_mut();
+            inner.tail_at = now_ms();
+            inner.tail.replace_end(&edit.key, &to);
+            drop(inner);
+            self.symbol_written(edit.end);
+        }
+        done
+    }
+
+    /// Whether nothing or a space is just before the caret, or before the
+    /// selection that the key replaces; false where the field cannot be read now.
+    fn caret_at_word_start(&self, ctx: &ITfContext) -> bool {
+        {
+            let inner = self.inner.borrow();
+            if inner.as_keys || inner.console || inner.composition.is_some() {
+                return false;
+            }
+        }
+        if is_imm_emulated(ctx) {
+            return self.wants_window(ctx)
+                && imm::focus().and_then(imm::document_feed).is_some_and(|feed| {
+                    feed.is_edit_control()
+                        && feed.before().chars().next_back().is_none_or(char::is_whitespace)
+                });
+        }
+        let start = Rc::new(Cell::new(false));
+        let start2 = start.clone();
+        let ctx2 = ctx.clone();
+        self.edit(ctx, false, move |ec| {
+            if edit::selection_count(&ctx2, ec)? == 1
+                && let Some(sel) = edit::selection(&ctx2, ec)?
+            {
+                start2.set(edit::text_before(&sel, ec, 1)?.chars().next_back().is_none_or(char::is_whitespace));
+            }
+            Ok(())
+        });
+        start.get()
     }
 
     /// Whether `c` is just after the caret, which an editor may step over;
@@ -1409,8 +1737,9 @@ impl TextService_Impl {
         let done2 = done.clone();
         let ctx2 = ctx.clone();
         let units = edit.key.encode_utf16().count();
-        let to = format!("{} ", edit.text);
+        let to = edit.written();
         let run = edit.run.clone();
+        let end = edit.end;
         self.edit(ctx, true, move |ec| {
             let Some(sel) = symbol_at_caret(&ctx2, ec, &run)? else { return Ok(()) };
             let r = edit::write_before(ec, &sel, units, &to, 0)?;
@@ -1429,7 +1758,7 @@ impl TextService_Impl {
             Ok(())
         });
         if done.get() {
-            self.symbol_written();
+            self.symbol_written(end);
         }
         done.get()
     }
@@ -1437,26 +1766,57 @@ impl TextService_Impl {
     /// `symbol_write` on a composition route: the open composition ends as
     /// shown, then the key is composed over and its text committed. False
     /// leaves the Space to the app.
-    fn symbol_compose(&self, ctx: &ITfContext) -> bool {
-        let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
-        if edit.ctx != ctx_id(ctx) {
+    ///
+    /// `kept` is the clipboard kept around it where `rewrites_committed`.
+    fn symbol_compose(&self, ctx: &ITfContext, kept: Option<crate::convert_key::Kept>) -> bool {
+        let edit = self.inner.borrow_mut().symbol_edit.take().filter(|e| e.ctx == ctx_id(ctx));
+        let Some(edit) = edit else {
+            if kept.is_some() {
+                crate::convert_key::drop_kept();
+            }
             return false;
-        }
+        };
         let this = self.to_object();
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
+        // The app may have copied even for an edit it refused.
+        let tried = Rc::new(Cell::new(false));
+        let tried2 = tried.clone();
         let ctx2 = ctx.clone();
-        let to = format!("{} ", edit.text);
-        self.edit(ctx, true, move |ec| {
-            if this.inner.borrow().composition.is_some() {
+        let to = edit.written();
+        let end = edit.end;
+        // Word keeps the style of the letters only in an edit of the text
+        // itself, the clipboard kept around it (as in `take_back_in_composition`).
+        let styled = kept.is_some();
+        // The composition ends in an edit of its own: VS Code composes over the
+        // text it had before one that ends in the same edit. Word refuses a
+        // second edit for one key.
+        if !styled && self.inner.borrow().composition.is_some() {
+            let this = this.clone();
+            self.edit(ctx, true, move |ec| {
                 this.finish_composition(ec);
+                Ok(())
+            });
+        }
+        self.edit(ctx, true, move |ec| {
+            if styled {
+                this.finish_composition(ec);
+            } else if this.inner.borrow().composition.is_some() {
+                config::log("symbol macro: the composition did not end, left to the app");
+                return Ok(());
             }
             if symbol_at_caret(&ctx2, ec, &edit.run)?.is_none() {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return Ok(());
             }
             let sink: ITfCompositionSink = this.to_interface();
-            match rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to) {
+            let written = if styled {
+                tried2.set(true);
+                crate::in_place::rewrite_before(&ctx2, ec, &edit.key, &to)
+            } else {
+                rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to)
+            };
+            match written {
                 Ok(Some(true)) => done2.set(true),
                 Ok(Some(false)) => {
                     // The key still there: the app took nothing, and the
@@ -1473,8 +1833,11 @@ impl TextService_Impl {
             }
             Ok(())
         });
+        if let Some(kept) = kept {
+            if tried.get() { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
+        }
         if done.get() {
-            self.symbol_written();
+            self.symbol_written(end);
         }
         done.get()
     }
@@ -1492,27 +1855,51 @@ impl TextService_Impl {
         {
             return false;
         }
-        let done = imm::replace_in_edit(hwnd, &feed, edit.key.encode_utf16().count(), &format!("{} ", edit.text));
+        let units = edit.key.encode_utf16().count();
+        let to = edit.written();
+        // Room for the line break too: Enter must still type it.
+        if edit.end.is_none() && !imm::edit_fits(hwnd, &feed, units, &format!("{to}\r\n")) {
+            return false;
+        }
+        let done = imm::replace_in_edit(hwnd, &feed, units, &to);
         if done {
-            self.symbol_written();
+            self.symbol_written(edit.end);
         }
         done
     }
 
-    fn symbol_written(&self) {
+    /// Whether the key that ended the planned macro key goes on to the app.
+    fn symbol_key_goes_on(&self) -> bool {
+        self.inner.borrow().symbol_edit.as_ref().is_some_and(|e| e.end.is_none())
+    }
+
+    fn symbol_written(&self, end: Option<char>) {
         let mut inner = self.inner.borrow_mut();
         // The engine's word (the `h` of `g.h`) is gone, and a Backspace must
         // not bring keys back over the new text.
         inner.word.forget_take_back();
         inner.word.moved();
         inner.recall = None;
-        // The text ends with the Space: a second one is the pair's second.
+        // The text ends with this key: a second one is the pair's second.
         let options = inner.quick_options;
         inner.quick.forget();
-        let _ = inner.quick.key(Some(' '), options, false);
+        let _ = inner.quick.key(end, options, false);
         // Punctuation in the key (`x!`) is gone from the field: it does not
-        // start a sentence.
-        inner.capital.forget();
+        // start a sentence. A `.` or Enter that ended the key does, also one
+        // that would have changed the word (`capital_key`).
+        if let Some(c) = end {
+            let options = inner.capital_options;
+            inner.capital.forget();
+            if c != ' ' {
+                let _ = inner.capital.key(CapitalKey::Typed(c), options);
+            }
+        }
+        if end != Some(' ') {
+            // The keys followed so far are not what the field shows now, and
+            // no Space parts them from the next ones.
+            inner.symbols.forget();
+            inner.slash.moved();
+        }
         drop(inner);
         config::detail("symbol macro: replaced");
     }
@@ -1543,7 +1930,7 @@ impl TextService_Impl {
             && (self.inner.borrow().console
                 || self.inner.borrow().slash.raw()
                 || self.web_terminal_here()
-                || self.field_has_scope(ctx, &URL_SCOPE) == Some(true));
+                || self.url_field(ctx));
         let edit = self.inner.borrow_mut().quick.key(typed, options, literal)?;
         {
             let inner = self.inner.borrow();
@@ -1708,6 +2095,14 @@ impl TextService_Impl {
             if letter.is_none() && inner.tail.word().is_empty() {
                 return Plan::Pass;
             }
+            if inner.sent_keys && imm::in_command_box() {
+                // Commands and their aliases are typed as they are: `ar` and
+                // `os` are Vietnamese words too, so no word end would bring
+                // them back. The first letter goes to the drawing, which only
+                // then opens the box: `w` may show as `ư` by now.
+                let marked = command_keys(&inner.sent_word, inner.tail.word()).is_some();
+                return if marked { Plan::Command(ch) } else { Plan::Pass };
+            }
             inner.word.sync(inner.tail.word());
             if enter {
                 inner.word.set_line_macros(false);
@@ -1735,6 +2130,12 @@ impl TextService_Impl {
         }
         if letter.is_some() {
             self.check_hidden_text(ctx);
+        }
+        if imm::focus().is_some_and(imm::is_edit_class)
+            && self.wants_window(ctx)
+            && let Some(plan) = self.carry_plan(ctx, vk, letter)
+        {
+            return plan;
         }
         if let Some(ch) = letter
             && self.wants_window(ctx)
@@ -1956,7 +2357,7 @@ impl TextService_Impl {
     /// a game or a page that turned the keyboard off reads the key itself,
     /// unlike a password field, which turns it off too.
     fn replaced_key(&self, ctx: &ITfContext, vk: usize) -> Option<char> {
-        if modifier_down() {
+        if modifier_down() || (self.known_game(ctx) && takes_keys()) {
             return None;
         }
         let c = replaced_char(vk)?;
@@ -1975,6 +2376,9 @@ impl TextService_Impl {
         }
         // By the route letters take there where it writes at once: a queued
         // character arrives behind a key typed right after this one.
+        if self.inner.borrow().sent_keys {
+            return self.queue_keys(0, &c.to_string());
+        }
         if self.console_on() {
             return self.commit_text(ctx, &c.to_string());
         }
@@ -2248,6 +2652,24 @@ impl TextService_Impl {
                     n += 1;
                 }
             });
+        if imm::focus().is_some_and(imm::is_edit_class) && self.wants_window(ctx) {
+            // Already ended, the word is read from the box.
+            if comps != Some(1) {
+                return None;
+            }
+            if let Some(ch) = letter {
+                // Kept for the key itself: this is a test, and may come twice.
+                self.inner.borrow_mut().carry = Some((keys, chars, at));
+                return Some(Plan::Cell(ch));
+            }
+            // Ended now: at the key itself is too late, Enter closes the box
+            // before the word comes. The commit may move the focus.
+            let target = imm::focus()?;
+            let done = self.finish_carried(ctx, keys);
+            self.inner.borrow_mut().recall = None;
+            config::detail(&format!("carry: {chars} chars ended before the key: {}", yes_no(done)));
+            return done.then_some(Plan::SendAgain(target.0 as usize));
+        }
         let Some(ch) = letter else {
             // A space or punctuation after a one-letter word: the composition
             // Excel moved ends as that word, before the key.
@@ -2294,9 +2716,34 @@ impl TextService_Impl {
         eaten
     }
 
+    /// Ends a carried word, with one more letter, in the text box a table
+    /// opened for it, where one still composed when Enter closes the box is
+    /// lost.
+    fn end_in_cell(&self, ctx: &ITfContext, letter: char, wparam: WPARAM, lparam: LPARAM) -> bool {
+        // The window the key was typed in: the edit may move focus.
+        let target = imm::focus();
+        let Some((mut keys, chars, _)) = self.inner.borrow_mut().carry.take() else { return false };
+        // The letter goes in with the word: a key sent again does not come
+        // back through the input method.
+        keys.push(letter);
+        let done = self.finish_carried(ctx, keys.clone());
+        config::detail(&format!("carry: {chars} chars ended in the cell's text box: {}", yes_no(done)));
+        let mut inner = self.inner.borrow_mut();
+        inner.recall = None;
+        if done {
+            // The word goes on by its keys: `aaa` is not `â` and an `a`.
+            type_keys(&mut inner, &keys);
+            return true;
+        }
+        drop(inner);
+        target.is_some_and(|h| repost::key(h, wparam, lparam))
+    }
+
     /// Takes over the composition another context left here and ends it as
     /// the word `keys` spell.
-    fn finish_carried(&self, ctx: &ITfContext, keys: String) {
+    fn finish_carried(&self, ctx: &ITfContext, keys: String) -> bool {
+        let done = Rc::new(Cell::new(false));
+        let done2 = done.clone();
         let this = self.to_object();
         let ctx2 = ctx.clone();
         self.edit(ctx, true, move |ec| {
@@ -2305,21 +2752,21 @@ impl TextService_Impl {
             let Some(c) = take_over_composition(&cc, ec, &sink) else { return Ok(()) };
             let text = {
                 let mut inner = this.inner.borrow_mut();
-                inner.word.reset();
-                for k in keys.chars() {
-                    let shown = inner.word.shown().to_owned();
-                    inner.word.type_key(k, &shown);
-                }
+                type_keys(&mut inner, &keys);
                 inner.composition = Some(c.clone());
                 inner.word.shown().to_owned()
             };
-            set_composition_text(&ctx2, ec, &c, &text)?;
+            let range = write_composition_text(&ctx2, ec, &c, &text)?;
+            // Written: a caret that fails to move does not undo that.
+            done2.set(true);
+            let _ = unsafe { range.Collapse(ec, TF_ANCHOR_END) }.and_then(|()| edit::set_caret(&ctx2, ec, &range));
             this.finish_composition(ec);
             // The key that ends the word is counted when it goes through.
             let recall = remembered(&ctx2, &this.inner.borrow(), keys.clone(), text.chars().count(), 0);
             this.inner.borrow_mut().recall = recall;
             Ok(())
         });
+        done.get()
     }
 
     /// A key that is not a letter but builds words in the chosen input method,
@@ -2336,25 +2783,84 @@ impl TextService_Impl {
     /// so the word cannot be read back: it is tracked from the keys alone.
     fn console_on(&self) -> bool {
         let inner = self.inner.borrow();
-        inner.console_del && inner.console
+        // A text box in a dialog of a listed terminal, such as PuTTY's
+        // settings, is no console. `sent_keys` apps edit text in such boxes.
+        inner.console_del
+            && inner.console
+            && !(inner.force_console && !inner.sent_keys && imm::focus().is_some_and(imm::is_edit_class))
     }
 
     /// Updates the console tail for a key the console handles itself.
     fn console_pass(&self, vk: usize) {
         let mut inner = self.inner.borrow_mut();
+        inner.tail_at = now_ms();
         if modifier_down() {
-            inner.tail.reset();
+            if vk == 0x20 { inner.tail.complete() } else { inner.tail.reset() }
         } else if let Some(ch) = letter_for(vk) {
             inner.tail.push(ch);
         } else if vk == VK_BACK.0 as usize {
             inner.tail.back();
         } else if is_printable(vk) {
-            // Space, digits, punctuation: only a word boundary matters.
-            inner.tail.push(' ');
-        } else if !is_toggle_or_shift(vk) {
-            // Arrows, Home, Enter, Tab, Escape: the caret may be anywhere now.
+            // Space, digits, punctuation: never a letter for the word (an old
+            // Windows layout has some on the digit keys). A dead key types
+            // nothing known.
+            match typed_char(vk) {
+                Some(c) if !is_word_char(c) => inner.tail.push(c),
+                Some(_) => inner.tail.push(' '),
+                None => inner.tail.reset(),
+            }
+        } else if vk == VK_RETURN.0 as usize {
+            inner.tail.new_line();
+        } else if vk == VK_TAB.0 as usize {
+            inner.tail.complete();
+        } else if vk == VK_ESCAPE.0 as usize {
+            // Closes a list.
             inner.tail.reset();
+        } else if !is_toggle_or_shift(vk) {
+            // Arrows, Home: the caret may be anywhere now.
+            inner.tail.moved();
         }
+    }
+
+    /// `sent_keys`: queues Backspaces and text for the app.
+    fn queue_keys(&self, backspaces: usize, text: &str) -> bool {
+        let sent = imm::send_in_order(backspaces, text);
+        self.inner.borrow_mut().sent.sent(sent.unwrap_or(0), now_ms());
+        sent.is_some()
+    }
+
+    /// `sent_keys`: a key left to the app that would overtake a rewrite on
+    /// its way is queued behind it instead.
+    fn keep_behind(&self, vk: usize, plan: Plan) -> Plan {
+        {
+            let inner = self.inner.borrow();
+            if plan != Plan::Pass || !inner.sent_keys || !inner.sent.on_the_way(now_ms()) {
+                return plan;
+            }
+        }
+        if modifier_down() {
+            return plan;
+        }
+        let c = match vk {
+            0x08 => Some('\u{8}'),
+            0x0D => Some('\n'),
+            _ => letter_for(vk).or_else(|| is_printable(vk).then(|| typed_char(vk)).flatten()),
+        };
+        c.map_or(plan, Plan::Behind)
+    }
+
+    /// `sent_keys`: a queued key coming back is the app's. Counted once,
+    /// also in an app that asks about a key before it hands it over.
+    fn sent_key_back(&self, lparam: LPARAM, asks: bool) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if !inner.sent_keys || !imm::no_scan_code(lparam) {
+            return false;
+        }
+        inner.asks_first |= asks;
+        if asks || !inner.asks_first {
+            inner.sent.arrived();
+        }
+        true
     }
 
     /// Rewrites the word Enter ends in a console; Enter itself goes on.
@@ -2367,10 +2873,17 @@ impl TextService_Impl {
             inner.word.set_line_macros(true);
             new
         };
+        if self.inner.borrow().sent_keys {
+            let (backspaces, tail) = suffix_edit(&old, &new);
+            let done = self.queue_keys(backspaces, &format!("{tail}\n"));
+            self.inner.borrow_mut().tail.new_line();
+            config::detail(&format!("sent keys: line end, delete {backspaces}, {}", yes_no(done)));
+            return;
+        }
         let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
         let done = self.commit_text(ctx, &text);
         // A new line starts, rewritten or not, and may start a program.
-        self.inner.borrow_mut().tail.reset();
+        self.inner.borrow_mut().tail.new_line();
         config::console_may_change();
         // Counts only: never the text.
         config::detail(&format!("console: line end, send {} units, {}", text.encode_utf16().count(), yes_no(done)));
@@ -2386,14 +2899,45 @@ impl TextService_Impl {
         }
     }
 
+    /// See `Plan::Command`. False leaves the key to the app.
+    fn type_command(&self, ch: char) -> bool {
+        let (old, keys) = {
+            let mut inner = self.inner.borrow_mut();
+            let old = inner.tail.word().to_owned();
+            let Some(keys) = command_keys(&inner.sent_word, &old) else { return false };
+            inner.sent_word = None;
+            (old, keys)
+        };
+        let (backspaces, text) = suffix_edit(&old, &keys);
+        let done = self.queue_keys(backspaces, &format!("{text}{ch}"));
+        let mut inner = self.inner.borrow_mut();
+        inner.tail_at = now_ms();
+        if done {
+            inner.tail.replace_word(&keys);
+        }
+        if ch == '\n' { inner.tail.new_line() } else { inner.tail.push(ch) }
+        config::detail(&format!("command: keys back, delete {backspaces}, {}", yes_no(done)));
+        done
+    }
+
     fn type_console(&self, ctx: &ITfContext, ch: char) -> bool {
         let start = std::time::Instant::now();
         let old = self.inner.borrow().tail.word().to_owned();
         let new = self.inner.borrow_mut().word.type_key(ch, &old).to_owned();
-        let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
-        let done = self.commit_text(ctx, &text);
+        let (units, done) = if self.inner.borrow().sent_keys {
+            let (backspaces, tail) = suffix_edit(&old, &new);
+            (backspaces + tail.encode_utf16().count(), self.queue_keys(backspaces, tail))
+        } else {
+            let text = console_rewrite(&old, &new, self.console_erase_for(&old, &new));
+            (text.encode_utf16().count(), self.commit_text(ctx, &text))
+        };
         {
             let mut inner = self.inner.borrow_mut();
+            inner.tail_at = now_ms();
+            inner.sent_word = None;
+            if done && inner.sent_keys {
+                inner.sent_word = inner.word.keys_behind(&new).map(|keys| (new.clone(), keys));
+            }
             if done {
                 inner.tail.replace_word(&new);
             } else {
@@ -2403,8 +2947,7 @@ impl TextService_Impl {
         }
         // Counts and times only: never the text.
         config::detail(&format!(
-            "console: send {} units, {}, {} us",
-            text.encode_utf16().count(),
+            "console: send {units} units, {}, {} us",
             if done { "done" } else { "FAILED" },
             start.elapsed().as_micros()
         ));
@@ -3191,8 +3734,12 @@ impl TextService_Impl {
         let done2 = done.clone();
         let ran = self.edit(ctx, true, move |ec| {
             let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
-            edit::replace_before(&ctx2, ec, &sel, 0, &text, TF_ST_CORRECTION)?;
+            let after = edit::write_before(ec, &sel, 0, &text, TF_ST_CORRECTION)?;
+            // Written: a caret that fails to move does not undo that.
             done2.set(true);
+            if let Some(after) = after {
+                let _ = edit::set_caret(&ctx2, ec, &after);
+            }
             Ok(())
         });
         ran && done.get()
@@ -3705,7 +4252,12 @@ impl TextService_Impl {
         let mut inner = self.inner.borrow_mut();
         let id = ctx_id(ctx);
         let in_place = matches!(plan, Plan::Pass | Plan::Letter(_)) && letter_for(vk).is_some();
-        let watched = in_place && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id);
+        // A browser empties its own address bar on a new tab or a tab switch,
+        // and one context serves every tab: taken for a field that hides its
+        // text, the bar would underline each word until the browser restarts.
+        // In Auto mode only the browser's own fields get here; pages compose.
+        let browser_field = config::browser_process() && imm::focus().is_some_and(imm::is_chromium);
+        let watched = in_place && !browser_field && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id);
         let same_word = matches!(inner.watch_letter, Some((w, _)) if w == id) || inner.vanished_word == Some(id);
         if !watched {
             inner.watch_raw.clear();
@@ -3798,7 +4350,7 @@ impl TextService_Impl {
         }
         // Enter that ends the word first needs it, and its lock boundary, as
         // they are: `OnKeyDown` forgets them once the word is written.
-        if matches!(plan, Plan::EndLine | Plan::EndCompositionLine | Plan::ConsoleLine | Plan::TerminalLine | Plan::ImmLine) {
+        if matches!(plan, Plan::EndLine | Plan::EndCompositionLine | Plan::ConsoleLine | Plan::Command('\n') | Plan::TerminalLine | Plan::ImmLine) {
             return;
         }
         if !types_text && !still && !is_toggle_or_shift(vk) {
@@ -4890,7 +5442,11 @@ impl TextService_Impl {
             inner.composition = None;
             inner.adopt = None;
             inner.key_seen = false;
-            inner.tail.reset();
+            // An app may open its command line on the first letter and move
+            // the letter there: the word goes on.
+            if !inner.sent_keys || now_ms().saturating_sub(inner.tail_at) > MOVED_LETTER_MS {
+                inner.tail.reset();
+            }
             inner.slash.moved();
             inner.queued = None;
             inner.terminal.focus();
@@ -5013,6 +5569,15 @@ fn reached<'a>(text: &'a str, before: &str, reach: usize) -> Option<&'a str> {
         n => text[..word_start].char_indices().rev().nth(n - 1)?.0,
     };
     Some(&text[start..])
+}
+
+/// Starts the word over with these keys.
+fn type_keys(inner: &mut Inner, keys: &str) {
+    inner.word.reset();
+    for k in keys.chars() {
+        let shown = inner.word.shown().to_owned();
+        inner.word.type_key(k, &shown);
+    }
 }
 
 fn sync_word(inner: &mut Inner, text: &str) {
@@ -5237,14 +5802,20 @@ fn rewrite_before_caret(
 }
 
 fn set_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<()> {
+    let range = write_composition_text(ctx, ec, comp, text)?;
+    unsafe { range.Collapse(ec, TF_ANCHOR_END)? };
+    edit::set_caret(ctx, ec, &range)
+}
+
+/// `set_composition_text` with the caret left where it is.
+fn write_composition_text(ctx: &ITfContext, ec: u32, comp: &ITfComposition, text: &str) -> Result<ITfRange> {
     let range = unsafe { comp.GetRange()? };
     let wide: Vec<u16> = text.encode_utf16().collect();
     unsafe { range.SetText(ec, 0, &wide)? };
     if let Some(atom) = attr::current() {
         let _ = attr::apply(ctx, ec, &range, atom);
     }
-    unsafe { range.Collapse(ec, TF_ANCHOR_END)? };
-    edit::set_caret(ctx, ec, &range)
+    Ok(range)
 }
 
 impl ITfDisplayAttributeProvider_Impl for TextService_Impl {
@@ -5282,6 +5853,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             self.remove_button(true);
             self.attach_edit_sink(None);
             repost::close();
+            stop_looking();
             clickwatch::on_press(None);
             clickwatch::stop();
             crate::convert_key::cancel();
@@ -5354,11 +5926,13 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.route = config::route();
                     inner.ignore_after_caret = config::ignore_after_caret();
                     inner.after_caret = config::suggests_after_caret().then(Default::default);
-                    inner.console_del = config::console_del();
-                    inner.force_console = config::listed_console();
+                    inner.sent_keys = config::listed_sent_keys();
+                    inner.console_del = inner.sent_keys || config::console_del();
+                    inner.force_console = inner.sent_keys || config::listed_console();
                     inner.console_erase = config::console_erase();
                     config::console_may_change();
                     inner.lock_key = config::lock_word_key();
+                    config::load_own_rule();
                     inner.convert_key = config::convert_key();
                     inner.quick_options = config::quick_options();
                     inner.capital_options = config::capital_options();
@@ -5452,9 +6026,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyDown", || {
-            if imm::is_ours(wparam.0) {
+            if imm::is_ours(wparam.0) || self.sent_key_back(lparam, true) {
                 return Ok(false.into());
             }
             self.watch_overwrite(wparam.0);
@@ -5475,11 +6049,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 self.inner.borrow_mut().swallow = Some(wparam.0);
                 return Ok(true.into());
             }
-            let plan = self.plan(ctx, wparam.0);
+            let plan = self.keep_behind(wparam.0, self.plan(ctx, wparam.0));
             self.watch_letter(ctx, wparam.0, plan);
             self.note_caret_key(wparam.0, plan);
             self.inner.borrow_mut().tested = Some((wparam.0, plan));
-            if plan == Plan::Pass && self.console_on() {
+            if matches!(plan, Plan::Pass | Plan::Behind(_)) && self.console_on() {
                 self.console_pass(wparam.0);
             }
             Ok((plan != Plan::Pass || self.replaced_key(ctx, wparam.0).is_some()).into())
@@ -5488,7 +6062,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard("OnKeyDown", || {
-            if imm::is_ours(wparam.0) {
+            if imm::is_ours(wparam.0) || self.sent_key_back(lparam, false) {
                 return Ok(false.into());
             }
             // Not every app tests a key first; seen twice, a key counts once.
@@ -5509,11 +6083,30 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     if self.confirm_vanished(ctx, wparam.0) {
                         return Ok(true.into());
                     }
-                    let plan = self.plan(ctx, wparam.0);
+                    let plan = self.keep_behind(wparam.0, self.plan(ctx, wparam.0));
                     self.watch_letter(ctx, wparam.0, plan);
                     self.note_caret_key(wparam.0, plan);
                     (false, plan)
                 }
+            };
+            let mut symbol_kept = None;
+            let plan = if plan == Plan::ComposedSymbol && self.rewrites_committed(ctx) {
+                crate::convert_key::settle_kept();
+                match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
+                    Some(Ok(kept)) => {
+                        symbol_kept = Some(kept);
+                        plan
+                    }
+                    // The key then ends the word as it would with no macro.
+                    _ => {
+                        config::log("symbol macro: clipboard cannot be kept, key as usual");
+                        self.inner.borrow_mut().symbol_edit = None;
+                        let usual = self.plan_quick(ctx, wparam.0).unwrap_or_else(|| self.plan_key(ctx, wparam.0));
+                        self.keep_behind(wparam.0, usual)
+                    }
+                }
+            } else {
+                plan
             };
             let eaten = match plan {
                 Plan::Pass => {
@@ -5522,7 +6115,26 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     }
                     false
                 }
+                Plan::Behind(c) => {
+                    if !tested {
+                        self.console_pass(wparam.0);
+                    }
+                    self.queue_keys(0, &c.to_string())
+                }
+                Plan::Game => self.type_in_game(ctx, Some((wparam, lparam))),
+                Plan::Cell(letter) => self.end_in_cell(ctx, letter, wparam, lparam),
+                // A digit the old Windows layout would turn into a letter is
+                // left to `type_replaced`.
+                Plan::SendAgain(target) => {
+                    self.replaced_key(ctx, wparam.0).is_none() && repost::key(HWND(target as *mut _), wparam, lparam)
+                }
                 Plan::Console(ch) => self.type_console(ctx, ch),
+                Plan::Command(ch) => self.type_command(ch),
+                Plan::ConsoleLine if self.inner.borrow().sent_keys => {
+                    self.end_console_line(ctx);
+                    // Enter went with the word.
+                    true
+                }
                 Plan::ConsoleLine => {
                     self.end_console_line(ctx);
                     // Sent again where an IMM32 app drops a key claimed and
@@ -5573,15 +6185,42 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Retype(ch) => self.retype_word(ctx, ch),
                 Plan::Quick(edit) => self.quick_write(ctx, edit),
                 Plan::WindowQuick(edit, hwnd) => self.window_quick(edit, hwnd),
-                Plan::Symbol => self.symbol_write(ctx),
-                Plan::ComposedSymbol => self.symbol_compose(ctx),
+                Plan::Symbol | Plan::ComposedSymbol => {
+                    // The window the key was typed in: the edit may move focus.
+                    let target = imm::focus();
+                    let goes_on = self.symbol_key_goes_on();
+                    let done = if plan == Plan::Symbol { self.symbol_write(ctx) } else { self.symbol_compose(ctx, symbol_kept.take()) };
+                    if goes_on {
+                        is_imm_emulated(ctx)
+                            && self.replaced_key(ctx, wparam.0).is_none()
+                            && target.is_some_and(|h| repost::key(h, wparam, lparam))
+                    } else {
+                        done
+                    }
+                }
+                Plan::ConsoleSymbol => {
+                    let target = imm::focus();
+                    // Not written: the Space goes on, sent again where an
+                    // IMM32 app drops a key claimed and handed back. That
+                    // one comes back here and is counted then.
+                    self.symbol_console(ctx)
+                        || (is_imm_emulated(ctx) && target.is_some_and(|h| repost::key(h, wparam, lparam)))
+                        || {
+                            self.console_pass(wparam.0);
+                            false
+                        }
+                }
                 Plan::WindowSymbol(hwnd) => {
-                    // Not written: Space goes on, sent again, as an IMM32
-                    // app drops a key claimed and handed back.
-                    // Only to the window that claimed it.
-                    self.window_symbol(hwnd)
-                        || (is_imm_emulated(ctx)
-                            && imm::focus().filter(|h| h.0 as usize == hwnd).is_some_and(|h| repost::key(h, wparam, lparam)))
+                    // Not written: the key goes on, sent again, as an IMM32
+                    // app drops a key claimed and handed back, unless it is
+                    // one typed in its place below. Enter goes on either way.
+                    // Only to the window that claimed it, taken before the
+                    // edit, which may move focus.
+                    let target = imm::focus().filter(|h| h.0 as usize == hwnd);
+                    let goes_on = self.symbol_key_goes_on();
+                    let done = self.window_symbol(hwnd);
+                    (done && !goes_on)
+                        || (is_imm_emulated(ctx) && self.replaced_key(ctx, wparam.0).is_none() && target.is_some_and(|h| repost::key(h, wparam, lparam)))
                 }
                 Plan::TakeBack if self.uses_composition(ctx) => {
                     let done = self.take_back_in_composition(ctx);
@@ -5660,21 +6299,25 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnTestKeyUp", || {
-            if w.0 == VK_BACK.0 as usize {
+            if w.0 == VK_BACK.0 as usize && !imm::from_us() {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }
             self.tap_up(pic.as_ref(), w.0);
-            Ok(false.into())
+            Ok(pic.as_ref().is_some_and(|ctx| self.shortcut_let_go(ctx, w.0)).into())
         })
     }
 
     fn OnKeyUp(&self, pic: Ref<ITfContext>, w: WPARAM, _l: LPARAM) -> Result<BOOL> {
         guard("OnKeyUp", || {
-            if w.0 == VK_BACK.0 as usize {
+            if w.0 == VK_BACK.0 as usize && !imm::from_us() {
                 self.inner.borrow_mut().overwrite.key(OverwriteKey::BackspaceUp, now_ms());
             }
             self.tap_up(pic.as_ref(), w.0);
-            Ok(false.into())
+            Ok(match pic.as_ref() {
+                Some(ctx) if self.shortcut_let_go(ctx, w.0) => self.type_in_game(ctx, None),
+                _ => false,
+            }
+            .into())
         })
     }
 
@@ -5806,6 +6449,39 @@ fn forget_switch_held() {
     }
 }
 
+/// How long Windows may take to show its box after a very short key press.
+const BOX_MS: u32 = 50;
+
+thread_local! {
+    /// A shortcut let go before the box showed: the timer, and where to look.
+    static LOOK_AGAIN: RefCell<Option<(usize, windows_core::ComObject<TextService>, ITfContext)>> = const { RefCell::new(None) };
+}
+
+fn look_again(service: windows_core::ComObject<TextService>, ctx: &ITfContext) {
+    unsafe extern "system" fn look(_hwnd: HWND, _msg: u32, _id: usize, _time: u32) {
+        let _ = guard("shortcut check", || {
+            if let Some((service, ctx)) = stop_looking()
+                && service.may_be_shortcut(&ctx)
+                && imm::composition_box_shown()
+            {
+                service.type_in_game(&ctx, None);
+            }
+            Ok(())
+        });
+    }
+    stop_looking();
+    let timer = unsafe { SetTimer(None, 0, BOX_MS, Some(look)) };
+    if timer != 0 {
+        LOOK_AGAIN.set(Some((timer, service, ctx.clone())));
+    }
+}
+
+fn stop_looking() -> Option<(windows_core::ComObject<TextService>, ITfContext)> {
+    let (timer, service, ctx) = LOOK_AGAIN.take()?;
+    let _ = unsafe { KillTimer(None, timer) };
+    Some((service, ctx))
+}
+
 /// The key's physical state: the key sink sees no release of a key pressed
 /// with Alt.
 fn key_is_down(vk: i32) -> bool {
@@ -5879,6 +6555,7 @@ impl TextService_Impl {
             let (line, _) = self.focus_facts(doc.as_ref(), ctx.as_ref());
             config::log(&line);
         }
+        let switched = config::load_own_rule();
         let typing = config::typing_settings();
         // A save that leaves typing as it was (the taskbar icon, the lock
         // key) keeps the word being typed. Compared with this thread's word:
@@ -5894,7 +6571,8 @@ impl TextService_Impl {
         wingosen_typing::preload_lists(config::dictionary_words);
         let changed = {
             let inner = self.inner.borrow();
-            inner.word.built_for_other(&typing)
+            switched
+                || inner.word.built_for_other(&typing)
                 || inner.guess.fixing != guess.fixing
                 || raw_after_slash != wingosen_typing::raw_after_slash_on()
         };
@@ -6006,6 +6684,9 @@ impl TextService_Impl {
     /// Tells the background program when UniKey, EVKey or OpenKey rewrites
     /// the word being typed. Only what kind of key came is looked at.
     fn watch_overwrite(&self, vk: usize) {
+        if imm::from_us() {
+            return;
+        }
         let key = match vk {
             // VNI types its marks with digits.
             0x41..=0x5A | 0x30..=0x39 => OverwriteKey::Letter,

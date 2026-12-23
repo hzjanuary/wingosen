@@ -79,22 +79,23 @@ Section
 
   DetailPrint "Đang cài Ngó Sen…"
   !insertmacro Unpack PackageFiles
+  !insertmacro TellAboutPrompt
   !insertmacro RunScript install.ps1 '-Quiet -Elevator "$EXEPATH"'
   StrCpy $1 $0
   StrCpy $Ran 1
   !insertmacro CleanStage
   SetErrorLevel $1
   ${If} $1 = ${EXIT_DONE}
-    StrCpy $Done "Bấm Ctrl+Shift (hoặc Win+Space) để đổi giữa tiếng Anh và tiếng Việt.$\r$\n$\r$\nỨng dụng đang mở có thể cần mở lại mới gõ được tiếng Việt."
+    StrCpy $Done "Bấm Win+Space để đổi giữa tiếng Anh và tiếng Việt. Muốn dùng Ctrl+Shift hay Alt+Shift thì chọn trong cài đặt Ngó Sen, trang Gõ chữ.$\r$\n$\r$\nỨng dụng đang mở có thể cần mở lại mới gõ được tiếng Việt."
   ${ElseIf} $1 = ${EXIT_RESTART}
-    StrCpy $Done "Windows vừa thêm tiếng Việt vào danh sách ngôn ngữ. Hãy khởi động lại máy (hoặc đăng xuất rồi đăng nhập) một lần.$\r$\n$\r$\nSau đó bấm Ctrl+Shift (hoặc Win+Space) để đổi giữa tiếng Anh và tiếng Việt."
+    StrCpy $Done "Windows vừa thêm tiếng Việt vào danh sách ngôn ngữ. Hãy khởi động lại máy (hoặc đăng xuất rồi đăng nhập) một lần.$\r$\n$\r$\nSau đó bấm Win+Space để đổi giữa tiếng Anh và tiếng Việt. Muốn dùng Ctrl+Shift hay Alt+Shift thì chọn trong cài đặt Ngó Sen, trang Gõ chữ."
     SetRebootFlag true
   ${Else}
     SetDetailsView show
     ${If} $1 = ${EXIT_REFUSED}
       DetailPrint "Chưa cài, chưa có gì thay đổi. Dòng trên cho biết lý do: thiếu quyền quản trị, máy chưa hỗ trợ, hoặc cần khởi động lại máy rồi cài lại."
     ${Else}
-      DetailPrint "Cài không xong (mã $1). Xem các dòng trên để biết lỗi."
+      DetailPrint "Cài không xong (mã $1). Xem lỗi ở trên, khởi động lại máy rồi thử lại."
     ${EndIf}
     IfSilent +2
       Abort

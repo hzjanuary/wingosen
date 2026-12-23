@@ -4,14 +4,14 @@
 //! added).
 #![cfg_attr(not(windows), allow(dead_code))]
 
-pub fn offered() -> impl Iterator<Item = &'static str> {
-    wingosen_typing::offered_input_methods()
+pub fn offered(current: &str) -> impl Iterator<Item = &'static str> {
+    wingosen_typing::offered_input_methods(current)
 }
 
-/// The offered method a stored `InputMethod` names, in any case; Telex for
+/// The method a stored `InputMethod` names, in any case; Telex for
 /// none, as the DLL types.
 pub fn current(stored: Option<&str>) -> &'static str {
-    stored.and_then(wingosen_typing::offered_input_method).unwrap_or("Telex")
+    stored.and_then(wingosen_typing::input_method).unwrap_or("Telex")
 }
 
 #[cfg(test)]

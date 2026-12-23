@@ -1,7 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $Clsid = '{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}'
 $ProfileId = '{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'
-$Tip = "042A:$Clsid$ProfileId"
+$TipSuffix = ":$Clsid$ProfileId"
+$Tip = "042A$TipSuffix"
 $Dest = Join-Path $env:ProgramFiles 'NgoSen'
 # 32-bit apps (WPS Office, older tools) load only a 32-bit DLL, registered in
 # the 32-bit view of the registry by the 32-bit regsvr32.
@@ -26,6 +27,8 @@ $ExitDone = 0
 $ExitFailed = 1
 $ExitRefused = 2
 $ExitRestart = 3010
+# Another machine part is still running (Windows' ERROR_INSTALL_ALREADY_RUNNING).
+$ExitBusy = 1618
 
 # Set by -Quiet or NGOSEN_QUIET: run unattended, never wait for a key.
 function Test-Quiet([bool]$switch) {
@@ -33,6 +36,7 @@ function Test-Quiet([bool]$switch) {
 }
 
 function Exit-Installer([int]$code, [bool]$quiet) {
+    Unlock-MachinePart
     if (-not $quiet) { Read-Host 'Press Enter to close' | Out-Null }
     exit $code
 }
@@ -86,6 +90,8 @@ function Test-Elevated {
 # script would change that account instead.
 # Runs $script with -Machine elevated and returns its exit code, or $null
 # when the rights were refused. Its window stays open only on failure.
+# Not given the setup window as the prompt's owner: with that window in the
+# background, Windows then leaves the prompt as a shield on the taskbar.
 function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
     if ($elevator) {
         # setup.exe or NgoSen-Uninstall.exe: elevated, it unpacks its own copy
@@ -101,12 +107,64 @@ function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
         if ($quiet) { $argList += '-Quiet' }
     }
     try {
-        $p = Start-Process $file -Verb RunAs -Wait -PassThru -ArgumentList $argList
+        $p = Start-Process $file -Verb RunAs -PassThru -ArgumentList $argList
+        # Opened now: without it ExitCode stays empty once the process is gone.
+        [void]$p.Handle
     } catch {
         # The UAC prompt was cancelled.
         return $null
     }
+    # Also restarts nsExec's clock, which ran while the prompt was open.
+    Write-Host '- allowed, working on this computer'
+    # Elevated, it cannot be stopped from here: only the wait ends.
+    if (-not $p.WaitForExit($MachinePartMinutes * 60000)) {
+        $at = Get-Content -LiteralPath $StepFile -ErrorAction SilentlyContinue | Select-Object -Last 1
+        # Short lines: the setup window cuts them at its width.
+        Write-Host "Still not done after $MachinePartMinutes minutes, at: $("$at" -replace '^\S+ ', '')" -ForegroundColor Red
+        Write-Host 'An antivirus may be holding it. Restart Windows, then try again.' -ForegroundColor Red
+        $script:MachinePartRunning = $true
+        return $ExitFailed
+    }
+    if ($p.ExitCode -eq $ExitBusy) {
+        Write-Host 'An earlier install or uninstall is still running. Restart Windows, then try again.' -ForegroundColor Red
+        $script:MachinePartRunning = $true
+    }
     $p.ExitCode
+}
+$MachinePartMinutes = 5
+# Given up on, but maybe still replacing files.
+$MachinePartRunning = $false
+
+# One machine part at a time: one that was given up on may go on later and
+# undo what a newer one did. Held until Exit-Installer or the process's end.
+$MachineLock = $null
+function Lock-MachinePart {
+    $script:MachineLock = New-Object Threading.Mutex $false, 'Global\NgoSenMachinePart'
+    try { $free = $script:MachineLock.WaitOne(3000) }
+    catch [Threading.AbandonedMutexException] { $free = $true }
+    if (-not $free) {
+        Write-Host 'An earlier install or uninstall is still running. Restart Windows, then try again.' -ForegroundColor Red
+        Exit-Installer $ExitBusy $true
+    }
+}
+
+# The console this ran in may stay open, and would keep the lock.
+function Unlock-MachinePart {
+    if (-not $MachineLock) { return }
+    # Throws when it was never got.
+    try { $MachineLock.ReleaseMutex() } catch { }
+    $MachineLock.Dispose()
+    $script:MachineLock = $null
+}
+
+# What the install is at. The machine part has no window to say it in, so it
+# keeps a file only administrators write, gone once the install is done.
+$StepFile = Join-Path $Dest 'setup-steps.txt'
+function Write-Step([string]$what) {
+    Write-Host "- $what"
+    if ($Machine -and (Test-Path $Dest)) {
+        try { Add-Content -LiteralPath $StepFile "$(Get-Date -Format s) $what" } catch { }
+    }
 }
 
 # The name users see. Built from a code point: these scripts must stay ASCII.
@@ -190,7 +248,14 @@ function Invoke-Regsvr32([string]$dll, [switch]$Unregister, [switch]$X86) {
     $argList = @('/s')
     if ($Unregister) { $argList += '/u' }
     $exe = if ($X86) { $Regsvr32x86 } else { "$env:SystemRoot\System32\regsvr32.exe" }
-    $p = Start-Process $exe -ArgumentList ($argList + "`"$dll`"") -Wait -PassThru
+    $p = Start-Process $exe -ArgumentList ($argList + "`"$dll`"") -PassThru
+    [void]$p.Handle
+    if (-not $p.WaitForExit(120000)) {
+        Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue
+        # Not left running once this process lets the next install start.
+        $p.WaitForExit()
+        throw "regsvr32 $argList $dll did not finish in 2 minutes; an antivirus may be holding it"
+    }
     if ($p.ExitCode -ne 0) { throw "regsvr32 $argList $dll failed with exit code $($p.ExitCode)" }
 }
 
@@ -267,10 +332,10 @@ function Test-SignedInUser {
     try {
         $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session" -ErrorAction Stop)
+        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session" -OperationTimeoutSec 20 -ErrorAction Stop)
         if ($shells.Count -eq 0) { return $false }
         foreach ($shell in $shells) {
-            $owner = Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -ErrorAction Stop
+            $owner = Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -OperationTimeoutSec 20 -ErrorAction Stop
             if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $me) { return $false }
         }
         return $true
@@ -342,7 +407,25 @@ function Repair-LoadedLayout {
     }
 }
 
+# Ngo Sen under any language: Vietnamese, or the English one the settings
+# window moved it to.
+function Test-OurTip([string]$tip) {
+    $tip.Length -eq 4 + $TipSuffix.Length -and $tip.EndsWith($TipSuffix, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# The user picked the style of UniKey in the settings window: the keyboard
+# sits under an English language, the taskbar keeps showing English, and
+# Windows' Ctrl+Shift between the keyboards of one language switches the two.
+function Test-EnglishStyle {
+    $ours = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips } | Where-Object { Test-OurTip $_ })
+    # Vietnamese counts first, as in the settings window: an entry left
+    # under English beside it switches nothing.
+    $ours.Count -gt 0 -and @($ours | Where-Object { $_ -ieq $Tip }).Count -eq 0
+}
+
 function Add-TipToUser {
+    # An install leaves that style as the user set it up.
+    if (Test-EnglishStyle) { return }
     # Set-WinUserLanguageList is what persists the list on Windows 10/11;
     # InstallLayoutOrTip only changes the running session.
     $list = Get-WinUserLanguageList
@@ -387,7 +470,7 @@ function Add-TipToUser {
         $list.Add('en-US')
         if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
         Set-ItemProperty $SettingsKey 'AddedEnglish' 1 -Type DWord
-        Write-Host 'English (US keyboard) was added to your languages, to type English with Ctrl+Shift.'
+        Write-Host 'English (US keyboard) was added to your languages, to type English with.'
     }
     Set-WinUserLanguageList $list -Force
     Repair-HiddenLayout
@@ -410,11 +493,22 @@ function Remove-TipFromUser {
     $restore = @()
     if ($vi) { $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ }) }
     foreach ($lang in $list) {
-        $match = @($lang.InputMethodTips | Where-Object { $_ -ieq $Tip })
+        $match = @($lang.InputMethodTips | Where-Object { Test-OurTip $_ })
         foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m); $changed = $true }
-        # Only a language that we alone kept in the list goes with it.
-        if ($match.Count -gt 0 -and $lang.InputMethodTips.Count -eq 0 -and
-            -not ($restore.Count -gt 0 -and $lang -eq $vi)) { $emptied += $lang }
+        if ($match.Count -eq 0 -or $lang.InputMethodTips.Count -gt 0) { continue }
+        if ($match[0] -ieq $Tip) {
+            # Only a language that we alone kept in the list goes with it.
+            if (-not ($restore.Count -gt 0 -and $lang -eq $vi)) { $emptied += $lang }
+        } else {
+            # An English language is the user's own: it stays, with its
+            # own keyboard.
+            # Its own layout where Windows has one (0809), the US one
+            # otherwise (0C09).
+            $id = $match[0].Substring(0, 4)
+            $own = "0000$id"
+            if (-not (Test-InputMethodPresent "${id}:$own")) { $own = '00000409' }
+            $lang.InputMethodTips.Add("${id}:$own")
+        }
     }
     foreach ($e in $emptied) { [void]$list.Remove($e) }
     # English that install added, while it still has only the US keyboard.
@@ -434,7 +528,7 @@ function Remove-TipFromUser {
     if ($changed) { Set-WinUserLanguageList $list -Force }
     $saved = Get-ItemProperty $SavedInputMethodsKey -ErrorAction SilentlyContinue
     # Only a default that is still ours goes back; one the user picked since stays.
-    if ((Get-DefaultInputMethod) -ieq $Tip) {
+    if (Test-OurTip (Get-DefaultInputMethod)) {
         if ($saved -and $saved.PSObject.Properties['Default'] -and $saved.Default -and
             ($restore -icontains $saved.Default)) {
             Set-WinDefaultInputMethodOverride -InputTip $saved.Default
@@ -690,20 +784,44 @@ function Set-WindowsCtrlShift {
     Update-WindowsHotkeys
 }
 
+# An install from before the switch moved to Windows saved the user's keys
+# and set all three to none; nothing else leaves that record without
+# 'Written'. The settings window's own record has it too, but then with
+# SwitchKeyChosen.
+function Test-HotkeysTurnedOff {
+    if (-not (Test-Path $SavedHotkeysKey)) { return $false }
+    if ((Get-ItemProperty $SavedHotkeysKey).PSObject.Properties['Written']) { return $false }
+    -not (Get-ItemProperty $SettingsKey -Name 'SwitchKeyChosen' -ErrorAction SilentlyContinue)
+}
+
+# The keys that switch English and Ngo Sen now, for the closing message.
+function Get-SwitchKeys {
+    $name = if (Test-EnglishStyle) { 'Layout Hotkey' } else { 'Language Hotkey' }
+    switch (Get-EffectiveHotkey $name) {
+        '1' { 'Win+Space (or Alt+Shift)' }
+        '2' { 'Win+Space (or Ctrl+Shift)' }
+        default { 'Win+Space' }
+    }
+}
+
 function Restore-WindowsCtrlShift {
     if (-not (Test-Path $SavedHotkeysKey)) { return }
     $saved = Get-ItemProperty $SavedHotkeysKey
     $current = [bool]$saved.PSObject.Properties['Written']
+    # Keys picked in the settings window were picked for Ngo Sen: they go
+    # back to what was there before, whatever they are now.
+    $chosen = Get-ItemProperty $SettingsKey -Name 'SwitchKeyChosen' -ErrorAction SilentlyContinue
     foreach ($p in $saved.PSObject.Properties) {
         if ($p.Name -like 'PS*' -or $p.Name -eq 'Written') { continue }
         # A value the user changed since the install stays as they set it.
         # Installs before the switch moved to Windows set every toggle to 3.
         $ours = if ($current) { Get-OurHotkey $p.Name } else { '3' }
-        if ((Get-HotkeyValue $p.Name) -ne $ours) { continue }
+        if (-not $chosen -and (Get-HotkeyValue $p.Name) -ne $ours) { continue }
         if ($p.Value -eq '') { Remove-ItemProperty $ToggleKey $p.Name -ErrorAction SilentlyContinue }
         else { Set-ItemProperty $ToggleKey $p.Name $p.Value -Type String }
     }
     Remove-Item $SavedHotkeysKey -Recurse -Force
+    Remove-ItemProperty $SettingsKey 'SwitchKeyChosen' -ErrorAction SilentlyContinue
     Update-WindowsHotkeys
 }
 
@@ -1032,6 +1150,9 @@ $SettingsExe = 'NgoSen.Settings.exe'
 $TrayExe = 'ngosen-tray.exe'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunValue = 'NgoSen'
+# Windows' record of the Run entries the user switched, from Task Manager or
+# the settings window: an odd first byte means off.
+$ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $SettingsFiles = @($SettingsExe, $TrayExe)
 # The user's own Start menu entry. Looked up when used: an account with no
 # Start menu (SYSTEM) still runs the machine part.
@@ -1261,8 +1382,15 @@ function New-SettingsShortcut {
     }
 }
 
+function Test-TrayStartsAtSignIn {
+    $record = (Get-ItemProperty $ApprovedKey -ErrorAction SilentlyContinue).$RunValue
+    -not ($record -and ($record[0] % 2 -eq 1))
+}
+
 # Started at sign-in from the Run key, and now for the signed-in user: from
 # Explorer, so it runs with the user's rights, not this script's elevated ones.
+# Not now for a user who switched the start at sign-in off: the entry is kept
+# up to date, and Windows goes on skipping it.
 function Start-Tray {
     $exe = Join-Path $Dest $TrayExe
     # A new profile may not have the Run key yet.
@@ -1270,7 +1398,7 @@ function Start-Tray {
     Set-ItemProperty $RunKey $RunValue "`"$exe`"" -Type String
     # explorer.exe lingers a few seconds after handing the start over; started
     # from the setup's folder it would keep that folder from being removed.
-    if (Test-SignedInUser) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest }
+    if ((Test-SignedInUser) -and (Test-TrayStartsAtSignIn)) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest }
 }
 
 # The user's own entries: the tray's start at sign-in, the shortcut and what
