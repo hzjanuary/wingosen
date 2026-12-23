@@ -182,7 +182,7 @@ def save():
     start()
     for page, switches in (('Gõ chữ', [('Sửa chữ gõ sai', 'FixTypos', '1 0 1'),
                                        ('Học từ chữ bạn gõ', 'LearnDiacritics', 'unset 0 unset')]),
-                           ('Nâng cao', [('Thêm dấu cho chữ gõ không dấu (Đoán dấu)', 'GuessDiacritics', 'unset 1 unset'),
+                           ('Nâng cao', [('Đoán dấu', 'GuessDiacritics', 'unset 1 unset'),
                                          ('Tự khôi phục từ gõ sai', 'AutoNonVnRestore', 'unset 0 unset'),
                                          ('Dùng Chữ của tôi', 'EnableDictionary', 'unset 1 unset'),
                                          ('Hai gạch nối ra gạch dài', 'DoubleHyphenToEmDash', 'unset 1 unset')])):
@@ -267,7 +267,7 @@ def quick():
                                         "Press 'Bung lại “ko”'; \"$a $([IO.File]::ReadAllText($F) -match '(?m)^ko\\t')\""), 'True False')
         shot('go-nhanh-chat')
         for label, name in (('Âm cuối một phím', 'ShortFinals'), ('Phụ âm đầu một phím', 'ShortOnsets'), ('Hai dấu cách ra dấu chấm', 'DoubleSpaceToPeriod'),
-                            ('Gõ tắt', 'Macros'), ('Bung chữ viết tắt khi chat', 'ChatShorthand')):
+                            ('Dùng gõ tắt', 'Macros'), ('Bung chữ viết tắt khi chat', 'ChatShorthand')):
             check(f'switch {name}', u(SET + f"$a=Val {name}; (Pat '{label}' $T).Toggle(); $b=Val {name}; Press 'Hoàn tác'; \"$($b -ne $a) $((Val {name}) -eq $a)\""), 'True True')
         many = ''.join(f"m{chr(97 + i // 26)}{chr(97 + i % 26)}:chữ thay số {i}\r\n" for i in range(500)) + 'vn:Viet Nam\r\nbad line\r\n'
         vm.gput(DIR + r'\many.txt', many.encode())

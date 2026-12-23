@@ -40,7 +40,7 @@ pub fn label(name: &str) -> &str {
         "ModernStyle" => "Cách bỏ dấu",
         "FixTypos" => "Sửa chữ gõ sai",
         "LearnDiacritics" => "Học từ chữ bạn gõ",
-        "GuessDiacritics" => "Thêm dấu cho chữ gõ không dấu",
+        "GuessDiacritics" => "Đoán dấu",
         "KeepAfter" => "Giữ chữ như đã gõ khi trả về",
         "AutoNonVnRestore" => "Tự khôi phục từ gõ sai",
         "LockWordKey" => "Phím chốt chữ",
