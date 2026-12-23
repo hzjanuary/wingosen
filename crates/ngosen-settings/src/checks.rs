@@ -6,7 +6,7 @@ use crate::machine::{AppLines, Check, ExtraKeyboards, NGO_SEN, PLAIN, same};
 use crate::registry::{self, User, machine_text, user_value};
 use crate::store::{self, Area, Registry, Value};
 use crate::switching::{self, Key, Style, TIP_SUFFIX};
-use crate::{dll, sys};
+use crate::{dll, startup, sys};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::os::windows::process::CommandExt;
@@ -164,6 +164,9 @@ fn tray() -> Check {
     } else if exited {
         let detail = "Bạn đã thoát Ngó Sen từ biểu tượng trên khay. Mở lại Ngó Sen từ menu Start để chạy tiếp.";
         Check { by_hand: true, ..Check::new(title, false, detail, "tray exited by the user") }
+    } else if !startup::read() {
+        let detail = "Bạn đã tắt Khởi động cùng Windows nên chương trình nền không tự chạy khi mở máy. Bật lại ở trang Gõ chữ, hoặc mở Ngó Sen từ menu Start khi cần.";
+        Check { by_hand: true, ..Check::new(title, false, detail, "tray not started at sign-in") }
     } else {
         let detail = "Chương trình nền chưa chạy. Đăng xuất rồi đăng nhập lại, hoặc cài lại Ngó Sen.";
         Check::new(title, false, detail, "tray not running")

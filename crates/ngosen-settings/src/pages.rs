@@ -26,6 +26,8 @@ pub struct State {
     /// None while the tray program, which does the switching, is not there.
     pub vietnamese: Option<bool>,
     pub windows10: bool,
+    /// The tray program starts at sign-in.
+    pub starts: bool,
     /// Where the keyboard is listed, None when in no language, and the key of Windows that switches.
     pub style: Option<Style>,
     pub switch_key: Key,
@@ -73,6 +75,8 @@ pub struct State {
 
 /// The switch of the keyboard in use: not a saved setting.
 pub const VIETNAMESE: Id = "vietnamese";
+/// The switch of the start at sign-in: kept by Windows, not a saved setting.
+pub const STARTUP: Id = "startup";
 /// Windows' key that switches, and where the keyboard is listed: Windows' settings, not saved ones.
 pub const SWITCH_KEY: Id = "switch-key";
 pub const SWITCH_STYLE: Id = "switch-style";
@@ -84,6 +88,7 @@ impl State {
     pub fn is_on(&self, id: &str) -> bool {
         match id {
             VIETNAMESE => self.vietnamese == Some(true),
+            STARTUP => self.starts,
             "with-learned" => self.with_learned,
             "UpdateCheck" => !self.update_off && self.value(id) == "1",
             // 1, set by hand, logs events only.
@@ -396,12 +401,17 @@ fn typing(s: &State) -> Vec<Block> {
     } else {
         "Chỉ học khi bật Sửa chữ gõ sai ở trên, hoặc Đoán dấu ở trang Nâng cao."
     };
+    let mut startup = "Biểu tượng Ngó Sen cạnh đồng hồ tự bật khi mở máy. Tắt thì vẫn gõ tiếng Việt được, nhưng không còn biểu tượng, không báo bản mới và không báo khi bộ gõ khác (UniKey, EVKey…) cùng chạy.".to_string();
+    if s.windows10 {
+        startup += "\nTrên Windows 10, tắt thì Win+Space có thể dừng ở mục không có Ngó Sen.";
+    }
     vec![
         row("Gõ tiếng Việt", on, "", Side::Toggle(VIETNAMESE)).boxed(),
         Block::Gap(16),
         row("Kiểu gõ", "", method_example(s.value("InputMethod")), Side::Choice("InputMethod")),
         row("Phím chuyển Anh/Việt", switch_key, "", Side::Choice(SWITCH_KEY)),
         row("Báo Anh / Việt trên thanh tác vụ", shown, "", Side::Choice(SWITCH_STYLE)),
+        row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)),
         row(
             "Sửa chữ gõ sai",
             "Sửa chữ gõ trượt phím. Đôi khi đổi nhầm chữ vốn đúng: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
@@ -899,11 +909,11 @@ mod tests {
     #[test]
     fn tab_goes_down_the_page_past_what_is_off() {
         let mut s = defaults();
-        assert_eq!(stops(&s, &page(&s, 0, None)), [VIETNAMESE, "InputMethod", "FixTypos", "learned", "try"]);
+        assert_eq!(stops(&s, &page(&s, 0, None)), [VIETNAMESE, "InputMethod", STARTUP, "FixTypos", "learned", "try"]);
         s.values.insert("FixTypos", "1");
         assert_eq!(
             stops(&s, &page(&s, 0, None)),
-            [VIETNAMESE, "InputMethod", "FixTypos", "learned", "LearnDiacritics", "try"]
+            [VIETNAMESE, "InputMethod", STARTUP, "FixTypos", "learned", "LearnDiacritics", "try"]
         );
         s.vietnamese = None;
         assert_eq!(stops(&s, &page(&s, 0, None))[0], "InputMethod");
@@ -987,6 +997,17 @@ mod tests {
         assert!(help(&page(&s, 2, None), "Giữ chữ như đã gõ khi trả về").starts_with("Chỉ dùng khi"));
         s.vietnamese = None;
         assert!(help(&page(&s, 0, None), "Gõ tiếng Việt").contains("chưa chạy"));
+    }
+
+    #[test]
+    fn the_start_at_sign_in_follows_windows() {
+        let mut s = defaults();
+        assert!(!s.is_on(STARTUP));
+        assert!(!help(&page(&s, 0, None), "Khởi động cùng Windows").contains("Windows 10"));
+        s.starts = true;
+        s.windows10 = true;
+        assert!(s.is_on(STARTUP));
+        assert!(help(&page(&s, 0, None), "Khởi động cùng Windows").contains("Windows 10"));
     }
 
     fn words(list: &[&str]) -> Vec<(String, String)> {

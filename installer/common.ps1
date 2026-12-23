@@ -1086,6 +1086,9 @@ $SettingsExe = 'NgoSen.Settings.exe'
 $TrayExe = 'ngosen-tray.exe'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunValue = 'NgoSen'
+# Windows' record of the Run entries the user switched, from Task Manager or
+# the settings window: an odd first byte means off.
+$ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $SettingsFiles = @($SettingsExe, $TrayExe)
 # The user's own Start menu entry. Looked up when used: an account with no
 # Start menu (SYSTEM) still runs the machine part.
@@ -1315,8 +1318,15 @@ function New-SettingsShortcut {
     }
 }
 
+function Test-TrayStartsAtSignIn {
+    $record = (Get-ItemProperty $ApprovedKey -ErrorAction SilentlyContinue).$RunValue
+    -not ($record -and ($record[0] % 2 -eq 1))
+}
+
 # Started at sign-in from the Run key, and now for the signed-in user: from
 # Explorer, so it runs with the user's rights, not this script's elevated ones.
+# Not now for a user who switched the start at sign-in off: the entry is kept
+# up to date, and Windows goes on skipping it.
 function Start-Tray {
     $exe = Join-Path $Dest $TrayExe
     # A new profile may not have the Run key yet.
@@ -1324,7 +1334,7 @@ function Start-Tray {
     Set-ItemProperty $RunKey $RunValue "`"$exe`"" -Type String
     # explorer.exe lingers a few seconds after handing the start over; started
     # from the setup's folder it would keep that folder from being removed.
-    if (Test-SignedInUser) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest }
+    if ((Test-SignedInUser) -and (Test-TrayStartsAtSignIn)) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest }
 }
 
 # The user's own entries: the tray's start at sign-in, the shortcut and what

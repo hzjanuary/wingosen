@@ -16,6 +16,7 @@ mod macros;
 mod mine;
 mod pages;
 mod savings;
+mod startup;
 mod store;
 mod switching;
 mod theme;
