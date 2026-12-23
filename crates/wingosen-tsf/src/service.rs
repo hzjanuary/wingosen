@@ -14,7 +14,7 @@ use windows::Win32::System::Variant::{VT_I4, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, ToUnicodeEx,
     VK_BACK, VK_CAPITAL, VK_PACKET,
-    VK_CONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
+    VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use windows::Win32::UI::TextServices::{
@@ -2730,8 +2730,11 @@ impl TextService_Impl {
             inner.tail.new_line();
         } else if vk == VK_TAB.0 as usize {
             inner.tail.complete();
+        } else if vk == VK_ESCAPE.0 as usize {
+            // Closes a list.
+            inner.tail.reset();
         } else if !is_toggle_or_shift(vk) {
-            // Arrows, Home, Escape: the caret may be anywhere now.
+            // Arrows, Home: the caret may be anywhere now.
             inner.tail.moved();
         }
     }

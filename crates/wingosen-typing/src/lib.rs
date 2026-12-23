@@ -1856,6 +1856,8 @@ impl ConsoleTail {
 
     /// The console typed `c` itself.
     pub fn push(&mut self, c: char) {
+        // A space takes the pick and closes the list.
+        self.completing &= c != ' ';
         self.text.push(c);
         let extra = self.text.chars().count().saturating_sub(Self::MAX_CHARS);
         if extra > 0 {
@@ -2995,6 +2997,11 @@ mod tests {
         t.new_line();
         push(&mut t, "h2o");
         assert!(!t.ends_with_word("h2o"));
+        t.complete();
+        push(&mut t, "a ");
+        t.new_line();
+        push(&mut t, "h2o");
+        assert!(t.ends_with_word("h2o"));
         // Not after a click or another window.
         t.complete();
         t.reset();
