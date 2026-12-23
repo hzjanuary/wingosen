@@ -425,7 +425,7 @@ impl Pen<'_> {
         self.y += top + self.px(4);
         let mid = self.y + h / 2;
         self.choice(from.0, from.1, "", x, w, mid);
-        self.button(push("swap"), "\u{E8AB}", "Đổi chiều", true, false, x + w + gap, mid);
+        self.button(push("swap"), "\u{E8AB}", "Đảo chiều", true, false, x + w + gap, mid);
         self.choice(to.0, to.1, "", x + w + h + 2 * gap, w, mid);
         self.y += h + self.px(16);
         self.rule(self.app.look.hair);
@@ -559,7 +559,7 @@ impl Pen<'_> {
             ("Ngó Sen", self.app.fonts.name, k.ink, 2),
             (version, self.app.fonts.help, k.soft, 8),
             ("Bộ gõ tiếng Việt cho Windows, cùng lõi gõ với Ngó Sen trên Linux.", self.app.fonts.body, k.ink, 4),
-            ("Phát triển bởi Nguyen Phi.", self.app.fonts.help, k.soft, 20),
+            ("Phát triển bởi Nguyễn Phi.", self.app.fonts.help, k.soft, 20),
         ] {
             self.y += self.say(text, font, color, self.x, self.y, self.w) + self.px(after);
         }
