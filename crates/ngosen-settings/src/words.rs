@@ -5,7 +5,7 @@ use crate::{apps, keys};
 
 pub const TITLE: &str = "Ngó Sen – Cài đặt";
 pub const PAGES: [&str; 8] =
-    ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Theo ứng dụng", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
+    ["Gõ chữ", "Gõ nhanh", "Nâng cao", "Theo từng app", "Chuyển mã", "Sao lưu", "Kiểm tra máy", "Giới thiệu"];
 /// Each page's icon in Segoe MDL2 Assets, which Windows 10 and 11 both have:
 /// keyboard, speed, sliders, list of apps, two arrows, disk, heartbeat, information.
 pub const PAGE_ICONS: [&str; 8] =
@@ -21,10 +21,15 @@ pub fn choices(id: &str) -> &'static [&'static str] {
         "LockWordKey" => &["Ctrl", "Shift", "Tắt"],
         "ModernStyle" => &["Kiểu mới: hoà, thuý", "Kiểu cũ: hòa, thúy"],
         "TrayIcon" => &["Biểu tượng màu", "Chữ một màu", "Không hiện"],
+        "SwitchNotice" => {
+            &["Góc dưới bên phải", "Góc dưới bên trái", "Góc trên bên phải", "Góc trên bên trái", "Không hiện"]
+        }
         "W2U" => &["Không: nhw → nhw", "Trừ đầu chữ: nhw → như", "Cả đầu chữ: w → ư"],
         "BracketTransform" => &["Không", "Trừ đầu chữ: ch]a → chưa", "Cả đầu chữ: [ → ơ"],
         "ConvertCase" => &["Giữ nguyên", "CHỮ HOA", "chữ thường", "Hoa đầu câu", "Hoa Mỗi Chữ"],
         "ConvertHotkey" => &["Không dùng", "Ctrl+Shift+F9", "Ctrl+Alt+F9"],
+        crate::pages::SWITCH_KEY => &["Ctrl+Shift", "Alt+Shift", "Chỉ Win+Space"],
+        crate::pages::SWITCH_STYLE => &["Theo Windows (VIE / ENG)", "Kiểu cũ (như UniKey)"],
         apps::VIETNAMESE => &["Như chung", "Luôn tắt"],
         apps::METHOD => &["Như chung", "Telex", "VNI", "Telex + VNI"],
         apps::CHARSET => &["Như chung", "Unicode", "TCVN3 (ABC)", "VNI Windows"],
@@ -40,13 +45,14 @@ pub fn label(name: &str) -> &str {
         "ModernStyle" => "Cách bỏ dấu",
         "FixTypos" => "Sửa chữ gõ sai",
         "LearnDiacritics" => "Học từ chữ bạn gõ",
-        "GuessDiacritics" => "Thêm dấu cho chữ gõ không dấu",
+        "GuessDiacritics" => "Đoán dấu",
         "KeepAfter" => "Giữ chữ như đã gõ khi trả về",
         "AutoNonVnRestore" => "Tự khôi phục từ gõ sai",
         "LockWordKey" => "Phím chốt chữ",
         "EnableDictionary" => "Chữ của tôi",
         "DoubleHyphenToEmDash" => "Hai gạch nối ra gạch dài",
         "TrayIcon" => "Biểu tượng trên thanh tác vụ",
+        "SwitchNotice" => "Báo khi đổi Anh / Việt",
         "ConvertFrom" | "ConvertTo" => "Bảng mã",
         "ConvertCase" => "Chữ hoa, chữ thường",
         "ConvertStripDiacritics" => "Bỏ dấu",
@@ -111,19 +117,17 @@ pub fn row_buttons(list: &str) -> &'static [(&'static str, &'static str, bool)] 
         "learned" => &[("word-forget", "Quên", false)],
         "mine" => &[("mine-delete", "Xoá", false)],
         "chat" => &[("chat-keep", "Để nguyên", false)],
-        "apps" => &[("app-edit", "\u{E70F}", true), ("app-delete", "\u{E74D}", true)],
         _ => &[],
     }
 }
 pub fn list_of(button: &str) -> Option<&'static str> {
-    ["macros", "learned", "mine", "chat", "apps"].into_iter().find(|l| row_buttons(l).iter().any(|b| b.0 == button))
+    ["macros", "learned", "mine", "chat"].into_iter().find(|l| row_buttons(l).iter().any(|b| b.0 == button))
 }
 pub fn list_name(list: &str) -> &'static str {
     match list {
         "macros" => "Bảng gõ tắt",
         "learned" => "Chữ mới đã học",
         "mine" => "Chữ của tôi",
-        "apps" => "Ứng dụng có cài đặt riêng",
         _ => "Chữ viết tắt khi chat",
     }
 }
@@ -136,8 +140,6 @@ pub fn button_name(id: &str, key: &str, kept: bool) -> String {
     match id {
         "macro-edit" => format!("Sửa gõ tắt {key}"),
         "macro-delete" => format!("Xoá gõ tắt {key}"),
-        "app-edit" => format!("Sửa cài đặt của {key}"),
-        "app-delete" => format!("Xoá cài đặt của {key}"),
         "word-forget" => format!("Quên “{key}”"),
         "mine-delete" => format!("Xoá “{key}”"),
         _ => format!("{} “{key}”", keep_button(kept)),

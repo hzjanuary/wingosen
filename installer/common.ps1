@@ -1,7 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $Clsid = '{FEF335C1-45C7-4881-BD3F-EFF4DE739B68}'
 $ProfileId = '{4C471A3C-972C-4DA5-AB01-CC2F39195DF6}'
-$Tip = "042A:$Clsid$ProfileId"
+$TipSuffix = ":$Clsid$ProfileId"
+$Tip = "042A$TipSuffix"
 $Dest = Join-Path $env:ProgramFiles 'NgoSen'
 # 32-bit apps (WPS Office, older tools) load only a 32-bit DLL, registered in
 # the 32-bit view of the registry by the 32-bit regsvr32.
@@ -342,7 +343,25 @@ function Repair-LoadedLayout {
     }
 }
 
+# Ngo Sen under any language: Vietnamese, or the English one the settings
+# window moved it to.
+function Test-OurTip([string]$tip) {
+    $tip.Length -eq 4 + $TipSuffix.Length -and $tip.EndsWith($TipSuffix, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# The user picked the style of UniKey in the settings window: the keyboard
+# sits under an English language, the taskbar keeps showing English, and
+# Windows' Ctrl+Shift between the keyboards of one language switches the two.
+function Test-EnglishStyle {
+    $ours = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips } | Where-Object { Test-OurTip $_ })
+    # Vietnamese counts first, as in the settings window: an entry left
+    # under English beside it switches nothing.
+    $ours.Count -gt 0 -and @($ours | Where-Object { $_ -ieq $Tip }).Count -eq 0
+}
+
 function Add-TipToUser {
+    # An install leaves that style as the user set it up.
+    if (Test-EnglishStyle) { return }
     # Set-WinUserLanguageList is what persists the list on Windows 10/11;
     # InstallLayoutOrTip only changes the running session.
     $list = Get-WinUserLanguageList
@@ -387,7 +406,7 @@ function Add-TipToUser {
         $list.Add('en-US')
         if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
         Set-ItemProperty $SettingsKey 'AddedEnglish' 1 -Type DWord
-        Write-Host 'English (US keyboard) was added to your languages, to type English with Ctrl+Shift.'
+        Write-Host 'English (US keyboard) was added to your languages, to type English with.'
     }
     Set-WinUserLanguageList $list -Force
     Repair-HiddenLayout
@@ -410,11 +429,22 @@ function Remove-TipFromUser {
     $restore = @()
     if ($vi) { $restore = @(Get-SavedInputMethods | Where-Object { Test-InputMethodPresent $_ }) }
     foreach ($lang in $list) {
-        $match = @($lang.InputMethodTips | Where-Object { $_ -ieq $Tip })
+        $match = @($lang.InputMethodTips | Where-Object { Test-OurTip $_ })
         foreach ($m in $match) { [void]$lang.InputMethodTips.Remove($m); $changed = $true }
-        # Only a language that we alone kept in the list goes with it.
-        if ($match.Count -gt 0 -and $lang.InputMethodTips.Count -eq 0 -and
-            -not ($restore.Count -gt 0 -and $lang -eq $vi)) { $emptied += $lang }
+        if ($match.Count -eq 0 -or $lang.InputMethodTips.Count -gt 0) { continue }
+        if ($match[0] -ieq $Tip) {
+            # Only a language that we alone kept in the list goes with it.
+            if (-not ($restore.Count -gt 0 -and $lang -eq $vi)) { $emptied += $lang }
+        } else {
+            # An English language is the user's own: it stays, with its
+            # own keyboard.
+            # Its own layout where Windows has one (0809), the US one
+            # otherwise (0C09).
+            $id = $match[0].Substring(0, 4)
+            $own = "0000$id"
+            if (-not (Test-InputMethodPresent "${id}:$own")) { $own = '00000409' }
+            $lang.InputMethodTips.Add("${id}:$own")
+        }
     }
     foreach ($e in $emptied) { [void]$list.Remove($e) }
     # English that install added, while it still has only the US keyboard.
@@ -434,7 +464,7 @@ function Remove-TipFromUser {
     if ($changed) { Set-WinUserLanguageList $list -Force }
     $saved = Get-ItemProperty $SavedInputMethodsKey -ErrorAction SilentlyContinue
     # Only a default that is still ours goes back; one the user picked since stays.
-    if ((Get-DefaultInputMethod) -ieq $Tip) {
+    if (Test-OurTip (Get-DefaultInputMethod)) {
         if ($saved -and $saved.PSObject.Properties['Default'] -and $saved.Default -and
             ($restore -icontains $saved.Default)) {
             Set-WinDefaultInputMethodOverride -InputTip $saved.Default
@@ -690,20 +720,44 @@ function Set-WindowsCtrlShift {
     Update-WindowsHotkeys
 }
 
+# An install from before the switch moved to Windows saved the user's keys
+# and set all three to none; nothing else leaves that record without
+# 'Written'. The settings window's own record has it too, but then with
+# SwitchKeyChosen.
+function Test-HotkeysTurnedOff {
+    if (-not (Test-Path $SavedHotkeysKey)) { return $false }
+    if ((Get-ItemProperty $SavedHotkeysKey).PSObject.Properties['Written']) { return $false }
+    -not (Get-ItemProperty $SettingsKey -Name 'SwitchKeyChosen' -ErrorAction SilentlyContinue)
+}
+
+# The keys that switch English and Ngo Sen now, for the closing message.
+function Get-SwitchKeys {
+    $name = if (Test-EnglishStyle) { 'Layout Hotkey' } else { 'Language Hotkey' }
+    switch (Get-EffectiveHotkey $name) {
+        '1' { 'Win+Space (or Alt+Shift)' }
+        '2' { 'Win+Space (or Ctrl+Shift)' }
+        default { 'Win+Space' }
+    }
+}
+
 function Restore-WindowsCtrlShift {
     if (-not (Test-Path $SavedHotkeysKey)) { return }
     $saved = Get-ItemProperty $SavedHotkeysKey
     $current = [bool]$saved.PSObject.Properties['Written']
+    # Keys picked in the settings window were picked for Ngo Sen: they go
+    # back to what was there before, whatever they are now.
+    $chosen = Get-ItemProperty $SettingsKey -Name 'SwitchKeyChosen' -ErrorAction SilentlyContinue
     foreach ($p in $saved.PSObject.Properties) {
         if ($p.Name -like 'PS*' -or $p.Name -eq 'Written') { continue }
         # A value the user changed since the install stays as they set it.
         # Installs before the switch moved to Windows set every toggle to 3.
         $ours = if ($current) { Get-OurHotkey $p.Name } else { '3' }
-        if ((Get-HotkeyValue $p.Name) -ne $ours) { continue }
+        if (-not $chosen -and (Get-HotkeyValue $p.Name) -ne $ours) { continue }
         if ($p.Value -eq '') { Remove-ItemProperty $ToggleKey $p.Name -ErrorAction SilentlyContinue }
         else { Set-ItemProperty $ToggleKey $p.Name $p.Value -Type String }
     }
     Remove-Item $SavedHotkeysKey -Recurse -Force
+    Remove-ItemProperty $SettingsKey 'SwitchKeyChosen' -ErrorAction SilentlyContinue
     Update-WindowsHotkeys
 }
 

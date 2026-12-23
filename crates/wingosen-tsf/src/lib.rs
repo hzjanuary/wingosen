@@ -33,9 +33,8 @@ use windows_core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, Result, implem
 
 /// COM class id of the text service.
 pub const CLSID_WINGOSEN: GUID = GUID::from_u128(0xfef335c1_45c7_4881_bd3f_eff4de739b68);
-/// TSF language profile id (Vietnamese).
+/// TSF language profile id.
 pub const PROFILE_WINGOSEN: GUID = GUID::from_u128(0x4c471a3c_972c_4da5_ab01_cc2f39195df6);
-pub const LANGID_VIETNAMESE: u16 = 0x042A;
 
 static MODULE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
