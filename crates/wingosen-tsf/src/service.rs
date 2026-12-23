@@ -1622,10 +1622,16 @@ impl TextService_Impl {
         let ctx2 = ctx.clone();
         let to = edit.written();
         let end = edit.end;
-        self.edit(ctx, true, move |ec| {
-            if this.inner.borrow().composition.is_some() {
+        // The composition ends in an edit of its own: VS Code composes over the
+        // text it had before one that ends in the same edit.
+        if self.inner.borrow().composition.is_some() {
+            let this = this.clone();
+            self.edit(ctx, true, move |ec| {
                 this.finish_composition(ec);
-            }
+                Ok(())
+            });
+        }
+        self.edit(ctx, true, move |ec| {
             if symbol_at_caret(&ctx2, ec, &edit.run)?.is_none() {
                 config::detail("symbol macro: the key is not before the caret at a word start");
                 return Ok(());
