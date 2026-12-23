@@ -1444,11 +1444,11 @@ impl TextService_Impl {
         let composed = !is_imm_emulated(ctx) && self.uses_composition(ctx);
         // In place, a composition is not open; a composition route ends the
         // one holding the run's last letters (`h` of `g.h`). Word may copy
-        // while its text is rewritten: not where the clipboard was found too
-        // big to keep. A web terminal reads keys, which stay as typed.
+        // while its text is rewritten, and only the composition route keeps
+        // the clipboard: not in place, nor with one found too big to keep. A web terminal reads keys, which stay as typed.
         if (!composed && self.inner.borrow().composition.is_some())
             || (composed && self.web_terminal_here())
-            || (self.rewrites_committed(ctx) && !crate::convert_key::clipboard_keepable())
+            || (self.rewrites_committed(ctx) && !(composed && crate::convert_key::clipboard_keepable()))
             || config::excel()
         {
             return None;
@@ -1614,20 +1614,28 @@ impl TextService_Impl {
     /// `symbol_write` on a composition route: the open composition ends as
     /// shown, then the key is composed over and its text committed. False
     /// leaves the Space to the app.
-    fn symbol_compose(&self, ctx: &ITfContext) -> bool {
-        let Some(edit) = self.inner.borrow_mut().symbol_edit.take() else { return false };
-        if edit.ctx != ctx_id(ctx) {
+    ///
+    /// `kept` is the clipboard kept around it where `rewrites_committed`.
+    fn symbol_compose(&self, ctx: &ITfContext, kept: Option<crate::convert_key::Kept>) -> bool {
+        let edit = self.inner.borrow_mut().symbol_edit.take().filter(|e| e.ctx == ctx_id(ctx));
+        let Some(edit) = edit else {
+            if kept.is_some() {
+                crate::convert_key::drop_kept();
+            }
             return false;
-        }
+        };
         let this = self.to_object();
         let done = Rc::new(Cell::new(false));
         let done2 = done.clone();
+        // Whether the app may have copied, even if the text is as it was.
+        let wrote = Rc::new(Cell::new(false));
+        let wrote2 = wrote.clone();
         let ctx2 = ctx.clone();
         let to = edit.written();
         let end = edit.end;
         // Word keeps the style of the letters only in an edit of the text
         // itself, the clipboard kept around it (as in `take_back_in_composition`).
-        let styled = self.rewrites_committed(ctx);
+        let styled = kept.is_some();
         // The composition ends in an edit of its own: VS Code composes over the
         // text it had before one that ends in the same edit. Word refuses a
         // second edit for one key.
@@ -1638,18 +1646,6 @@ impl TextService_Impl {
                 Ok(())
             });
         }
-        let kept = if styled {
-            crate::convert_key::settle_kept();
-            match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
-                Some(Ok(kept)) => Some(kept),
-                _ => {
-                    config::log("symbol macro: clipboard cannot be kept, left to the app");
-                    return false;
-                }
-            }
-        } else {
-            None
-        };
         self.edit(ctx, true, move |ec| {
             if this.inner.borrow().composition.is_some() {
                 this.finish_composition(ec);
@@ -1664,6 +1660,7 @@ impl TextService_Impl {
             } else {
                 rewrite_before_caret(&ctx2, ec, &sink, &edit.key, &to)
             };
+            wrote2.set(matches!(written, Ok(Some(_))));
             match written {
                 Ok(Some(true)) => done2.set(true),
                 Ok(Some(false)) => {
@@ -1682,7 +1679,7 @@ impl TextService_Impl {
             Ok(())
         });
         if let Some(kept) = kept {
-            if done.get() { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
+            if wrote.get() { crate::convert_key::after_typing_edit(kept) } else { crate::convert_key::drop_kept() }
         }
         if done.get() {
             self.symbol_written(end);
@@ -5880,6 +5877,24 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     (false, plan)
                 }
             };
+            let mut symbol_kept = None;
+            let plan = if plan == Plan::ComposedSymbol && self.rewrites_committed(ctx) {
+                crate::convert_key::settle_kept();
+                match (!crate::convert_key::running()).then(crate::convert_key::keep_clipboard_typing) {
+                    Some(Ok(kept)) => {
+                        symbol_kept = Some(kept);
+                        plan
+                    }
+                    // The key then ends the word as it would with no macro.
+                    _ => {
+                        config::log("symbol macro: clipboard cannot be kept, key as usual");
+                        self.inner.borrow_mut().symbol_edit = None;
+                        self.keep_behind(wparam.0, self.plan_key(ctx, wparam.0))
+                    }
+                }
+            } else {
+                plan
+            };
             let eaten = match plan {
                 Plan::Pass => {
                     if !tested && self.console_on() {
@@ -5960,7 +5975,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     // The window the key was typed in: the edit may move focus.
                     let target = imm::focus();
                     let goes_on = self.symbol_key_goes_on();
-                    let done = if plan == Plan::Symbol { self.symbol_write(ctx) } else { self.symbol_compose(ctx) };
+                    let done = if plan == Plan::Symbol { self.symbol_write(ctx) } else { self.symbol_compose(ctx, symbol_kept.take()) };
                     if goes_on {
                         is_imm_emulated(ctx)
                             && self.replaced_key(ctx, wparam.0).is_none()
