@@ -35,7 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     RemovePropW, SetForegroundWindow, SetPropW, SetTimer, GetShellWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
     TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY,
-    WM_DESTROY, WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP,
+    WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_NULL, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP,
     ChangeWindowMessageFilterEx, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows_core::{HSTRING, PCWSTR, w};
@@ -136,6 +136,8 @@ const WATCH_LOCK_TRIES: u32 = 24;
 /// How long after an unlock a switch to English is taken for Windows' own,
 /// which came 42 to 850 ms after it (Windows 11 VM, 2026-12-18).
 const UNLOCK_MS: u32 = 3000;
+/// How many times that long the first window after a sign-in is waited for.
+const SIGN_IN_LOOKS: u32 = 30;
 /// Explorer writes the icon's entry shortly after it is added: looked for
 /// every two seconds, at most a minute.
 const PLACE_EVERY_MS: u32 = 2000;
@@ -147,6 +149,11 @@ const PLACED: PCWSTR = w!("TrayIconPlaced");
 const PLACED_BUT_EXITED: u32 = 2;
 /// 1 for that same time. Must match ngosen-settings/src/checks.rs.
 const EXITED: PCWSTR = w!("TrayExited");
+/// The argument in the Run entry, which only a sign-in passes. Must match
+/// installer/common.ps1 and ngosen-settings/src/startup.rs.
+const SIGN_IN: &str = "--sign-in";
+/// 1 when Ngo Sen was on as the last session ended, until the next start.
+const LEFT_ON: PCWSTR = w!("TrayLeftOn");
 /// After an "off" report: a thread that ended by then was closing, not
 /// switching, and its report no longer counts for the app.
 const RECHECK_MS: u32 = 500;
@@ -262,6 +269,10 @@ struct App {
     /// window to tell, as another may ask meanwhile.
     asked: Option<(HWND, bool, HWND)>,
     unlocked_at: Instant,
+    /// Looks left for the first window after a sign-in (TIMER_UNLOCK).
+    sign_in_looks: u32,
+    /// Whether Ngo Sen was on when Windows asked to end the session.
+    ending: Option<bool>,
     /// This program's last switch, until the app reports it, and the layout it went to off Ngo Sen.
     given: Option<(Instant, Option<u32>)>,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
@@ -398,6 +409,8 @@ pub fn main() {
             asked: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
+            sign_in_looks: 0,
+            ending: None,
             given: None,
             watch_tries: 0,
             hotkey: None,
@@ -446,6 +459,7 @@ pub fn main() {
         app.add_icon();
         app.watch_lock();
         app.follow_hotkey();
+        app.signed_in();
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
     });
@@ -553,6 +567,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             });
             LRESULT(0)
         }
+        WM_QUERYENDSESSION => {
+            // Apps close after this, and what they leave says nothing.
+            with(|app| app.ending = Some(app.users_state()));
+            LRESULT(1)
+        }
+        WM_ENDSESSION => {
+            with(|app| app.session_ends(wparam.0 != 0));
+            LRESULT(0)
+        }
         MSG_SAVE_LOG => {
             save_log_soon();
             LRESULT(0)
@@ -652,6 +675,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         let _ = KillTimer(Some(hwnd), TIMER_UNLOCK);
                     }
                     with(|app| {
+                        if app.sign_in_looks > 0 && app.lock.owed() && app.field().0 == 0 {
+                            app.sign_in_looks -= 1;
+                            app.unlocked_at = Instant::now();
+                            unsafe { SetTimer(Some(hwnd), TIMER_UNLOCK, UNLOCK_MS, None) };
+                            return;
+                        }
                         app.show(false);
                         // Off by the reports: Windows may have gone to its own
                         // Vietnamese keyboard, which the layout does not tell.
@@ -1018,7 +1047,9 @@ impl App {
         if self.removed {
             return;
         }
-        if hkl != 0 && self.lock.give_back(on, hkl, self.home) {
+        // Not before a window is there: switched while Windows still brings the
+        // desktop up, the session went back to English (Windows 11, 2026-12-24).
+        if tid != 0 && hkl != 0 && self.lock.give_back(on, hkl, self.home) {
             // Windows moved, not the user on the way out (see `fix_up`).
             self.on_before_plain = false;
             let done = profiles::activate_ngosen(self.home);
@@ -1266,14 +1297,23 @@ impl App {
         }
     }
 
-    fn locked(&mut self) {
+    /// Whether the user has Ngo Sen on, before Windows takes the screen or
+    /// the session away.
+    fn users_state(&mut self) -> bool {
         // Read again: a switch to English is not always reported. Not once the
         // app has closed, which would read the lock screen's keyboard.
         if unsafe { IsWindow(Some(self.last_app)) }.as_bool() || self.shell_switched().is_some() {
             self.show(false);
         }
         // A double-click still waiting: the keyboard before it is the user's.
-        let on = self.back.take().and_then(|(before, _)| before).map_or(self.on, |b| b.on);
+        let on = self.back.and_then(|(before, _)| before).map_or(self.on, |b| b.on);
+        self.lock.left_on(on)
+    }
+
+    fn locked(&mut self) {
+        let on = self.users_state();
+        self.back = None;
+        self.sign_in_looks = 0;
         self.lock.lock(on);
         self.switches.forget();
         notice::hide();
@@ -1295,6 +1335,34 @@ impl App {
         self.foreground(unsafe { GetForegroundWindow() });
         // Also with nothing owed: the app in front may have changed unseen.
         unsafe { SetTimer(Some(self.hwnd), TIMER_UNLOCK, UNLOCK_MS, None) };
+    }
+
+    /// Windows starts each session on the first keyboard of the list: back to
+    /// Ngo Sen when the last one ended on it.
+    fn signed_in(&mut self) {
+        let left = sys::dword(LEFT_ON);
+        if left == Some(1) {
+            // Once: also for a start by hand, which is no sign-in.
+            sys::set_dword(LEFT_ON, 0);
+        }
+        let started = std::env::args().nth(1).as_deref() == Some(SIGN_IN);
+        let back = !self.removed && state::back_after_sign_in(left, started);
+        sys::log(&format!("tray: Ngo Sen on when the last session ended {left:?}, started at sign-in {started}, back to it {back}"));
+        if back {
+            self.lock.signed_in();
+            self.sign_in_looks = SIGN_IN_LOOKS;
+            self.unlocked_at = Instant::now();
+            unsafe { SetTimer(Some(self.hwnd), TIMER_UNLOCK, UNLOCK_MS, None) };
+        }
+    }
+
+    fn session_ends(&mut self, ends: bool) {
+        // An app may have refused, or this is the only message sent.
+        let on = self.ending.take().unwrap_or_else(|| self.users_state());
+        if ends {
+            sys::set_dword(LEFT_ON, (on && !self.removed) as u32);
+            sys::log(&format!("tray: session ends, Ngo Sen on {on}"));
+        }
     }
 
     /// The extra "Vietnamese - US keyboard" entry, still in use

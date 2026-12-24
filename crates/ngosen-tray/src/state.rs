@@ -188,6 +188,19 @@ impl Lock {
         self.owed
     }
 
+    /// Right after sign-in, where Windows starts on the first keyboard of the
+    /// list: Ngo Sen is owed as after an unlock.
+    pub fn signed_in(&mut self) {
+        self.owed = true;
+        self.early = false;
+    }
+
+    /// What the user had last, `on` being the state now: a locked screen has
+    /// a keyboard of its own.
+    pub fn left_on(&self, on: bool) -> bool {
+        if self.locked { self.was_on } else { on }
+    }
+
     /// Told the field's state after the unlock: whether to switch Ngo Sen on.
     /// Once it was reported off, so that a switch the user makes next stands.
     /// Another thread's last "on" may be out of date, or the field's layout
@@ -230,6 +243,12 @@ impl Lock {
     pub fn settled(&mut self) -> bool {
         std::mem::take(&mut self.owed)
     }
+}
+
+/// Whether to go back to Ngo Sen at start: it was on when the last session
+/// ended, and Windows started this program at the sign-in that followed.
+pub fn back_after_sign_in(left_on: Option<u32>, at_sign_in: bool) -> bool {
+    left_on == Some(1) && at_sign_in
 }
 
 /// What a selection of the icon is.
@@ -606,6 +625,31 @@ mod tests {
         assert!(!on_plain_vietnamese(Some(false), 0x0409_0409));
         // So is Windows' own Vietnamese keyboard, picked on purpose.
         assert!(!on_plain_vietnamese(Some(false), 0x042A_042A));
+    }
+
+    #[test]
+    fn a_sign_in_goes_back_to_ngo_sen_when_it_was_on() {
+        assert!(back_after_sign_in(Some(1), true));
+        assert!(!back_after_sign_in(Some(0), true));
+        assert!(!back_after_sign_in(None, true));
+        // Started by hand, or by the installer or the settings window.
+        assert!(!back_after_sign_in(Some(1), false));
+
+        let mut l = Lock::default();
+        l.signed_in();
+        assert!(l.give_back(false, 0x0409_0409, LANG_VI));
+        // Once: what the user picks next stands.
+        assert!(!l.give_back(false, 0x0409_0409, LANG_VI));
+    }
+
+    #[test]
+    fn a_session_ended_from_the_lock_screen_keeps_the_users_state() {
+        let mut l = Lock::default();
+        assert!(l.left_on(true) && !l.left_on(false));
+        l.lock(true);
+        assert!(l.left_on(false));
+        l.unlock();
+        assert!(!l.left_on(false));
     }
 
     #[test]

@@ -1395,7 +1395,8 @@ function Start-Tray {
     $exe = Join-Path $Dest $TrayExe
     # A new profile may not have the Run key yet.
     if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
-    Set-ItemProperty $RunKey $RunValue "`"$exe`"" -Type String
+    # The argument lets the tray go back to Vietnamese when the last session ended in it.
+    Set-ItemProperty $RunKey $RunValue "`"$exe`" --sign-in" -Type String
     # explorer.exe lingers a few seconds after handing the start over; started
     # from the setup's folder it would keep that folder from being removed.
     if ((Test-SignedInUser) -and (Test-TrayStartsAtSignIn)) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest }
@@ -1405,7 +1406,7 @@ function Start-Tray {
 # the update check remembers. Settings, UpdateCheck among them, stay.
 function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
-    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold') {
+    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'TrayLeftOn') {
         Remove-ItemProperty 'HKCU:\Software\NgoSen' $name -ErrorAction SilentlyContinue
     }
     $shortcut = Get-ShortcutPath
