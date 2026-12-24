@@ -510,12 +510,12 @@ def keyboard():
     front()
     # The window opens on the page's own item.
     seen = [u('Foc')]
-    for _ in range(10):
+    for _ in range(9):
         keys('TAB')
         seen.append(u('Foc'))
     check('tab order', ' > '.join(seen), ' > '.join([
         'Gõ chữ [TabItem]', 'Gõ tiếng Việt [Button]', 'Kiểu gõ [ComboBox]', 'Phím chuyển Anh/Việt [ComboBox]',
-        'Báo Anh / Việt trên thanh tác vụ [ComboBox]', 'Khởi động cùng Windows [Button]',
+        'Khởi động cùng Windows [Button]',
         'Sửa chữ gõ sai [Button]',
         'Xem chữ đã học [Button]', 'Học từ chữ bạn gõ [Button]', 'Gõ thử [Edit]', 'Gõ chữ [TabItem]']))
     shot('focus')
@@ -527,8 +527,8 @@ def keyboard():
     check('enter picks', u("\"$(Val InputMethod) $(Foc)\""), 'VNI Kiểu gõ [ComboBox]')
     keys('CTRL+z')
     check('ctrl+z puts it back', u('Val InputMethod'), 'unset')
-    # Past the two boxes that change Windows' keys and language list, and the start switch.
-    keys('TAB', 'TAB', 'TAB', 'TAB', ' ')
+    # Past the box that changes Windows' keys, and the start switch.
+    keys('TAB', 'TAB', 'TAB', ' ')
     check('space turns a switch', u('Val FixTypos'), '0')
     keys('TAB', '\n')
     check('enter opens the list', u('Foc'), 'Quay lại [Button]')
