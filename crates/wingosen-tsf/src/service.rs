@@ -1726,7 +1726,10 @@ impl TextService_Impl {
             && is_imm_emulated(ctx)
             && self.inner.borrow().symbols.only_key_after_symbols()
             && wingosen_typing::symbol_key_starts(&c.to_string())
-            && imm::focus().is_some_and(imm::is_excel_cell);
+            && imm::focus().filter(|h| imm::is_excel_cell(*h)).is_some_and(|h| {
+                // A formula's letters go the usual way.
+                !imm::feed_text(h).is_some_and(|(cell, _)| wingosen_typing::formula(&cell, c))
+            });
         // Where nothing shows yet that the cell needs a composition.
         if begins && !self.uses_composition(ctx) {
             self.refuse_in_place(ctx);

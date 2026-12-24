@@ -32,14 +32,14 @@ impl HeldKey {
         builds_words(&mut self.word, c)
             || !self.starts_path(c)
                 && self.keys.as_ref().is_some_and(|k| {
-                k.chars().count() < 2 * MAX_WORD_CHARS && candidates(&format!("{k}{c}")).any(symbol_key_starts)
-            })
+                    k.chars().count() < 2 * MAX_WORD_CHARS && candidates(&format!("{k}{c}")).any(symbol_key_starts)
+                })
     }
 
     /// Whether `c` is a `/` that starts a word kept as typed (`/temp`), as
     /// `SymbolRun` tells it.
     fn starts_path(&self, c: char) -> bool {
-        c == '/' && raw_after_slash_on() && !self.shown().chars().any(char::is_alphanumeric)
+        c == '/' && raw_after_slash_on() && self.keys.as_ref().is_some_and(|k| !k.chars().any(char::is_alphanumeric))
     }
 
     pub fn push(&mut self, c: char) {
