@@ -4,7 +4,7 @@
 
 use crate::macros::{symbol_key_starts, symbol_text};
 use crate::symbol_run::{builds_words, candidates};
-use crate::{MAX_WORD_CHARS, Word, joins_word, trailing_word};
+use crate::{MAX_WORD_CHARS, Word, joins_word, raw_after_slash_on, trailing_word};
 
 /// The keys typed and what they show: words between digits and symbols, as a
 /// composition on its own shows them (`aa1` as `â1`).
@@ -30,9 +30,16 @@ impl HeldKey {
     /// which the keys may still make a macro key.
     pub fn takes(&mut self, c: char) -> bool {
         builds_words(&mut self.word, c)
-            || self.keys.as_ref().is_some_and(|k| {
+            || !self.starts_path(c)
+                && self.keys.as_ref().is_some_and(|k| {
                 k.chars().count() < 2 * MAX_WORD_CHARS && candidates(&format!("{k}{c}")).any(symbol_key_starts)
             })
+    }
+
+    /// Whether `c` is a `/` that starts a word kept as typed (`/temp`), as
+    /// `SymbolRun` tells it.
+    fn starts_path(&self, c: char) -> bool {
+        c == '/' && raw_after_slash_on() && !self.shown().chars().any(char::is_alphanumeric)
     }
 
     pub fn push(&mut self, c: char) {
@@ -95,13 +102,22 @@ impl HeldKey {
     /// its macro expanded (`vn.` where `vn.co` is a key too). `joined`: the
     /// first word goes on from text before the composition.
     pub fn ended(&mut self, end: Option<char>, joined: bool) -> String {
-        let finish = |word: &mut Word, end: Option<char>| match end {
+        self.replayed(joined, |word| match end {
             Some(c) => word.end_word(c),
             None => word.end_line(),
-        };
+        })
+    }
+
+    /// What is written when another key (Tab, an arrow) ends the keys: the
+    /// last word stays as shown.
+    pub fn left(&mut self, joined: bool) -> String {
+        self.replayed(joined, |word| word.shown().to_owned())
+    }
+
+    fn replayed(&mut self, joined: bool, finish: impl FnOnce(&mut Word) -> String) -> String {
         let Some(keys) = &self.keys else {
             self.word.set_joined(true);
-            return format!("{}{}", self.lead, finish(&mut self.word, end));
+            return format!("{}{}", self.lead, finish(&mut self.word));
         };
         let (mut out, mut word) = (String::new(), Word::new());
         let joins = |out: &str| out.chars().next_back().map_or(joined, joins_word);
@@ -116,7 +132,7 @@ impl HeldKey {
             }
         }
         word.set_joined(joins(&out));
-        out + &finish(&mut word, end)
+        out + &finish(&mut word)
     }
 }
 

@@ -75,6 +75,8 @@ enum Held {
     End(char),
     /// Enter ends it and goes on to the app.
     Line,
+    /// Another key ends it as shown and goes on to the app.
+    Leave,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1685,7 +1687,7 @@ impl TextService_Impl {
                 RunKey::Break | RunKey::Other => {
                     let mut inner = self.inner.borrow_mut();
                     inner.held_carry = None;
-                    return inner.held.is_some().then_some(Plan::EndComposition);
+                    return inner.held.is_some().then_some(Plan::Hold(Held::Leave));
                 }
             };
             return Some(Plan::Hold(held));
@@ -1713,11 +1715,17 @@ impl TextService_Impl {
     /// Whether the letter begins a word in an Excel cell that may become a
     /// macro key with digits or symbols: composed then, even where the cell
     /// could take the letter itself.
-    fn may_begin_held(&self, c: char) -> bool {
-        config::excel()
+    fn may_begin_held(&self, ctx: &ITfContext, c: char) -> bool {
+        let begins = config::excel()
+            && is_imm_emulated(ctx)
             && self.inner.borrow().symbols.only_key_after_symbols()
             && wingosen_typing::symbol_key_starts(&c.to_string())
-            && imm::focus().is_some_and(imm::is_excel_cell)
+            && imm::focus().is_some_and(imm::is_excel_cell);
+        // Where nothing shows yet that the cell needs a composition.
+        if begins && !self.uses_composition(ctx) {
+            self.refuse_in_place(ctx);
+        }
+        begins
     }
 
     /// The letters typed so far of a word that a digit or symbol may make a
@@ -1754,9 +1762,9 @@ impl TextService_Impl {
             Held::End(c) => Some(c),
             _ => None,
         };
-        let ends = matches!(key, Held::End(_) | Held::Line);
+        let ends = matches!(key, Held::End(_) | Held::Line | Held::Leave);
         let before = if ends { imm::focus().and_then(imm::feed_text).and_then(|(_, before)| before) } else { None };
-        let expanded = ends
+        let expanded = (ends && key != Held::Leave)
             .then(|| held.text(end))
             .flatten()
             .filter(|_| before.as_deref().is_some_and(wingosen_typing::key_may_follow));
@@ -1771,9 +1779,9 @@ impl TextService_Impl {
                 held.back();
                 held.shown()
             }
-            (Held::End(_) | Held::Line, _) => {
+            (Held::End(_) | Held::Line | Held::Leave, _) => {
                 let joined = before.is_none_or(|b| b.chars().next_back().is_some_and(wingosen_typing::joins_word));
-                held.ended(end, joined)
+                if key == Held::Leave { held.left(joined) } else { held.ended(end, joined) }
             }
         };
         let this = self.to_object();
@@ -1802,9 +1810,11 @@ impl TextService_Impl {
                     comp
                 }
             };
-            set_composition_text(&ctx2, ec, &comp, &text)?;
+            let range = write_composition_text(&ctx2, ec, &comp, &text)?;
+            // Written: a caret that fails to move does not undo that.
             done2.set(true);
-            if text.is_empty() || matches!(key, Held::End(_) | Held::Line) {
+            let _ = unsafe { range.Collapse(ec, TF_ANCHOR_END) }.and_then(|()| edit::set_caret(&ctx2, ec, &range));
+            if text.is_empty() || ends {
                 this.finish_composition(ec);
                 this.inner.borrow_mut().after_commit = true;
                 return Ok(());
@@ -2351,7 +2361,7 @@ impl TextService_Impl {
         }
         if let Some(ch) = letter
             && self.wants_window(ctx)
-            && !(!composing && self.may_begin_held(ch))
+            && !(!composing && self.may_begin_held(ctx, ch))
             && let Some(plan) = self.plan_imm(ctx, ch)
         {
             return plan;
@@ -6390,7 +6400,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     // Enter goes on to the app, behind the text. A key not
                     // written is sent again, as an IMM32 app drops one claimed
                     // and handed back.
-                    (done && key != Held::Line)
+                    (done && !matches!(key, Held::Line | Held::Leave))
                         || (self.replaced_key(ctx, wparam.0).is_none() && target.is_some_and(|h| repost::key(h, wparam, lparam)))
                 }
                 Plan::Back => self.composition_backspace(ctx),

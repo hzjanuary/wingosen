@@ -3,7 +3,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use wingosen_typing::{HeldKey, set_macros};
+use wingosen_typing::{HeldKey, set_macros, set_raw_after_slash};
 
 static TABLE: Mutex<()> = Mutex::new(());
 
@@ -88,7 +88,18 @@ fn a_macro_of_letters_still_expands() {
     held.push('.');
     assert_eq!(held.shown(), "vn.");
     assert_eq!(held.ended(Some(' '), false), "Việt Nam. ");
+    assert_eq!(held.left(false), "Việt Nam.");
     // Not behind other letters.
     assert_eq!(held.ended(Some(' '), true), "vn. ");
     assert_eq!(HeldKey::from_keys("vn.co").text(Some(' ')).as_deref(), Some("https://vn.example/"));
+}
+
+#[test]
+fn a_path_is_not_kept() {
+    let _one = table(&["(/temp)\tx", "a/b\ty"]);
+    set_raw_after_slash(true);
+    assert!(!HeldKey::from_keys("(").takes('/'));
+    assert!(HeldKey::from_keys("a").takes('/'));
+    set_raw_after_slash(false);
+    assert!(HeldKey::from_keys("(").takes('/'));
 }
