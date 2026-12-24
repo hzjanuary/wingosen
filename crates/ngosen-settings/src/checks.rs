@@ -250,7 +250,7 @@ fn typing_apps() -> Vec<&'static str> {
 /// a keyboard no longer in the list.
 fn run_script(script: &str) -> Option<i32> {
     let exe = sys::windows_folder().join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script];
+    let args = ["-NoProfile", "-NonInteractive", "-Command", script];
     std::process::Command::new(exe).args(args).creation_flags(CREATE_NO_WINDOW).status().ok()?.code()
 }
 
