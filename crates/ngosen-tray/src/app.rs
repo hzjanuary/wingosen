@@ -1046,7 +1046,10 @@ impl App {
         if self.removed {
             return;
         }
-        self.sign_in.seen(tid != 0, on && (self.home != state::LANG_VI || (hkl & 0xFFFF) as u16 == state::LANG_VI));
+        let settled = on && (self.home != state::LANG_VI || (hkl & 0xFFFF) as u16 == state::LANG_VI);
+        if self.sign_in.seen(tid != 0, settled) {
+            self.lock.settled();
+        }
         // Not before a window is there: switched while Windows still brings the
         // desktop up, the session went back to English (Windows 11, 2026-12-24).
         if tid != 0 && hkl != 0 && self.lock.give_back(on, hkl, self.home) {

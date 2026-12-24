@@ -263,11 +263,14 @@ impl SignIn {
         Self { looks: Self::LOOKS, again: Self::AGAIN }
     }
 
-    /// Ngo Sen seen on in a window ends it: switches from here on are the user's.
-    pub fn seen(&mut self, window: bool, on: bool) {
-        if window && on {
+    /// Ngo Sen seen on in a window ends it, once: switches from here on are the
+    /// user's, and nothing is owed any more.
+    pub fn seen(&mut self, window: bool, on: bool) -> bool {
+        let ends = window && on && self.looks > 0;
+        if ends {
             *self = Self::default();
         }
+        ends
     }
 
     /// At each look: whether Ngo Sen is still owed.
@@ -669,12 +672,12 @@ mod tests {
         let mut s = SignIn::start();
         // No window yet: waiting costs no try, and "on" there proves nothing.
         for _ in 0..5 {
-            s.seen(false, true);
+            assert!(!s.seen(false, true));
             assert!(s.look(false));
         }
         // Windows put English back: switched on again, a few times only.
         for _ in 0..3 {
-            s.seen(true, false);
+            assert!(!s.seen(true, false));
             assert!(s.look(true));
         }
         assert!(!s.look(true));
@@ -682,8 +685,10 @@ mod tests {
 
         // Once seen, a switch to English is the user's.
         let mut s = SignIn::start();
-        s.seen(true, true);
+        assert!(s.seen(true, true));
         assert!(!s.look(true));
+        // Later sights say nothing: an unlock may owe Ngo Sen by then.
+        assert!(!s.seen(true, true));
 
         // A desktop left alone is not waited for forever.
         let mut s = SignIn::start();
