@@ -77,7 +77,10 @@ function Write-SetupFacts([string]$what) {
     try {
         $os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
         $uac = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue
-        Write-LogLine ("# $what; $($os.ProductName) $($os.DisplayVersion) build $($os.CurrentBuildNumber).$($os.UBR); " +
+        # Windows 11 still calls itself Windows 10 here.
+        $name = "$($os.ProductName)"
+        if ([int]$os.CurrentBuildNumber -ge 22000) { $name = $name -replace '^Windows 10', 'Windows 11' }
+        Write-LogLine ("# $what; $name $($os.DisplayVersion) build $($os.CurrentBuildNumber).$($os.UBR); " +
             "PowerShell $($PSVersionTable.PSVersion); elevated $(Test-Elevated); " +
             "UAC $($uac.EnableLUA)/$($uac.ConsentPromptBehaviorAdmin)/$($uac.PromptOnSecureDesktop)")
     } catch {
