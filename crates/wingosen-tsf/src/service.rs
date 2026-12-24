@@ -1722,6 +1722,7 @@ impl TextService_Impl {
     /// could take the letter itself.
     fn may_begin_held(&self, ctx: &ITfContext, c: char) -> bool {
         let begins = config::excel()
+            && self.inner.borrow().mode != EditMode::InPlace
             && is_imm_emulated(ctx)
             && self.inner.borrow().symbols.only_key_after_symbols()
             && wingosen_typing::symbol_key_starts(&c.to_string())
@@ -1737,7 +1738,11 @@ impl TextService_Impl {
     /// macro key: composed now, or just moved by Excel into its editor, or
     /// none where a word would start.
     fn held_begun(&self) -> Option<String> {
-        let inner = self.inner.borrow();
+        let mut inner = self.inner.borrow_mut();
+        // A click may have picked another cell, or moved the caret.
+        if inner.composition.is_none() && inner.carry.is_some() && clickwatch::take() {
+            inner.carry = None;
+        }
         if inner.composition.is_some() {
             return inner.comp_keys.clone().filter(|k| !k.is_empty() && inner.prefix.is_empty());
         }
@@ -1840,6 +1845,11 @@ impl TextService_Impl {
             Ok(())
         });
         let done = done.get();
+        if !done {
+            // Refused, the text shown stays: a word begun later must not be
+            // written over it.
+            self.end_any_composition(Some(ctx));
+        }
         config::detail(&format!("symbol macro: kept in the composition, {}", if replaced { "replaced" } else { "as typed" }));
         {
             let mut inner = self.inner.borrow_mut();
