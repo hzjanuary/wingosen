@@ -62,6 +62,29 @@ def key(*names, hold=15):
     dom.sendKey(libvirt.VIR_KEYCODE_SET_LINUX, hold, [K[n] for n in names], len(names), 0)
 
 
+def _key_event(name, down):
+    event = {'type': 'key', 'data': {'down': down, 'key': {'type': 'number', 'data': K[name]}}}
+    libvirt_qemu.qemuMonitorCommand(dom, json.dumps({'execute': 'input-send-event', 'arguments': {'events': [event]}}), 0)
+
+
+def held(*names, lead=0.06, hold=0.08, trail=0.04):
+    """Press keys one after another and let go in reverse, as a hand does.
+
+    Use this for chords made only of modifiers (Ctrl+Shift, Alt+Shift), which
+    Windows acts on at the release: sent with `key` as one 15 ms chord, Windows
+    11 switched twice or not at all in about one press of eight, and none of
+    48 pressed this way (2026-12-24).
+    """
+    for n in names[:-1]:
+        _key_event(n, True)
+        time.sleep(lead)
+    _key_event(names[-1], True)
+    time.sleep(hold)
+    for n in reversed(names):
+        _key_event(n, False)
+        time.sleep(trail)
+
+
 # Characters typed with Shift on a US layout, and the key under them.
 SHIFTED = {':': ';', '!': '1', '?': '/', '@': '2', '{': '[', '}': ']', '>': '.', '<': ',', '(': '9', ')': '0',
            '+': '=', '_': '-', '"': "'"}

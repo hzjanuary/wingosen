@@ -673,6 +673,11 @@ pub fn guess_options() -> wingosen_typing::GuessOptions {
     wingosen_typing::guess_options(dword_value(&w!("GuessDiacritics")), default_was_on(&w!("FixTypos")))
 }
 
+/// Whether Space puts mixed-up hỏi and ngã right (FixMisspellings, on when unset, as on Linux).
+pub fn fix_misspellings() -> bool {
+    wingosen_typing::fix_misspellings(dword_value(&w!("FixMisspellings")))
+}
+
 /// A switch that was on by default before settings version 1. Install
 /// writes 1 for an earlier user it finds the switch unset for, and marks the
 /// account with SettingsVersion. Another account on the computer is marked

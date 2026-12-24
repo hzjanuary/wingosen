@@ -7,6 +7,7 @@ use crate::update::{self, Version};
 use crate::words::{choices, count, lock_example, method_example};
 use crate::{apps, chat, keys, macros, mine, savings};
 use std::collections::{BTreeMap, BTreeSet};
+use wingosen_typing::hotkey::{ALT_Z, Clash, Hotkey, Refused};
 use wingosen_typing::{AppRule, is_console_exe, offered_input_methods};
 
 pub type Id = &'static str;
@@ -31,6 +32,12 @@ pub struct State {
     /// Where the keyboard is listed, None when in no language, and the key of Windows that switches.
     pub style: Option<Style>,
     pub switch_key: Key,
+    /// The user's own switch key, which the tray program holds, and whether it
+    /// runs but could not get the chord from Windows.
+    pub own_key: Option<Hotkey>,
+    pub own_key_lost: bool,
+    /// The box that waits for a chord is open.
+    pub capture: Option<Capture>,
     /// What is typed in the fields.
     pub texts: BTreeMap<Id, String>,
     /// The entries of the lists, and which of them the search shows.
@@ -100,7 +107,11 @@ impl State {
     pub fn picked(&self, id: &str) -> usize {
         match id {
             apps::VIETNAMESE | apps::METHOD | apps::CHARSET => self.open_rule().map_or(0, |r| apps::picked(r, id)),
-            SWITCH_KEY => Key::ALL.iter().position(|k| *k == self.switch_key).unwrap_or(0),
+            SWITCH_KEY => match self.own_key {
+                Some(ALT_Z) => Key::ALL.len(),
+                Some(_) => Key::ALL.len() + 1,
+                None => Key::ALL.iter().position(|k| *k == self.switch_key).unwrap_or(0),
+            },
             SWITCH_STYLE => Style::ALL.iter().position(|s| Some(*s) == self.style).unwrap_or(0),
             _ => self.values_of(id).iter().position(|v| *v == self.value(id)).unwrap_or(0),
         }
@@ -118,6 +129,13 @@ impl State {
             let there = |a: &apps::App| self.rules.iter().any(|r| r.exe == a.exe);
             let open = self.apps.iter().map(|a| a.label() + if there(a) { ": đã đặt riêng" } else { "" });
             return open.chain(["Chọn tệp…".to_string()]).collect();
+        }
+        if id == SWITCH_KEY {
+            let mut all: Vec<String> = choices(id).iter().map(|s| s.to_string()).collect();
+            all.push("Alt+Z (như UniKey)".into());
+            all.extend(self.own_key.filter(|k| *k != ALT_Z).map(|k| k.label()));
+            all.push("Phím khác…".into());
+            return all;
         }
         let shown = match id {
             "InputMethod" => self.values_of(id),
@@ -153,6 +171,7 @@ impl State {
             "keyboard-add" | "keyboard-remove" => !self.fixing,
             // Off the keyboard list there is nothing to switch: the check page puts it back.
             SWITCH_KEY | SWITCH_STYLE => !self.fixing && self.style.is_some(),
+            "hotkey-use" => !self.fixing && self.capture.as_ref().is_some_and(|c| c.says().1),
             "UpdateCheck" => !self.update_off,
             "copy-result" => !self.text("result").is_empty(),
             "open-folder" => self.has_log_folder,
@@ -229,6 +248,8 @@ pub enum Side {
     Main(Id, &'static str),
     /// A button, then a switch.
     Both(Id, &'static str, Id),
+    /// Two buttons; the second is the main one.
+    Two((Id, &'static str), (Id, &'static str)),
 }
 
 pub enum Block {
@@ -349,6 +370,7 @@ fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
         Block::Row { side, .. } | Block::Card(_, _, side) | Block::Machine { side, .. } => match side {
             Side::Toggle(id) | Side::Choice(id) | Side::Push(id, _) | Side::Main(id, _) => vec![*id],
             Side::Both(id, _, toggle) => vec![*id, *toggle],
+            Side::Two((a, _), (b, _)) => vec![*a, *b],
             Side::None | Side::Keys(_) => vec![],
         },
         Block::Group { id, .. } | Block::Field(id) => vec![*id],
@@ -371,6 +393,8 @@ fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
     all.filter(|id| s.enabled(id)).collect()
 }
 
+const NOT_LISTED: &str = "Ngó Sen đang không có trong danh sách bàn phím của Windows. Thêm lại ở trang Kiểm tra máy.";
+
 fn typing(s: &State) -> Vec<Block> {
     let on = if s.vietnamese.is_some() {
         "Đổi như khi bấm biểu tượng V / E cạnh đồng hồ."
@@ -379,38 +403,52 @@ fn typing(s: &State) -> Vec<Block> {
     };
     // Windows has these two without anyone choosing: say so, or the box
     // reads as something a new user must set.
-    let switch_key = if s.style != Some(Style::English) && s.switch_key == Key::AltShift {
-        "Windows có sẵn Win+Space và Alt+Shift. Quen phím khác thì chọn ở đây."
-    } else {
-        "Win+Space lúc nào cũng dùng được."
-    };
-    let shown = match s.style {
-        None => "Ngó Sen đang không có trong danh sách bàn phím của Windows. Thêm lại ở trang Kiểm tra máy.",
-        Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
-        Some(Style::English) => {
-            "Thanh tác vụ luôn hiện ENG; xem biểu tượng V / E của Ngó Sen cạnh đồng hồ để biết đang gõ tiếng gì."
+    let switch_key = match s.own_key {
+        _ if s.style.is_none() => NOT_LISTED.to_string(),
+        Some(key) if s.own_key_lost => {
+            format!(
+                "{} đang bị một chương trình khác giữ nên chưa chạy. Chọn tổ hợp khác, hoặc dùng Win+Space.",
+                key.label()
+            )
         }
-        // Windows 10 lists the keyboard under Vietnamese as its own entry beside Ngó Sen; Windows 11 hides it.
-        Some(Style::Windows) if s.windows10 => {
-            "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh. Trên Windows 10, Win+Space có thể dừng ở “Vietnamese – US keyboard”; Ngó Sen tự đưa về ngay."
+        Some(key) if !s.starts => {
+            format!(
+                "{} sẽ không chạy sau khi mở máy, vì biểu tượng Ngó Sen không tự bật. Bật lại ở dòng Khởi động cùng Windows, hoặc dùng Win+Space.",
+                key.label()
+            )
         }
-        Some(Style::Windows) => "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh.",
+        Some(_) => "Cần biểu tượng Ngó Sen đang chạy. Win+Space lúc nào cũng được.".to_string(),
+        None if s.style != Some(Style::English) && s.switch_key == Key::AltShift => {
+            "Windows có sẵn Win+Space và Alt+Shift. Quen phím khác thì chọn ở đây.".to_string()
+        }
+        None => "Win+Space lúc nào cũng dùng được.".to_string(),
     };
     let learn = if s.enabled("LearnDiacritics") {
         "Để đoán và sửa đúng hơn, Ngó Sen lưu những chữ có dấu bạn gõ, ngay trên máy này. Không gửi đi đâu."
     } else {
         "Chỉ học khi bật Sửa chữ gõ sai ở trên, hoặc Đoán dấu ở trang Nâng cao."
     };
-    let mut startup = "Biểu tượng Ngó Sen cạnh đồng hồ tự bật khi mở máy. Tắt thì vẫn gõ tiếng Việt được, nhưng không còn biểu tượng, không báo bản mới và không báo khi bộ gõ khác (UniKey, EVKey…) cùng chạy.".to_string();
-    if s.windows10 {
-        startup += "\nTrên Windows 10, tắt thì Win+Space có thể dừng ở mục không có Ngó Sen.";
+    // On, which is how it is installed, one line is enough: what turning
+    // it off costs is told once it is off, and the page fits the window.
+    let mut startup = "Tự bật biểu tượng Ngó Sen cạnh đồng hồ khi mở máy.".to_string();
+    if !s.starts {
+        startup = "Biểu tượng Ngó Sen cạnh đồng hồ không tự bật khi mở máy. Vẫn gõ tiếng Việt được, nhưng không còn biểu tượng, không báo bản mới và không báo khi bộ gõ khác (UniKey, EVKey…) cùng chạy.".to_string();
+        if s.windows10 {
+            startup += "\nTrên Windows 10, Win+Space có thể dừng ở mục không có Ngó Sen.";
+        }
     }
-    vec![
+    let mut all = vec![
         row("Gõ tiếng Việt", on, "", Side::Toggle(VIETNAMESE)).boxed(),
         Block::Gap(16),
         row("Kiểu gõ", "", method_example(s.value("InputMethod")), Side::Choice("InputMethod")),
-        row("Phím chuyển Anh/Việt", switch_key, "", Side::Choice(SWITCH_KEY)),
-        row("Báo Anh / Việt trên thanh tác vụ", shown, "", Side::Choice(SWITCH_STYLE)),
+        row("Phím chuyển Anh/Việt", &switch_key, "", Side::Choice(SWITCH_KEY)),
+    ];
+    if let Some(capture) = &s.capture {
+        let title = capture.pressed.map_or("Bấm tổ hợp phím muốn dùng".to_string(), |k| k.label());
+        let buttons = Side::Two(("hotkey-cancel", "Huỷ"), ("hotkey-use", "Dùng phím này"));
+        all.extend([Block::Gap(8), Block::Card(title, capture.says().0, buttons), Block::Gap(8), Block::Rule]);
+    }
+    all.extend([
         row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)),
         row(
             "Sửa chữ gõ sai",
@@ -420,7 +458,66 @@ fn typing(s: &State) -> Vec<Block> {
         ),
         row("Học từ chữ bạn gõ", learn, "", Side::Both("learned", "Xem chữ đã học", "LearnDiacritics")),
         Block::Try("Gõ thử", "Ô này gõ bằng chính Ngó Sen đang chạy, với cài đặt đang chọn."),
-    ]
+    ]);
+    all
+}
+
+/// The box that waits for the chord of the user's own switch key.
+#[derive(Default, Clone, Copy)]
+pub struct Capture {
+    /// What was pressed last; None while waiting.
+    pub pressed: Option<Hotkey>,
+    /// Another program holds that chord: Windows refused it when asked.
+    pub taken: bool,
+}
+
+impl Capture {
+    /// What the box says of the chord, and whether it may be used.
+    pub fn says(&self) -> (String, bool) {
+        let Some(key) = self.pressed else {
+            // A chord another program holds never reaches this window.
+            return ("Giữ Ctrl hoặc Alt rồi bấm thêm một phím. Bấm mà không thấy hiện gì thì tổ hợp đó đang bị chương trình khác giữ. Esc để huỷ.".into(), false);
+        };
+        let l = key.label();
+        let other = "Hãy chọn tổ hợp khác.";
+        if let Some(why) = key.refused() {
+            let said = match why {
+                Refused::NoModifier => "Cần giữ Ctrl hoặc Alt cùng một phím khác.".to_string(),
+                Refused::WindowsKey => {
+                    "Windows giữ các tổ hợp có phím Windows cho riêng nó. Hãy dùng Ctrl hoặc Alt.".to_string()
+                }
+                Refused::Universal(does) => format!("{l} là phím {does} ở mọi app. {other}"),
+                Refused::Ours => format!("{l} là phím chuyển mã của Ngó Sen. {other}"),
+                Refused::Unknown => {
+                    "Ngó Sen chưa dùng được phím này. Hãy thử chữ cái, chữ số, phím F hoặc dấu.".to_string()
+                }
+            };
+            return (said, false);
+        }
+        if self.taken {
+            return (format!("{l} đang bị một chương trình khác giữ. {other}"), false);
+        }
+        let lost = "Dùng ở đây thì các app đó không nhận được nữa.";
+        let said = match key.clash() {
+            Some(Clash::Nvidia) => {
+                format!("{l} cũng là phím mở bảng NVIDIA khi chơi game. Máy có card NVIDIA thì nên chọn tổ hợp khác.")
+            }
+            Some(Clash::Suggestions) => format!(
+                "{l} đang là phím gợi ý trong VS Code và các trình viết mã, chọn cả cột trong Excel, xoá định dạng trong Word. {lost}"
+            ),
+            Some(Clash::EditorTerminal) => format!("{l} đang là phím mở cửa sổ dòng lệnh trong VS Code. {lost}"),
+            Some(Clash::QuickFix) => format!("{l} đang là phím sửa nhanh trong VS Code và Visual Studio. {lost}"),
+            Some(Clash::Comment) => format!("{l} đang là phím ghi chú dòng trong các trình viết mã. {lost}"),
+            Some(Clash::ExcelDate) => format!("{l} đang là phím điền ngày hôm nay trong Excel. {lost}"),
+            Some(Clash::Menu) => format!(
+                "Alt và một chữ cái mở menu trong nhiều app, như Alt+F mở File. Dùng ở đây thì các app đó không nhận được {l} nữa."
+            ),
+            None => format!(
+                "Từ giờ {l} chỉ còn dùng để chuyển Anh/Việt; app nào đang dùng tổ hợp này sẽ không nhận được nó nữa."
+            ),
+        };
+        (said, true)
+    }
 }
 
 /// The groups of Nâng cao; the first is open when the window opens.
@@ -444,8 +541,14 @@ fn advanced(s: &State) -> Vec<Block> {
     group(
         FIRST_GROUP,
         "Sửa chữ",
-        "Đoán dấu, tự khôi phục từ gõ sai, phím chốt chữ",
+        "Sửa lỗi hỏi ngã, đoán dấu, tự khôi phục từ gõ sai, phím chốt chữ",
         vec![
+            row(
+                "Sửa lỗi hỏi, ngã",
+                "Sửa dấu hỏi, dấu ngã gõ nhầm khi bạn bấm dấu cách. Bấm Backspace ngay sau đó để lấy lại chữ đã gõ. Chữ bạn thêm vào Chữ của tôi được giữ nguyên.",
+                "chổ → chỗ    cũa → của",
+                Side::Toggle("FixMisspellings"),
+            ),
             row(
                 "Đoán dấu",
                 "Thêm dấu cho chữ gõ không dấu. Đổi cả chữ bạn cố ý gõ không dấu, như mac: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
@@ -491,6 +594,14 @@ fn advanced(s: &State) -> Vec<Block> {
     } else {
         "Nằm cạnh đồng hồ, cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E)."
     };
+    let shown = match s.style {
+        None => NOT_LISTED,
+        Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
+        Some(Style::English) => {
+            "Thanh tác vụ luôn hiện ENG; xem biểu tượng V / E của Ngó Sen cạnh đồng hồ để biết đang gõ tiếng gì."
+        }
+        Some(Style::Windows) => "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh.",
+    };
     all.extend([
         Block::Heading("Khác"),
         row(
@@ -505,6 +616,7 @@ fn advanced(s: &State) -> Vec<Block> {
             "a--b → a—b",
             Side::Toggle("DoubleHyphenToEmDash"),
         ),
+        row("Báo Anh / Việt trên thanh tác vụ", shown, "", Side::Choice(SWITCH_STYLE)),
         row("Biểu tượng trên thanh tác vụ", icon, "", Side::Choice("TrayIcon")),
         row("Báo khi đổi Anh / Việt", "Hiện ô nhỏ ở góc màn hình trong 2 giây.", "", Side::Choice("SwitchNotice"))
             .last(),
@@ -931,6 +1043,7 @@ mod tests {
             stops(&s, &page(&s, 2, None)),
             [
                 FIRST_GROUP,
+                "FixMisspellings",
                 "GuessDiacritics",
                 "KeepAfter",
                 "AutoNonVnRestore",
@@ -952,15 +1065,19 @@ mod tests {
         let mut s = defaults();
         let first = |s: &State| stops(s, &page(s, 0, None));
         // In no language: nothing to set, and the line says where to put it back.
-        assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));
-        assert!(help(&page(&s, 0, None), "Báo Anh / Việt trên thanh tác vụ").contains("Kiểm tra máy"));
+        // The listing is chosen on Nâng cao: the first page keeps to the default window.
+        let more = |s: &State| stops(s, &page(s, 2, None));
+        assert!(!first(&s).contains(&SWITCH_KEY) && !more(&s).contains(&SWITCH_STYLE));
+        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("Kiểm tra máy"));
+        assert!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Kiểm tra máy"));
         s.style = Some(Style::Windows);
-        assert_eq!(first(&s)[..4], [VIETNAMESE, "InputMethod", SWITCH_KEY, SWITCH_STYLE]);
+        assert_eq!(first(&s)[..4], [VIETNAMESE, "InputMethod", SWITCH_KEY, STARTUP]);
+        assert!(more(&s).contains(&SWITCH_STYLE));
         assert_eq!(
             (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
             ("Ctrl+Shift", "Theo Windows (VIE / ENG)")
         );
-        assert!(help(&page(&s, 0, None), "Báo Anh / Việt trên thanh tác vụ").contains("VIE khi gõ tiếng Việt"));
+        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("VIE khi gõ tiếng Việt"));
         assert_eq!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt"), "Win+Space lúc nào cũng dùng được.");
         s.switch_key = Key::AltShift;
         assert!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Windows có sẵn"));
@@ -969,10 +1086,10 @@ mod tests {
             (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
             ("Chỉ Win+Space", "Kiểu cũ (như UniKey)")
         );
-        assert!(help(&page(&s, 0, None), "Báo Anh / Việt trên thanh tác vụ").contains("luôn hiện ENG"));
+        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("luôn hiện ENG"));
         // While Windows changes its list, neither box answers.
         s.fixing = true;
-        assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));
+        assert!(!first(&s).contains(&SWITCH_KEY) && !more(&s).contains(&SWITCH_STYLE));
     }
 
     #[test]
@@ -1000,14 +1117,86 @@ mod tests {
     }
 
     #[test]
+    fn the_users_own_switch_key_is_a_choice_of_the_same_box() {
+        let mut s = State { style: Some(Style::Windows), switch_key: Key::AltShift, starts: true, ..State::default() };
+        assert_eq!(
+            s.choices(SWITCH_KEY),
+            ["Ctrl+Shift", "Alt+Shift", "Chỉ Win+Space", "Alt+Z (như UniKey)", "Phím khác…"]
+        );
+        assert_eq!(s.choice(SWITCH_KEY), "Alt+Shift");
+        (s.own_key, s.switch_key) = (Some(ALT_Z), Key::None);
+        assert_eq!(s.choice(SWITCH_KEY), "Alt+Z (như UniKey)");
+        assert_eq!(s.choices(SWITCH_KEY).len(), 5);
+        // One pressed by the user is listed while it is the one in use.
+        s.own_key = Hotkey::parse("ctrl+`");
+        assert_eq!(s.choice(SWITCH_KEY), "Ctrl+`");
+        assert_eq!(s.choices(SWITCH_KEY)[4..], ["Ctrl+`", "Phím khác…"]);
+        let help = |s: &State| match &typing(s)[3] {
+            Block::Row { help, .. } => help.clone(),
+            _ => panic!("not the switch key's row"),
+        };
+        assert!(help(&s).starts_with("Cần biểu tượng Ngó Sen đang chạy."));
+        s.starts = false;
+        assert!(help(&s).starts_with("Ctrl+` sẽ không chạy sau khi mở máy"));
+        s.own_key_lost = true;
+        assert!(help(&s).starts_with("Ctrl+` đang bị một chương trình khác giữ"));
+    }
+
+    #[test]
+    fn the_box_for_a_chord_says_what_it_costs_before_it_is_used() {
+        let mut s = State { style: Some(Style::Windows), ..State::default() };
+        let first = |s: &State| stops(s, &page(s, 0, None));
+        assert!(!first(&s).contains(&"hotkey-use"));
+        s.capture = Some(Capture::default());
+        // Tab skips the button that cannot be used yet.
+        assert_eq!(first(&s)[1..4], [SWITCH_KEY, "hotkey-cancel", STARTUP]);
+        assert!(!s.enabled("hotkey-use"), "nothing pressed yet");
+        let says = |text: &str, taken| {
+            let pressed = Hotkey::parse(text).unwrap();
+            Capture { pressed: Some(pressed), taken }.says()
+        };
+        // Known to be used elsewhere: said by name, and still allowed.
+        for (chord, word) in [("alt+z", "NVIDIA"), ("ctrl+space", "Excel"), ("ctrl+`", "VS Code"), ("alt+q", "menu")] {
+            let (said, ok) = says(chord, false);
+            assert!(ok && said.contains(word), "{chord}: {said}");
+        }
+        let (said, ok) = says("ctrl+alt+z", false);
+        assert!(ok && said.starts_with("Từ giờ Ctrl+Alt+Z chỉ còn dùng để chuyển Anh/Việt"));
+        // Held by another program: Windows said no.
+        let (said, ok) = says("ctrl+alt+z", true);
+        assert!(!ok && said.starts_with("Ctrl+Alt+Z đang bị một chương trình khác giữ"));
+        // Refused outright.
+        let refused = |ctrl, alt, win, key| {
+            Capture { pressed: Some(Hotkey { ctrl, alt, shift: false, win, key }), taken: false }.says()
+        };
+        assert_eq!(
+            refused(true, false, false, 0x43),
+            ("Ctrl+C là phím sao chép ở mọi app. Hãy chọn tổ hợp khác.".to_string(), false)
+        );
+        assert!(!refused(false, false, false, 0x5A).1 && !refused(true, false, true, 0x5A).1);
+        s.capture = Some(Capture { pressed: Hotkey::parse("ctrl+`"), taken: false });
+        assert!(s.enabled("hotkey-use"));
+        assert_eq!(first(&s)[1..4], [SWITCH_KEY, "hotkey-cancel", "hotkey-use"]);
+        s.fixing = true;
+        assert!(!s.enabled("hotkey-use"));
+    }
+
+    #[test]
     fn the_start_at_sign_in_follows_windows() {
         let mut s = defaults();
         assert!(!s.is_on(STARTUP));
+        // Off: what it costs, and on Windows 10 one thing more.
+        assert!(help(&page(&s, 0, None), "Khởi động cùng Windows").contains("không báo bản mới"));
         assert!(!help(&page(&s, 0, None), "Khởi động cùng Windows").contains("Windows 10"));
-        s.starts = true;
         s.windows10 = true;
-        assert!(s.is_on(STARTUP));
         assert!(help(&page(&s, 0, None), "Khởi động cùng Windows").contains("Windows 10"));
+        // On, as installed: one line.
+        s.starts = true;
+        assert!(s.is_on(STARTUP));
+        assert_eq!(
+            help(&page(&s, 0, None), "Khởi động cùng Windows"),
+            "Tự bật biểu tượng Ngó Sen cạnh đồng hồ khi mở máy."
+        );
     }
 
     fn words(list: &[&str]) -> Vec<(String, String)> {

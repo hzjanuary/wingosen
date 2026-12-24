@@ -244,6 +244,15 @@ fn read_words(root: &Json, bundled: &str, data: &mut Backup) -> Result<(), Strin
     Ok(())
 }
 
+/// The spelling lists the Linux editions shipped, which a backup of theirs holds whole beside the
+/// user's own words: the list of the pinned core, and the one before core 1.21 replaced it, as
+/// files made by older editions still carry that one.
+pub const BUNDLED: &str = concat!(
+    include_str!("../../wingosen-typing/data/vietnamese.cm.dict"),
+    "\n",
+    include_str!("../../wingosen-typing/data/vietnamese-1.20.cm.dict"),
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,7 +260,6 @@ mod tests {
     use crate::backup::{restore, undo};
     use wingosen_typing::MAX_DICTIONARY_WORDS;
 
-    const BUNDLED: &str = include_str!("../../wingosen-typing/data/vietnamese.cm.dict");
     const SAMPLE: &str = include_str!("../samples/linux-fcitx5-1.19.0.json");
 
     fn read(text: &str) -> Result<Backup, String> {

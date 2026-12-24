@@ -50,6 +50,11 @@ pub fn guess_options(marks: Option<u32>, fix: Option<u32>) -> GuessOptions {
     }
 }
 
+/// FixMisspellings: on unless set to 0, as on Linux.
+pub fn fix_misspellings(value: Option<u32>) -> bool {
+    value != Some(0)
+}
+
 /// The shipped table, shared with every process that maps the same file.
 pub type SharedTable = Arc<dyn AsRef<[u8]> + Send + Sync + RefUnwindSafe>;
 
