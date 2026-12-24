@@ -417,7 +417,7 @@ fn typing(s: &State) -> Vec<Block> {
                 key.label()
             )
         }
-        Some(_) => "Chỉ chạy khi biểu tượng Ngó Sen đang chạy. Win+Space thì lúc nào cũng được.".to_string(),
+        Some(_) => "Cần biểu tượng Ngó Sen đang chạy. Win+Space lúc nào cũng được.".to_string(),
         None if s.style != Some(Style::English) && s.switch_key == Key::AltShift => {
             "Windows có sẵn Win+Space và Alt+Shift. Quen phím khác thì chọn ở đây.".to_string()
         }
@@ -1128,7 +1128,7 @@ mod tests {
             Block::Row { help, .. } => help.clone(),
             _ => panic!("not the switch key's row"),
         };
-        assert!(help(&s).starts_with("Chỉ chạy khi biểu tượng Ngó Sen đang chạy."));
+        assert!(help(&s).starts_with("Cần biểu tượng Ngó Sen đang chạy."));
         s.starts = false;
         assert!(help(&s).starts_with("Ctrl+` sẽ không chạy sau khi mở máy"));
         s.own_key_lost = true;
