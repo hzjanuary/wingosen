@@ -129,7 +129,7 @@ def main():
         check('the same language again: none', names(seen(lambda: switch(True), 1.5)), [])
         check('and back', names(seen(lambda: switch(False))), [en, 'gone'])
         check('a second switch changes it in place', names(seen(lambda: (switch(True), time.sleep(0.5), switch(False)))), [vi, en, 'gone'])
-        rows = seen(lambda: [(vm.key('CTRL', 'SHIFT'), time.sleep(0.5)) for _ in range(3)])
+        rows = seen(lambda: [(vm.held('CTRL', 'SHIFT'), time.sleep(0.5)) for _ in range(3)])
         check('Ctrl+Shift too', vi in names(rows), True)
         switch(True)
         time.sleep(2.5)
