@@ -297,6 +297,8 @@ struct Inner {
     word: Word,
     /// What Đoán dấu does, from the settings, see `config::guess_options`.
     guess: wingosen_typing::GuessOptions,
+    /// See `config::fix_misspellings`.
+    fix_misspellings: bool,
     /// The last key's context guesses, see `set_guess_here`.
     guess_here: bool,
     mode: EditMode,
@@ -553,6 +555,7 @@ impl TextService {
                 edit_sink: None,
                 word: Word::new(),
                 guess: wingosen_typing::GuessOptions { marks: false, fixing: wingosen_typing::Fixing::Off },
+                fix_misspellings: false,
                 guess_here: false,
                 mode: EditMode::Auto,
                 chromium_composes: false,
@@ -1037,6 +1040,8 @@ impl TextService_Impl {
         let options = inner.guess;
         inner.word.set_guess(store);
         inner.word.set_guess_options(options);
+        let fix = inner.fix_misspellings;
+        inner.word.set_fix_misspellings(fix);
         drop(inner);
         // A key typed on the wrong side of a Space moves back only where the
         // text before the word can be rewritten and the move taken back on
@@ -5937,6 +5942,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     inner.quick_options = config::quick_options();
                     inner.capital_options = config::capital_options();
                     inner.guess = config::guess_options();
+                    inner.fix_misspellings = config::fix_misspellings();
                     inner.logging = config::reload_log_level() >= 1;
                     wingosen_typing::set_settings(config::typing_settings());
                     wingosen_typing::set_raw_after_slash(config::raw_after_slash());
@@ -6598,6 +6604,7 @@ impl TextService_Impl {
         inner.capital_options = config::capital_options();
         inner.capital.forget();
         inner.guess = guess;
+        inner.fix_misspellings = config::fix_misspellings();
         preload_store_if_used(inner.guess);
         let button = inner.button.clone();
         drop(inner);

@@ -541,8 +541,14 @@ fn advanced(s: &State) -> Vec<Block> {
     group(
         FIRST_GROUP,
         "Sửa chữ",
-        "Đoán dấu, tự khôi phục từ gõ sai, phím chốt chữ",
+        "Sửa lỗi hỏi ngã, đoán dấu, tự khôi phục từ gõ sai, phím chốt chữ",
         vec![
+            row(
+                "Sửa lỗi hỏi, ngã",
+                "Sửa dấu hỏi, dấu ngã gõ nhầm khi bạn bấm dấu cách. Bấm Backspace ngay sau đó để lấy lại chữ đã gõ. Chữ bạn thêm vào Chữ của tôi được giữ nguyên.",
+                "chổ → chỗ    cũa → của",
+                Side::Toggle("FixMisspellings"),
+            ),
             row(
                 "Đoán dấu",
                 "Thêm dấu cho chữ gõ không dấu. Đổi cả chữ bạn cố ý gõ không dấu, như mac: bấm Backspace ngay sau dấu cách để trả lại. Chưa chạy trong Word, PowerPoint, Terminal, Zalo và vài app khác.",
@@ -1037,6 +1043,7 @@ mod tests {
             stops(&s, &page(&s, 2, None)),
             [
                 FIRST_GROUP,
+                "FixMisspellings",
                 "GuessDiacritics",
                 "KeepAfter",
                 "AutoNonVnRestore",

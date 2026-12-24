@@ -684,7 +684,9 @@ pub mod tests {
         let mut old = read(sample).unwrap();
         assert!(old.apps.replace(vec![]).is_none(), "a file from before leaves the apps alone");
         let settings = old.settings.as_mut().unwrap();
-        assert!(settings.insert("SwitchNotice", None).is_none(), "and a setting it did not know");
+        for new in ["SwitchNotice", "FixMisspellings"] {
+            assert!(settings.insert(new, None).is_none(), "and a setting it did not know");
+        }
         assert_eq!(old.write("1.2.0", "2026-12-20T09:05:07"), file(&mine()));
     }
 
