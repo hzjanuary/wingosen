@@ -113,9 +113,7 @@ pub fn open(hwnd: HWND) {
     let Ok(bytes) = std::fs::read(&path) else {
         return macros_page::tell(hwnd, &format!("Không đọc được tệp “{name}”. Chưa đổi gì."));
     };
-    // The spelling dictionary of the pinned core (tools/word-lists.sh).
-    let bundled = include_str!("../../../wingosen-typing/data/vietnamese.cm.dict");
-    match Backup::read(&bytes, &chat::keys(), bundled) {
+    match backup::read_file(&bytes) {
         Err(why) => macros_page::tell(hwnd, &why),
         Ok(data) => {
             let learned = data.learned.is_some();

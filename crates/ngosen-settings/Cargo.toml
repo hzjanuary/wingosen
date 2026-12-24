@@ -6,6 +6,10 @@ license.workspace = true
 publish = false
 description = "Ngó Sen's settings window, on plain Windows calls"
 
+[lib]
+# What needs no Windows is also the settings logic of Ngó Sen on macOS.
+path = "src/lib.rs"
+
 [[bin]]
 # Packaged as NgoSen.Settings.exe, the name the tray, the input method and shortcuts start.
 name = "ngosen-settings"
