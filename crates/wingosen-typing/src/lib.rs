@@ -51,7 +51,7 @@ pub use capital::{CapitalKey, CapitalOptions, Capitalizer, capital_options, star
 pub use held_key::{HeldKey, formula, key_may_follow};
 pub use cell_text::{CaretMove, CellText};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
-pub use retone::{AfterCaret, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_in_word, shortcut_edits};
+pub use retone::{AfterCaret, Around, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_around, retone_in_word, shortcut_edits};
 pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, with_capital};
 pub use sent::SentKeys;
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
