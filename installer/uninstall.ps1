@@ -11,7 +11,7 @@ param([switch]$Quiet, [switch]$Machine, [string]$Elevator)
 $env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
 # Compiling in common.ps1 leaves files in the temporary folder: setup's own,
 # which only administrators write, when setup unpacked these scripts there.
-if ($Machine -and $PSScriptRoot.StartsWith("$env:ProgramFiles\NgoSen Setup\", [StringComparison]::OrdinalIgnoreCase)) {
+if ($PSScriptRoot.StartsWith("$env:ProgramFiles\NgoSen Setup\", [StringComparison]::OrdinalIgnoreCase)) {
     $env:TEMP = $env:TMP = $PSScriptRoot
 }
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
