@@ -55,6 +55,12 @@ python3 "$root/tools/licenses.py" "$work/metadata.json" "$out" "$HOME/.cache/win
   "$work/rust-docs" "$(cat "$work/rustc")"
 # PowerShell 5 reads BOM-less scripts as ANSI; keep them ASCII.
 if grep -lP '[^\x00-\x7F]' "$out"/*.ps1; then echo "non-ASCII in installer scripts" >&2; exit 1; fi
+# setup.exe and NgoSen-Uninstall.exe run elevated: a plugin is a DLL loaded
+# from the temporary folder, so their sources call none (Plugin::Function)
+# and use no page or header that does.
+if grep -nE '::|nsDialogs|MUI_PAGE_(WELCOME|FINISH)|(x64|FileFunc|WinVer)\.nsh' "$root"/installer/*.nsi "$root"/installer/run.nsh; then
+  echo "plugin use in the setup sources" >&2; exit 1
+fi
 # Windows wants CRLF in .cmd files.
 sed -i 's/\r\?$/\r/' "$out"/*.cmd
 # NgoSen-Uninstall.exe goes into the package, which install.ps1 copies to

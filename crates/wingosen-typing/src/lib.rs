@@ -7,9 +7,12 @@ use std::sync::{Mutex, PoisonError};
 
 use ngosen_bamboo::typing::{Guessing, Key, Typing};
 
+mod cell_text;
 mod app_rules;
 mod convert;
 mod guess;
+mod held_key;
+pub mod hotkey;
 mod learning;
 mod lists;
 mod macros;
@@ -33,7 +36,7 @@ pub use convert::{
     ConvertKey, ConvertMiss, ConvertSettings, Edit, OBJECT, apply_edits, charset, charsets, convert, convert_key, convert_settings,
     copied_without_selection, in_place_edits, letter_edits, not_in_source, one_edit,
 };
-pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, guess_options, preload_store, store};
+pub use guess::{Fixing, GuessOptions, Opened, SharedTable, Store, StoreFiles, fix_misspellings, guess_options, preload_store, store};
 pub use learning::{Applied, forget_all, forget_word, keep_after, is_code_editor, learn_on, learning_on, leave_files_alone, new_words, reload_soon, save_and_wait, save_if_due, save_now, set_learning, learned_text, take_in_learned};
 pub use lists::{
     MAX_DICTIONARY_WORD_CHARS, MAX_DICTIONARY_WORDS, composed_lowercase, dictionary_word, dictionary_words, lists, lists_generation, preload_lists, set_dictionary_words,
@@ -45,8 +48,10 @@ pub use macros::{
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use capital::{CapitalKey, CapitalOptions, Capitalizer, capital_options, start_of_line};
+pub use held_key::{HeldKey, formula, key_may_follow};
+pub use cell_text::{CaretMove, CellText};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
-pub use retone::{AfterCaret, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_in_word, shortcut_edits};
+pub use retone::{AfterCaret, Around, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_around, retone_in_word, shortcut_edits};
 pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, with_capital};
 pub use sent::SentKeys;
 pub use shorthand::{chat_shorthand_on, set_chat_shorthand};
@@ -228,6 +233,11 @@ pub struct Word {
     steps: usize,
     /// The last `LEAD_CHARS` before the word, reversed, see `sync_text`.
     lead: String,
+    /// The text before a word not begun yet, for the engine to hear at its next use.
+    before: Option<String>,
+    /// Whether mixed-up hỏi and ngã are put right, see `set_fix_misspellings`.
+    misspellings: bool,
+    misspellings_given: Option<bool>,
     /// The keys typed into the engine since it was last reset, when they are
     /// all it was given (not rebuilt from text): Backspace replays them.
     keys: Option<Vec<Key>>,
@@ -386,6 +396,9 @@ impl Word {
             raw: false,
             steps: 0,
             lead: String::new(),
+            before: None,
+            misspellings: false,
+            misspellings_given: None,
             keys: Some(Vec::new()),
             drop_tail: false,
             gives_back: false,
@@ -454,6 +467,7 @@ impl Word {
             self.options_given = None;
             self.moves_given = None;
             self.wide_given = None;
+            self.misspellings_given = None;
             self.held = false;
         }
         if std::mem::take(&mut self.held) {
@@ -492,6 +506,16 @@ impl Word {
         // a move the field drops stays open in the engine for the next end.
         let moves = self.moves && self.guess_writes && self.walled == 0 && !legacy;
         let given = (moves, moves && self.moves_at_once);
+        // A private field keeps its words as typed, as on Linux.
+        let misspellings = self.misspellings && !self.private;
+        if self.misspellings_given != Some(misspellings) {
+            typing.set_fixing_misspellings(misspellings);
+            self.misspellings_given = Some(misspellings);
+        }
+        // A capital inside a sentence begins a name, which keeps its spelling.
+        if let Some(before) = self.before.take() {
+            typing.note_text_before(&before);
+        }
         if self.wide_given != Some(self.wide) {
             typing.set_wide_fixing(self.wide);
             self.wide_given = Some(self.wide);
@@ -533,6 +557,12 @@ impl Word {
     /// switch for it; tests turn it off to pin an earlier behaviour.
     pub fn set_wide_fixing(&mut self, on: bool) {
         self.wide = on;
+    }
+
+    /// Lets Space turn a common mix-up of hỏi and ngã into the word meant ("chổ" -> "chỗ "), where
+    /// it may drop keys (`set_drop_tail`); `take_back` gives the word back.
+    pub fn set_fix_misspellings(&mut self, on: bool) {
+        self.misspellings = on;
     }
 
     /// What Đoán dấu does where `set_guess` gives it a store: add marks, fix
@@ -728,6 +758,9 @@ impl Word {
             self.lead = lead;
         }
         self.sync(word);
+        if word.is_empty() {
+            self.before = Some(self.lead.chars().rev().collect());
+        }
     }
 
     /// Tells the next `sync_text` that the caret stayed where the last key
@@ -2591,12 +2624,59 @@ mod tests {
         doc
     }
 
+    // A tone key too many after the retyped letters ("tuwowngf<<ngf") shows "tuơngf": the core
+    // took back the fix for it (ngosen/ngosen#1607), which cost other rebuilt words their marks.
     #[test]
-    fn a_tone_undone_in_a_shortened_word_keeps_the_horn() {
-        assert_eq!(type_unseen_backspaces("tuwowngf<<ngf"), "tươngf");
-        assert_eq!(type_unseen_backspaces("TRUWOWNGF<<NGF"), "TRƯƠNGF");
+    fn a_word_shortened_unseen_is_typed_on() {
         assert_eq!(type_unseen_backspaces("tieengs<<ngs"), "tiêngs");
         assert_eq!(type_unseen_backspaces("tuwowngf<<ng"), "tường");
+        assert_eq!(type_unseen_backspaces("teepje<"), "tệp");
+    }
+
+    /// Types `keys` after `lead` with hỏi and ngã put right, where Space may drop keys or not.
+    fn type_fixing(lead: &str, keys: &str, drop: bool) -> (Word, String) {
+        let mut w = Word::new();
+        w.set_drop_tail(drop);
+        w.set_fix_misspellings(true);
+        let doc = type_text(&mut w, lead, keys);
+        (w, doc)
+    }
+
+    #[test]
+    fn space_puts_mixed_up_hoi_and_nga_right() {
+        for (lead, keys, want) in [
+            ("", "choor ", "chỗ "),
+            ("toi ", "cuxa ", "toi của "),
+            ("Xong. ", "Choor ", "Xong. Chỗ "),
+            // A capital inside a sentence begins a name.
+            ("toi ", "Choor ", "toi Chổ "),
+            // Words spelt right, and other word ends.
+            ("toi ", "nghir ", "toi nghỉ "),
+            ("toi ", "choor.", "toi chổ."),
+        ] {
+            assert_eq!(type_fixing(lead, keys, true).1, want, "{lead}{keys}");
+        }
+        // Not where the host cannot give the word back, nor with the setting off.
+        assert_eq!(type_fixing("", "choor ", false).1, "chổ ");
+        let mut w = Word::new();
+        w.set_drop_tail(true);
+        assert_eq!(type_text(&mut w, "", "choor "), "chổ ");
+        // Nor in a private field.
+        let mut w = Word::new();
+        w.set_drop_tail(true);
+        w.set_fix_misspellings(true);
+        w.set_private(true);
+        assert_eq!(type_text(&mut w, "", "choor "), "chổ ");
+    }
+
+    #[test]
+    fn backspace_gives_back_the_word_put_right() {
+        let (mut w, doc) = type_fixing("toi ", "choor ", true);
+        let edit = w.take_back(&doc).expect("Space changed the word");
+        let doc = apply_take_back(&doc, edit);
+        assert_eq!(doc, "toi chổ");
+        // Given back, it stays at the next Space.
+        assert_eq!(type_text(&mut w, &doc, " "), "toi chổ ");
     }
 
     #[test]
@@ -2669,21 +2749,21 @@ mod tests {
     fn backspace_brings_back_the_word_as_it_was_shown() {
         let mut w = Word::new();
         w.set_drop_tail(true);
-        let doc = type_text(&mut w, "", "vafpb");
-        assert_eq!(doc, "vàpb");
+        let doc = type_text(&mut w, "", "thuwrb");
+        assert_eq!(doc, "thửb");
         let doc = type_text(&mut w, &doc, " ");
-        assert_eq!(doc, "vàp ");
+        assert_eq!(doc, "thử ");
         let edit = w.take_back(&doc).expect("Space dropped a key");
         let doc = apply_take_back(&doc, edit);
-        assert_eq!(doc, "vàpb");
+        assert_eq!(doc, "thửb");
         // Typed on as it is: the next key does not take the mark off.
-        assert_eq!(type_text(&mut w, &doc, "a"), "vàpba");
+        assert_eq!(type_text(&mut w, &doc, "a"), "thửba");
     }
 
     #[test]
     fn a_take_back_after_a_lock_keeps_the_locked_letters() {
-        // "vafpb" comes back as shown, typed on as it is.
-        for (keys, back) in [("coongty ", "dcôngty"), ("vafpb ", "dvàpb")] {
+        // "thuwrb" comes back as shown, typed on as it is.
+        for (keys, back) in [("coongty ", "dcôngty"), ("thuwrb ", "dthửb")] {
             let mut w = Word::new();
             w.set_drop_tail(true);
             let doc = type_text(&mut w, "", "d");
@@ -2840,15 +2920,15 @@ mod tests {
 
     #[test]
     fn first_lock_tap_marks_a_word_shown_as_its_keys() {
-        // "tunx" shows its keys; keeping them needs no lock.
+        // "kunx" shows its keys; keeping them needs no lock.
         let mut w = Word::new();
-        let doc = type_text(&mut w, "", "tunx");
-        assert_eq!(doc, "tunx");
+        let doc = type_text(&mut w, "", "kunx");
+        assert_eq!(doc, "kunx");
         let doc = tap(&mut w, &doc);
-        assert_eq!(doc, "tũn");
+        assert_eq!(doc, "kũn");
         let doc = tap(&mut w, &doc);
-        assert_eq!(doc, "tunx");
-        assert_eq!(type_text(&mut w, &doc, " "), "tunx ");
+        assert_eq!(doc, "kunx");
+        assert_eq!(type_text(&mut w, &doc, " "), "kunx ");
     }
 
     #[test]

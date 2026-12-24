@@ -41,9 +41,7 @@ pub trait Place: Registry {
 
 /// Reads a file with the chat abbreviations and the spelling dictionary of this build.
 pub fn read_file(bytes: &[u8]) -> std::result::Result<Backup, String> {
-    // The spelling dictionary of the pinned core (tools/word-lists.sh).
-    let bundled = include_str!("../../wingosen-typing/data/vietnamese.cm.dict");
-    Backup::read(bytes, &crate::chat::keys(), bundled)
+    Backup::read(bytes, &crate::chat::keys(), crate::linux_backup::BUNDLED)
 }
 
 /// What a file holds. A list that is None is one the file does not have, which restoring leaves alone.
@@ -691,7 +689,9 @@ pub mod tests {
         let mut old = read(sample).unwrap();
         assert!(old.apps.replace(vec![]).is_none(), "a file from before leaves the apps alone");
         let settings = old.settings.as_mut().unwrap();
-        assert!(settings.insert("SwitchNotice", None).is_none(), "and a setting it did not know");
+        for new in ["SwitchNotice", "FixMisspellings"] {
+            assert!(settings.insert(new, None).is_none(), "and a setting it did not know");
+        }
         assert_eq!(old.write("1.2.0", "2026-12-20T09:05:07"), file(&mine()));
     }
 

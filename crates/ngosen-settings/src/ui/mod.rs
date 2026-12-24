@@ -549,6 +549,8 @@ fn reload(hwnd: HWND) {
             with(|a| a.state.starts = starts);
         }
         Some(1) => macros_page::read(),
+        // Where the keyboard is listed is chosen there.
+        Some(2) => typing::read_switching(),
         Some(APPS) => apps_page::read(),
         Some(CONVERT) => convert_page::run(),
         Some(CHECK_PAGE) => check_page::read(),
@@ -717,6 +719,7 @@ fn open_page(hwnd: HWND, page: usize, sub: Option<Id>) {
         // Asked for each time: the words can show what was typed.
         a.state.with_learned = false;
         (a.state.open_app, a.state.added_app) = (None, None);
+        a.state.capture = None;
         let was = a.focus.replace(Act { kind: Kind::Page, id: "page", row: page as u32 });
         was.is_some_and(|f| f.kind == Kind::Edit)
     });
@@ -798,6 +801,8 @@ fn pushed(hwnd: HWND, act: Act) {
         "back" => back(hwnd),
         "undo" => undo(hwnd),
         "close-message" => close_message(hwnd),
+        "hotkey-cancel" => typing::cancel_capture(hwnd),
+        "hotkey-use" => typing::use_own(hwnd),
         "word-forget" => lists::forget_word(hwnd, act.row),
         "mine-delete" => lists::delete_mine(hwnd, act.row),
         "mine-add" => lists::add_mine(hwnd),
@@ -1489,6 +1494,9 @@ pub fn open(check: bool) {
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             if matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN) && with(|a| a.popup.is_some()) == Some(true) {
                 popup_key(hwnd, m.wParam as u16);
+                continue;
+            }
+            if with(|a| a.state.capture.is_some()) == Some(true) && typing::capture_key(hwnd, &m) {
                 continue;
             }
             if m.message == WM_KEYDOWN && m.wParam == VK_TAB as usize {

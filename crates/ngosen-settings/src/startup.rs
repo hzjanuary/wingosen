@@ -8,6 +8,12 @@ pub const NAME: &str = "NgoSen";
 /// Windows' record of the Run entries the user switched.
 pub const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
+/// The entry as Start-Tray in installer/common.ps1 writes it. The argument tells the tray program that
+/// Windows started it at sign-in; it must match SIGN_IN in ngosen-tray/src/app.rs.
+pub fn command(tray: &str) -> String {
+    format!("\"{tray}\" --sign-in")
+}
+
 /// On, as Task Manager writes it.
 pub const ON: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
@@ -44,7 +50,7 @@ mod windows {
             // The entry may be gone: removed by hand, or by a cleaning program.
             if user_value(RUN, NAME).is_none() {
                 let tray = sys::beside("ngosen-tray.exe").ok_or(std::io::ErrorKind::NotFound)?;
-                set_user_value(RUN, NAME, &Value::text(&format!("\"{}\"", tray.display())))?;
+                set_user_value(RUN, NAME, &Value::text(&command(&tray.display().to_string())))?;
             }
             ON
         } else {
@@ -73,6 +79,14 @@ mod tests {
         assert!(starts(true, Some(&[])));
         assert!(!starts(false, None));
         assert!(!starts(false, Some(&ON)));
+    }
+
+    #[test]
+    fn the_entry_is_the_installers_with_the_trays_argument() {
+        assert_eq!(command(r"C:\Program Files\NgoSen\ngosen-tray.exe"), r#""C:\Program Files\NgoSen\ngosen-tray.exe" --sign-in"#);
+        let installer = include_str!("../../../installer/common.ps1");
+        assert!(installer.contains(r#"Set-ItemProperty $RunKey $RunValue "`"$exe`" --sign-in" -Type String"#));
+        assert!(include_str!("../../ngosen-tray/src/app.rs").contains(r#"const SIGN_IN: &str = "--sign-in";"#));
     }
 
     #[test]

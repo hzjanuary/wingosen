@@ -9,6 +9,8 @@
 # AppRules (REG_MULTI_SZ, main key) holds the settings of single apps, a line each:
 # program file name, "off" when Ngo Sen leaves its keys as typed, input method, charset, name to show,
 # with tabs between; an empty field follows the settings below (crates/wingosen-typing/src/app_rules.rs).
+# SwitchHotkey (REG_SZ, main key) is the user's own switch key as text, such as alt+z; the tray program holds it
+# and writes the chord Windows gave it to SwitchHotkeyHeld (crates/wingosen-typing/src/hotkey.rs).
 # InputMethod: Telex + VNI + VIQR, VIQR and Microsoft layout are no longer offered, only kept for those who have one.
 # Convert*: the Linux names; ConvertCase 0 keep, 1 upper, 2 lower, 3 sentence, 4 title.
 # Log: 0 off, 1 events, 2 each key decision too; never the typed text.
@@ -33,6 +35,7 @@ CapitalizeMacros	dword	1	1|0
 ChatShorthand	dword	0	1|0
 GuessDiacritics	dword	0	1|0
 FixTypos	dword	0	1|0
+FixMisspellings	dword	1	1|0
 LearnDiacritics	dword	1	1|0
 KeepAfter	dword	2	1|2|3
 ConvertFrom	string	TCVN3 (ABC)	Unicode|BKHCM 1|BKHCM 2|NCR Decimal|NCR Hex|TCVN3 (ABC)|UTF-8|Unicode C string Decimal|Unicode C string Hex|Unicode tổ hợp|VIQR|VISCII|VNI Windows|VPS|Vietware Full|Vietware X|Windows 1258 codepage

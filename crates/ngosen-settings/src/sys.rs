@@ -122,6 +122,24 @@ pub fn tray_window() -> HWND {
     unsafe { FindWindowW(w!("NgoSenTray"), null()) }
 }
 
+/// Whether Windows would give this chord: another program may hold it. Asked by taking it for a moment.
+pub fn hotkey_free(key: wingosen_typing::hotkey::Hotkey) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut mods = MOD_NOREPEAT;
+    for (on, flag) in [(key.ctrl, MOD_CONTROL), (key.alt, MOD_ALT), (key.shift, MOD_SHIFT)] {
+        if on {
+            mods |= flag;
+        }
+    }
+    unsafe {
+        if RegisterHotKey(null_mut(), 1, mods, key.key as u32) == 0 {
+            return false;
+        }
+        UnregisterHotKey(null_mut(), 1);
+    }
+    true
+}
+
 pub fn windows_folder() -> PathBuf {
     PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
 }
