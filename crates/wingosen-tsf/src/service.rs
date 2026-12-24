@@ -436,6 +436,11 @@ struct Inner {
     /// composition Excel just moved into the editor it opened.
     held: Option<HeldKey>,
     held_carry: Option<(HeldKey, std::time::Instant)>,
+    /// The key planned last went into an Excel formula as typed.
+    in_formula: bool,
+    /// The Excel cell being edited, and the mouse presses seen at its last key.
+    cell: wingosen_typing::CellText,
+    cell_presses: Option<u32>,
     /// Keys of a word whose composition the next letter takes over.
     adopt: Option<String>,
     /// Keys of a word just deleted, to start the next composition from.
@@ -630,6 +635,9 @@ impl TextService {
                 carry: None,
                 held: None,
                 held_carry: None,
+                in_formula: false,
+                cell: Default::default(),
+                cell_presses: None,
                 adopt: None,
                 reseed: None,
                 dropped_at: None,
@@ -1260,6 +1268,11 @@ impl TextService_Impl {
         if vk != VK_BACK.0 as usize {
             self.inner.borrow_mut().word.forget_broken();
         }
+        let in_formula = self.formula_key(ctx, vk);
+        self.inner.borrow_mut().in_formula = in_formula;
+        if in_formula {
+            return Plan::Pass;
+        }
         // What the field does with this key is watched from here on, not
         // what it did with the last one.
         self.inner.borrow_mut().terminal.key();
@@ -1284,6 +1297,59 @@ impl TextService_Impl {
             inner.window_back_at = None;
         }
         plan
+    }
+
+    /// Whether the key goes into a formula in an Excel cell, outside its
+    /// quoted text: left to Excel, with what was typed before forgotten.
+    fn formula_key(&self, ctx: &ITfContext, vk: usize) -> bool {
+        if !config::excel() || is_toggle_or_shift(vk) {
+            return false;
+        }
+        let Some(hwnd) = imm::focus().filter(|h| imm::is_excel_cell(*h)) else { return false };
+        let presses = clickwatch::start().then(clickwatch::presses);
+        let mut inner = self.inner.borrow_mut();
+        let clicked = std::mem::replace(&mut inner.cell_presses, presses) != presses || presses.is_none();
+        if imm::is_excel_grid(hwnd) {
+            inner.cell.opened();
+            return false;
+        }
+        let types = letter_for(vk).is_some() || is_printable(vk) || vk == VK_BACK.0 as usize;
+        if clicked {
+            inner.cell.clicked();
+        }
+        use wingosen_typing::CaretMove;
+        let moves = !types || modifier_down();
+        let composing = inner.composition.is_some();
+        drop(inner);
+        if !moves && (composing || self.has_queue(ctx)) {
+            return false;
+        }
+        let Some((text, _)) = imm::feed_text(hwnd) else { return false };
+        let mut inner = self.inner.borrow_mut();
+        if moves {
+            let to = match vk {
+                _ if modifier_down() || key_down(VK_SHIFT.0) => CaretMove::Unknown,
+                0x23 => CaretMove::End,
+                0x24 => CaretMove::Home,
+                0x25 => CaretMove::Left,
+                0x27 => CaretMove::Right,
+                _ => CaretMove::Unknown,
+            };
+            inner.cell.moved(&text, to);
+            return false;
+        }
+        let takes = inner.cell.formula_takes_key(&text);
+        if takes {
+            config::detail("excel: formula, left as typed");
+            inner.word.moved();
+            inner.symbols.forget();
+            inner.held_carry = None;
+            inner.carry = None;
+            inner.recall = None;
+            inner.back_at = None;
+            inner.window_back_at = None;
+        }
+        takes
     }
 
     /// A game that leaves the input method on gets no key that is composed, so
@@ -1713,28 +1779,23 @@ impl TextService_Impl {
             return None;
         }
         let hwnd = imm::focus().filter(|h| imm::is_excel_cell(*h))?;
-        let cell = imm::feed_text(hwnd).map_or(String::new(), |(text, _)| text);
+        let cell = if imm::is_excel_grid(hwnd) { None } else { imm::feed_text(hwnd) };
+        let cell = cell.map_or(String::new(), |(text, _)| text);
         (!wingosen_typing::formula(&cell, c)).then_some(Plan::Hold(Held::Add(c)))
     }
 
-    /// Whether the letter begins a word in an Excel cell that may become a
-    /// macro key with digits or symbols: composed then, even where the cell
-    /// could take the letter itself.
-    fn may_begin_held(&self, ctx: &ITfContext, c: char) -> bool {
-        let begins = config::excel()
+    /// Whether letters in an Excel cell are composed: its feed tells the
+    /// caret only while a composition is open, so words cannot be edited
+    /// through the window there.
+    fn composes_cell(&self, ctx: &ITfContext) -> bool {
+        let composes = config::excel()
             && self.inner.borrow().mode != EditMode::InPlace
             && is_imm_emulated(ctx)
-            && self.inner.borrow().symbols.only_key_after_symbols()
-            && wingosen_typing::symbol_key_starts(&c.to_string())
-            && imm::focus().filter(|h| imm::is_excel_cell(*h)).is_some_and(|h| {
-                // A formula's letters go the usual way.
-                !imm::feed_text(h).is_some_and(|(cell, _)| wingosen_typing::formula(&cell, c))
-            });
-        // Where nothing shows yet that the cell needs a composition.
-        if begins && !self.uses_composition(ctx) {
+            && imm::focus().is_some_and(imm::is_excel_cell);
+        if composes && !self.uses_composition(ctx) {
             self.refuse_in_place(ctx);
         }
-        begins
+        composes
     }
 
     /// The letters typed so far of a word that a digit or symbol may make a
@@ -2379,7 +2440,7 @@ impl TextService_Impl {
         }
         if let Some(ch) = letter
             && self.wants_window(ctx)
-            && !(!composing && self.may_begin_held(ctx, ch))
+            && !self.composes_cell(ctx)
             && let Some(plan) = self.plan_imm(ctx, ch)
         {
             return plan;
@@ -4498,7 +4559,7 @@ impl TextService_Impl {
         // text, the bar would underline each word until the browser restarts.
         // In Auto mode only the browser's own fields get here; pages compose.
         let browser_field = config::browser_process() && imm::focus().is_some_and(imm::is_chromium);
-        let watched = in_place && !browser_field && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id);
+        let watched = in_place && !inner.in_formula && !browser_field && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id);
         let same_word = matches!(inner.watch_letter, Some((w, _)) if w == id) || inner.vanished_word == Some(id);
         if !watched {
             inner.watch_raw.clear();
