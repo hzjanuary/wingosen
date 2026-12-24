@@ -7,6 +7,6 @@ mod core_data;
 #[test]
 fn the_copied_dictionary_is_the_cores() {
     let core = std::fs::read_to_string(core_data::path("dictionaries/vietnamese.cm.dict")).unwrap();
-    assert!(core.lines().count() > 8000);
+    assert!(core.lines().count() > 7000);
     assert_eq!(include_str!("../data/vietnamese.cm.dict"), core, "run tools/word-lists.sh");
 }

@@ -27,7 +27,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "ngosen-bamboo"
 version = "0.1.0"
-source = "git+https://github.com/ngosen/ngosen?rev=1c33983c#1c33983c0ac8d8042f8e5d346a818de26bf10998"
+source = "git+https://github.com/ngosen/ngosen?rev=28aeeceb#28aeecebc96a02c5f431480fa1899b40d868d83b"
 dependencies = [
  "bamboo-core",
  "libc",

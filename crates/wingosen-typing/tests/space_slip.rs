@@ -642,7 +642,7 @@ fn my_words_keep_the_letter_a_slipped_tone_key_shares() {
         ("sau", "hieeu sau ", "hiếu sau "),
         ("sen", "truowc sen ", "trước sen "),
         ("sale", "truowc sale ", "trước sale "),
-        ("figma", "hieeu figma ", "hiều figma "),
+        ("figma", "rooi figma ", "rồi figma "),
         ("jira", "hieeu jira ", "hiệu jira "),
         ("roé", "hieeu roes ", "hiểu roé "),
     ];

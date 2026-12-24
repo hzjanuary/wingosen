@@ -2670,21 +2670,21 @@ mod tests {
     fn backspace_brings_back_the_word_as_it_was_shown() {
         let mut w = Word::new();
         w.set_drop_tail(true);
-        let doc = type_text(&mut w, "", "vafpb");
-        assert_eq!(doc, "vàpb");
+        let doc = type_text(&mut w, "", "thuwrb");
+        assert_eq!(doc, "thửb");
         let doc = type_text(&mut w, &doc, " ");
-        assert_eq!(doc, "vàp ");
+        assert_eq!(doc, "thử ");
         let edit = w.take_back(&doc).expect("Space dropped a key");
         let doc = apply_take_back(&doc, edit);
-        assert_eq!(doc, "vàpb");
+        assert_eq!(doc, "thửb");
         // Typed on as it is: the next key does not take the mark off.
-        assert_eq!(type_text(&mut w, &doc, "a"), "vàpba");
+        assert_eq!(type_text(&mut w, &doc, "a"), "thửba");
     }
 
     #[test]
     fn a_take_back_after_a_lock_keeps_the_locked_letters() {
-        // "vafpb" comes back as shown, typed on as it is.
-        for (keys, back) in [("coongty ", "dcôngty"), ("vafpb ", "dvàpb")] {
+        // "thuwrb" comes back as shown, typed on as it is.
+        for (keys, back) in [("coongty ", "dcôngty"), ("thuwrb ", "dthửb")] {
             let mut w = Word::new();
             w.set_drop_tail(true);
             let doc = type_text(&mut w, "", "d");
@@ -2841,15 +2841,15 @@ mod tests {
 
     #[test]
     fn first_lock_tap_marks_a_word_shown_as_its_keys() {
-        // "tunx" shows its keys; keeping them needs no lock.
+        // "kunx" shows its keys; keeping them needs no lock.
         let mut w = Word::new();
-        let doc = type_text(&mut w, "", "tunx");
-        assert_eq!(doc, "tunx");
+        let doc = type_text(&mut w, "", "kunx");
+        assert_eq!(doc, "kunx");
         let doc = tap(&mut w, &doc);
-        assert_eq!(doc, "tũn");
+        assert_eq!(doc, "kũn");
         let doc = tap(&mut w, &doc);
-        assert_eq!(doc, "tunx");
-        assert_eq!(type_text(&mut w, &doc, " "), "tunx ");
+        assert_eq!(doc, "kunx");
+        assert_eq!(type_text(&mut w, &doc, " "), "kunx ");
     }
 
     #[test]
