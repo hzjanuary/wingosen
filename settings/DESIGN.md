@@ -65,7 +65,7 @@ Linux; `ui/` places, draws and answers for it.
   keyboard in use, so it has no Undo. It always shows what the tray icon shows; the tray program does
   the switching, for the whole session, and tells the window of changes made elsewhere. While that
   program is not running the switch is disabled and its line says how to start it.
-  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím chuyển Anh/Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none) and "Báo Anh / Việt trên thanh tác vụ" (the keyboard listed under Vietnamese, or under English as UniKey users expect; neither is a saved setting, both change Windows' language list or keys aside), "Sửa chữ gõ sai" (FixTypos,
+  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím chuyển Anh/Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none) and "Báo Anh / Việt trên thanh tác vụ" (the keyboard listed under Vietnamese, or under English as UniKey users expect; neither is a saved setting, both change Windows' language list or keys aside), "Khởi động cùng Windows" (whether the tray program starts at sign-in; kept by Windows, read again when the page opens because Task Manager can switch it), "Sửa chữ gõ sai" (FixTypos,
   off by default) and "Học từ chữ bạn gõ" (LearnDiacritics, on by default) with "Xem chữ đã học". Fixing has no level:
   on, it fixes at its strongest, words two or three keys off included, as on Linux; its line names where it does not
   run. Learning is disabled while neither fixing nor Đoán dấu is on, and its line says so; what was learned can still be
