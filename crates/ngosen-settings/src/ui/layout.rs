@@ -278,6 +278,7 @@ impl Pen<'_> {
             Side::Keys(s) => self.keys_width(s),
             Side::Push(_, s) | Side::Main(_, s) => self.button_width(s),
             Side::Both(_, s, _) => self.button_width(s) + self.px(62),
+            Side::Two((_, a), (_, b)) => self.button_width(a) + self.px(8) + self.button_width(b),
         }
     }
     fn side(&mut self, side: Side, name: &str, help: &str, right: i32, mid: i32) {
@@ -301,6 +302,11 @@ impl Pen<'_> {
                 let w = self.button_width(s);
                 self.button(push(id), s, s, false, false, right - w - self.px(62), mid);
                 self.toggle(toggle, name, help, right, mid);
+            }
+            Side::Two((first, a), (main, b)) => {
+                let (wa, wb) = (self.button_width(a), self.button_width(b));
+                self.button(push(first), a, a, false, false, right - wb - self.px(8) - wa, mid);
+                self.button(push(main), b, b, false, true, right - wb, mid);
             }
         }
     }

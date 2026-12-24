@@ -97,7 +97,7 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 
 Mở **"Ngó Sen"** từ Start menu, hoặc nhấp chuột phải vào biểu tượng cạnh đồng hồ và chọn **"Cài đặt…"**. Thay đổi được lưu và áp dụng ngay cho các app đang chạy.
 
-- **Gõ chữ:** bật/tắt gõ tiếng Việt, kiểu gõ, phím chuyển Anh/Việt, khởi động cùng Windows, ô gõ thử, Sửa chữ gõ sai và việc học; trang **Chữ đã học** để xem, quên từng chữ hoặc **Quên hết**.
+- **Gõ chữ:** bật/tắt gõ tiếng Việt, kiểu gõ, phím chuyển Anh/Việt (phím của Windows, **Alt+Z** hoặc tổ hợp tự chọn), khởi động cùng Windows, ô gõ thử, Sửa chữ gõ sai và việc học; trang **Chữ đã học** để xem, quên từng chữ hoặc **Quên hết**.
   - Mục **Báo Anh / Việt trên thanh tác vụ** (ở trang **Nâng cao**, phần **Khác**) mặc định là **Theo Windows (VIE / ENG)**, hiện `VIE` khi gõ tiếng Việt và `ENG` khi gõ tiếng Anh. Với **Kiểu cũ (như UniKey)**, Ngó Sen nằm trong mục tiếng Anh, thanh tác vụ luôn hiện `ENG` và biểu tượng `V` / `E` cạnh đồng hồ báo đang gõ tiếng nào. Phím đã chọn đổi giữa bàn phím tiếng Anh và Ngó Sen ngay trong mục tiếng Anh.
 - **Gõ nhanh:** bật/tắt gõ tắt, bảng gõ tắt có tìm kiếm, nhập và xuất tệp; chữ viết tắt khi chat kèm danh sách chữ giữ nguyên; chỗ `w` gõ `ư` và `[ ]` gõ `ơ ư`; gõ ngắn cho Telex và VNI: một phím cho âm cuối (`khoog` → `không`) và cho phụ âm đầu (`zi` → `đi`); hai lần `Space` thành `. `, tự viết hoa đầu câu và đầu dòng. Gõ ngắn và hai mục cuối tắt sẵn, giống trên Linux.
 - **Nâng cao:** Đoán dấu, số lần trả lại trước khi giữ nguyên một chữ như đã gõ, tự khôi phục từ gõ sai, phím chốt chữ, bảng mã, cách bỏ dấu, Chữ của tôi, `--` thành `—`, biểu tượng có màu, chữ `V` / `E` đơn giản cạnh đồng hồ, hoặc không hiện, góc màn hình hiện ô báo khi đổi Anh/Việt.

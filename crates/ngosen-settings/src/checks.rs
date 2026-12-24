@@ -21,12 +21,14 @@ use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcessId};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList;
 use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETLANGTOGGLE, SystemParametersInfoW};
+use wingosen_typing::hotkey::Hotkey;
 
 // Same as $Clsid and $ProfileId in installer/common.ps1.
 const CLSID: GUID = GUID::from_u128(0xfef335c1_45c7_4881_bd3f_eff4de739b68);
 const PROFILE: GUID = GUID::from_u128(0x4c471a3c_972c_4da5_ab01_cc2f39195df6);
 const USER_PROFILE: &str = r"Control Panel\International\User Profile";
 const TOGGLE: &str = r"Keyboard Layout\Toggle";
+const NGOSEN: &str = r"Software\NgoSen";
 /// The installer's note that Windows' own Vietnamese layout is still loaded (Update-SignInPending in
 /// installer/common.ps1), in a
 /// volatile key that goes at sign-out.
@@ -138,9 +140,38 @@ fn in_keyboard_list(installed: bool) -> Check {
 }
 
 /// Which key of Windows switches. Every choice is the user's own, so this only says it.
+/// The user's own switch key as saved, and whether the tray program runs but
+/// says Windows did not give it the chord.
+pub fn own_key() -> (Option<Hotkey>, bool) {
+    let text = |name| user_value(NGOSEN, name).and_then(|v| v.as_text()).unwrap_or_default();
+    let saved = text("SwitchHotkey");
+    let key = Hotkey::parse(&saved);
+    let lost = key.is_some() && !sys::tray_window().is_null() && text("SwitchHotkeyHeld") != saved;
+    (key, lost)
+}
+
+/// Saves the user's own switch key, or takes it away; the tray program follows.
+pub fn set_own_key(key: Option<Hotkey>) -> bool {
+    let text = key.and_then(|k| k.saved()).unwrap_or_default();
+    registry::set_user_value(NGOSEN, "SwitchHotkey", &Value::text(&text)).is_ok()
+}
+
 fn switch_key() -> Check {
     let (style, key) = switching();
     let detail = match (key, style) {
+        _ if own_key().0.is_some() => {
+            let (own, lost) = own_key();
+            let own = own.map(|k| k.label()).unwrap_or_default();
+            if lost {
+                format!(
+                    "{own} đang bị một chương trình khác giữ nên chưa chạy. Chọn tổ hợp khác ở trang Gõ chữ. Win+Space vẫn đổi được."
+                )
+            } else {
+                format!(
+                    "Bấm {own} để đổi giữa tiếng Anh và Ngó Sen khi biểu tượng Ngó Sen đang chạy. Win+Space cũng được."
+                )
+            }
+        }
         (Key::None, _) => "Chỉ Win+Space đổi giữa tiếng Anh và Ngó Sen. Chọn thêm phím ở trang Gõ chữ.".to_string(),
         (key, Some(Style::English)) => {
             format!("Bấm {} để đổi giữa bàn phím tiếng Anh và Ngó Sen. Win+Space cũng được.", key.name())
