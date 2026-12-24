@@ -549,6 +549,8 @@ fn reload(hwnd: HWND) {
             with(|a| a.state.starts = starts);
         }
         Some(1) => macros_page::read(),
+        // Where the keyboard is listed is chosen there.
+        Some(2) => typing::read_switching(),
         Some(APPS) => apps_page::read(),
         Some(CONVERT) => convert_page::run(),
         Some(CHECK_PAGE) => check_page::read(),

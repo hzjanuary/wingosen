@@ -371,6 +371,8 @@ fn stops(s: &State, blocks: &[Block]) -> Vec<Id> {
     all.filter(|id| s.enabled(id)).collect()
 }
 
+const NOT_LISTED: &str = "Ngó Sen đang không có trong danh sách bàn phím của Windows. Thêm lại ở trang Kiểm tra máy.";
+
 fn typing(s: &State) -> Vec<Block> {
     let on = if s.vietnamese.is_some() {
         "Đổi như khi bấm biểu tượng V / E cạnh đồng hồ."
@@ -379,38 +381,32 @@ fn typing(s: &State) -> Vec<Block> {
     };
     // Windows has these two without anyone choosing: say so, or the box
     // reads as something a new user must set.
-    let switch_key = if s.style != Some(Style::English) && s.switch_key == Key::AltShift {
+    let switch_key = if s.style.is_none() {
+        NOT_LISTED
+    } else if s.style != Some(Style::English) && s.switch_key == Key::AltShift {
         "Windows có sẵn Win+Space và Alt+Shift. Quen phím khác thì chọn ở đây."
     } else {
         "Win+Space lúc nào cũng dùng được."
-    };
-    let shown = match s.style {
-        None => "Ngó Sen đang không có trong danh sách bàn phím của Windows. Thêm lại ở trang Kiểm tra máy.",
-        Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
-        Some(Style::English) => {
-            "Thanh tác vụ luôn hiện ENG; xem biểu tượng V / E của Ngó Sen cạnh đồng hồ để biết đang gõ tiếng gì."
-        }
-        // Windows 10 lists the keyboard under Vietnamese as its own entry beside Ngó Sen; Windows 11 hides it.
-        Some(Style::Windows) if s.windows10 => {
-            "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh. Trên Windows 10, Win+Space có thể dừng ở “Vietnamese – US keyboard”; Ngó Sen tự đưa về ngay."
-        }
-        Some(Style::Windows) => "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh.",
     };
     let learn = if s.enabled("LearnDiacritics") {
         "Để đoán và sửa đúng hơn, Ngó Sen lưu những chữ có dấu bạn gõ, ngay trên máy này. Không gửi đi đâu."
     } else {
         "Chỉ học khi bật Sửa chữ gõ sai ở trên, hoặc Đoán dấu ở trang Nâng cao."
     };
-    let mut startup = "Biểu tượng Ngó Sen cạnh đồng hồ tự bật khi mở máy. Tắt thì vẫn gõ tiếng Việt được, nhưng không còn biểu tượng, không báo bản mới và không báo khi bộ gõ khác (UniKey, EVKey…) cùng chạy.".to_string();
-    if s.windows10 {
-        startup += "\nTrên Windows 10, tắt thì Win+Space có thể dừng ở mục không có Ngó Sen.";
+    // On, which is how it is installed, one line is enough: what turning
+    // it off costs is told once it is off, and the page fits the window.
+    let mut startup = "Tự bật biểu tượng Ngó Sen cạnh đồng hồ khi mở máy.".to_string();
+    if !s.starts {
+        startup = "Biểu tượng Ngó Sen cạnh đồng hồ không tự bật khi mở máy. Vẫn gõ tiếng Việt được, nhưng không còn biểu tượng, không báo bản mới và không báo khi bộ gõ khác (UniKey, EVKey…) cùng chạy.".to_string();
+        if s.windows10 {
+            startup += "\nTrên Windows 10, Win+Space có thể dừng ở mục không có Ngó Sen.";
+        }
     }
     vec![
         row("Gõ tiếng Việt", on, "", Side::Toggle(VIETNAMESE)).boxed(),
         Block::Gap(16),
         row("Kiểu gõ", "", method_example(s.value("InputMethod")), Side::Choice("InputMethod")),
         row("Phím chuyển Anh/Việt", switch_key, "", Side::Choice(SWITCH_KEY)),
-        row("Báo Anh / Việt trên thanh tác vụ", shown, "", Side::Choice(SWITCH_STYLE)),
         row("Khởi động cùng Windows", &startup, "", Side::Toggle(STARTUP)),
         row(
             "Sửa chữ gõ sai",
@@ -491,6 +487,14 @@ fn advanced(s: &State) -> Vec<Block> {
     } else {
         "Nằm cạnh đồng hồ, cho biết đang gõ tiếng Việt (V) hay tiếng Anh (E)."
     };
+    let shown = match s.style {
+        None => NOT_LISTED,
+        Some(_) if s.fixing => "Windows đang đổi danh sách bàn phím…",
+        Some(Style::English) => {
+            "Thanh tác vụ luôn hiện ENG; xem biểu tượng V / E của Ngó Sen cạnh đồng hồ để biết đang gõ tiếng gì."
+        }
+        Some(Style::Windows) => "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh.",
+    };
     all.extend([
         Block::Heading("Khác"),
         row(
@@ -505,6 +509,7 @@ fn advanced(s: &State) -> Vec<Block> {
             "a--b → a—b",
             Side::Toggle("DoubleHyphenToEmDash"),
         ),
+        row("Báo Anh / Việt trên thanh tác vụ", shown, "", Side::Choice(SWITCH_STYLE)),
         row("Biểu tượng trên thanh tác vụ", icon, "", Side::Choice("TrayIcon")),
         row("Báo khi đổi Anh / Việt", "Hiện ô nhỏ ở góc màn hình trong 2 giây.", "", Side::Choice("SwitchNotice"))
             .last(),
@@ -952,15 +957,19 @@ mod tests {
         let mut s = defaults();
         let first = |s: &State| stops(s, &page(s, 0, None));
         // In no language: nothing to set, and the line says where to put it back.
-        assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));
-        assert!(help(&page(&s, 0, None), "Báo Anh / Việt trên thanh tác vụ").contains("Kiểm tra máy"));
+        // The listing is chosen on Nâng cao: the first page keeps to the default window.
+        let more = |s: &State| stops(s, &page(s, 2, None));
+        assert!(!first(&s).contains(&SWITCH_KEY) && !more(&s).contains(&SWITCH_STYLE));
+        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("Kiểm tra máy"));
+        assert!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Kiểm tra máy"));
         s.style = Some(Style::Windows);
-        assert_eq!(first(&s)[..4], [VIETNAMESE, "InputMethod", SWITCH_KEY, SWITCH_STYLE]);
+        assert_eq!(first(&s)[..4], [VIETNAMESE, "InputMethod", SWITCH_KEY, STARTUP]);
+        assert!(more(&s).contains(&SWITCH_STYLE));
         assert_eq!(
             (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
             ("Ctrl+Shift", "Theo Windows (VIE / ENG)")
         );
-        assert!(help(&page(&s, 0, None), "Báo Anh / Việt trên thanh tác vụ").contains("VIE khi gõ tiếng Việt"));
+        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("VIE khi gõ tiếng Việt"));
         assert_eq!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt"), "Win+Space lúc nào cũng dùng được.");
         s.switch_key = Key::AltShift;
         assert!(help(&page(&s, 0, None), "Phím chuyển Anh/Việt").contains("Windows có sẵn"));
@@ -969,10 +978,10 @@ mod tests {
             (s.choice(SWITCH_KEY).as_str(), s.choice(SWITCH_STYLE).as_str()),
             ("Chỉ Win+Space", "Kiểu cũ (như UniKey)")
         );
-        assert!(help(&page(&s, 0, None), "Báo Anh / Việt trên thanh tác vụ").contains("luôn hiện ENG"));
+        assert!(help(&page(&s, 2, None), "Báo Anh / Việt trên thanh tác vụ").contains("luôn hiện ENG"));
         // While Windows changes its list, neither box answers.
         s.fixing = true;
-        assert!(!first(&s).contains(&SWITCH_KEY) && !first(&s).contains(&SWITCH_STYLE));
+        assert!(!first(&s).contains(&SWITCH_KEY) && !more(&s).contains(&SWITCH_STYLE));
     }
 
     #[test]
@@ -1003,11 +1012,18 @@ mod tests {
     fn the_start_at_sign_in_follows_windows() {
         let mut s = defaults();
         assert!(!s.is_on(STARTUP));
+        // Off: what it costs, and on Windows 10 one thing more.
+        assert!(help(&page(&s, 0, None), "Khởi động cùng Windows").contains("không báo bản mới"));
         assert!(!help(&page(&s, 0, None), "Khởi động cùng Windows").contains("Windows 10"));
-        s.starts = true;
         s.windows10 = true;
-        assert!(s.is_on(STARTUP));
         assert!(help(&page(&s, 0, None), "Khởi động cùng Windows").contains("Windows 10"));
+        // On, as installed: one line.
+        s.starts = true;
+        assert!(s.is_on(STARTUP));
+        assert_eq!(
+            help(&page(&s, 0, None), "Khởi động cùng Windows"),
+            "Tự bật biểu tượng Ngó Sen cạnh đồng hồ khi mở máy."
+        );
     }
 
     fn words(list: &[&str]) -> Vec<(String, String)> {

@@ -65,7 +65,7 @@ Linux; `ui/` places, draws and answers for it.
   keyboard in use, so it has no Undo. It always shows what the tray icon shows; the tray program does
   the switching, for the whole session, and tells the window of changes made elsewhere. While that
   program is not running the switch is disabled and its line says how to start it.
-  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím chuyển Anh/Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none) and "Báo Anh / Việt trên thanh tác vụ" (the keyboard listed under Vietnamese, or under English as UniKey users expect; neither is a saved setting, both change Windows' language list or keys aside), "Khởi động cùng Windows" (whether the tray program starts at sign-in; kept by Windows, read again when the page opens because Task Manager can switch it), "Sửa chữ gõ sai" (FixTypos,
+  Then Kiểu gõ (Telex, VNI, Telex + VNI; one no longer offered stays in the lists while it is chosen), "Phím chuyển Anh/Việt" (Windows' own key: Ctrl+Shift, Alt+Shift or none; not a saved setting, it changes Windows' keys aside), "Khởi động cùng Windows" (whether the tray program starts at sign-in; kept by Windows, read again when the page opens because Task Manager can switch it), "Sửa chữ gõ sai" (FixTypos,
   off by default) and "Học từ chữ bạn gõ" (LearnDiacritics, on by default) with "Xem chữ đã học". Fixing has no level:
   on, it fixes at its strongest, words two or three keys off included, as on Linux; its line names where it does not
   run. Learning is disabled while neither fixing nor Đoán dấu is on, and its line says so; what was learned can still be
@@ -89,7 +89,9 @@ Linux; `ui/` places, draws and answers for it.
     tray tip names the charset, as on Linux.
   - Below the groups, under "Khác", what would be a group of one: Chữ của tôi (EnableDictionary, off as on Linux) with
     "Xem và thêm chữ", "Hai gạch nối ra gạch dài" (DoubleHyphenToEmDash, `a--b → a—b`, kept as typed in consoles and
-    address bars) and the taskbar icon.
+    address bars), "Báo Anh / Việt trên thanh tác vụ" (the keyboard listed under Vietnamese, or under English as UniKey
+    users expect; not a saved setting, it changes Windows' language list aside; here and not on Gõ chữ so that page
+    fits the default window) and the taskbar icon.
 - Chữ của tôi: a box to add one word (letters only; Enter adds, Escape clears) and the added words with Xoá. The words,
   DictionaryWords, are a REG_MULTI_SZ in the main key, added to the core's built-in list rather than a copy of it, so a
   newer built-in list still arrives with an upgrade. Unlike macros they are not secret: Start search reads them.

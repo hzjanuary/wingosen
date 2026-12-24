@@ -147,6 +147,12 @@ fn switch_key() -> Check {
         }
         (key, _) => format!("Bấm {} để đổi giữa tiếng Anh và Ngó Sen. Win+Space cũng được.", key.name()),
     };
+    // Windows 10 lists the plain keyboard under Vietnamese as its own entry beside Ngó Sen; Windows 11 hides it.
+    let detail = if style != Some(Style::English) && sys::windows10() {
+        detail + " Trên Windows 10, Win+Space có thể dừng ở “Vietnamese – US keyboard”; Ngó Sen tự đưa về ngay."
+    } else {
+        detail
+    };
     let style = if style == Some(Style::English) { "keyboards of one language" } else { "languages" };
     Check::new("Phím đổi tiếng Anh và tiếng Việt", true, detail, format!("{} switches {style}", key.name()))
 }
