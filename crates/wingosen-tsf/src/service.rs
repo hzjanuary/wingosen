@@ -436,6 +436,8 @@ struct Inner {
     /// composition Excel just moved into the editor it opened.
     held: Option<HeldKey>,
     held_carry: Option<(HeldKey, std::time::Instant)>,
+    /// The key planned last went into an Excel formula as typed.
+    in_formula: bool,
     /// Keys of a word whose composition the next letter takes over.
     adopt: Option<String>,
     /// Keys of a word just deleted, to start the next composition from.
@@ -630,6 +632,7 @@ impl TextService {
                 carry: None,
                 held: None,
                 held_carry: None,
+                in_formula: false,
                 adopt: None,
                 reseed: None,
                 dropped_at: None,
@@ -1260,6 +1263,11 @@ impl TextService_Impl {
         if vk != VK_BACK.0 as usize {
             self.inner.borrow_mut().word.forget_broken();
         }
+        let in_formula = self.formula_key(ctx, vk);
+        self.inner.borrow_mut().in_formula = in_formula;
+        if in_formula {
+            return Plan::Pass;
+        }
         // What the field does with this key is watched from here on, not
         // what it did with the last one.
         self.inner.borrow_mut().terminal.key();
@@ -1284,6 +1292,34 @@ impl TextService_Impl {
             inner.window_back_at = None;
         }
         plan
+    }
+
+    /// Whether the key goes into a formula in an Excel cell, outside its
+    /// quoted text: left to Excel, with what was typed before forgotten.
+    fn formula_key(&self, ctx: &ITfContext, vk: usize) -> bool {
+        if !config::excel()
+            || modifier_down()
+            || !(letter_for(vk).is_some() || is_printable(vk) || vk == VK_BACK.0 as usize)
+            || self.inner.borrow().composition.is_some()
+            || self.has_queue(ctx)
+        {
+            return false;
+        }
+        let takes = imm::focus()
+            .filter(|h| imm::is_excel_cell(*h))
+            .and_then(imm::document_feed)
+            .is_some_and(|feed| wingosen_typing::formula_takes_keys(&feed.before()));
+        if takes {
+            let mut inner = self.inner.borrow_mut();
+            inner.word.moved();
+            inner.symbols.forget();
+            inner.held_carry = None;
+            inner.carry = None;
+            inner.recall = None;
+            inner.back_at = None;
+            inner.window_back_at = None;
+        }
+        takes
     }
 
     /// A game that leaves the input method on gets no key that is composed, so
@@ -4498,7 +4534,7 @@ impl TextService_Impl {
         // text, the bar would underline each word until the browser restarts.
         // In Auto mode only the browser's own fields get here; pages compose.
         let browser_field = config::browser_process() && imm::focus().is_some_and(imm::is_chromium);
-        let watched = in_place && !browser_field && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id);
+        let watched = in_place && !inner.in_formula && !browser_field && inner.mode == EditMode::Auto && !inner.no_in_place.contains(&id);
         let same_word = matches!(inner.watch_letter, Some((w, _)) if w == id) || inner.vanished_word == Some(id);
         if !watched {
             inner.watch_raw.clear();
