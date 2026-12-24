@@ -121,7 +121,7 @@ def reset(**values):
     """Settings as after a fresh install, but for `values`."""
     rows = ''.join(f"Set-ItemProperty $K {n} {v!r} -Type {'DWord' if isinstance(v, int) else 'String'}; "
                    for n, v in values.items())
-    vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','LearnDiacritics','GuessDiacritics',"
+    vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','FixMisspellings','LearnDiacritics','GuessDiacritics',"
          "'KeepAfter','AutoNonVnRestore','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
          "'DoubleHyphenToEmDash','TrayIcon','SwitchNotice','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros',"
          "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords','AppRules',"
