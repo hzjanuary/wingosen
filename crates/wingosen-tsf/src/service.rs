@@ -438,6 +438,9 @@ struct Inner {
     held_carry: Option<(HeldKey, std::time::Instant)>,
     /// The key planned last went into an Excel formula as typed.
     in_formula: bool,
+    /// The Excel cell being edited, and the mouse presses seen at its last key.
+    cell: wingosen_typing::CellText,
+    cell_presses: Option<u32>,
     /// Keys of a word whose composition the next letter takes over.
     adopt: Option<String>,
     /// Keys of a word just deleted, to start the next composition from.
@@ -633,6 +636,8 @@ impl TextService {
                 held: None,
                 held_carry: None,
                 in_formula: false,
+                cell: Default::default(),
+                cell_presses: None,
                 adopt: None,
                 reseed: None,
                 dropped_at: None,
@@ -1297,20 +1302,33 @@ impl TextService_Impl {
     /// Whether the key goes into a formula in an Excel cell, outside its
     /// quoted text: left to Excel, with what was typed before forgotten.
     fn formula_key(&self, ctx: &ITfContext, vk: usize) -> bool {
-        if !config::excel()
-            || modifier_down()
-            || !(letter_for(vk).is_some() || is_printable(vk) || vk == VK_BACK.0 as usize)
-            || self.inner.borrow().composition.is_some()
-            || self.has_queue(ctx)
-        {
+        if !config::excel() || is_toggle_or_shift(vk) {
             return false;
         }
-        let takes = imm::focus()
-            .filter(|h| imm::is_excel_cell(*h))
-            .and_then(imm::document_feed)
-            .is_some_and(|feed| wingosen_typing::formula_takes_keys(&feed.before()));
+        let Some(hwnd) = imm::focus().filter(|h| imm::is_excel_cell(*h)) else { return false };
+        let presses = clickwatch::start().then(clickwatch::presses);
+        let mut inner = self.inner.borrow_mut();
+        let clicked = std::mem::replace(&mut inner.cell_presses, presses) != presses || presses.is_none();
+        if imm::is_excel_grid(hwnd) {
+            inner.cell.opened();
+            return false;
+        }
+        let types = letter_for(vk).is_some() || is_printable(vk) || vk == VK_BACK.0 as usize;
+        if clicked || !types || modifier_down() {
+            inner.cell.moved();
+        }
+        if !types || modifier_down() || inner.composition.is_some() {
+            return false;
+        }
+        drop(inner);
+        if self.has_queue(ctx) {
+            return false;
+        }
+        let Some((text, _)) = imm::feed_text(hwnd) else { return false };
+        let mut inner = self.inner.borrow_mut();
+        let takes = inner.cell.formula_takes_key(&text);
         if takes {
-            let mut inner = self.inner.borrow_mut();
+            config::detail("excel: formula, left as typed");
             inner.word.moved();
             inner.symbols.forget();
             inner.held_carry = None;
@@ -1749,28 +1767,23 @@ impl TextService_Impl {
             return None;
         }
         let hwnd = imm::focus().filter(|h| imm::is_excel_cell(*h))?;
-        let cell = imm::feed_text(hwnd).map_or(String::new(), |(text, _)| text);
+        let cell = if imm::is_excel_grid(hwnd) { None } else { imm::feed_text(hwnd) };
+        let cell = cell.map_or(String::new(), |(text, _)| text);
         (!wingosen_typing::formula(&cell, c)).then_some(Plan::Hold(Held::Add(c)))
     }
 
-    /// Whether the letter begins a word in an Excel cell that may become a
-    /// macro key with digits or symbols: composed then, even where the cell
-    /// could take the letter itself.
-    fn may_begin_held(&self, ctx: &ITfContext, c: char) -> bool {
-        let begins = config::excel()
+    /// Whether letters in an Excel cell are composed: its feed tells the
+    /// caret only while a composition is open, so words cannot be edited
+    /// through the window there.
+    fn composes_cell(&self, ctx: &ITfContext) -> bool {
+        let composes = config::excel()
             && self.inner.borrow().mode != EditMode::InPlace
             && is_imm_emulated(ctx)
-            && self.inner.borrow().symbols.only_key_after_symbols()
-            && wingosen_typing::symbol_key_starts(&c.to_string())
-            && imm::focus().filter(|h| imm::is_excel_cell(*h)).is_some_and(|h| {
-                // A formula's letters go the usual way.
-                !imm::feed_text(h).is_some_and(|(cell, _)| wingosen_typing::formula(&cell, c))
-            });
-        // Where nothing shows yet that the cell needs a composition.
-        if begins && !self.uses_composition(ctx) {
+            && imm::focus().is_some_and(imm::is_excel_cell);
+        if composes && !self.uses_composition(ctx) {
             self.refuse_in_place(ctx);
         }
-        begins
+        composes
     }
 
     /// The letters typed so far of a word that a digit or symbol may make a
@@ -2415,7 +2428,7 @@ impl TextService_Impl {
         }
         if let Some(ch) = letter
             && self.wants_window(ctx)
-            && !(!composing && self.may_begin_held(ctx, ch))
+            && !self.composes_cell(ctx)
             && let Some(plan) = self.plan_imm(ctx, ch)
         {
             return plan;

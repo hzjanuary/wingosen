@@ -152,13 +152,6 @@ pub fn formula(text: &str, first: char) -> bool {
     }
 }
 
-/// Whether keys typed behind `before`, the text of a cell up to the caret,
-/// are part of a formula: its names and cells (`=aa1`) go in as typed, text
-/// in double quotes is written as elsewhere.
-pub fn formula_takes_keys(before: &str) -> bool {
-    before.starts_with('=') && before.matches('"').count().is_multiple_of(2)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,9 +160,6 @@ mod tests {
     fn formulas_and_word_starts() {
         assert!(formula("=A1", '>') && formula("", '-') && formula("", '/'));
         assert!(!formula("", '1') && !formula("a - b", '-'));
-        assert!(formula_takes_keys("=") && formula_takes_keys("=A1&\"vi\"") && formula_takes_keys("=\"a\"\"b\"&"));
-        assert!(!formula_takes_keys("") && !formula_takes_keys("=\"") && !formula_takes_keys("=\"a\"\""));
-        assert!(!formula_takes_keys("a=") && !formula_takes_keys("-"));
         assert!(key_may_follow("") && key_may_follow("nước (") && key_may_follow("a "));
         assert!(!key_may_follow("x") && !key_may_follow("x("));
     }

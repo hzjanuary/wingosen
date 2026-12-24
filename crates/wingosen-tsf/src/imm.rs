@@ -408,6 +408,11 @@ pub fn is_excel_cell(hwnd: HWND) -> bool {
     class_name(hwnd).starts_with("excel")
 }
 
+/// Whether it is the grid, whose feed is the cell a key would replace.
+pub fn is_excel_grid(hwnd: HWND) -> bool {
+    class_name(hwnd) == "excel7"
+}
+
 fn class_name(hwnd: HWND) -> String {
     let mut class = [0u16; 32];
     let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
