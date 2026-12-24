@@ -245,6 +245,43 @@ impl Lock {
     }
 }
 
+/// Looks at the field after a sign-in until Ngo Sen is seen there: Windows may
+/// still put its own keyboard back while it brings the desktop up (seen on
+/// Windows 11, 2026-12-24, also with a window in front).
+#[derive(Default)]
+pub struct SignIn {
+    looks: u32,
+    again: u32,
+}
+
+impl SignIn {
+    /// How often the field is looked at, and Ngo Sen switched on once more.
+    const LOOKS: u32 = 30;
+    const AGAIN: u32 = 3;
+
+    pub fn start() -> Self {
+        Self { looks: Self::LOOKS, again: Self::AGAIN }
+    }
+
+    /// Ngo Sen seen on in a window ends it: switches from here on are the user's.
+    pub fn seen(&mut self, window: bool, on: bool) {
+        if window && on {
+            *self = Self::default();
+        }
+    }
+
+    /// At each look: whether Ngo Sen is still owed.
+    pub fn look(&mut self, window: bool) -> bool {
+        if self.looks == 0 || (window && self.again == 0) {
+            *self = Self::default();
+            return false;
+        }
+        self.looks -= 1;
+        self.again -= window as u32;
+        true
+    }
+}
+
 /// Whether to go back to Ngo Sen at start: it was on when the last session
 /// ended, and Windows started this program at the sign-in that followed.
 pub fn back_after_sign_in(left_on: Option<u32>, at_sign_in: bool) -> bool {
@@ -625,6 +662,33 @@ mod tests {
         assert!(!on_plain_vietnamese(Some(false), 0x0409_0409));
         // So is Windows' own Vietnamese keyboard, picked on purpose.
         assert!(!on_plain_vietnamese(Some(false), 0x042A_042A));
+    }
+
+    #[test]
+    fn a_sign_in_is_looked_after_until_ngosen_is_seen() {
+        let mut s = SignIn::start();
+        // No window yet: waiting costs no try, and "on" there proves nothing.
+        for _ in 0..5 {
+            s.seen(false, true);
+            assert!(s.look(false));
+        }
+        // Windows put English back: switched on again, a few times only.
+        for _ in 0..3 {
+            s.seen(true, false);
+            assert!(s.look(true));
+        }
+        assert!(!s.look(true));
+        assert!(!s.look(false));
+
+        // Once seen, a switch to English is the user's.
+        let mut s = SignIn::start();
+        s.seen(true, true);
+        assert!(!s.look(true));
+
+        // A desktop left alone is not waited for forever.
+        let mut s = SignIn::start();
+        assert_eq!((0..100).filter(|_| s.look(false)).count(), 30);
+        assert!(!SignIn::default().look(true));
     }
 
     #[test]

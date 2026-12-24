@@ -136,8 +136,6 @@ const WATCH_LOCK_TRIES: u32 = 24;
 /// How long after an unlock a switch to English is taken for Windows' own,
 /// which came 42 to 850 ms after it (Windows 11 VM, 2026-12-18).
 const UNLOCK_MS: u32 = 3000;
-/// How many times that long the first window after a sign-in is waited for.
-const SIGN_IN_LOOKS: u32 = 30;
 /// Explorer writes the icon's entry shortly after it is added: looked for
 /// every two seconds, at most a minute.
 const PLACE_EVERY_MS: u32 = 2000;
@@ -269,8 +267,8 @@ struct App {
     /// window to tell, as another may ask meanwhile.
     asked: Option<(HWND, bool, HWND)>,
     unlocked_at: Instant,
-    /// Looks left for the first window after a sign-in (TIMER_UNLOCK).
-    sign_in_looks: u32,
+    /// After a sign-in, until Ngo Sen is seen in a window (TIMER_UNLOCK).
+    sign_in: state::SignIn,
     /// Whether Ngo Sen was on when Windows asked to end the session.
     ending: Option<bool>,
     /// This program's last switch, until the app reports it, and the layout it went to off Ngo Sen.
@@ -409,7 +407,7 @@ pub fn main() {
             asked: None,
             lock: Lock::default(),
             unlocked_at: Instant::now(),
-            sign_in_looks: 0,
+            sign_in: Default::default(),
             ending: None,
             given: None,
             watch_tries: 0,
@@ -675,13 +673,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         let _ = KillTimer(Some(hwnd), TIMER_UNLOCK);
                     }
                     with(|app| {
-                        if app.sign_in_looks > 0 && app.lock.owed() && app.field().0 == 0 {
-                            app.sign_in_looks -= 1;
+                        app.show(false);
+                        if app.sign_in.look(app.field().0 != 0) {
+                            app.lock.signed_in();
                             app.unlocked_at = Instant::now();
                             unsafe { SetTimer(Some(hwnd), TIMER_UNLOCK, UNLOCK_MS, None) };
+                            app.show(false);
                             return;
                         }
-                        app.show(false);
                         // Off by the reports: Windows may have gone to its own
                         // Vietnamese keyboard, which the layout does not tell.
                         // By the layout: the reports may be out of date.
@@ -1047,6 +1046,7 @@ impl App {
         if self.removed {
             return;
         }
+        self.sign_in.seen(tid != 0, on && (self.home != state::LANG_VI || (hkl & 0xFFFF) as u16 == state::LANG_VI));
         // Not before a window is there: switched while Windows still brings the
         // desktop up, the session went back to English (Windows 11, 2026-12-24).
         if tid != 0 && hkl != 0 && self.lock.give_back(on, hkl, self.home) {
@@ -1313,7 +1313,7 @@ impl App {
     fn locked(&mut self) {
         let on = self.users_state();
         self.back = None;
-        self.sign_in_looks = 0;
+        self.sign_in = Default::default();
         self.lock.lock(on);
         self.switches.forget();
         notice::hide();
@@ -1350,7 +1350,7 @@ impl App {
         sys::log(&format!("tray: Ngo Sen on when the last session ended {left:?}, started at sign-in {started}, back to it {back}"));
         if back {
             self.lock.signed_in();
-            self.sign_in_looks = SIGN_IN_LOOKS;
+            self.sign_in = state::SignIn::start();
             self.unlocked_at = Instant::now();
             unsafe { SetTimer(Some(self.hwnd), TIMER_UNLOCK, UNLOCK_MS, None) };
         }
