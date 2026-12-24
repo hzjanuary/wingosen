@@ -39,6 +39,11 @@ pub trait Place: Registry {
     fn write_kept(&mut self, key: &str, kept: bool) -> Result<()>;
 }
 
+/// Reads a file with the chat abbreviations and the spelling dictionary of this build.
+pub fn read_file(bytes: &[u8]) -> std::result::Result<Backup, String> {
+    Backup::read(bytes, &crate::chat::keys(), crate::linux_backup::BUNDLED)
+}
+
 /// What a file holds. A list that is None is one the file does not have, which restoring leaves alone.
 #[derive(Default, Debug)]
 pub struct Backup {
