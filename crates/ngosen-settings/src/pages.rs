@@ -390,10 +390,6 @@ fn typing(s: &State) -> Vec<Block> {
         Some(Style::English) => {
             "Thanh tác vụ luôn hiện ENG; xem biểu tượng V / E của Ngó Sen cạnh đồng hồ để biết đang gõ tiếng gì."
         }
-        // Windows 10 lists the keyboard under Vietnamese as its own entry beside Ngó Sen; Windows 11 hides it.
-        Some(Style::Windows) if s.windows10 => {
-            "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh. Trên Windows 10, Win+Space có thể dừng ở “Vietnamese – US keyboard”; Ngó Sen tự đưa về ngay."
-        }
         Some(Style::Windows) => "Thanh tác vụ hiện VIE khi gõ tiếng Việt, ENG khi gõ tiếng Anh.",
     };
     let learn = if s.enabled("LearnDiacritics") {
@@ -401,9 +397,14 @@ fn typing(s: &State) -> Vec<Block> {
     } else {
         "Chỉ học khi bật Sửa chữ gõ sai ở trên, hoặc Đoán dấu ở trang Nâng cao."
     };
-    let mut startup = "Biểu tượng Ngó Sen cạnh đồng hồ tự bật khi mở máy. Tắt thì vẫn gõ tiếng Việt được, nhưng không còn biểu tượng, không báo bản mới và không báo khi bộ gõ khác (UniKey, EVKey…) cùng chạy.".to_string();
-    if s.windows10 {
-        startup += "\nTrên Windows 10, tắt thì Win+Space có thể dừng ở mục không có Ngó Sen.";
+    // On, which is how it is installed, one line is enough: what turning
+    // it off costs is told once it is off, and the page fits the window.
+    let mut startup = "Tự bật biểu tượng Ngó Sen cạnh đồng hồ khi mở máy.".to_string();
+    if !s.starts {
+        startup = "Biểu tượng Ngó Sen cạnh đồng hồ không tự bật khi mở máy. Vẫn gõ tiếng Việt được, nhưng không còn biểu tượng, không báo bản mới và không báo khi bộ gõ khác (UniKey, EVKey…) cùng chạy.".to_string();
+        if s.windows10 {
+            startup += "\nTrên Windows 10, Win+Space có thể dừng ở mục không có Ngó Sen.";
+        }
     }
     vec![
         row("Gõ tiếng Việt", on, "", Side::Toggle(VIETNAMESE)).boxed(),
@@ -1003,11 +1004,18 @@ mod tests {
     fn the_start_at_sign_in_follows_windows() {
         let mut s = defaults();
         assert!(!s.is_on(STARTUP));
+        // Off: what it costs, and on Windows 10 one thing more.
+        assert!(help(&page(&s, 0, None), "Khởi động cùng Windows").contains("không báo bản mới"));
         assert!(!help(&page(&s, 0, None), "Khởi động cùng Windows").contains("Windows 10"));
-        s.starts = true;
         s.windows10 = true;
-        assert!(s.is_on(STARTUP));
         assert!(help(&page(&s, 0, None), "Khởi động cùng Windows").contains("Windows 10"));
+        // On, as installed: one line.
+        s.starts = true;
+        assert!(s.is_on(STARTUP));
+        assert_eq!(
+            help(&page(&s, 0, None), "Khởi động cùng Windows"),
+            "Tự bật biểu tượng Ngó Sen cạnh đồng hồ khi mở máy."
+        );
     }
 
     fn words(list: &[&str]) -> Vec<(String, String)> {
