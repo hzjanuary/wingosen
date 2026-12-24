@@ -378,6 +378,10 @@ pub fn main() {
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_ENDED, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, MSG_OVERWRITTEN, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
+        // Told of a sign-out before the apps: as they close, windows left in
+        // another keyboard come to the front and are read instead of the
+        // user's (Windows 10, 2026-12-24). 0x3FF is the first an app may ask.
+        let _ = windows::Win32::System::Threading::SetProcessShutdownParameters(0x3FF, 0);
     }
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
