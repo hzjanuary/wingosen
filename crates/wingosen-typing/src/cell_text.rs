@@ -1,14 +1,23 @@
 //! Where the caret is in a cell being edited, told from its text alone:
 //! Excel gives the text right, but the caret only while a composition is open.
 
+/// Where a key takes the caret, unless it changes the text.
+#[derive(Clone, Copy)]
+pub enum CaretMove {
+    Left,
+    Right,
+    Home,
+    End,
+    Unknown,
+}
+
 /// The text of the cell at the last key, and the caret as far as known.
 #[derive(Default)]
 pub struct CellText {
     last: Option<Vec<char>>,
     caret: Option<usize>,
-    /// A key since then may have moved the caret.
-    moved: bool,
-    /// So may a click, maybe after a change not seen yet.
+    /// A click since then may have moved the caret, maybe after a change
+    /// not seen yet.
     clicked: bool,
 }
 
@@ -18,10 +27,17 @@ impl CellText {
         *self = Self::default();
     }
 
-    /// A key that may move the caret, pressed with `text` in the cell.
-    pub fn moved(&mut self, text: &str) {
+    /// A key that types nothing, pressed with `text` in the cell.
+    pub fn moved(&mut self, text: &str, to: CaretMove) {
         self.formula_takes_key(text);
-        self.moved = true;
+        let len = self.last.as_ref().map_or(0, Vec::len);
+        self.caret = match to {
+            CaretMove::Left => self.caret.map(|at| at.saturating_sub(1)),
+            CaretMove::Right => self.caret.map(|at| (at + 1).min(len)),
+            CaretMove::Home => Some(0),
+            CaretMove::End => Some(len),
+            CaretMove::Unknown => None,
+        };
     }
 
     pub fn clicked(&mut self) {
@@ -35,14 +51,11 @@ impl CellText {
     pub fn formula_takes_key(&mut self, text: &str) -> bool {
         let now: Vec<char> = text.chars().collect();
         let clicked = std::mem::take(&mut self.clicked);
-        let moved = std::mem::take(&mut self.moved) || clicked;
-        let known = self.caret.filter(|_| !moved);
         self.caret = match &self.last {
             _ if clicked => None,
-            None if moved => None,
             None => Some(now.len()),
-            Some(last) if *last == now => known,
-            Some(last) => Some(typed_at(known, last, &now).unwrap_or_else(|| end_of_change(last, &now))),
+            Some(last) if *last == now => self.caret,
+            Some(last) => Some(typed_at(self.caret, last, &now).unwrap_or_else(|| end_of_change(last, &now))),
         };
         let quoted = |part: &[char]| part.iter().filter(|c| **c == '"').count();
         let takes = now.first() == Some(&'=')
@@ -101,11 +114,11 @@ mod tests {
     fn the_caret_follows_changes_in_the_middle() {
         let mut cell = CellText::default();
         assert!(cell.formula_takes_key("=A1&\"b\""));
-        cell.moved("=A1&\"b\"");
+        cell.moved("=A1&\"b\"", CaretMove::Unknown);
         // Unknown until something is typed there.
         assert!(!cell.formula_takes_key("=A1&\"b\""));
         assert!(!cell.formula_takes_key("=A1&\"xb\""));
-        cell.moved("=A1&\"xb\"");
+        cell.moved("=A1&\"xb\"", CaretMove::Unknown);
         assert!(cell.formula_takes_key("=A1+&\"xb\""));
         assert!(cell.formula_takes_key("=A1&\"xb\""));
         // A formula without quotes needs no caret.
@@ -127,7 +140,7 @@ mod tests {
         // An arrow key shows the change before it moves the caret.
         let mut cell = CellText::default();
         assert!(cell.formula_takes_key("=\"a\"&AA"));
-        cell.moved("=\"a\"&AA1");
+        cell.moved("=\"a\"&AA1", CaretMove::Unknown);
         assert!(!cell.formula_takes_key("=\"a\"&AA1"));
     }
 
@@ -135,10 +148,30 @@ mod tests {
     fn quotes_typed_beside_a_quote() {
         let mut cell = CellText::default();
         assert!(cell.formula_takes_key("=\"a\""));
-        cell.moved("=\"a\"");
+        cell.moved("=\"a\"", CaretMove::Left);
         assert!(!cell.formula_takes_key("=\"a\""));
         assert!(!cell.formula_takes_key("=\"ab\""));
         assert!(cell.formula_takes_key("=\"ab\"\""));
         assert!(!cell.formula_takes_key("=\"ab\"\"\""));
+    }
+
+    #[test]
+    fn arrows_home_and_end_move_the_caret() {
+        let text = "=C2&\"xy\"";
+        let mut cell = CellText::default();
+        cell.moved(text, CaretMove::Left);
+        assert!(!cell.formula_takes_key(text));
+        cell.moved(text, CaretMove::Right);
+        assert!(cell.formula_takes_key(text));
+        for _ in 0..4 {
+            cell.moved(text, CaretMove::Left);
+        }
+        assert!(cell.formula_takes_key(text));
+        cell.clicked();
+        cell.moved(text, CaretMove::End);
+        assert!(cell.formula_takes_key(text));
+        // Before the `=` the cell is a formula no more.
+        cell.moved(text, CaretMove::Home);
+        assert!(!cell.formula_takes_key(text));
     }
 }

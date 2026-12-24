@@ -1317,6 +1317,7 @@ impl TextService_Impl {
         if clicked {
             inner.cell.clicked();
         }
+        use wingosen_typing::CaretMove;
         let moves = !types || modifier_down();
         let composing = inner.composition.is_some();
         drop(inner);
@@ -1326,7 +1327,15 @@ impl TextService_Impl {
         let Some((text, _)) = imm::feed_text(hwnd) else { return false };
         let mut inner = self.inner.borrow_mut();
         if moves {
-            inner.cell.moved(&text);
+            let to = match vk {
+                _ if modifier_down() || key_down(VK_SHIFT.0) => CaretMove::Unknown,
+                0x23 => CaretMove::End,
+                0x24 => CaretMove::Home,
+                0x25 => CaretMove::Left,
+                0x27 => CaretMove::Right,
+                _ => CaretMove::Unknown,
+            };
+            inner.cell.moved(&text, to);
             return false;
         }
         let takes = inner.cell.formula_takes_key(&text);
