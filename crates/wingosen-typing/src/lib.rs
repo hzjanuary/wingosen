@@ -10,6 +10,7 @@ use ngosen_bamboo::typing::{Guessing, Key, Typing};
 mod app_rules;
 mod convert;
 mod guess;
+mod held_key;
 pub mod hotkey;
 mod learning;
 mod lists;
@@ -46,6 +47,7 @@ pub use macros::{
 };
 pub use ngosen_bamboo::typing::{BracketMode, INPUT_METHODS, Settings as TypingSettings, W2uMode};
 pub use capital::{CapitalKey, CapitalOptions, Capitalizer, capital_options, start_of_line};
+pub use held_key::{HeldKey, formula, key_may_follow};
 pub use quick::{QuickEdit, QuickOptions, QuickPunct};
 pub use retone::{AfterCaret, CLICKS_UNKNOWN, CaretGate, Clicks, KeyEdit, Retoned, digit_beside_digits, key_edit, moves_caret, retone_in_word, shortcut_edits};
 pub use symbol_run::{RunKey, SymbolRun, at_word_start, candidates as symbol_candidates, may_step_over, shown_forms as symbol_run_forms, with_capital};
