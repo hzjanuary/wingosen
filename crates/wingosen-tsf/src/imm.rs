@@ -369,12 +369,43 @@ pub fn document_feed(hwnd: HWND) -> Option<Feed> {
     let start = h.str_offset as usize;
     let len = h.str_len as usize;
     let caret = h.comp_str_offset as usize / 2;
-    if start < HEADER || start + len * 2 > size as usize || caret > len || h.comp_str_len != 0 {
+    if start < HEADER || start > size as usize || len > (size as usize - start) / 2 || caret > len || h.comp_str_len != 0 {
         return None;
     }
     let bytes = unsafe { std::slice::from_raw_parts((rs as *const u8).add(start), len * 2) };
     let text: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
     Some(Feed { text, caret, selected: 0, edit_control: false })
+}
+
+/// The text a window reports with its document feed and what of it stands
+/// before the composition, None with none open. For Excel's cell editor: its
+/// text is right, but where the caret is only while a word is composed.
+pub fn feed_text(hwnd: HWND) -> Option<(String, Option<String>)> {
+    let size = unsafe { SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), None) }.0;
+    if size < HEADER as isize || size > 1 << 20 {
+        return None;
+    }
+    // u64 storage keeps the header aligned.
+    let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+    let rs = buf.as_mut_ptr() as *mut ReconvertString;
+    unsafe { (*rs).size = size as u32 };
+    let got = unsafe { SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), Some(LPARAM(rs as isize))) };
+    let h = unsafe { *rs };
+    let (start, len) = (h.str_offset as usize, h.str_len as usize);
+    if got.0 == 0 || start < HEADER || start > size as usize || len > (size as usize - start) / 2 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts((rs as *const u8).add(start), len * 2) };
+    let text: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    let at = h.comp_str_offset as usize / 2;
+    let before = (h.comp_str_len > 0 && at <= len).then(|| String::from_utf16_lossy(&text[..at]));
+    Some((String::from_utf16_lossy(&text), before))
+}
+
+/// Whether the window is Excel's cell grid, cell editor or formula bar, not
+/// one of its dialogs.
+pub fn is_excel_cell(hwnd: HWND) -> bool {
+    class_name(hwnd).starts_with("excel")
 }
 
 fn class_name(hwnd: HWND) -> String {

@@ -34,7 +34,7 @@ use windows::Win32::UI::TextServices::{
     TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_SHIFT, TF_PRESERVEDKEY, TF_ST_CORRECTION, TF_TMAE_CONSOLE, TS_SD_READONLY, TS_SS_TRANSITORY,
 };
 use windows_core::{BOOL, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
-use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun, 
+use wingosen_typing::{CapitalKey, CapitalOptions, Capitalizer, ConvertKey, HeldKey, QuickEdit, QuickOptions, QuickPunct, LEAD_CHARS, RunKey, SymbolRun, 
     ConsoleErase, ConsoleTail, MAX_WORD_CHARS, CLICKS_UNKNOWN, CaretGate, Clicks, ModifierTap, Overwrite, OverwriteKey, Retoned, SlashRun, Tap, TapKey, Word, console_rewrite, is_word_char, suffix_edit,
     trailing_word,
 };
@@ -66,12 +66,27 @@ const LEAD_READ: usize = (READ_BACK + LEAD_CHARS) * 2;
 /// begins: enough for a deep path.
 const SLASH_READ: usize = 512;
 
+/// What a key does to a `HeldKey`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    Add(char),
+    Back,
+    /// Ends it with this character.
+    End(char),
+    /// Enter ends it and goes on to the app.
+    Line,
+    /// Another key ends it as shown and goes on to the app.
+    Leave,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Plan {
     /// Let the app handle the key.
     Pass,
     /// Type this letter through the engine.
     Letter(char),
+    /// A key of a macro key kept whole in Excel's composition (`HeldKey`).
+    Hold(Held),
     /// Backspace inside an open composition.
     Back,
     /// Finish the open composition, then let the app handle the key.
@@ -417,6 +432,10 @@ struct Inner {
     /// Keys and length of a word whose composition a new context cut short,
     /// and when.
     carry: Option<(String, usize, std::time::Instant)>,
+    /// The macro key kept whole in the open composition, and one whose
+    /// composition Excel just moved into the editor it opened.
+    held: Option<HeldKey>,
+    held_carry: Option<(HeldKey, std::time::Instant)>,
     /// Keys of a word whose composition the next letter takes over.
     adopt: Option<String>,
     /// Keys of a word just deleted, to start the next composition from.
@@ -609,6 +628,8 @@ impl TextService {
                 private: None,
                 button: None,
                 carry: None,
+                held: None,
+                held_carry: None,
                 adopt: None,
                 reseed: None,
                 dropped_at: None,
@@ -1246,6 +1267,7 @@ impl TextService_Impl {
         self.inner.borrow_mut().cap_now = cap;
         let plan = self
             .plan_symbol(ctx, vk)
+            .or_else(|| self.plan_held(ctx, vk))
             .or_else(|| self.plan_quick(ctx, vk))
             .unwrap_or_else(|| self.plan_key(ctx, vk));
         self.inner.borrow_mut().cap_now = false;
@@ -1632,6 +1654,219 @@ impl TextService_Impl {
         let edit = SymbolEdit { ctx: ctx_id(ctx), key: shown[lead..].to_string(), run: shown, text, end };
         self.inner.borrow_mut().symbol_edit = Some(edit);
         Some(plan)
+    }
+
+    /// Excel writes composed text into the cell late, so a macro key with
+    /// digits or symbols cannot be deleted there once typed: it is kept whole
+    /// in the composition from its first digit or symbol, and its text takes
+    /// its place there.
+    fn plan_held(&self, ctx: &ITfContext, vk: usize) -> Option<Plan> {
+        if !config::excel() || is_toggle_or_shift(vk) {
+            return None;
+        }
+        let key = self.run_key(vk);
+        let open = {
+            let mut inner = self.inner.borrow_mut();
+            if inner.held_carry.is_some() {
+                // A click may have picked another cell.
+                let clicked = clickwatch::take();
+                let fresh = inner.held_carry.as_ref().is_some_and(|(_, at)| at.elapsed().as_millis() <= 1500);
+                if clicked || !fresh || inner.composition.is_some() {
+                    inner.held_carry = None;
+                }
+            }
+            inner.held.is_some() || inner.held_carry.is_some()
+        };
+        if open {
+            let held = match key {
+                RunKey::Typed(c) => {
+                    let mut inner = self.inner.borrow_mut();
+                    let inner = &mut *inner;
+                    let held = inner.held.as_mut().or(inner.held_carry.as_mut().map(|(h, _)| h))?;
+                    if held.takes(c) { Held::Add(c) } else { Held::End(c) }
+                }
+                RunKey::Space => Held::End(' '),
+                RunKey::Back => Held::Back,
+                RunKey::Enter => Held::Line,
+                // The composition ends as it stands, and the key goes on.
+                RunKey::Break | RunKey::Other => {
+                    let mut inner = self.inner.borrow_mut();
+                    inner.held_carry = None;
+                    return inner.held.is_some().then_some(Plan::Hold(Held::Leave));
+                }
+            };
+            return Some(Plan::Hold(held));
+        }
+        let RunKey::Typed(c) = key else { return None };
+        if c.is_alphabetic() || !wingosen_typing::symbol_keys_on() {
+            return None;
+        }
+        let begun = self.held_begun()?;
+        if !wingosen_typing::symbol_key_starts(&format!("{begun}{c}"))
+            || !is_imm_emulated(ctx)
+            // A cell not typed in yet is not known to need a composition.
+            || !(self.uses_composition(ctx) || self.inner.borrow().mode == EditMode::Auto)
+            || read_only(ctx)
+            || self.private_here(ctx)
+            || imm::writes_abbreviation()
+        {
+            return None;
+        }
+        let hwnd = imm::focus().filter(|h| imm::is_excel_cell(*h))?;
+        let cell = imm::feed_text(hwnd).map_or(String::new(), |(text, _)| text);
+        (!wingosen_typing::formula(&cell, c)).then_some(Plan::Hold(Held::Add(c)))
+    }
+
+    /// Whether the letter begins a word in an Excel cell that may become a
+    /// macro key with digits or symbols: composed then, even where the cell
+    /// could take the letter itself.
+    fn may_begin_held(&self, ctx: &ITfContext, c: char) -> bool {
+        let begins = config::excel()
+            && self.inner.borrow().mode != EditMode::InPlace
+            && is_imm_emulated(ctx)
+            && self.inner.borrow().symbols.only_key_after_symbols()
+            && wingosen_typing::symbol_key_starts(&c.to_string())
+            && imm::focus().filter(|h| imm::is_excel_cell(*h)).is_some_and(|h| {
+                // A formula's letters go the usual way.
+                !imm::feed_text(h).is_some_and(|(cell, _)| wingosen_typing::formula(&cell, c))
+            });
+        // Where nothing shows yet that the cell needs a composition.
+        if begins && !self.uses_composition(ctx) {
+            self.refuse_in_place(ctx);
+        }
+        begins
+    }
+
+    /// The letters typed so far of a word that a digit or symbol may make a
+    /// macro key: composed now, or just moved by Excel into its editor, or
+    /// none where a word would start.
+    fn held_begun(&self) -> Option<String> {
+        let mut inner = self.inner.borrow_mut();
+        // A click may have picked another cell, or moved the caret.
+        if inner.composition.is_none() && inner.carry.is_some() && clickwatch::take() {
+            inner.carry = None;
+        }
+        if inner.composition.is_some() {
+            return inner.comp_keys.clone().filter(|k| !k.is_empty() && inner.prefix.is_empty());
+        }
+        if let Some((keys, _, at)) = &inner.carry {
+            return (at.elapsed().as_millis() <= 1500).then(|| keys.clone());
+        }
+        inner.symbols.only_key_after_symbols().then(String::new)
+    }
+
+    /// Writes what the key makes of the text kept in the composition.
+    fn hold_key(&self, ctx: &ITfContext, key: Held) -> bool {
+        if !self.uses_composition(ctx) {
+            self.refuse_in_place(ctx);
+        }
+        let begun = self.held_begun().unwrap_or_default();
+        let (mut held, adopt) = {
+            let mut inner = self.inner.borrow_mut();
+            let carried = inner.held_carry.take();
+            let letters = inner.carry.take();
+            match (inner.held.take(), carried) {
+                (Some(held), _) => (held, false),
+                (None, Some((held, _))) => (held, true),
+                (None, None) => (HeldKey::from_keys(&begun), letters.is_some() && inner.composition.is_none()),
+            }
+        };
+        let end = match key {
+            Held::End(c) => Some(c),
+            _ => None,
+        };
+        let ends = matches!(key, Held::End(_) | Held::Line | Held::Leave);
+        let before = if ends { imm::focus().and_then(imm::feed_text).and_then(|(_, before)| before) } else { None };
+        let expanded = (ends && key != Held::Leave)
+            .then(|| held.text(end))
+            .flatten()
+            .filter(|_| before.as_deref().is_some_and(wingosen_typing::key_may_follow));
+        let replaced = expanded.is_some();
+        let text = match (key, expanded) {
+            (_, Some(text)) => text.chars().chain(end).collect(),
+            (Held::Add(c), _) => {
+                held.push(c);
+                held.shown()
+            }
+            (Held::Back, _) => {
+                held.back();
+                held.shown()
+            }
+            (Held::End(_) | Held::Line | Held::Leave, _) => {
+                let joined = before.is_none_or(|b| b.chars().next_back().is_some_and(wingosen_typing::joins_word));
+                if key == Held::Leave { held.left(joined) } else { held.ended(end, joined) }
+            }
+        };
+        let this = self.to_object();
+        let ctx2 = ctx.clone();
+        let done = Rc::new(Cell::new(false));
+        let done2 = done.clone();
+        self.edit(ctx, true, move |ec| {
+            let open = this.inner.borrow().composition.clone();
+            let comp = match open {
+                Some(comp) => comp,
+                None => {
+                    let cc: ITfContextComposition = ctx2.cast()?;
+                    let sink: ITfCompositionSink = this.to_interface();
+                    let taken = if adopt { take_over_composition(&cc, ec, &sink) } else { None };
+                    let comp = match taken {
+                        Some(comp) => comp,
+                        None if adopt => return Ok(()),
+                        None => {
+                            let Some(sel) = edit::selection(&ctx2, ec)? else { return Ok(()) };
+                            unsafe { cc.StartComposition(ec, &sel, &sink)? }
+                        }
+                    };
+                    let mut inner = this.inner.borrow_mut();
+                    inner.composition = Some(comp.clone());
+                    inner.comp_started = (!adopt).then(std::time::Instant::now);
+                    comp
+                }
+            };
+            let range = write_composition_text(&ctx2, ec, &comp, &text)?;
+            // Written: a caret that fails to move does not undo that.
+            done2.set(true);
+            let _ = unsafe { range.Collapse(ec, TF_ANCHOR_END) }.and_then(|()| edit::set_caret(&ctx2, ec, &range));
+            if text.is_empty() || ends {
+                this.finish_composition(ec);
+                this.inner.borrow_mut().after_commit = true;
+                return Ok(());
+            }
+            let mut inner = this.inner.borrow_mut();
+            let inner = &mut *inner;
+            inner.word.reset_word();
+            inner.prefix.clear();
+            inner.comp_keys = None;
+            match held.letters().map(str::to_owned) {
+                // Backspace left a word like any other.
+                Some(keys) => {
+                    type_keys(inner, &keys);
+                    inner.comp_keys = Some(keys);
+                }
+                None => inner.held = Some(held),
+            }
+            Ok(())
+        });
+        let done = done.get();
+        if !done {
+            // Refused, the text shown stays: a word begun later must not be
+            // written over it.
+            self.end_any_composition(Some(ctx));
+        }
+        config::detail(&format!("symbol macro: kept in the composition, {}", if replaced { "replaced" } else { "as typed" }));
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.recall = None;
+            inner.seed_next = None;
+            if end.is_some() {
+                inner.quick.forget();
+                inner.set_lock_boundary(false);
+            }
+        }
+        if done && replaced {
+            self.symbol_written(end);
+        }
+        done
     }
 
     /// A key ended in a console. Its text cannot be read, so only a run typed
@@ -2144,6 +2379,7 @@ impl TextService_Impl {
         }
         if let Some(ch) = letter
             && self.wants_window(ctx)
+            && !(!composing && self.may_begin_held(ctx, ch))
             && let Some(plan) = self.plan_imm(ctx, ch)
         {
             return plan;
@@ -5384,6 +5620,7 @@ impl TextService_Impl {
             // After a word end the sentence Đoán dấu guesses goes on.
             inner.word.reset_word();
             inner.comp_keys = None;
+            inner.held = None;
             inner.prefix.clear();
             inner.composition.take()
         };
@@ -5416,6 +5653,15 @@ impl TextService_Impl {
             // right then, ending the composition the letter started there.
             // The next letter carries the word on there, see `carry_plan`.
             let just_started = inner.comp_started.is_some_and(|t| t.elapsed().as_millis() < 200);
+            // Excel changes focus twice for this: kept through both.
+            if let Some(held) = inner.held.take()
+                && just_started
+                && inner.composition.is_some()
+            {
+                clickwatch::start();
+                clickwatch::take();
+                inner.held_carry = Some((held, std::time::Instant::now()));
+            }
             if inner.composition.is_some() && just_started {
                 let keys = inner.comp_keys.clone().filter(|k| !k.is_empty());
                 let chars = inner.word.shown().chars().count();
@@ -6166,6 +6412,16 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 Plan::Letter(ch) if self.inner.borrow().as_keys => self.type_as_keys(ch),
                 Plan::Letter(ch) => self.type_in_place(ctx, ch),
+                Plan::Hold(key) => {
+                    // The window the key was typed in: the edit may move focus.
+                    let target = imm::focus();
+                    let done = self.hold_key(ctx, key);
+                    // Enter goes on to the app, behind the text. A key not
+                    // written is sent again, as an IMM32 app drops one claimed
+                    // and handed back.
+                    (done && !matches!(key, Held::Line | Held::Leave))
+                        || (self.replaced_key(ctx, wparam.0).is_none() && target.is_some_and(|h| repost::key(h, wparam, lparam)))
+                }
                 Plan::Back => self.composition_backspace(ctx),
                 Plan::CommitWith(c) => self.commit_with(ctx, c),
                 Plan::Imm(ch) => self.type_imm(ctx, ch),
@@ -6782,7 +7038,7 @@ impl TextService_Impl {
             // A word just rewritten outside its composition, for the next
             // letter to compose over (`seed_next`), or one Excel moved into a
             // new context, for the next letter to carry on (`carry`).
-            let carried = inner.carry.take().is_some() | inner.adopt.take().is_some();
+            let carried = inner.carry.take().is_some() | inner.adopt.take().is_some() | inner.held_carry.take().is_some();
             (had_comp, inner.seed_next.take().is_some() || carried, watched)
         };
         // A composition still open (Shift taps pass to the app) is committed
@@ -7026,6 +7282,7 @@ impl TextService_Impl {
                     {
                         let mut inner = self.inner.borrow_mut();
                         inner.composition = None;
+                        inner.held = None;
                         inner.comp_keys = None;
                         inner.prefix.clear();
                     }
@@ -7044,6 +7301,7 @@ impl TextService_Impl {
             config::log("mode: composition could not be ended; let go");
             let mut inner = self.inner.borrow_mut();
             inner.composition = None;
+            inner.held = None;
             inner.comp_keys = None;
             inner.prefix.clear();
         }
@@ -7214,6 +7472,7 @@ impl ITfCompositionSink_Impl for TextService_Impl {
         guard("OnCompositionTerminated", || {
             let mut inner = self.inner.borrow_mut();
             inner.composition = None;
+            inner.held = None;
             inner.comp_keys = None;
             inner.prefix.clear();
             inner.word.reset();
