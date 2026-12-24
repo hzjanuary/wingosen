@@ -1708,6 +1708,16 @@ impl TextService_Impl {
         (!wingosen_typing::formula(&cell, c)).then_some(Plan::Hold(Held::Add(c)))
     }
 
+    /// Whether the letter begins a word in an Excel cell that may become a
+    /// macro key with digits or symbols: composed then, even where the cell
+    /// could take the letter itself.
+    fn may_begin_held(&self, c: char) -> bool {
+        config::excel()
+            && self.inner.borrow().symbols.only_key_after_symbols()
+            && wingosen_typing::symbol_key_starts(&c.to_string())
+            && imm::focus().is_some_and(imm::is_excel_cell)
+    }
+
     /// The letters typed so far of a word that a digit or symbol may make a
     /// macro key: composed now, or just moved by Excel into its editor, or
     /// none where a word would start.
@@ -2334,6 +2344,7 @@ impl TextService_Impl {
         }
         if let Some(ch) = letter
             && self.wants_window(ctx)
+            && !(!composing && self.may_begin_held(ch))
             && let Some(plan) = self.plan_imm(ctx, ch)
         {
             return plan;
@@ -5607,7 +5618,7 @@ impl TextService_Impl {
             // right then, ending the composition the letter started there.
             // The next letter carries the word on there, see `carry_plan`.
             let just_started = inner.comp_started.is_some_and(|t| t.elapsed().as_millis() < 200);
-            inner.held_carry = None;
+            // Excel changes focus twice for this: kept through both.
             if let Some(held) = inner.held.take()
                 && just_started
                 && inner.composition.is_some()
