@@ -10,6 +10,7 @@ use ngosen_bamboo::typing::{Guessing, Key, Typing};
 mod app_rules;
 mod convert;
 mod guess;
+pub mod hotkey;
 mod learning;
 mod lists;
 mod macros;
