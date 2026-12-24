@@ -1142,7 +1142,7 @@ mod tests {
         assert!(!first(&s).contains(&"hotkey-use"));
         s.capture = Some(Capture::default());
         // Tab skips the button that cannot be used yet.
-        assert_eq!(first(&s)[1..4], [SWITCH_KEY, "hotkey-cancel", SWITCH_STYLE]);
+        assert_eq!(first(&s)[1..4], [SWITCH_KEY, "hotkey-cancel", STARTUP]);
         assert!(!s.enabled("hotkey-use"), "nothing pressed yet");
         let says = |text: &str, taken| {
             let pressed = Hotkey::parse(text).unwrap();
