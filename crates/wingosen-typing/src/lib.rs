@@ -2592,12 +2592,13 @@ mod tests {
         doc
     }
 
+    // A tone key too many after the retyped letters ("tuwowngf<<ngf") shows "tuơngf": the core
+    // took back the fix for it (ngosen/ngosen#1607), which cost other rebuilt words their marks.
     #[test]
-    fn a_tone_undone_in_a_shortened_word_keeps_the_horn() {
-        assert_eq!(type_unseen_backspaces("tuwowngf<<ngf"), "tươngf");
-        assert_eq!(type_unseen_backspaces("TRUWOWNGF<<NGF"), "TRƯƠNGF");
+    fn a_word_shortened_unseen_is_typed_on() {
         assert_eq!(type_unseen_backspaces("tieengs<<ngs"), "tiêngs");
         assert_eq!(type_unseen_backspaces("tuwowngf<<ng"), "tường");
+        assert_eq!(type_unseen_backspaces("teepje<"), "tệp");
     }
 
     #[test]
