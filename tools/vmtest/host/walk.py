@@ -121,7 +121,7 @@ def reset(**values):
     """Settings as after a fresh install, but for `values`."""
     rows = ''.join(f"Set-ItemProperty $K {n} {v!r} -Type {'DWord' if isinstance(v, int) else 'String'}; "
                    for n, v in values.items())
-    vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','LearnDiacritics','GuessDiacritics',"
+    vm.u(r"$K='HKCU:\Software\NgoSen'; foreach($n in 'InputMethod','FixTypos','FixMisspellings','LearnDiacritics','GuessDiacritics',"
          "'KeepAfter','AutoNonVnRestore','LockWordKey','OutputCharset','ModernStyle','EnableDictionary',"
          "'DoubleHyphenToEmDash','TrayIcon','SwitchNotice','AutoCapitalizeAfterPunctuation','CapitalizeStartOfText','Macros',"
          "'W2U','BracketTransform','ShortFinals','ShortOnsets','DoubleSpaceToPeriod','ChatShorthand','DictionaryWords','AppRules',"
@@ -181,7 +181,8 @@ def save():
     start()
     for page, switches in (('Gõ chữ', [('Sửa chữ gõ sai', 'FixTypos', '1 0 1'),
                                        ('Học từ chữ bạn gõ', 'LearnDiacritics', 'unset 0 unset')]),
-                           ('Nâng cao', [('Đoán dấu', 'GuessDiacritics', 'unset 1 unset'),
+                           ('Nâng cao', [('Sửa lỗi hỏi, ngã', 'FixMisspellings', 'unset 0 unset'),
+                                         ('Đoán dấu', 'GuessDiacritics', 'unset 1 unset'),
                                          ('Tự khôi phục từ gõ sai', 'AutoNonVnRestore', 'unset 0 unset'),
                                          ('Dùng Chữ của tôi', 'EnableDictionary', 'unset 1 unset'),
                                          ('Hai gạch nối ra gạch dài', 'DoubleHyphenToEmDash', 'unset 1 unset')])):

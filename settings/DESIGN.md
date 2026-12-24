@@ -80,7 +80,7 @@ Linux; `ui/` places, draws and answers for it.
   lưu ở đâu" with what is kept, when and where.
 - Nâng cao: groups that open, "Sửa chữ" open at first; which are open is kept while
   the window is.
-  - Sửa chữ: "Đoán dấu" (GuessDiacritics, off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
+  - Sửa chữ: "Sửa lỗi hỏi, ngã" (FixMisspellings, on by default as on Linux), "Đoán dấu" (GuessDiacritics, off by default), "Giữ chữ như đã gõ khi trả về" (Một, Hai, Ba
     lần; disabled while not learning), "Tự khôi phục từ gõ sai" (AutoNonVnRestore, on as on Linux), and Phím chốt chữ.
     With restoring off, a word that is not Vietnamese keeps the marks its keys made; Đoán dấu still keeps an English word
     from its sentence, as the core does not tie its guesses to this switch, so the line says so.

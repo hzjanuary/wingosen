@@ -114,8 +114,7 @@ pub fn open(hwnd: HWND) {
         return macros_page::tell(hwnd, &format!("Không đọc được tệp “{name}”. Chưa đổi gì."));
     };
     // The spelling dictionary of the pinned core (tools/word-lists.sh).
-    let bundled = include_str!("../../../wingosen-typing/data/vietnamese.cm.dict");
-    match Backup::read(&bytes, &chat::keys(), bundled) {
+    match Backup::read(&bytes, &chat::keys(), crate::linux_backup::BUNDLED) {
         Err(why) => macros_page::tell(hwnd, &why),
         Ok(data) => {
             let learned = data.learned.is_some();
