@@ -3,8 +3,8 @@
 //! text late: deleting a key already typed there loses letters.
 
 use crate::macros::{symbol_key_starts, symbol_text};
-use crate::symbol_run::builds_words;
-use crate::{MAX_WORD_CHARS, Word, trailing_word};
+use crate::symbol_run::{builds_words, candidates};
+use crate::{MAX_WORD_CHARS, Word, joins_word, trailing_word};
 
 /// The keys typed and what they show: words between digits and symbols, as a
 /// composition on its own shows them (`aa1` as `â1`).
@@ -30,7 +30,9 @@ impl HeldKey {
     /// which the keys may still make a macro key.
     pub fn takes(&mut self, c: char) -> bool {
         builds_words(&mut self.word, c)
-            || self.keys.as_ref().is_some_and(|k| k.chars().count() < 2 * MAX_WORD_CHARS && symbol_key_starts(&format!("{k}{c}")))
+            || self.keys.as_ref().is_some_and(|k| {
+                k.chars().count() < 2 * MAX_WORD_CHARS && candidates(&format!("{k}{c}")).any(symbol_key_starts)
+            })
     }
 
     pub fn push(&mut self, c: char) {
@@ -55,8 +57,10 @@ impl HeldKey {
     pub fn back(&mut self) {
         let mut shown = self.shown();
         shown.pop();
-        if let Some(keys) = &mut self.keys {
-            keys.pop();
+        // One character may have taken several keys (`aa` for `â`).
+        while let Some(keys) = &mut self.keys
+            && keys.pop().is_some()
+        {
             let again = Self::from_keys(keys);
             if again.shown() == shown {
                 *self = again;
@@ -81,17 +85,38 @@ impl HeldKey {
     pub fn text(&self, end: Option<char>) -> Option<String> {
         let keys = self.keys.as_deref()?;
         let ends = end.is_none_or(|c| c == ' ' || (c.is_ascii_punctuation() && keys.ends_with(|l: char| l.is_ascii_alphanumeric())));
-        ends.then(|| symbol_text(keys)).flatten()
+        // Symbols before the key stay as typed (`(` of `(>=`).
+        ends.then(|| candidates(keys).find_map(|k| symbol_text(k).map(|t| format!("{}{t}", &keys[..keys.len() - k.len()]))))
+            .flatten()
     }
 
-    /// What is written with no macro, the character that ended it included.
-    pub fn ended(&mut self, end: Option<char>) -> String {
-        self.word.set_joined(!self.lead.is_empty());
-        let word = match end {
-            Some(c) => self.word.end_word(c),
-            None => self.word.end_line(),
+    /// What is written when the keys are no such macro key, the character
+    /// that ended them included: each word as it ends when typed on its own,
+    /// its macro expanded (`vn.` where `vn.co` is a key too). `joined`: the
+    /// first word goes on from text before the composition.
+    pub fn ended(&mut self, end: Option<char>, joined: bool) -> String {
+        let finish = |word: &mut Word, end: Option<char>| match end {
+            Some(c) => word.end_word(c),
+            None => word.end_line(),
         };
-        format!("{}{word}", self.lead)
+        let Some(keys) = &self.keys else {
+            self.word.set_joined(true);
+            return format!("{}{}", self.lead, finish(&mut self.word, end));
+        };
+        let (mut out, mut word) = (String::new(), Word::new());
+        let joins = |out: &str| out.chars().next_back().map_or(joined, joins_word);
+        for c in keys.chars() {
+            word.set_joined(joins(&out));
+            if builds_words(&mut word, c) {
+                let before = word.shown().to_owned();
+                word.type_key(c, &before);
+            } else {
+                out.push_str(&word.end_word(c));
+                word.reset();
+            }
+        }
+        word.set_joined(joins(&out));
+        out + &finish(&mut word, end)
     }
 }
 

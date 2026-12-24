@@ -35,7 +35,7 @@ fn other_text_stays_as_typed() {
     let _one = table(&["h2o\tNước", "1iqweb\thttps://iq.example/"]);
     let mut held = HeldKey::from_keys("1");
     assert!(!held.takes('0'));
-    assert_eq!(held.ended(Some('0')), "10");
+    assert_eq!(held.ended(Some('0'), false), "10");
     // A Vietnamese word right behind the digit is still typed as one.
     let mut held = HeldKey::from_keys("1");
     for c in "tieengs".chars() {
@@ -44,7 +44,7 @@ fn other_text_stays_as_typed() {
     }
     assert_eq!(held.shown(), "1tiếng");
     assert_eq!(held.text(Some(' ')), None);
-    assert_eq!(held.ended(Some(' ')), "1tiếng ");
+    assert_eq!(held.ended(Some(' '), false), "1tiếng ");
 }
 
 #[test]
@@ -57,7 +57,38 @@ fn backspace_goes_back_to_the_keys() {
     let mut held = HeldKey::from_keys("aa1");
     held.back();
     assert_eq!((held.shown().as_str(), held.letters()), ("â", Some("aa")));
-    // `â` goes at once: the keys left do not spell the empty text.
     held.back();
     assert_eq!((held.shown().as_str(), held.letters()), ("", None));
+    // `h2aa` shows `h2â`: one Backspace leaves `h2`, and the key goes on.
+    let mut held = HeldKey::from_keys("h2aa");
+    held.back();
+    assert_eq!(held.shown(), "h2");
+    held.push('o');
+    assert_eq!(held.text(Some(' ')).as_deref(), Some("Nước"));
+}
+
+#[test]
+fn symbols_before_a_key_stay() {
+    let _one = table(&["(c)\t©", ">=\t≥", "h2o\tNước"]);
+    let mut held = HeldKey::from_keys("(");
+    assert!(held.takes('>'));
+    held.push('>');
+    assert!(held.takes('='));
+    held.push('=');
+    assert_eq!(held.text(Some(' ')).as_deref(), Some("(≥"));
+    assert_eq!(HeldKey::from_keys("(h2o").text(Some(')')).as_deref(), Some("(Nước"));
+    assert_eq!(HeldKey::from_keys("(c)").text(Some(' ')).as_deref(), Some("©"));
+}
+
+#[test]
+fn a_macro_of_letters_still_expands() {
+    let _one = table(&["vn\tViệt Nam", "vn.co\thttps://vn.example/"]);
+    let mut held = HeldKey::from_keys("vn");
+    assert!(held.takes('.'));
+    held.push('.');
+    assert_eq!(held.shown(), "vn.");
+    assert_eq!(held.ended(Some(' '), false), "Việt Nam. ");
+    // Not behind other letters.
+    assert_eq!(held.ended(Some(' '), true), "vn. ");
+    assert_eq!(HeldKey::from_keys("vn.co").text(Some(' ')).as_deref(), Some("https://vn.example/"));
 }

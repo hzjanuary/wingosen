@@ -369,7 +369,7 @@ pub fn document_feed(hwnd: HWND) -> Option<Feed> {
     let start = h.str_offset as usize;
     let len = h.str_len as usize;
     let caret = h.comp_str_offset as usize / 2;
-    if start < HEADER || start + len * 2 > size as usize || caret > len || h.comp_str_len != 0 {
+    if start < HEADER || start > size as usize || len > (size as usize - start) / 2 || caret > len || h.comp_str_len != 0 {
         return None;
     }
     let bytes = unsafe { std::slice::from_raw_parts((rs as *const u8).add(start), len * 2) };
@@ -392,7 +392,7 @@ pub fn feed_text(hwnd: HWND) -> Option<(String, Option<String>)> {
     let got = unsafe { SendMessageW(hwnd, WM_IME_REQUEST, Some(WPARAM(IMR_DOCUMENTFEED)), Some(LPARAM(rs as isize))) };
     let h = unsafe { *rs };
     let (start, len) = (h.str_offset as usize, h.str_len as usize);
-    if got.0 == 0 || start < HEADER || len > size as usize || start + len * 2 > size as usize {
+    if got.0 == 0 || start < HEADER || start > size as usize || len > (size as usize - start) / 2 {
         return None;
     }
     let bytes = unsafe { std::slice::from_raw_parts((rs as *const u8).add(start), len * 2) };

@@ -1681,10 +1681,11 @@ impl TextService_Impl {
                 RunKey::Space => Held::End(' '),
                 RunKey::Back => Held::Back,
                 RunKey::Enter => Held::Line,
-                // The composition ends as it stands.
+                // The composition ends as it stands, and the key goes on.
                 RunKey::Break | RunKey::Other => {
-                    self.inner.borrow_mut().held_carry = None;
-                    return None;
+                    let mut inner = self.inner.borrow_mut();
+                    inner.held_carry = None;
+                    return inner.held.is_some().then_some(Plan::EndComposition);
                 }
             };
             return Some(Plan::Hold(held));
@@ -1696,7 +1697,8 @@ impl TextService_Impl {
         let begun = self.held_begun()?;
         if !wingosen_typing::symbol_key_starts(&format!("{begun}{c}"))
             || !is_imm_emulated(ctx)
-            || !self.uses_composition(ctx)
+            // A cell not typed in yet is not known to need a composition.
+            || !(self.uses_composition(ctx) || self.inner.borrow().mode == EditMode::Auto)
             || read_only(ctx)
             || self.private_here(ctx)
             || imm::writes_abbreviation()
@@ -1734,6 +1736,9 @@ impl TextService_Impl {
 
     /// Writes what the key makes of the text kept in the composition.
     fn hold_key(&self, ctx: &ITfContext, key: Held) -> bool {
+        if !self.uses_composition(ctx) {
+            self.refuse_in_place(ctx);
+        }
         let begun = self.held_begun().unwrap_or_default();
         let (mut held, adopt) = {
             let mut inner = self.inner.borrow_mut();
@@ -1749,13 +1754,12 @@ impl TextService_Impl {
             Held::End(c) => Some(c),
             _ => None,
         };
-        let expanded = matches!(key, Held::End(_) | Held::Line)
+        let ends = matches!(key, Held::End(_) | Held::Line);
+        let before = if ends { imm::focus().and_then(imm::feed_text).and_then(|(_, before)| before) } else { None };
+        let expanded = ends
             .then(|| held.text(end))
             .flatten()
-            .filter(|_| {
-                let before = imm::focus().and_then(imm::feed_text).and_then(|(_, before)| before);
-                before.is_some_and(|b| wingosen_typing::key_may_follow(&b))
-            });
+            .filter(|_| before.as_deref().is_some_and(wingosen_typing::key_may_follow));
         let replaced = expanded.is_some();
         let text = match (key, expanded) {
             (_, Some(text)) => text.chars().chain(end).collect(),
@@ -1767,7 +1771,10 @@ impl TextService_Impl {
                 held.back();
                 held.shown()
             }
-            (Held::End(_) | Held::Line, _) => held.ended(end),
+            (Held::End(_) | Held::Line, _) => {
+                let joined = before.is_none_or(|b| b.chars().next_back().is_some_and(wingosen_typing::joins_word));
+                held.ended(end, joined)
+            }
         };
         let this = self.to_object();
         let ctx2 = ctx.clone();
