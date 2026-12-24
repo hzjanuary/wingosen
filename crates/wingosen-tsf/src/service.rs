@@ -1314,18 +1314,21 @@ impl TextService_Impl {
             return false;
         }
         let types = letter_for(vk).is_some() || is_printable(vk) || vk == VK_BACK.0 as usize;
-        if clicked || !types || modifier_down() {
-            inner.cell.moved();
+        if clicked {
+            inner.cell.clicked();
         }
-        if !types || modifier_down() || inner.composition.is_some() {
-            return false;
-        }
+        let moves = !types || modifier_down();
+        let composing = inner.composition.is_some();
         drop(inner);
-        if self.has_queue(ctx) {
+        if !moves && (composing || self.has_queue(ctx)) {
             return false;
         }
         let Some((text, _)) = imm::feed_text(hwnd) else { return false };
         let mut inner = self.inner.borrow_mut();
+        if moves {
+            inner.cell.moved(&text);
+            return false;
+        }
         let takes = inner.cell.formula_takes_key(&text);
         if takes {
             config::detail("excel: formula, left as typed");
