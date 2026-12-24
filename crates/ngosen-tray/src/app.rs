@@ -18,7 +18,11 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::Ime::ImmDisableIME;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL};
+use wingosen_typing::hotkey::Hotkey;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyboardLayout, HKL, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
+    UnregisterHotKey,
+};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFY_ICON_INFOTIP_FLAGS, Shell_NotifyIconW,
@@ -30,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     RemovePropW, SetForegroundWindow, SetPropW, SetTimer, GetShellWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
-    TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+    TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY,
     WM_DESTROY, WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP,
     ChangeWindowMessageFilterEx, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
@@ -74,6 +78,8 @@ const SAVE_GAP: Duration = Duration::from_secs(3);
 const MSG_ICON: u32 = WM_APP + 1;
 /// From the settings watch: a setting was saved.
 const MSG_SETTINGS: u32 = WM_APP + 2;
+/// The id of the user's own switch key among this window's hot keys.
+const HOTKEY_SWITCH: i32 = 1;
 /// From the `--check-update` copy: wParam major << 16 | minor, lParam
 /// patch + 1; both 0 when the check failed.
 const MSG_UPDATE: u32 = WM_APP + 3;
@@ -260,6 +266,8 @@ struct App {
     given: Option<(Instant, Option<u32>)>,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
+    /// SwitchHotkey as last acted on, whether Windows gave the chord or not.
+    hotkey: Option<String>,
     warned: Vec<&'static str>,
     last_warn: Option<Instant>,
     /// When a rewritten word was last told of.
@@ -392,6 +400,7 @@ pub fn main() {
             unlocked_at: Instant::now(),
             given: None,
             watch_tries: 0,
+            hotkey: None,
             warned: Vec::new(),
             last_warn: None,
             last_overwrite: None,
@@ -436,6 +445,7 @@ pub fn main() {
     with(|app| {
         app.add_icon();
         app.watch_lock();
+        app.follow_hotkey();
         app.foreground(unsafe { GetForegroundWindow() });
         app.check_rivals();
     });
@@ -713,7 +723,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 app.follow_hidden();
                 app.show(true);
                 app.follow_corner();
+                app.follow_hotkey();
             });
+            LRESULT(0)
+        }
+        WM_HOTKEY if wparam.0 as i32 == HOTKEY_SWITCH => {
+            hotkey_pressed();
             LRESULT(0)
         }
         MSG_LANGUAGES => {
@@ -1044,6 +1059,36 @@ impl App {
     fn show_notice(&self, corner: Corner) {
         let legacy = self.icons.as_ref().is_some_and(|i| i.look.charset != "Unicode");
         notice::show(self.on, legacy, corner, unsafe { GetForegroundWindow() });
+    }
+
+    /// SwitchHotkey was saved, or this program has just started: Windows is
+    /// asked for the chord, and the settings window is told which one is held
+    /// (SwitchHotkeyHeld), empty when another program had it first.
+    fn follow_hotkey(&mut self) {
+        let saved = sys::string(w!("SwitchHotkey")).filter(|s| !s.is_empty());
+        if saved == self.hotkey {
+            return;
+        }
+        if self.hotkey.is_some() {
+            let _ = unsafe { UnregisterHotKey(Some(self.hwnd), HOTKEY_SWITCH) };
+        }
+        self.hotkey = saved.clone();
+        let held = saved.as_deref().and_then(Hotkey::parse).filter(|key| {
+            let mut mods = MOD_NOREPEAT;
+            for (on, flag) in [(key.ctrl, MOD_CONTROL), (key.alt, MOD_ALT), (key.shift, MOD_SHIFT)] {
+                if on {
+                    mods |= flag;
+                }
+            }
+            let given = unsafe { RegisterHotKey(Some(self.hwnd), HOTKEY_SWITCH, HOT_KEY_MODIFIERS(mods.0), key.key as u32) };
+            sys::log(&format!("tray: own switch key asked of Windows, given {}", given.is_ok()));
+            given.is_ok()
+        });
+        let held = held.and_then(|key| key.saved()).unwrap_or_default();
+        // Written only when it changes: the write itself comes back as a saved setting.
+        if sys::string(w!("SwitchHotkeyHeld")).unwrap_or_default() != held {
+            sys::set_string(w!("SwitchHotkeyHeld"), &held);
+        }
     }
 
     /// SwitchNotice was saved: the notice shows where it will come from now on.
@@ -1590,6 +1635,19 @@ fn running_rivals() -> Vec<&'static str> {
 
 /// A click on the icon: Ngo Sen off when on, on when off, for the app
 /// typed in last, which then gets the focus back.
+/// The user's own switch key: as a click on the icon, for the app in front,
+/// which keeps the focus all along.
+fn hotkey_pressed() {
+    let Some((front, on)) = with(|app| {
+        let front = unsafe { GetForegroundWindow() };
+        (!app.removed && !app.lock.locked() && !front.is_invalid()).then(|| (front, app.typing_on()))
+    })
+    .flatten() else {
+        return;
+    };
+    switch_to(front, !on, None);
+}
+
 fn toggle() {
     if with(|app| app.removed).unwrap_or(false) {
         // Nothing to switch to. Not added back here: the first half of a
