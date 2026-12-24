@@ -1,10 +1,11 @@
 # Exits 0 when removed, 3010 when removed but files go at the next restart,
 # 2 when refused before anything changed, 1 when it failed (see common.ps1).
-# Run as the user: it takes the user's own part away, then asks for
-# administrator rights for the machine part (-Machine). Run elevated by the
-# user themselves, it does both.
-# -Elevator: the NgoSen-Uninstall.exe that ran this, to ask administrator rights for.
-param([switch]$Quiet, [switch]$Machine, [string]$Elevator)
+# Run as the user (uninstall.cmd): it takes the user's own part away, then
+# asks for administrator rights for the machine part (-Machine). Run
+# elevated, as NgoSen-Uninstall.exe runs it, it does both.
+# -Log: NgoSen-Uninstall.exe's log; every line goes there and not to a console.
+# -UserPart: only the part of the user signed in, never asking for rights.
+param([switch]$Quiet, [switch]$Machine, [switch]$UserPart, [string]$Log)
 # Any program can write a module into the user's Documents, or change the user's
 # environment variables, which an elevated run gets too. So the module folder
 # and Windows' own folders come from Windows, before the first command, which
@@ -15,7 +16,8 @@ $env:ProgramFiles = [Environment]::GetFolderPath('ProgramFiles')
 ${env:ProgramFiles(x86)} = [Environment]::GetFolderPath('ProgramFilesX86')
 # Compiling in common.ps1 leaves files in the temporary folder: setup's own,
 # which only administrators write, when setup unpacked these scripts there.
-if ($PSScriptRoot.StartsWith("$env:ProgramFiles\NgoSen Setup\", [StringComparison]::OrdinalIgnoreCase)) {
+# Not for the user's part run from that folder: it cannot write there.
+if (-not $UserPart -and $PSScriptRoot.StartsWith("$env:ProgramFiles\NgoSen Setup\", [StringComparison]::OrdinalIgnoreCase)) {
     $env:TEMP = $env:TMP = $PSScriptRoot
 }
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
@@ -27,8 +29,11 @@ if (-not [Environment]::Is64BitOperatingSystem) {
 }
 . (Join-Path $PSScriptRoot 'common.ps1')
 $quiet = Test-Quiet $Quiet
+Write-SetupFacts 'uninstall'
 $why = Get-UnsupportedReason
 if (-not $why -and $Machine -and -not (Test-Elevated)) { $why = 'Run this script as an administrator.' }
+# Started from Explorer by an elevated uninstall: for the user signed in only.
+if (-not $why -and $UserPart -and ((Test-Elevated) -or (Test-OtherAccount))) { $why = 'this is not the user signed in.' }
 if ($why) {
     Write-Host "Not removed: $why" -ForegroundColor Red
     Exit-Installer $ExitRefused $quiet
@@ -54,7 +59,7 @@ function Uninstall-UserPart {
 # Program files and registration. Returns the exit code; throws on failure.
 function Uninstall-MachinePart {
     Lock-MachinePart
-    Remove-Item -LiteralPath $StepFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $StepFile, $SetupLog -Force -ErrorAction SilentlyContinue
     Write-Step 'closing the program'
     # First: a removal that stops halfway is never taken as installed.
     Remove-MachinePartDone
@@ -109,6 +114,15 @@ try {
         # the machine part, which needs it closed.
         try { Stop-SettingsWindow } catch { Write-Host "$_" -ForegroundColor Yellow }
         Uninstall-UserPart
+        if ($UserPart) { Exit-Installer $ExitDone $quiet }
+    } elseif (Test-SetupFolder) {
+        # Elevated with another account's password: the user's part runs as
+        # the user signed in. The program files go whatever it answers.
+        $userCode = $ExitFailed
+        try { $userCode = Invoke-UserPart 'uninstall.ps1' } catch { Write-Host "$_" -ForegroundColor Yellow }
+        if ($userCode -ne $ExitDone) {
+            Write-Host "The keyboards and settings of the user signed in stay (exit code $userCode)." -ForegroundColor Yellow
+        }
     } else {
         # Elevated with another account's password: that account's keyboards
         # and settings are not the ones to change.
@@ -122,7 +136,7 @@ try {
         Write-Host "$AppName removed."
         $code = $ExitDone
     } else {
-        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'uninstall.ps1') $quiet $Elevator
+        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'uninstall.ps1') $quiet
         if ($null -eq $machineCode) {
             Write-Host "Taken off your keyboards, but the program files stay: administrator rights are needed to remove them. Run uninstall.cmd again to finish." -ForegroundColor Red
         } elseif ($machineCode -eq $ExitDone -or $machineCode -eq $ExitRestart) {

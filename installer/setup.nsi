@@ -2,11 +2,13 @@
 ; install.ps1, which holds the install logic. Built by tools/build/setup.sh
 ; with -DVERSION=x.y.z -DPACKAGE=<package folder> -DOUTFILE=<exe> -DICON=<ico>.
 ; Exit codes are install.ps1's: 0 done, 3010 sign-in needed, 2 refused, 1 failed.
+; Asks for administrator rights when it starts; see run.nsh.
 
 Unicode true
 SetCompressor /SOLID lzma
-RequestExecutionLevel user
-; A file that cannot be written fails the run: silent runs would skip it.
+; Asked for when it starts, not halfway from a hidden PowerShell: on some
+; computers that later request never showed and setup stood still.
+RequestExecutionLevel admin
 AllowSkipFiles off
 ManifestDPIAware true
 
@@ -14,9 +16,11 @@ ManifestDPIAware true
 !include run.nsh
 
 Name "Ngó Sen"
+Caption "Cài đặt Ngó Sen"
 OutFile "${OUTFILE}"
 BrandingText "Ngó Sen ${VERSION}"
 ShowInstDetails hide
+AutoCloseWindow true
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey ProductName "Ngó Sen"
@@ -26,42 +30,20 @@ VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey ProductVersion "${VERSION}"
 VIAddVersionKey LegalCopyright "GNU GPL v3"
 
-Var Done
-
+; The one page that needs no plugin. What a welcome and a finish page would
+; say is asked and told in message boxes.
 !define MUI_ICON "${ICON}"
-; The app icon on white, 164x314 as MUI expects; drawn from settings/ngosen.ico.
-!define MUI_WELCOMEFINISHPAGE_BITMAP sidebar.bmp
-!define MUI_WELCOMEPAGE_TITLE "Cài đặt Ngó Sen ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Bộ gõ tiếng Việt cho Windows.$\r$\n$\r$\nWindows có thể hỏi quyền quản trị để cài cho máy này.$\r$\n$\r$\nBấm Cài đặt để bắt đầu."
-!insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipFinishOnFailure
-!define MUI_FINISHPAGE_TITLE "Đã cài xong Ngó Sen"
-!define MUI_FINISHPAGE_TEXT "$Done"
-; Shown instead when the reboot flag is set (exit 3010).
-!define MUI_FINISHPAGE_TEXT_REBOOT "$Done"
-!define MUI_FINISHPAGE_TEXT_REBOOTNOW "Khởi động lại ngay"
-!define MUI_FINISHPAGE_TEXT_REBOOTLATER "Để sau, tôi tự khởi động lại hoặc đăng xuất"
-; Signing out is enough; restarting is offered, never chosen for the user.
-!define MUI_FINISHPAGE_REBOOTLATER_DEFAULT
-!insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Vietnamese"
 
-!macro PackageFiles
-  File /r "${PACKAGE}\*.*"
-!macroend
-
-; A failed run stays on the details page, which says why.
-Function SkipFinishOnFailure
-  ${If} $Done == ""
-    Abort
-  ${EndIf}
-FunctionEnd
+!define SWITCH_KEYS "Bấm Win+Space để đổi giữa tiếng Anh và tiếng Việt. Muốn dùng Ctrl+Shift hay Alt+Shift thì chọn trong cài đặt Ngó Sen, trang Gõ chữ."
 
 Var Ran
 
-; Extraction failed (disk full, a file not writable): no script ran.
 Function .onInstFailed
+  ${If} $Ran != 1
+    !insertmacro KeepLog "${KEPT_LOG}"
+  ${EndIf}
   !insertmacro CleanStage
   ${If} $Ran != 1
     SetErrorLevel ${EXIT_FAILED}
@@ -69,35 +51,55 @@ Function .onInstFailed
 FunctionEnd
 
 Function .onInit
-  !insertmacro StartMode
+  !insertmacro CheckStart
+  ${IfNot} ${Silent}
+  ${AndIf} ${Cmd} `MessageBox MB_OKCANCEL|MB_ICONQUESTION|MB_SETFOREGROUND "Cài Ngó Sen ${VERSION}, bộ gõ tiếng Việt, vào máy này?" IDCANCEL`
+    !insertmacro CleanStage
+    SetErrorLevel ${EXIT_REFUSED}
+    Quit
+  ${EndIf}
 FunctionEnd
 
 Section
-  ${If} $Machine == 1
-    !insertmacro MachineRun install.ps1 PackageFiles
-  ${EndIf}
-
+  !insertmacro StartLog "Ngó Sen ${VERSION} setup"
   DetailPrint "Đang cài Ngó Sen…"
-  !insertmacro Unpack PackageFiles
-  !insertmacro TellAboutPrompt
-  !insertmacro RunScript install.ps1 '-Quiet -Elevator "$EXEPATH"'
+  !insertmacro Note "unpacking to $Stage"
+  SetDetailsPrint none
+  SetOutPath "$Stage"
+  File /r "${PACKAGE}\*.*"
+  SetDetailsPrint both
+  !insertmacro RunScript install.ps1
   StrCpy $1 $0
   StrCpy $Ran 1
-  !insertmacro CleanStage
   SetErrorLevel $1
   ${If} $1 = ${EXIT_DONE}
-    StrCpy $Done "Bấm Win+Space để đổi giữa tiếng Anh và tiếng Việt. Muốn dùng Ctrl+Shift hay Alt+Shift thì chọn trong cài đặt Ngó Sen, trang Gõ chữ.$\r$\n$\r$\nỨng dụng đang mở có thể cần mở lại mới gõ được tiếng Việt."
-  ${ElseIf} $1 = ${EXIT_RESTART}
-    StrCpy $Done "Windows vừa thêm tiếng Việt vào danh sách ngôn ngữ. Hãy khởi động lại máy (hoặc đăng xuất rồi đăng nhập) một lần.$\r$\n$\r$\nSau đó bấm Win+Space để đổi giữa tiếng Anh và tiếng Việt. Muốn dùng Ctrl+Shift hay Alt+Shift thì chọn trong cài đặt Ngó Sen, trang Gõ chữ."
-    SetRebootFlag true
+  ${OrIf} $1 = ${EXIT_RESTART}
+    ; The log stays next to the program, for a later report.
+    !insertmacro KeepLog "$PROGRAMFILES64\NgoSen\setup.log"
+    Delete "${KEPT_LOG}"
+    !insertmacro CleanStage
+    DetailPrint "Đã cài xong Ngó Sen."
+    ${If} ${Silent}
+      Return
+    ${EndIf}
+    !insertmacro MUI_HEADER_TEXT "Đã cài xong" "Ngó Sen đã có trên máy này."
+    ${If} $1 = ${EXIT_DONE}
+      MessageBox MB_ICONINFORMATION "Đã cài xong Ngó Sen.$\r$\n$\r$\n${SWITCH_KEYS}$\r$\n$\r$\nỨng dụng đang mở có thể cần mở lại mới gõ được tiếng Việt."
+    ${ElseIf} ${Cmd} `MessageBox MB_YESNO|MB_ICONINFORMATION|MB_DEFBUTTON2 "Đã cài xong Ngó Sen.$\r$\n$\r$\nWindows vừa thêm tiếng Việt vào danh sách ngôn ngữ. Hãy khởi động lại máy (hoặc đăng xuất rồi đăng nhập) một lần.$\r$\n$\r$\nSau đó: ${SWITCH_KEYS}$\r$\n$\r$\nKhởi động lại ngay bây giờ?" IDYES`
+      Reboot
+    ${EndIf}
   ${Else}
+    !insertmacro KeepLog "${KEPT_LOG}"
+    !insertmacro CleanStage
     SetDetailsView show
     ${If} $1 = ${EXIT_REFUSED}
-      DetailPrint "Chưa cài, chưa có gì thay đổi. Dòng trên cho biết lý do: thiếu quyền quản trị, máy chưa hỗ trợ, hoặc cần khởi động lại máy rồi cài lại."
+      DetailPrint "Chưa cài, chưa có gì thay đổi. Dòng trên cho biết lý do: máy chưa hỗ trợ, hoặc cần khởi động lại máy rồi cài lại."
     ${Else}
       DetailPrint "Cài không xong (mã $1). Xem lỗi ở trên, khởi động lại máy rồi thử lại."
+      !insertmacro OfferLog "Cài Ngó Sen không xong. Các dòng trong cửa sổ cài đặt cho biết đã dừng ở đâu."
     ${EndIf}
-    IfSilent +2
+    ${IfNot} ${Silent}
       Abort
+    ${EndIf}
   ${EndIf}
 SectionEnd

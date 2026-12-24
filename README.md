@@ -76,14 +76,15 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 ## 📦 Cài đặt
 
 1. Tải `NgoSen-Setup-<version>.exe` ở trang [Releases](https://github.com/ngosen/wingosen/releases).
-2. Chạy từ chính tài khoản Windows sẽ dùng để gõ, không cần mở bằng quyền quản trị viên.
-   - *Cài không hiện cửa sổ:* dùng `/S`. Mã thoát: `0` xong, `3010` cần đăng xuất hoặc khởi động lại, `2` từ chối trước khi thay đổi gì, `1` lỗi.
+2. Chạy từ chính tài khoản Windows sẽ dùng để gõ. Trình cài đặt hỏi quyền quản trị viên ngay khi mở.
+   - *Cài không xong hoặc đứng lâu:* trình cài đặt ghi từng bước vào một tệp nhật ký và chỉ chỗ của tệp khi báo lỗi, thường là `C:\Program Files\NgoSen Setup\setup.log` (cài xong thì tệp nằm ở `C:\Program Files\NgoSen\setup.log`). Hãy gửi kèm tệp này khi báo lỗi; nó không chứa chữ đã gõ.
+   - *Cài không hiện cửa sổ:* dùng `/S`. Mã thoát: `0` xong, `3010` cần đăng xuất hoặc khởi động lại, `2` từ chối trước khi thay đổi gì, `1` lỗi, `1618` một lần cài hoặc gỡ khác còn đang chạy.
    - Trình cài đặt chạy cùng bộ script với `install.cmd` trong thư mục `dist/ngosen-…`; tệp `install.cmd` đó cũng chạy độc lập được.
 
 **Việc cài đặt gồm hai phần:**
 
 - **Phần cho máy (cần quyền quản trị viên):** cài vào `C:\Program Files\NgoSen` (DLL x86 vào `C:\Program Files (x86)\NgoSen`) và đăng ký DLL dưới tên `ngosen-tsf-*.dll` (x64) và `ngosen-tsf32-*.dll` (x86). Mỗi bản build có tên DLL mới, vì DLL đang nạp trong một app đang chạy thì không ghi đè được.
-- **Phần cho người dùng:** thêm Ngó Sen vào danh sách bộ gõ tiếng Việt của tài khoản, áp dụng cài đặt, tạo mục trong Start menu và bật chương trình nền nhỏ giữ biểu tượng `V` / `E`. Người dùng thường nhập mật khẩu của tài khoản khác ở hộp thoại hỏi quyền vẫn nhận Ngó Sen trong chính tài khoản của mình. Tài khoản thứ hai trên cùng máy cài khi bản build này đã có sẵn thì không cần hỏi quyền nữa.
+- **Phần cho người dùng:** thêm Ngó Sen vào danh sách bộ gõ tiếng Việt của tài khoản, áp dụng cài đặt, tạo mục trong Start menu và bật chương trình nền nhỏ giữ biểu tượng `V` / `E`. Người dùng thường nhập mật khẩu của tài khoản khác ở hộp thoại hỏi quyền vẫn nhận Ngó Sen trong chính tài khoản của mình. Tài khoản thứ hai trên cùng máy chạy lại trình cài đặt để nhận Ngó Sen; với `install.cmd` thì không cần hỏi quyền nữa khi bản build này đã có sẵn.
 
 > **Lưu ý sau khi cài:**
 > - **Đổi Anh/Việt:** cài mới giữ phím của Windows (`Win+Space` và phím đổi ngôn ngữ mặc định `Alt+Shift`). Cập nhật giữ phím đang dùng (`Ctrl+Shift` ở bản 1.5).
@@ -191,5 +192,5 @@ and offers Telex and VNI, typo fixes and optional diacritic guessing, macros, ch
 converter. English and Vietnamese are switched by Windows (Win+Space, or a key chosen in the settings). Download
 `NgoSen-Setup-<version>.exe` from [Releases](https://github.com/ngosen/wingosen/releases) and launch it from the
 Windows account that will use the input method, without manually choosing Run as administrator; Windows prompts
-for administrator permission when installing or updating the machine-wide components. It needs 64-bit Windows 10 or 11. Licensed under GPL-3.0-only.
+for administrator permission when setup starts. It needs 64-bit Windows 10 or 11. Licensed under GPL-3.0-only.
 The rest of this page is in Vietnamese.
