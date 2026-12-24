@@ -102,6 +102,9 @@ enum Plan {
     CommitWith(char),
     /// Rewrite the word through the app's window (IMM32 apps).
     Imm(char),
+    /// A tone key inside a word in a plain Edit control: the word around the
+    /// caret takes the tone through the window (the handle).
+    WindowRetone(char, usize),
     /// Enter where words end through the app's window (Scintilla, a plain
     /// Edit control): rewrite the word as Enter ends it, then let the app
     /// handle the key.
@@ -192,6 +195,8 @@ struct LastRetone {
 /// Where a retone left the caret.
 enum Left {
     At(ITfRange),
+    /// In a plain Edit control: its window and the caret, in UTF-16 units.
+    Window(usize, usize),
     /// Written with keys, which the page shows a little later.
     Keys(std::time::Instant),
 }
@@ -466,6 +471,8 @@ struct Inner {
     retone_plan: Option<RetonePlan>,
     /// The word last retoned, for the same key again.
     retoned: Option<LastRetone>,
+    /// The caret and what `Plan::WindowRetone` was planned for.
+    window_retoning: Option<(usize, wingosen_typing::Around)>,
     /// `plan` claimed this letter for `retone_plan`.
     retone_claimed: bool,
     /// The same for a window-route app: its window, the editor's document
@@ -646,6 +653,7 @@ impl TextService {
                 lock_at: None,
                 caret_gate: CaretGate::default(),
                 retone_plan: None,
+                window_retoning: None,
                 retoned: None,
                 retone_claimed: false,
                 window_back_at: None,
@@ -2439,6 +2447,12 @@ impl TextService_Impl {
             return plan;
         }
         if let Some(ch) = letter
+            && !composing
+            && let Some(plan) = self.plan_window_retone(ctx, ch)
+        {
+            return plan;
+        }
+        if let Some(ch) = letter
             && self.wants_window(ctx)
             && !self.composes_cell(ctx)
             && let Some(plan) = self.plan_imm(ctx, ch)
@@ -3404,6 +3418,7 @@ impl TextService_Impl {
                             && l.clicks == clicks_now()
                             && match &l.left {
                                 Left::At(at) => unsafe { sel.IsEqualStart(ec, at, TF_ANCHOR_START) }.is_ok_and(|b| b.as_bool()),
+                                Left::Window(..) => false,
                                 Left::Keys(_) => true,
                             }
                     })
@@ -3436,6 +3451,80 @@ impl TextService_Impl {
             Ok(())
         });
         granted && self.inner.borrow().retone_plan.is_some()
+    }
+
+    /// `plan_retone` in a plain multiline Edit control (Notepad before
+    /// Windows 11), read and written through its window.
+    fn plan_window_retone(&self, ctx: &ITfContext, ch: char) -> Option<Plan> {
+        let hwnd = imm::focus().filter(|h| imm::is_plain_edit(*h))?;
+        {
+            let inner = self.inner.borrow();
+            if !inner.caret_gate.placed(clicks_now()) || inner.ignore_after_caret || inner.slash.raw() || inner.cap_now {
+                return None;
+            }
+        }
+        if !self.wants_window(ctx) || self.has_queue(ctx) || self.private_here(ctx) {
+            return None;
+        }
+        let (feed, around) = self.window_retone(ctx, hwnd, ch)?;
+        let mut inner = self.inner.borrow_mut();
+        inner.retone_claimed = true;
+        inner.window_retoning = Some((feed.caret(), around));
+        Some(Plan::WindowRetone(ch, hwnd.0 as usize))
+    }
+
+    /// What a tone key does to the word around an Edit control's caret, with
+    /// the text it was read from.
+    fn window_retone(&self, ctx: &ITfContext, hwnd: HWND, ch: char) -> Option<(imm::Feed, wingosen_typing::Around)> {
+        // Asked at the write too: the app may have made it read-only since.
+        if !imm::edit_takes_back(hwnd) {
+            return None;
+        }
+        let feed = imm::document_feed(hwnd).filter(|f| f.is_edit_control() && !f.has_selection())?;
+        let inner = self.inner.borrow();
+        let last = inner.retoned.as_ref().filter(|l| {
+            l.ctx == ctx_id(ctx)
+                && l.clicks != CLICKS_UNKNOWN
+                && l.clicks == clicks_now()
+                && matches!(l.left, Left::Window(h, caret) if h == hwnd.0 as usize && caret == feed.caret())
+        });
+        let around = wingosen_typing::retone_around(&feed.before(), &feed.after(), ch, last.map(|l| &l.word))?;
+        Some((feed, around))
+    }
+
+    /// Writes what `plan_window_retone` planned, read again: the text may have
+    /// changed or the caret moved since. False leaves the letter to the app.
+    fn retone_in_window(&self, ctx: &ITfContext, hwnd: HWND, ch: char) -> bool {
+        let units = |s: &str| s.encode_utf16().count();
+        let planned = self.inner.borrow_mut().window_retoning.take();
+        let same = |(feed, around): &(imm::Feed, _)| planned.as_ref().is_some_and(|(caret, a)| *caret == feed.caret() && a == around);
+        let written = self.window_retone(ctx, hwnd, ch).filter(same).and_then(|(feed, around)| {
+            let start = feed.caret() - units(&around.before);
+            let old = format!("{}{}", around.before, around.after);
+            let caret = around.new.chars().take(around.caret).map(char::len_utf16).sum::<usize>();
+            imm::replace_around_in_edit(hwnd, &feed, start, &old, &around.new, caret).then_some((around.retoned, start + caret))
+        });
+        let mut inner = self.inner.borrow_mut();
+        inner.retoned = None;
+        let Some((retoned, caret)) = written else {
+            config::detail("retone: the word changed or the window is full, letter left to the app");
+            inner.caret_gate.typed(clicks_now());
+            return false;
+        };
+        config::detail("retone: written through the window");
+        // The word before the caret is no longer the one the keys typed.
+        inner.word.moved();
+        inner.expect = None;
+        inner.window_back_at = None;
+        match retoned {
+            Some(word) => {
+                let left = Left::Window(hwnd.0 as usize, caret);
+                inner.retoned = Some(LastRetone { ctx: ctx_id(ctx), clicks: clicks_now(), word, left });
+            }
+            // The letter is typed: the next one is typed on.
+            None => inner.caret_gate.typed(clicks_now()),
+        }
+        true
     }
 
     /// Whether a word around the caret can be rewritten on the composition
@@ -6486,6 +6575,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 Plan::Back => self.composition_backspace(ctx),
                 Plan::CommitWith(c) => self.commit_with(ctx, c),
                 Plan::Imm(ch) => self.type_imm(ctx, ch),
+                Plan::WindowRetone(ch, planned) => {
+                    // Not written: the key goes on, sent again, as an IMM32
+                    // app drops a key claimed and handed back.
+                    let target = imm::focus().filter(|h| h.0 as usize == planned);
+                    target.is_some_and(|h| self.retone_in_window(ctx, h, ch) || (is_imm_emulated(ctx) && repost::key(h, wparam, lparam)))
+                }
                 Plan::ImmLine => {
                     // The window Enter was typed in: the edit may make the
                     // app move focus (EN_CHANGE), and Enter belongs here.

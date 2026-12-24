@@ -78,6 +78,11 @@ impl Feed {
         self.caret
     }
 
+    /// The text after the caret; good only from an Edit control, see `char_after`.
+    pub fn after(&self) -> String {
+        String::from_utf16_lossy(&self.text[self.caret + self.selected..])
+    }
+
     /// The character after the caret. Some feeds keep stale text there
     /// (VS Code), so it is only good for leaving a word alone.
     pub fn char_after(&self) -> Option<char> {
@@ -439,7 +444,7 @@ pub fn in_command_box() -> bool {
     wingosen_typing::is_command_box(&chain)
 }
 
-fn is_plain_edit(hwnd: HWND) -> bool {
+pub fn is_plain_edit(hwnd: HWND) -> bool {
     class_name(hwnd) == "edit"
 }
 
@@ -600,6 +605,26 @@ pub fn replace_in_edit(hwnd: HWND, feed: &Feed, units: usize, text: &str) -> boo
             SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
         }
     }
+    true
+}
+
+/// Replaces `old`, the word around a plain Edit control's caret that starts
+/// at `start`, with `new` in one undoable step, and puts the caret `caret`
+/// UTF-16 units into it. Only what differs is written. False when it does not
+/// fit the control's length limit.
+pub fn replace_around_in_edit(hwnd: HWND, feed: &Feed, start: usize, old: &str, new: &str, caret: usize) -> bool {
+    if !edit_fits(hwnd, feed, old.encode_utf16().count(), new) {
+        return false;
+    }
+    let (old, new): (Vec<u16>, Vec<u16>) = (old.encode_utf16().collect(), new.encode_utf16().collect());
+    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let mut text = new[head..new.len() - tail].to_vec();
+    text.push(0);
+    let select = |from: usize, to: usize| unsafe { SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(from)), Some(LPARAM(to as isize))) };
+    select(start + head, start + old.len() - tail);
+    unsafe { SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(text.as_ptr() as isize))) };
+    select(start + caret, start + caret);
     true
 }
 
