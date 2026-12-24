@@ -5,6 +5,15 @@
 # elevated by the user themselves, it does both parts.
 # -Elevator: the setup.exe that ran this, to ask administrator rights for.
 param([switch]$Quiet, [switch]$Machine, [string]$Elevator)
+# Elevated, commands must not come from a module in the user's Documents, where
+# any program can write one: Windows' own folder only. Before the first command,
+# which already looks for its module.
+$env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
+# Compiling in common.ps1 leaves files in the temporary folder: setup's own,
+# which only administrators write, when setup unpacked these scripts there.
+if ($Machine -and $PSScriptRoot.StartsWith("$env:ProgramFiles\NgoSen Setup\", [StringComparison]::OrdinalIgnoreCase)) {
+    $env:TEMP = $env:TMP = $PSScriptRoot
+}
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
 # from: refused before it is loaded, without changing anything.
 if (-not [Environment]::Is64BitOperatingSystem) {
