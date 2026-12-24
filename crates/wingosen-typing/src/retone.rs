@@ -62,6 +62,51 @@ pub fn retone_in_word(word: &str, key: char) -> Option<String> {
     (out != word && out.chars().count() == word.chars().count() && without_tone(&out) == without_tone(word)).then_some(out)
 }
 
+/// What a tone key does to the word around the caret, see `retone_around`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Around {
+    /// The parts of the word before and after the caret, as the field has them.
+    pub before: String,
+    pub after: String,
+    pub new: String,
+    /// The caret in `new`, in characters.
+    pub caret: usize,
+    /// For the same key again; None when this one took the tone back.
+    pub retoned: Option<Retoned>,
+}
+
+/// Plans `key` typed between `before` and `after`, the text on either side of
+/// the caret: a change of the word's tone mark, or the tone `last` gave taken
+/// back. None leaves the key as typed: at either end of a word, in a code
+/// with digits, or where the key means a letter.
+pub fn retone_around(before: &str, after: &str, key: char, last: Option<&Retoned>) -> Option<Around> {
+    let head = crate::trailing_word(before).filter(|w| !w.is_empty())?;
+    let end = after.char_indices().find(|&(_, c)| !crate::is_word_char(c)).map_or(after.len(), |(i, _)| i);
+    let tail = &after[..end];
+    if tail.is_empty() {
+        return None;
+    }
+    let prev = before[..before.len() - head.len()].chars().next_back();
+    let next = after[end..].chars().next();
+    // A combining mark beside the word belongs to its letters.
+    if prev.is_some_and(crate::joins_word) || next.is_some_and(crate::joins_word) || digit_beside_digits(key, prev, next) {
+        return None;
+    }
+    let word = format!("{head}{tail}");
+    if word.chars().count() > MAX_WORD_CHARS {
+        return None;
+    }
+    let caret = head.chars().count();
+    let (new, caret, retoned) = match last.and_then(|l| l.again(key, &word, caret)) {
+        Some(old) => (old, caret + 1, None),
+        None => {
+            let new = retone_in_word(&word, key)?;
+            (new.clone(), caret, Some(Retoned { key, old: word.clone(), new, caret }))
+        }
+    };
+    Some(Around { before: head.to_owned(), after: tail.to_owned(), new, caret, retoned })
+}
+
 /// Whether a digit `key` goes into a word that touches digits, `before` and
 /// `after` being the characters next to it: a code such as `TAN01`, where
 /// the user means the digit, not a tone.
@@ -219,6 +264,26 @@ pub fn moves_caret(vk: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tone_key_is_planned_from_the_text_around_the_caret() {
+        let plan = |before: &str, after: &str, key| retone_around(before, after, key, None);
+        let p = plan("xin ti", "êng, em", 's').unwrap();
+        assert_eq!((p.before.as_str(), p.after.as_str(), p.new.as_str(), p.caret), ("ti", "êng", "tiếng", 2));
+        // The same key again takes it back and types the letter.
+        let p = retone_around("nh", "anh", 's', None).unwrap();
+        let again = retone_around("nh", "ánh", 's', p.retoned.as_ref()).unwrap();
+        assert_eq!((again.new.as_str(), again.caret, again.retoned), ("nhsanh", 3, None));
+        // Elsewhere, or after another key, it is a tone key as any other.
+        assert_eq!(retone_around("nhá", "nh", 's', p.retoned.as_ref()), None);
+        assert_eq!(retone_around("nh", "ánh", 'f', p.retoned.as_ref()).unwrap().new, "nhành");
+        // Either end of a word, a letter, a word that is not Vietnamese.
+        for (before, after, key) in [("xin ", "anh", 's'), ("nhanh", " em", 's'), ("nh", "nh", 'a'), ("te", "st", 's'), ("", "", 's')] {
+            assert_eq!(plan(before, after, key), None, "{before}|{after} + {key}");
+        }
+        // A letter with its mark apart is not one character.
+        assert_eq!(plan("nh", "a\u{301}nh", 's'), None);
+    }
 
     #[test]
     fn a_suggestion_is_not_a_word_the_caret_is_inside() {

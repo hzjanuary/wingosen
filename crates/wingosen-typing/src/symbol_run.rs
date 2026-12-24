@@ -147,6 +147,13 @@ impl SymbolRun {
         self.run.is_empty()
     }
 
+    /// Whether one key is followed, or one behind symbols (`1` of `(1`): it
+    /// may be the first of a macro key.
+    pub fn only_key_after_symbols(&self) -> bool {
+        let mut keys = self.run.chars().rev();
+        keys.next().is_some() && keys.all(symbol)
+    }
+
     /// The caret may be anywhere (a click, an arrow, another field): the
     /// keys before are dropped, and the next ones start a run.
     pub fn forget(&mut self) -> Option<String> {
@@ -193,7 +200,7 @@ pub fn with_capital(form: &str) -> Option<String> {
     (!first.is_uppercase()).then(|| format!("{}{capital}{after}", &form[..at]))
 }
 
-fn builds_words(word: &mut Word, c: char) -> bool {
+pub(crate) fn builds_words(word: &mut Word, c: char) -> bool {
     c.is_alphabetic() || word.composes_with(c)
 }
 

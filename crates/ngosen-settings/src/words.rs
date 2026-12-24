@@ -44,6 +44,7 @@ pub fn label(name: &str) -> &str {
         "OutputCharset" => "Bảng mã",
         "ModernStyle" => "Cách bỏ dấu",
         "FixTypos" => "Sửa chữ gõ sai",
+        "FixMisspellings" => "Sửa lỗi hỏi, ngã",
         "LearnDiacritics" => "Học từ chữ bạn gõ",
         "GuessDiacritics" => "Đoán dấu",
         "KeepAfter" => "Giữ chữ như đã gõ khi trả về",

@@ -37,8 +37,62 @@ function Test-Quiet([bool]$switch) {
 
 function Exit-Installer([int]$code, [bool]$quiet) {
     Unlock-MachinePart
+    # The line setup.exe waits for.
+    if ($Log) { Write-LogLine "exit $code" }
     if (-not $quiet) { Read-Host 'Press Enter to close' | Out-Null }
     exit $code
+}
+
+# setup.exe and NgoSen-Uninstall.exe give -Log: a file they show line by line
+# while the script runs and keep when it fails. One write for each line: the
+# file is opened by them in between, so a write that fails is tried again.
+# No typed text ever goes here; what goes is what the console would show.
+function Write-LogLine([string]$text) {
+    $text = ($text -replace '\s*[\r\n]+\s*', ' | ')
+    if ($text.Length -gt 400) { $text = $text.Substring(0, 400) }
+    $line = "$(Get-Date -Format HH:mm:ss) $text`r`n"
+    for ($n = 0; $n -lt 80; $n++) {
+        try { [IO.File]::AppendAllText($Log, $line, [Text.Encoding]::Unicode); return }
+        catch { Start-Sleep -Milliseconds 25 }
+    }
+}
+if ($Log) {
+    # Hidden, there is no console to write to.
+    function Write-Host {
+        param([Parameter(Position = 0)][object]$Object, [ConsoleColor]$ForegroundColor)
+        Write-LogLine "$Object"
+    }
+}
+
+# Whether setup.exe unpacked these scripts: into its own folder, which only
+# administrators write.
+function Test-SetupFolder {
+    $PSScriptRoot.StartsWith("$env:ProgramFiles\NgoSen Setup\", [StringComparison]::OrdinalIgnoreCase)
+}
+
+# What a report about a failed install needs, for the log only ("#" lines are
+# not shown). Nothing here may stop the install: each answer is best effort.
+function Write-SetupFacts([string]$what) {
+    if (-not $Log) { return }
+    try {
+        $os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+        $uac = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue
+        # Windows 11 still calls itself Windows 10 here.
+        $name = "$($os.ProductName)"
+        if ([int]$os.CurrentBuildNumber -ge 22000) { $name = $name -replace '^Windows 10', 'Windows 11' }
+        Write-LogLine ("# $what; $name $($os.DisplayVersion) build $($os.CurrentBuildNumber).$($os.UBR); " +
+            "PowerShell $($PSVersionTable.PSVersion); elevated $(Test-Elevated); " +
+            "UAC $($uac.EnableLUA)/$($uac.ConsentPromptBehaviorAdmin)/$($uac.PromptOnSecureDesktop)")
+    } catch {
+        Write-LogLine "# $what; facts not read: $_"
+    }
+    try {
+        $names = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -OperationTimeoutSec 5 -ErrorAction Stop |
+            ForEach-Object { $_.displayName }) -join ', '
+        Write-LogLine "# antivirus: $names"
+    } catch {
+        Write-LogLine '# antivirus: not known'
+    }
 }
 
 # The machine Windows runs on, not the one this process is built for: x64
@@ -90,22 +144,12 @@ function Test-Elevated {
 # script would change that account instead.
 # Runs $script with -Machine elevated and returns its exit code, or $null
 # when the rights were refused. Its window stays open only on failure.
-# Not given the setup window as the prompt's owner: with that window in the
-# background, Windows then leaves the prompt as a shield on the taskbar.
-function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
-    if ($elevator) {
-        # setup.exe or NgoSen-Uninstall.exe: elevated, it unpacks its own copy
-        # of the scripts where only administrators write and runs $script's
-        # machine part from there. A script in the user's temporary folder is
-        # never run elevated: anything running as the user could change it.
-        $file = $elevator
-        $argList = @('/machine')
-        if ($quiet) { $argList += '/S' }
-    } else {
-        $file = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Machine')
-        if ($quiet) { $argList += '-Quiet' }
-    }
+# Only install.cmd and uninstall.cmd come here: setup.exe and
+# NgoSen-Uninstall.exe are elevated from their start.
+function Invoke-MachinePart([string]$script, [bool]$quiet) {
+    $file = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Machine')
+    if ($quiet) { $argList += '-Quiet' }
     try {
         $p = Start-Process $file -Verb RunAs -PassThru -ArgumentList $argList
         # Opened now: without it ExitCode stays empty once the process is gone.
@@ -114,12 +158,10 @@ function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
         # The UAC prompt was cancelled.
         return $null
     }
-    # Also restarts nsExec's clock, which ran while the prompt was open.
     Write-Host '- allowed, working on this computer'
     # Elevated, it cannot be stopped from here: only the wait ends.
     if (-not $p.WaitForExit($MachinePartMinutes * 60000)) {
         $at = Get-Content -LiteralPath $StepFile -ErrorAction SilentlyContinue | Select-Object -Last 1
-        # Short lines: the setup window cuts them at its width.
         Write-Host "Still not done after $MachinePartMinutes minutes, at: $("$at" -replace '^\S+ ', '')" -ForegroundColor Red
         Write-Host 'An antivirus may be holding it. Restart Windows, then try again.' -ForegroundColor Red
         $script:MachinePartRunning = $true
@@ -132,6 +174,43 @@ function Invoke-MachinePart([string]$script, [bool]$quiet, [string]$elevator) {
     $p.ExitCode
 }
 $MachinePartMinutes = 5
+
+# setup.exe ran elevated with another account's password (a standard user):
+# the user's part must not change that account. Runs $script's user part as
+# the user signed in, started from Explorer as the tray is, and returns its
+# exit code. Only from setup's own folder, which the user cannot change.
+# The user's run reports through a file it may write and nothing else here;
+# what it says is shown and its exit code read, nothing more is trusted.
+function Invoke-UserPart([string]$script) {
+    $report = Join-Path $PSScriptRoot 'user-part.log'
+    $cmd = Join-Path $PSScriptRoot 'user-part.cmd'
+    [IO.File]::WriteAllText($report, '')
+    $acl = Get-Acl -LiteralPath $report
+    # INTERACTIVE: whoever is signed in at this computer.
+    $who = New-Object Security.Principal.SecurityIdentifier 'S-1-5-4'
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'Read, Write', 'Allow')))
+    Set-Acl -LiteralPath $report $acl
+    $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $line = "`"$powershell`" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot $script)`" -UserPart -Quiet -Log `"$report`""
+    [IO.File]::WriteAllText($cmd, "@echo off`r`n$line`r`n", [Text.Encoding]::ASCII)
+    Write-Step 'the part of the user signed in'
+    Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$cmd`"" -WorkingDirectory $env:SystemRoot
+    $shown = 0
+    $until = (Get-Date).AddMinutes($UserPartMinutes)
+    while ((Get-Date) -lt $until) {
+        Start-Sleep -Milliseconds 300
+        $lines = @(Get-Content -LiteralPath $report -Encoding Unicode -TotalCount 500 -ErrorAction SilentlyContinue)
+        for (; $shown -lt $lines.Count; $shown++) {
+            $text = "$($lines[$shown])" -replace '^\d\d:\d\d:\d\d ', ''
+            if ($text -match '^exit (\d{1,5})$') { return [int]$Matches[1] }
+            # Only this script's own last line may start with "exit".
+            if ($text -and $text -notmatch '^exit\b') { Write-Host $text }
+        }
+    }
+    Write-Host "The part of the user signed in did not answer in $UserPartMinutes minutes." -ForegroundColor Red
+    $ExitFailed
+}
+$UserPartMinutes = 3
 # Given up on, but maybe still replacing files.
 $MachinePartRunning = $false
 
@@ -160,6 +239,8 @@ function Unlock-MachinePart {
 # What the install is at. The machine part has no window to say it in, so it
 # keeps a file only administrators write, gone once the install is done.
 $StepFile = Join-Path $Dest 'setup-steps.txt'
+# Where setup.exe leaves the log of an install that worked.
+$SetupLog = Join-Path $Dest 'setup.log'
 function Write-Step([string]$what) {
     Write-Host "- $what"
     if ($Machine -and (Test-Path $Dest)) {
@@ -1395,7 +1476,8 @@ function Start-Tray {
     $exe = Join-Path $Dest $TrayExe
     # A new profile may not have the Run key yet.
     if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
-    Set-ItemProperty $RunKey $RunValue "`"$exe`"" -Type String
+    # The argument lets the tray go back to Vietnamese when the last session ended in it.
+    Set-ItemProperty $RunKey $RunValue "`"$exe`" --sign-in" -Type String
     # explorer.exe lingers a few seconds after handing the start over; started
     # from the setup's folder it would keep that folder from being removed.
     if ((Test-SignedInUser) -and (Test-TrayStartsAtSignIn)) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$exe`"" -WorkingDirectory $Dest }
@@ -1405,7 +1487,7 @@ function Start-Tray {
 # the update check remembers. Settings, UpdateCheck among them, stay.
 function Remove-UserEntries {
     Remove-ItemProperty $RunKey $RunValue -ErrorAction SilentlyContinue
-    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold') {
+    foreach ($name in 'UpdateLastCheck', 'UpdateLatest', 'UpdateAnnounced', 'KeyboardRemovalTold', 'TrayLeftOn') {
         Remove-ItemProperty 'HKCU:\Software\NgoSen' $name -ErrorAction SilentlyContinue
     }
     $shortcut = Get-ShortcutPath

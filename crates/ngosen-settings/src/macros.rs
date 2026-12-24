@@ -64,7 +64,7 @@ pub fn edit(table: &[Pair], editing: Option<&str>, key: &str, text: &str) -> Edi
     } else if symbol_key(key) {
         // After a symbol, punctuation may go on with the key.
         let ends = if key.ends_with(|c: char| c.is_ascii_alphanumeric()) { "dấu cách, dấu câu hoặc Enter" } else { "dấu cách hoặc Enter" };
-        format!("Chữ tắt có số hoặc ký hiệu đổi khi gõ ở đầu một từ rồi gõ {ends}. Trong terminal chỉ dấu cách mới đổi, trong Excel thì chưa đổi.")
+        format!("Chữ tắt có số hoặc ký hiệu đổi khi gõ ở đầu một từ rồi gõ {ends}. Trong terminal chỉ dấu cách mới đổi.")
     } else {
         "Chữ tắt gồm chữ cái, số hoặc ký hiệu như >= hay g.h, tối đa 32. Trong chữ thay, $DATE ra ngày hôm nay, $TIME ra giờ.".into()
     };
@@ -164,8 +164,6 @@ pub struct Merged {
     pub differing: Vec<Pair>,
     /// Keys left out because the table is full.
     pub no_room: usize,
-    /// Added keys with symbols or digits.
-    pub symbols: usize,
 }
 
 /// Adds the file's macros to the user's. A key the user already has keeps the user's text.
@@ -183,7 +181,6 @@ pub fn merge(own: &[Pair], found: &[Pair]) -> Merged {
             have.insert(pair.0.to_lowercase(), m.table.len());
             m.table.push(pair.clone());
             m.added += 1;
-            m.symbols += symbol_key(&pair.0) as usize;
         }
     }
     m
@@ -212,9 +209,6 @@ pub fn imported(name: &str, m: &Merged, skipped: &[usize]) -> String {
     }
     if !skipped.is_empty() {
         said += &format!(" Bỏ qua dòng không phải gõ tắt: {}.", some(skipped));
-    }
-    if m.symbols > 0 {
-        said += &format!(" {} gõ tắt có số hoặc ký hiệu chưa đổi trong Excel.", m.symbols);
     }
     said
 }
@@ -357,7 +351,6 @@ mod tests {
             "Đã thêm 1 gõ tắt từ “a.txt”. Giữ chữ của bạn ở chỗ tệp ghi khác: VN. Bỏ qua dòng không phải gõ tắt: 3, 4, 5, 6, 7 và 1 chỗ nữa."
         );
         assert!(imported("a.txt", &merge(&own, &own), &[]).contains("bạn đã có mọi gõ tắt"));
-        assert_eq!(merge(&own, &parse("g.h:GitHub\nvn:x\n")).symbols, 1);
 
         let full: Vec<Pair> = (0..MAX_ENTRIES).map(|i| (format!("k{}", letters(i)), "x".into())).collect();
         let over = merge(&full, &parse("vn:a\nhn:b\nka:y\n"));

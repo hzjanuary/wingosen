@@ -60,6 +60,7 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
   - Ở nơi `Backspace` lấy lại được chữ (không phải terminal hay Zalo chẳng hạn), `Space` còn bỏ phím thừa (`dduowjcd` → `được `) và tách từ dính (`coongty` → `công ty `). Bấm `Backspace` ngay sau phím `Space` đó để trả lại từ như trước khi bấm (`đượcd`, `côngty`).
 - **Đoán chữ:**
   - *Sửa chữ gõ sai* (mặc định tắt): sửa chữ gõ trượt phím (`xem phmi` → `xem phim`); với Telex sửa được cả chữ trượt hai, ba phím (`rhyws` → `thứ`).
+  - *Sửa lỗi hỏi, ngã* (bật sẵn): dấu hỏi, dấu ngã gõ nhầm được sửa khi bấm dấu cách (`chổ` → `chỗ`, `cũa` → `của`). Bấm Backspace ngay sau đó để lấy lại chữ đã gõ.
   - *Đoán dấu* (tắt sẵn): thêm dấu cho chữ gõ không dấu (`toi di hoc` → `toi đi học`). Vì nó đổi cả chữ bạn cố ý gõ không dấu (như `mac`), tính năng này để tắt sẵn.
   - Bấm `Backspace` ngay sau dấu cách để trả lại chữ như đã gõ. Ngó Sen học từ chữ có dấu bạn gõ để đoán đúng hơn; dữ liệu lưu ở `%LOCALAPPDATA%\NgoSen\learned-diacritics`, chỉ trên máy này, không gửi đi đâu.
   - Chưa chạy trong Word, PowerPoint, terminal (cả terminal trong VS Code), Zalo, app Java và vài app khác.
@@ -75,14 +76,15 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 ## 📦 Cài đặt
 
 1. Tải `NgoSen-Setup-<version>.exe` ở trang [Releases](https://github.com/ngosen/wingosen/releases).
-2. Chạy từ chính tài khoản Windows sẽ dùng để gõ, không cần mở bằng quyền quản trị viên.
-   - *Cài không hiện cửa sổ:* dùng `/S`. Mã thoát: `0` xong, `3010` cần đăng xuất hoặc khởi động lại, `2` từ chối trước khi thay đổi gì, `1` lỗi.
+2. Chạy từ chính tài khoản Windows sẽ dùng để gõ. Trình cài đặt hỏi quyền quản trị viên ngay khi mở.
+   - *Cài không xong hoặc đứng lâu:* trình cài đặt ghi từng bước vào một tệp nhật ký và chỉ chỗ của tệp khi báo lỗi, thường là `C:\Program Files\NgoSen Setup\setup.log` (cài xong thì tệp nằm ở `C:\Program Files\NgoSen\setup.log`). Hãy gửi kèm tệp này khi báo lỗi; nó không chứa chữ đã gõ.
+   - *Cài không hiện cửa sổ:* dùng `/S`. Mã thoát: `0` xong, `3010` cần đăng xuất hoặc khởi động lại, `2` từ chối trước khi thay đổi gì, `1` lỗi, `1618` một lần cài hoặc gỡ khác còn đang chạy.
    - Trình cài đặt chạy cùng bộ script với `install.cmd` trong thư mục `dist/ngosen-…`; tệp `install.cmd` đó cũng chạy độc lập được.
 
 **Việc cài đặt gồm hai phần:**
 
 - **Phần cho máy (cần quyền quản trị viên):** cài vào `C:\Program Files\NgoSen` (DLL x86 vào `C:\Program Files (x86)\NgoSen`) và đăng ký DLL dưới tên `ngosen-tsf-*.dll` (x64) và `ngosen-tsf32-*.dll` (x86). Mỗi bản build có tên DLL mới, vì DLL đang nạp trong một app đang chạy thì không ghi đè được.
-- **Phần cho người dùng:** thêm Ngó Sen vào danh sách bộ gõ tiếng Việt của tài khoản, áp dụng cài đặt, tạo mục trong Start menu và bật chương trình nền nhỏ giữ biểu tượng `V` / `E`. Người dùng thường nhập mật khẩu của tài khoản khác ở hộp thoại hỏi quyền vẫn nhận Ngó Sen trong chính tài khoản của mình. Tài khoản thứ hai trên cùng máy cài khi bản build này đã có sẵn thì không cần hỏi quyền nữa.
+- **Phần cho người dùng:** thêm Ngó Sen vào danh sách bộ gõ tiếng Việt của tài khoản, áp dụng cài đặt, tạo mục trong Start menu và bật chương trình nền nhỏ giữ biểu tượng `V` / `E`. Người dùng thường nhập mật khẩu của tài khoản khác ở hộp thoại hỏi quyền vẫn nhận Ngó Sen trong chính tài khoản của mình. Tài khoản thứ hai trên cùng máy chạy lại trình cài đặt để nhận Ngó Sen; với `install.cmd` thì không cần hỏi quyền nữa khi bản build này đã có sẵn.
 
 > **Lưu ý sau khi cài:**
 > - **Đổi Anh/Việt:** cài mới giữ phím của Windows (`Win+Space` và phím đổi ngôn ngữ mặc định `Alt+Shift`). Cập nhật giữ phím đang dùng (`Ctrl+Shift` ở bản 1.5).
@@ -97,10 +99,10 @@ Khác với UniKey hay EVKey vốn "móc" bàn phím, Ngó Sen gõ qua **Text Se
 
 Mở **"Ngó Sen"** từ Start menu, hoặc nhấp chuột phải vào biểu tượng cạnh đồng hồ và chọn **"Cài đặt…"**. Thay đổi được lưu và áp dụng ngay cho các app đang chạy.
 
-- **Gõ chữ:** bật/tắt gõ tiếng Việt, kiểu gõ, phím đổi Anh/Việt, ô gõ thử, Sửa chữ gõ sai và việc học; trang **Chữ đã học** để xem, quên từng chữ hoặc **Quên hết**.
-  - Mục **Báo Anh / Việt trên thanh tác vụ** mặc định là **Theo Windows (VIE / ENG)**, hiện `VIE` khi gõ tiếng Việt và `ENG` khi gõ tiếng Anh. Với **Kiểu cũ (như UniKey)**, Ngó Sen nằm trong mục tiếng Anh, thanh tác vụ luôn hiện `ENG` và biểu tượng `V` / `E` cạnh đồng hồ báo đang gõ tiếng nào. Phím đã chọn đổi giữa bàn phím tiếng Anh và Ngó Sen ngay trong mục tiếng Anh.
+- **Gõ chữ:** bật/tắt gõ tiếng Việt, kiểu gõ, phím chuyển Anh/Việt (phím của Windows, **Alt+Z** hoặc tổ hợp tự chọn), khởi động cùng Windows, ô gõ thử, Sửa chữ gõ sai và việc học; trang **Chữ đã học** để xem, quên từng chữ hoặc **Quên hết**.
+  - Mục **Báo Anh / Việt trên thanh tác vụ** (ở trang **Nâng cao**, phần **Khác**) mặc định là **Theo Windows (VIE / ENG)**, hiện `VIE` khi gõ tiếng Việt và `ENG` khi gõ tiếng Anh. Với **Kiểu cũ (như UniKey)**, Ngó Sen nằm trong mục tiếng Anh, thanh tác vụ luôn hiện `ENG` và biểu tượng `V` / `E` cạnh đồng hồ báo đang gõ tiếng nào. Phím đã chọn đổi giữa bàn phím tiếng Anh và Ngó Sen ngay trong mục tiếng Anh.
 - **Gõ nhanh:** bật/tắt gõ tắt, bảng gõ tắt có tìm kiếm, nhập và xuất tệp; chữ viết tắt khi chat kèm danh sách chữ giữ nguyên; chỗ `w` gõ `ư` và `[ ]` gõ `ơ ư`; gõ ngắn cho Telex và VNI: một phím cho âm cuối (`khoog` → `không`) và cho phụ âm đầu (`zi` → `đi`); hai lần `Space` thành `. `, tự viết hoa đầu câu và đầu dòng. Gõ ngắn và hai mục cuối tắt sẵn, giống trên Linux.
-- **Nâng cao:** Đoán dấu, số lần trả lại trước khi giữ nguyên một chữ như đã gõ, tự khôi phục từ gõ sai, phím chốt chữ, bảng mã, cách bỏ dấu, Chữ của tôi, `--` thành `—`, biểu tượng có màu, chữ `V` / `E` đơn giản cạnh đồng hồ, hoặc không hiện, góc màn hình hiện ô báo khi đổi Anh/Việt.
+- **Nâng cao:** sửa lỗi hỏi/ngã, Đoán dấu, số lần trả lại trước khi giữ nguyên một chữ như đã gõ, tự khôi phục từ gõ sai, phím chốt chữ, bảng mã, cách bỏ dấu, Chữ của tôi, `--` thành `—`, biểu tượng có màu, chữ `V` / `E` đơn giản cạnh đồng hồ, hoặc không hiện, góc màn hình hiện ô báo khi đổi Anh/Việt.
 - **Chuyển mã:** đổi đoạn chữ dán vào giữa các bảng mã tiếng Việt (`TCVN3`, `VNI Windows`, `VISCII`… sang `Unicode` hoặc ngược lại), đổi chữ hoa/thường, bỏ dấu rồi sao chép kết quả. Phím tắt `Ctrl+Shift+F9` hoặc `Ctrl+Alt+F9` (tắt sẵn) đổi thẳng đoạn chữ đang chọn trong app: trong Word đổi từng chữ cái một để giữ định dạng của từng chữ; ở nơi khác đổi qua clipboard rồi trả lại clipboard.
 - **Sao lưu:** lưu mọi cài đặt, bảng gõ tắt, Chữ của tôi và chữ viết tắt để nguyên ra một tệp, có thể kèm chữ đã học, rồi khôi phục trên máy này hoặc máy khác. Khôi phục thay cho những gì đang dùng và hoàn tác được. Nhận cả tệp sao lưu của Ngó Sen trên Linux.
 - **Kiểm tra máy:** kiểm tra những gì trình cài đặt đã thiết lập, cảnh báo khi còn bàn phím tiếng Việt khác hoặc có bộ gõ khác chạy nền ghi đè phím (UniKey, EVKey, OpenKey, GoTiengViet), bật/tắt ghi nhật ký (`Log`) và sao chép báo cáo.
@@ -190,5 +192,5 @@ and offers Telex and VNI, typo fixes and optional diacritic guessing, macros, ch
 converter. English and Vietnamese are switched by Windows (Win+Space, or a key chosen in the settings). Download
 `NgoSen-Setup-<version>.exe` from [Releases](https://github.com/ngosen/wingosen/releases) and launch it from the
 Windows account that will use the input method, without manually choosing Run as administrator; Windows prompts
-for administrator permission when installing or updating the machine-wide components. It needs 64-bit Windows 10 or 11. Licensed under GPL-3.0-only.
+for administrator permission when setup starts. It needs 64-bit Windows 10 or 11. Licensed under GPL-3.0-only.
 The rest of this page is in Vietnamese.

@@ -163,7 +163,7 @@ pub fn remove_plain_vietnamese() -> bool {
     let Ok(root) = std::env::var("SystemRoot") else { return false };
     let exe = std::path::Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
     std::process::Command::new(exe)
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .is_ok()

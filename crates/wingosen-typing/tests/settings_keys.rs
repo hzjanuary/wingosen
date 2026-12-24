@@ -186,6 +186,15 @@ fn guess_settings_mean_what_the_window_says() {
 }
 
 #[test]
+fn fixing_misspellings_is_on_unless_turned_off() {
+    let k = key("FixMisspellings");
+    assert_eq!((k.values, k.default.as_str()), (vec!["1".to_string(), "0".to_string()], "1"));
+    use wingosen_typing::fix_misspellings;
+    assert!(fix_misspellings(None) && fix_misspellings(Some(1)) && fix_misspellings(Some(2)));
+    assert!(!fix_misspellings(Some(0)));
+}
+
+#[test]
 fn learning_settings_mean_what_the_window_says() {
     use wingosen_typing::{keep_after, learn_on};
     let learn = key("LearnDiacritics");

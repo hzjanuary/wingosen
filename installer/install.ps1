@@ -1,10 +1,25 @@
 # Exits 0 when installed, 3010 when installed but a sign-in is needed first,
 # 2 when refused before anything changed, 1 when it failed (see common.ps1).
-# Run as the user: it asks for administrator rights only for the machine part
-# (-Machine), and not at all when that part is installed already. Run
-# elevated by the user themselves, it does both parts.
-# -Elevator: the setup.exe that ran this, to ask administrator rights for.
-param([switch]$Quiet, [switch]$Machine, [string]$Elevator)
+# Run as the user (install.cmd): it asks for administrator rights only for
+# the machine part (-Machine), and not at all when that part is installed
+# already. Run elevated, as setup.exe runs it, it does both parts.
+# -Log: setup.exe's log; every line goes there and not to a console.
+# -UserPart: only the part of the user signed in, never asking for rights.
+param([switch]$Quiet, [switch]$Machine, [switch]$UserPart, [string]$Log)
+# Any program can write a module into the user's Documents, or change the user's
+# environment variables, which an elevated run gets too. So the module folder
+# and Windows' own folders come from Windows, before the first command, which
+# already looks for its module.
+$env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
+$env:SystemRoot = $env:windir = [IO.Path]::GetDirectoryName([Environment]::SystemDirectory)
+$env:ProgramFiles = [Environment]::GetFolderPath('ProgramFiles')
+${env:ProgramFiles(x86)} = [Environment]::GetFolderPath('ProgramFilesX86')
+# Compiling in common.ps1 leaves files in the temporary folder: setup's own,
+# which only administrators write, when setup unpacked these scripts there.
+# Not for the user's part run from that folder: it cannot write there.
+if (-not $UserPart -and $PSScriptRoot.StartsWith("$env:ProgramFiles\NgoSen Setup\", [StringComparison]::OrdinalIgnoreCase)) {
+    $env:TEMP = $env:TMP = $PSScriptRoot
+}
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
 # from: refused before it is loaded, without changing anything.
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -14,8 +29,11 @@ if (-not [Environment]::Is64BitOperatingSystem) {
 }
 . (Join-Path $PSScriptRoot 'common.ps1')
 $quiet = Test-Quiet $Quiet
+Write-SetupFacts 'install'
 $why = Get-UnsupportedReason -Install
 if (-not $why -and $Machine -and -not (Test-Elevated)) { $why = 'Run this script as an administrator.' }
+# Started from Explorer by an elevated setup: for the user signed in only.
+if (-not $why -and $UserPart -and ((Test-Elevated) -or (Test-OtherAccount))) { $why = 'this is not the user signed in.' }
 # Checked before anything changes; elevation is not needed to read it.
 if (-not $why -and (Get-PendingFixedFile)) {
     $why = 'a file of the last uninstall is deleted at the next restart. Restart Windows, then install again.'
@@ -135,11 +153,21 @@ if ($Machine) {
 
 $code = $ExitFailed
 try {
-    if (Test-Elevated) {
+    if ($UserPart) {
+        if (-not (Get-RegisteredDll)) { throw "$AppName is not installed for this computer." }
+    } elseif (Test-Elevated) {
         Install-MachinePart
         if (Test-OtherAccount) {
             # Elevated with another account's password: that account's
             # keyboards and settings are not the ones to change.
+            if (Test-SetupFolder) {
+                $userCode = Invoke-UserPart 'install.ps1'
+                if ($userCode -ne $ExitDone -and $userCode -ne $ExitRestart) {
+                    Write-Host "Installed for this computer, but not for the user signed in (exit code $userCode)." -ForegroundColor Red
+                    $userCode = $ExitFailed
+                }
+                Exit-Installer $userCode $quiet
+            }
             Write-Host "Not installed for you yet: this window runs as $env:USERNAME, not as the user signed in." -ForegroundColor Yellow
             Write-Host 'Run install.cmd again from your own account, without administrator rights, to finish.' -ForegroundColor Yellow
             Exit-Installer $ExitFailed $quiet
@@ -147,7 +175,7 @@ try {
     } elseif (Test-MachinePartCurrent $PSScriptRoot) {
         Write-Host "$AppName is installed for this computer already; installing for $env:USERNAME."
     } else {
-        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'install.ps1') $quiet $Elevator
+        $machineCode = Invoke-MachinePart (Join-Path $PSScriptRoot 'install.ps1') $quiet
         if ($null -eq $machineCode) {
             Write-Host 'Not installed: administrator rights are needed to install for this computer.' -ForegroundColor Red
             Exit-Installer $ExitRefused $quiet

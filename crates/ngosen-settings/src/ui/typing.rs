@@ -1,8 +1,9 @@
 //! Whether Ngó Sen types Vietnamese now, as the tray icon shows it. The tray program knows the state
 //! and does the switching: this asks it, by messages between the two windows.
 use super::*;
-use crate::pages::{Id, SWITCH_STYLE, VIETNAMESE};
+use crate::pages::{Capture, Id, SWITCH_STYLE, VIETNAMESE};
 use crate::sys::tray_window;
+use wingosen_typing::hotkey::{ALT_Z, Hotkey};
 
 // These must match crates/ngosen-tray/src/app.rs.
 const ASK: u32 = WM_APP + 0x103;
@@ -157,29 +158,155 @@ fn show(hwnd: HWND, on: Option<bool>) {
 /// Where the keyboard is listed and Windows' key that switches, read again.
 pub fn read_switching() {
     let (style, key) = crate::checks::switching();
-    with(|a| (a.state.style, a.state.switch_key) = (style, key));
+    let (own, lost) = crate::checks::own_key();
+    with(|a| (a.state.style, a.state.switch_key, a.state.own_key, a.state.own_key_lost) = (style, key, own, lost));
+}
+
+/// A pick among the keys of the user's own: the ready-made one and the one to
+/// press are both shown in the box first, with what they cost.
+fn pick_own(hwnd: HWND, row: usize) {
+    let Some((own, last)) = with(|a| (a.state.own_key, a.state.choices(SWITCH_KEY).len() - 1)) else {
+        return;
+    };
+    let capture = if row == last {
+        Some(Capture::default())
+    } else if row == crate::switching::Key::ALL.len() && own != Some(ALT_Z) {
+        Some(Capture { pressed: Some(ALT_Z), taken: !crate::sys::hotkey_free(ALT_Z) })
+    } else {
+        // The one in use.
+        None
+    };
+    with(|a| a.state.capture = capture);
+    refresh(hwnd);
+}
+
+pub fn cancel_capture(hwnd: HWND) {
+    with(|a| a.state.capture = None);
+    refresh(hwnd);
+}
+
+/// A key while the box waits for a chord; true when it was taken here.
+pub fn capture_key(hwnd: HWND, m: &MSG) -> bool {
+    if !matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP) {
+        return false;
+    }
+    let down = |k: u16| unsafe { GetKeyState(k as _) } < 0;
+    let vk = m.wParam as u16;
+    let held = [
+        VK_CONTROL,
+        VK_MENU,
+        VK_SHIFT,
+        VK_LWIN,
+        VK_RWIN,
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_LMENU,
+        VK_RMENU,
+        VK_LSHIFT,
+        VK_RSHIFT,
+    ];
+    if held.contains(&vk) {
+        // Alt let go on its own would open the window's menu.
+        return matches!(m.message, WM_SYSKEYDOWN | WM_SYSKEYUP);
+    }
+    let (ctrl, alt, win) = (down(VK_CONTROL), down(VK_MENU), down(VK_LWIN) || down(VK_RWIN));
+    if !(ctrl || alt || win) {
+        if vk == VK_ESCAPE {
+            if m.message == WM_KEYDOWN {
+                cancel_capture(hwnd);
+            }
+            return true;
+        }
+        // Tab, Space, Enter and the arrows still move among the buttons, and a
+        // field keeps what is typed in it.
+        if m.hwnd != hwnd || matches!(vk, VK_TAB | VK_RETURN | VK_SPACE | VK_LEFT..=VK_DOWN) {
+            return false;
+        }
+    }
+    if m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN {
+        let key = Hotkey { ctrl, alt, shift: down(VK_SHIFT), win, key: vk };
+        let taken = key.refused().is_none() && !crate::sys::hotkey_free(key);
+        with(|a| a.state.capture = Some(Capture { pressed: Some(key), taken }));
+        refresh(hwnd);
+    }
+    true
+}
+
+/// The chord in the box becomes the switch key. Windows' own key goes: the
+/// choice holds one key.
+pub fn use_own(hwnd: HWND) {
+    use crate::switching::Key;
+    read_switching();
+    let Some((Some(now), key, Some(own))) = with(|a| {
+        let own = a.state.capture.filter(|c| c.says().1).and_then(|c| c.pressed);
+        (a.state.style, a.state.switch_key, own)
+    }) else {
+        return;
+    };
+    with(|a| a.state.fixing = true);
+    refresh(hwnd);
+    crate::ui::lists::work(
+        hwnd,
+        move || {
+            let done = (key == Key::None || crate::checks::set_switching(now, None, Key::None))
+                && crate::checks::set_own_key(Some(own));
+            // The tray program asks Windows for the chord and says whether it got it.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            done
+        },
+        move |hwnd, done| {
+            with(|a| {
+                a.state.fixing = false;
+                if done {
+                    a.state.capture = None;
+                }
+            });
+            read_switching();
+            let lost = with(|a| a.state.own_key_lost) == Some(true);
+            let name = own.label();
+            let said = if !done {
+                "Không đổi được. Thử lại, hoặc chạy lại bộ cài Ngó Sen.".to_string()
+            } else if lost {
+                format!("{name} đang bị một chương trình khác giữ nên chưa chạy.")
+            } else if tray_window().is_null() {
+                format!("Đã lưu {name}. Phím sẽ chạy khi biểu tượng Ngó Sen cạnh đồng hồ chạy.")
+            } else {
+                format!("Phím chuyển Anh/Việt giờ là {name}.")
+            };
+            message(hwnd, &said, false);
+        },
+    );
 }
 
 /// A pick in one of the two boxes. Windows can take long over its keyboard list, so that goes aside.
 pub fn pick_switching(hwnd: HWND, id: Id, row: usize) {
     use crate::switching::{Key, Style};
     read_switching();
+    if id == SWITCH_KEY && row >= Key::ALL.len() {
+        return pick_own(hwnd, row);
+    }
     let Some((Some(now), key)) = with(|a| (a.state.style, a.state.switch_key)) else {
         return refresh(hwnd);
     };
+    // One of Windows' keys takes the place of the user's own.
+    let own = id == SWITCH_KEY && with(|a| a.state.own_key.is_some()) == Some(true);
+    let was = key;
     let (to, key) = if id == SWITCH_STYLE {
         (Style::ALL.get(row).copied().filter(|s| *s != now), key)
     } else {
         (None, Key::ALL.get(row).copied().unwrap_or(key))
     };
-    if to.is_none() && with(|a| a.state.switch_key) == Some(key) {
+    if to.is_none() && was == key && !own {
         return refresh(hwnd);
     }
-    with(|a| a.state.fixing = true);
+    with(|a| (a.state.fixing, a.state.capture) = (true, None));
     refresh(hwnd);
     crate::ui::lists::work(
         hwnd,
-        move || crate::checks::set_switching(now, to, key),
+        move || {
+            (to.is_none() && was == key || crate::checks::set_switching(now, to, key))
+                && (!own || crate::checks::set_own_key(None))
+        },
         move |hwnd, done| {
             with(|a| a.state.fixing = false);
             read_switching();
