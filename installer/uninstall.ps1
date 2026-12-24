@@ -5,6 +5,19 @@
 # user themselves, it does both.
 # -Elevator: the NgoSen-Uninstall.exe that ran this, to ask administrator rights for.
 param([switch]$Quiet, [switch]$Machine, [string]$Elevator)
+# Any program can write a module into the user's Documents, or change the user's
+# environment variables, which an elevated run gets too. So the module folder
+# and Windows' own folders come from Windows, before the first command, which
+# already looks for its module.
+$env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
+$env:SystemRoot = $env:windir = [IO.Path]::GetDirectoryName([Environment]::SystemDirectory)
+$env:ProgramFiles = [Environment]::GetFolderPath('ProgramFiles')
+${env:ProgramFiles(x86)} = [Environment]::GetFolderPath('ProgramFilesX86')
+# Compiling in common.ps1 leaves files in the temporary folder: setup's own,
+# which only administrators write, when setup unpacked these scripts there.
+if ($PSScriptRoot.StartsWith("$env:ProgramFiles\NgoSen Setup\", [StringComparison]::OrdinalIgnoreCase)) {
+    $env:TEMP = $env:TMP = $PSScriptRoot
+}
 # 32-bit Windows has no ProgramFiles(x86), which common.ps1 builds paths
 # from: refused before it is loaded, without changing anything.
 if (-not [Environment]::Is64BitOperatingSystem) {
