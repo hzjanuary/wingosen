@@ -6579,7 +6579,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     // Not written: the key goes on, sent again, as an IMM32
                     // app drops a key claimed and handed back.
                     let target = imm::focus().filter(|h| h.0 as usize == planned);
-                    target.is_some_and(|h| self.retone_in_window(ctx, h, ch) || (is_imm_emulated(ctx) && repost::key(h, wparam, lparam)))
+                    target.is_some_and(|h| {
+                        self.retone_in_window(ctx, h, ch)
+                            || (is_imm_emulated(ctx) && self.replaced_key(ctx, wparam.0).is_none() && repost::key(h, wparam, lparam))
+                    })
                 }
                 Plan::ImmLine => {
                     // The window Enter was typed in: the edit may make the

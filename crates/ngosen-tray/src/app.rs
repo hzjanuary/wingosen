@@ -1841,6 +1841,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
     // The user's own switch: an unlock no longer takes it back.
     let in_shell = with(|app| {
         app.lock.settled();
+        app.sign_in = Default::default();
         // An earlier one from the settings window no longer counts.
         app.asked = None;
         app.back = None;
@@ -1904,6 +1905,7 @@ fn exit() {
         // Leaving is the user's own switch: an unlock no longer takes it back,
         // nor does a double-click still waiting for the settings window.
         app.lock.settled();
+        app.sign_in = Default::default();
         app.back = None;
         (app.hwnd, app.typing_on(), app.last_app)
     }) else {
