@@ -181,7 +181,8 @@ def save():
     start()
     for page, switches in (('Gõ chữ', [('Sửa chữ gõ sai', 'FixTypos', '1 0 1'),
                                        ('Học từ chữ bạn gõ', 'LearnDiacritics', 'unset 0 unset')]),
-                           ('Nâng cao', [('Đoán dấu', 'GuessDiacritics', 'unset 1 unset'),
+                           ('Nâng cao', [('Sửa lỗi hỏi, ngã', 'FixMisspellings', 'unset 0 unset'),
+                                         ('Đoán dấu', 'GuessDiacritics', 'unset 1 unset'),
                                          ('Tự khôi phục từ gõ sai', 'AutoNonVnRestore', 'unset 0 unset'),
                                          ('Dùng Chữ của tôi', 'EnableDictionary', 'unset 1 unset'),
                                          ('Hai gạch nối ra gạch dài', 'DoubleHyphenToEmDash', 'unset 1 unset')])):
