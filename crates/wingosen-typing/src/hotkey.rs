@@ -71,15 +71,24 @@ fn key_name(key: u16) -> Option<String> {
     match key {
         0x30..=0x39 | 0x41..=0x5A => Some((key as u8 as char).to_ascii_lowercase().to_string()),
         0x70..=0x87 => Some(format!("f{}", key - 0x6F)),
-        _ => NAMED.iter().find(|(_, k)| *k == key).map(|(n, _)| n.to_string()),
+        _ => NAMED
+            .iter()
+            .find(|(_, k)| *k == key)
+            .map(|(n, _)| n.to_string()),
     }
 }
 
 fn key_code(name: &str) -> Option<u16> {
     let mut chars = name.chars();
     match (chars.next(), chars.next()) {
-        (Some(c), None) if c.is_ascii_digit() || c.is_ascii_lowercase() => Some(c.to_ascii_uppercase() as u16),
-        (Some('f'), Some(_)) => name[1..].parse::<u16>().ok().filter(|n| (1..=24).contains(n)).map(|n| 0x6F + n),
+        (Some(c), None) if c.is_ascii_digit() || c.is_ascii_lowercase() => {
+            Some(c.to_ascii_uppercase() as u16)
+        }
+        (Some('f'), Some(_)) => name[1..]
+            .parse::<u16>()
+            .ok()
+            .filter(|n| (1..=24).contains(n))
+            .map(|n| 0x6F + n),
         _ => NAMED.iter().find(|(n, _)| *n == name).map(|(_, k)| *k),
     }
 }
@@ -90,7 +99,13 @@ impl Hotkey {
         let mut parts: Vec<&str> = text.split('+').collect();
         // "ctrl++" is not offered: the plus sits on the "=" key.
         let key = key_code(parts.pop()?)?;
-        let mut hotkey = Hotkey { ctrl: false, alt: false, shift: false, win: false, key };
+        let mut hotkey = Hotkey {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            win: false,
+            key,
+        };
         for part in parts {
             let held = match part {
                 "ctrl" => &mut hotkey.ctrl,
@@ -126,7 +141,12 @@ impl Hotkey {
 
     fn joined(&self, names: &[&str; 4], key: String) -> String {
         let held = [self.ctrl, self.alt, self.shift, self.win];
-        let mut parts: Vec<&str> = names.iter().zip(held).filter(|(_, on)| *on).map(|(n, _)| *n).collect();
+        let mut parts: Vec<&str> = names
+            .iter()
+            .zip(held)
+            .filter(|(_, on)| *on)
+            .map(|(n, _)| *n)
+            .collect();
         parts.push(&key);
         parts.join("+")
     }
@@ -147,7 +167,9 @@ impl Hotkey {
             return Some(Refused::NoModifier);
         }
         // Chuyển mã's own two.
-        if self.key == 0x78 && (self.is(true, false, true, 0x78) || self.is(true, true, false, 0x78)) {
+        if self.key == 0x78
+            && (self.is(true, false, true, 0x78) || self.is(true, true, false, 0x78))
+        {
             return Some(Refused::Ours);
         }
         let plain_ctrl = self.ctrl && !self.alt && !self.shift;
@@ -167,8 +189,8 @@ impl Hotkey {
             ('W', _) if plain_ctrl => "đóng thẻ",
             ('T', _) if plain_ctrl => "mở thẻ mới",
             (_, 0x09) if self.alt || self.ctrl => "đổi cửa sổ hoặc thẻ",
-            (_, 0x1B) => "của Windows",
-            (_, 0x2E) if self.ctrl && self.alt => "của Windows",
+            (_, 0x1B) => "đổi cửa sổ hoặc mở menu Start",
+            (_, 0x2E) if self.ctrl && self.alt => "mở màn hình bảo mật",
             (_, 0x73) if plain_alt => "đóng cửa sổ",
             (_, 0x20) if plain_alt => "mở menu của cửa sổ",
             _ => return None,
@@ -194,7 +216,13 @@ impl Hotkey {
 }
 
 /// UniKey's second switch key, offered ready-made.
-pub const ALT_Z: Hotkey = Hotkey { ctrl: false, alt: true, shift: false, win: false, key: 0x5A };
+pub const ALT_Z: Hotkey = Hotkey {
+    ctrl: false,
+    alt: true,
+    shift: false,
+    win: false,
+    key: 0x5A,
+};
 
 #[cfg(test)]
 mod tests {
@@ -206,7 +234,15 @@ mod tests {
 
     #[test]
     fn a_chord_is_saved_as_it_is_read() {
-        for text in ["alt+z", "ctrl+space", "ctrl+`", "ctrl+alt+f12", "ctrl+shift+1", "ctrl+\\", "alt+shift+/"] {
+        for text in [
+            "alt+z",
+            "ctrl+space",
+            "ctrl+`",
+            "ctrl+alt+f12",
+            "ctrl+shift+1",
+            "ctrl+\\",
+            "alt+shift+/",
+        ] {
             assert_eq!(key(text).saved().as_deref(), Some(text));
         }
         assert_eq!(key("alt+z"), ALT_Z);
@@ -217,26 +253,66 @@ mod tests {
 
     #[test]
     fn text_that_is_no_chord_is_not_read() {
-        for text in ["", "z", "ctrl", "ctrl+", "ctrl+ctrl+z", "hyper+z", "ctrl+f25", "ctrl+f0", "ctrl+é", "Ctrl+Z", "ctrl+zz"] {
+        for text in [
+            "",
+            "z",
+            "ctrl",
+            "ctrl+",
+            "ctrl+ctrl+z",
+            "hyper+z",
+            "ctrl+f25",
+            "ctrl+f0",
+            "ctrl+é",
+            "Ctrl+Z",
+            "ctrl+zz",
+        ] {
             assert_eq!(Hotkey::parse(text), None, "{text}");
         }
     }
 
     fn refusal(ctrl: bool, alt: bool, shift: bool, win: bool, key: u16) -> Option<Refused> {
-        Hotkey { ctrl, alt, shift, win, key }.refused()
+        Hotkey {
+            ctrl,
+            alt,
+            shift,
+            win,
+            key,
+        }
+        .refused()
     }
 
     #[test]
     fn chords_that_would_cost_too_much_are_refused() {
-        assert_eq!(refusal(false, false, false, false, 0x5A), Some(Refused::NoModifier));
-        assert_eq!(refusal(false, false, true, false, 0x5A), Some(Refused::NoModifier));
-        assert_eq!(refusal(true, false, false, true, 0x5A), Some(Refused::WindowsKey));
-        assert_eq!(refusal(true, false, false, false, 0x43), Some(Refused::Universal("sao chép")));
-        assert_eq!(refusal(false, true, false, false, 0x09), Some(Refused::Universal("đổi cửa sổ hoặc thẻ")));
-        assert_eq!(refusal(false, true, false, false, 0x73), Some(Refused::Universal("đóng cửa sổ")));
+        assert_eq!(
+            refusal(false, false, false, false, 0x5A),
+            Some(Refused::NoModifier)
+        );
+        assert_eq!(
+            refusal(false, false, true, false, 0x5A),
+            Some(Refused::NoModifier)
+        );
+        assert_eq!(
+            refusal(true, false, false, true, 0x5A),
+            Some(Refused::WindowsKey)
+        );
+        assert_eq!(
+            refusal(true, false, false, false, 0x43),
+            Some(Refused::Universal("sao chép"))
+        );
+        assert_eq!(
+            refusal(false, true, false, false, 0x09),
+            Some(Refused::Universal("đổi cửa sổ hoặc thẻ"))
+        );
+        assert_eq!(
+            refusal(false, true, false, false, 0x73),
+            Some(Refused::Universal("đóng cửa sổ"))
+        );
         assert_eq!(refusal(true, false, true, false, 0x78), Some(Refused::Ours));
         assert_eq!(refusal(true, true, false, false, 0x78), Some(Refused::Ours));
-        assert_eq!(refusal(true, false, false, false, 0x0D), Some(Refused::Unknown));
+        assert_eq!(
+            refusal(true, false, false, false, 0x0D),
+            Some(Refused::Unknown)
+        );
         // With one more modifier they are free: Ctrl+Shift+C is not copy.
         assert_eq!(refusal(true, false, true, false, 0x43), None);
         assert_eq!(refusal(true, false, false, false, 0x78), None);

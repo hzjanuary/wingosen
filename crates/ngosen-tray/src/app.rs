@@ -1640,7 +1640,10 @@ fn running_rivals() -> Vec<&'static str> {
 fn hotkey_pressed() {
     let Some((front, on)) = with(|app| {
         let front = unsafe { GetForegroundWindow() };
-        (!app.removed && !app.lock.locked() && !front.is_invalid()).then(|| (front, app.typing_on()))
+        // Right after a switch of this program's the app may not have followed.
+        let given = app.given.is_some_and(|(at, _)| at.elapsed() < GIVEN_WAIT);
+        let on = if given { app.on } else { app.typing_on() };
+        (!app.removed && !app.lock.locked() && !front.is_invalid()).then_some((front, on))
     })
     .flatten() else {
         return;
