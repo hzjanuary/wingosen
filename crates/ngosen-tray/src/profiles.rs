@@ -75,6 +75,24 @@ pub fn activate_other(layout: Option<u32>, home: u16) -> Result<Option<HKL>> {
         }
     }
     let Some(p) = best else { return Ok(None) };
+    if home != LANG_VI {
+        // Windows 11 takes a keyboard with Ngo Sen's own layout as chosen
+        // already and does nothing (measured 2026-12-25). Refused, the switch
+        // below may still do.
+        let off = unsafe {
+            mgr.DeactivateProfile(
+                TF_PROFILETYPE_INPUTPROCESSOR,
+                home,
+                &CLSID_NGOSEN,
+                &PROFILE_NGOSEN,
+                HKL::default(),
+                TF_IPPMF_FORSESSION,
+            )
+        };
+        if let Err(e) = off {
+            crate::sys::log(&format!("tray: Ngo Sen not switched off by itself: {e}"));
+        }
+    }
     unsafe { mgr.ActivateProfile(p.dwProfileType, p.langid, &p.clsid, &p.guidProfile, p.hkl, FLAGS)? };
     Ok(Some(p.hkl))
 }
