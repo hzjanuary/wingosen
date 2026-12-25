@@ -1417,11 +1417,16 @@ impl App {
         let told = sys::dword(REMOVAL_TOLD) == Some(1);
         let news = state::list_news(sys::ngosen_listed(), told);
         let home = home_language();
-        if home != self.home {
+        let moved = home != self.home;
+        self.home = home;
+        // Off the list, `home` says Vietnamese whatever it was: the icon stays
+        // as it is, to tell of the removal.
+        if matches!(news, Some(ListNews::Listed)) {
+            self.follow_hidden();
+        }
+        if moved {
             // The settings window moved it between Vietnamese and English.
             sys::log(&format!("tray: Ngo Sen listed under {home:04x}"));
-            self.home = home;
-            self.follow_hidden();
             self.shown = None;
             self.show(true);
         }

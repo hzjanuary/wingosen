@@ -250,7 +250,7 @@ after unlocking. Picking a corner shows the box there at once.
 
 "Thoát Ngó Sen", last in the tray menu, switches to English and ends the tray program. Opening the
 window starts it again, as does the next sign-in. Ngó Sen stays in Windows' keyboard list; chosen from
-there meanwhile, it shows the input method's own V button.
+there meanwhile, it shows the input method's own V button, unless the icon is hidden.
 
 The tray menu opens the window ("Cài đặt…") except in app-container processes such as Start
 search, which may not start programs; the item is left out there. Beside Kiểu gõ and Gõ tắt it
