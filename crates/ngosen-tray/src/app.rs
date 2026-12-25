@@ -276,6 +276,10 @@ struct App {
     given: Option<(Instant, Option<u32>)>,
     /// That switch, with Ngo Sen listed under English: an app may take it back.
     held: state::Held,
+    /// The window that switch was for.
+    held_in: HWND,
+    /// When Windows was last asked to switch, in ms.
+    asked_at: u64,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
     /// SwitchHotkey as last acted on, whether Windows gave the chord or not.
@@ -419,6 +423,8 @@ pub fn main() {
             ending: None,
             given: None,
             held: Default::default(),
+            held_in: HWND::default(),
+            asked_at: 0,
             watch_tries: 0,
             hotkey: None,
             warned: Vec::new(),
@@ -1304,7 +1310,7 @@ impl App {
         if let Ok(Some(hkl)) = done
             && !hkl.is_invalid()
         {
-            ask_field(self.last_app, hkl);
+            ask_field(self.held_in, hkl);
         }
         sys::log(&format!("tray: the app went back, switched again to {on}: {done:?}"));
     }
@@ -1797,7 +1803,8 @@ fn expect_back(window: HWND) {
         if let Some((_, layout)) = app.given
             && app.home != state::LANG_VI
         {
-            app.held = state::Held::new(typing_process(window), app.on, layout, unsafe { GetTickCount64() });
+            app.held = state::Held::new(typing_process(window), app.on, layout, app.asked_at);
+            app.held_in = window;
         }
     });
 }
@@ -1918,7 +1925,11 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
         }
         sys::log(&format!("tray: switched in the taskbar before, app there after {} ms", since.elapsed().as_millis()));
     }
-    let home = with(|app| app.home).unwrap_or(state::LANG_VI);
+    let home = with(|app| {
+        app.asked_at = unsafe { GetTickCount64() };
+        app.home
+    })
+    .unwrap_or(state::LANG_VI);
     let switched =
         if on { profiles::activate_other(layout, home) } else { profiles::activate_ngosen(home).map(|_| None) };
     sys::log(&format!("tray: click, Ngo Sen was on {on}, app in front {back}, switched {switched:?}"));

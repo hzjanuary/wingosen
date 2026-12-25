@@ -291,9 +291,13 @@ pub fn back_after_sign_in(left_on: Option<u32>, at_sign_in: bool) -> bool {
     left_on == Some(1) && at_sign_in
 }
 
-/// How long after a switch, in ms, an app may still go back on it. Short: the
-/// user's own switch right after a click looks the same.
-const HELD_MS: u64 = 500;
+/// How long, in ms, after an app follows a switch it may still go back on it by
+/// itself: up to 31 measured (Windows 11 Notepad, 2026-12-25). The user is not
+/// that fast to see the switch and press a key.
+const GOES_BACK_MS: u64 = 150;
+
+/// An app that has not followed after this many ms is no longer waited for.
+const FOLLOWS_MS: u64 = 2000;
 
 /// A switch this program made that the app may take back once.
 #[derive(Default)]
@@ -305,35 +309,38 @@ struct HeldSwitch {
     on: bool,
     layout: Option<u32>,
     at: u64,
-    /// The app has reported `on`; an opposite report before that is an old one.
-    followed: bool,
+    /// When the app reported `on`.
+    followed: Option<u64>,
 }
 
 impl Held {
     /// `on`: what was switched to, off with the other keyboard's `layout`;
-    /// `now` in ms.
-    pub fn new(pid: u32, on: bool, layout: Option<u32>, now: u64) -> Self {
-        Self(Some(HeldSwitch { pid, on, layout, at: now, followed: false }))
+    /// `at`: when, in ms, just before Windows was asked.
+    pub fn new(pid: u32, on: bool, layout: Option<u32>, at: u64) -> Self {
+        Self(Some(HeldSwitch { pid, on, layout, at, followed: None }))
     }
 
-    /// The app `pid` reports `on`; gives the layout when that undoes the
-    /// switch, told once.
-    pub fn taken_back(&mut self, pid: u32, on: bool, now: u64) -> Option<Option<u32>> {
+    /// The app `pid` reported `on` at `sent`; gives the layout when that undoes
+    /// the switch, told once.
+    pub fn taken_back(&mut self, pid: u32, on: bool, sent: u64) -> Option<Option<u32>> {
         let h = self.0.as_mut()?;
-        if now.saturating_sub(h.at) > HELD_MS {
+        // Sent before the switch, it says nothing of it.
+        if pid != h.pid || sent < h.at {
+            return None;
+        }
+        let over = match h.followed {
+            Some(at) => sent.saturating_sub(at) > GOES_BACK_MS,
+            None => sent - h.at > FOLLOWS_MS,
+        };
+        if over {
             self.0 = None;
             return None;
         }
-        if pid != h.pid {
-            return None;
-        }
         if on == h.on {
-            h.followed = true;
+            h.followed.get_or_insert(sent);
             return None;
         }
-        if !h.followed {
-            return None;
-        }
+        h.followed?;
         self.0.take().map(|h| h.layout)
     }
 }
@@ -504,10 +511,18 @@ mod tests {
             assert_eq!(h.taken_back(1, want, 1150), None);
             assert_eq!(h.taken_back(1, !want, 1200), None, "only once");
         }
+        // Both queued before the switch: they do not use it up.
+        let mut h = Held::new(1, true, None, 1000);
+        assert_eq!(h.taken_back(1, true, 980), None);
+        assert_eq!(h.taken_back(1, false, 990), None);
+        assert_eq!(h.taken_back(1, true, 1300), None, "a slow app");
+        assert_eq!(h.taken_back(1, false, 1330), Some(None));
         // Later it is the user's own switch.
         let mut h = Held::new(1, true, None, 1000);
         assert_eq!(h.taken_back(1, true, 1050), None);
-        assert_eq!(h.taken_back(1, false, 1501), None);
+        assert_eq!(h.taken_back(1, false, 1250), None);
+        assert_eq!(h.taken_back(1, true, 1260), None);
+        assert_eq!(h.taken_back(1, false, 1270), None, "given up for good");
         assert_eq!(Held::default().taken_back(1, false, 0), None);
     }
 
