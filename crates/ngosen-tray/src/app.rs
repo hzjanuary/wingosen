@@ -29,7 +29,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
+    DispatchMessageW, GetMessageTime, WM_INPUTLANGCHANGEREQUEST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, EVENT_SYSTEM_FOREGROUND, FindWindowW, GUITHREADINFO, GetClassNameW, GetForegroundWindow,
     GetGUIThreadInfo, GetMessageW, GetPropW, IsWindow, GetWindowThreadProcessId, KillTimer, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MESSAGEBOX_STYLE, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
     MSGFLT_ALLOW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
@@ -1252,7 +1252,11 @@ impl App {
             return;
         }
         self.threads.set(tid, pid, on);
-        sys::log(&format!("tray: thread {tid} of {pid} {}, front {}", if on { "on" } else { "off" }, self.fg_pid));
+        // When it was sent: starting the settings window can hold this program
+        // up for longer than an app takes to go back.
+        let now = unsafe { GetTickCount64() };
+        let now = now.saturating_sub((now as u32).wrapping_sub(unsafe { GetMessageTime() } as u32) as u64);
+        sys::log(&format!("tray: thread {tid} of {pid} {}, front {} at {now} ms", if on { "on" } else { "off" }, self.fg_pid));
         self.catch_up(pid);
         let front = unsafe { GetForegroundWindow() };
         let in_shell = shell_window(front);
@@ -1275,8 +1279,10 @@ impl App {
             }
             self.show(false);
         }
-        if pid == self.fg_pid
-            && let Some(layout) = self.held.taken_back(pid, on, unsafe { GetTickCount64() })
+        // The settings window comes after a double-click.
+        let there = typing_process(front);
+        if (there == pid || sys::process_name(there).is_some_and(|n| n.eq_ignore_ascii_case("NgoSen.Settings.exe")))
+            && let Some(layout) = self.held.taken_back(pid, on, now)
         {
             self.switch_again(!on, layout);
         }
@@ -1780,7 +1786,20 @@ fn toggle() {
     }) else {
         return;
     };
-    switch_to(last, !on, None);
+    if switch_to(last, !on, None) {
+        expect_back(last);
+    }
+}
+
+/// After a click on the icon, whose switch the app in `window` may take back.
+fn expect_back(window: HWND) {
+    with(|app| {
+        if let Some((_, layout)) = app.given
+            && app.home != state::LANG_VI
+        {
+            app.held = state::Held::new(typing_process(window), app.on, layout, unsafe { GetTickCount64() });
+        }
+    });
 }
 
 /// `double_click` on Windows 10, where the app takes the front again while the
@@ -1834,7 +1853,9 @@ fn put_back(hwnd: HWND) {
 }
 
 fn put_keyboard_back(window: HWND, b: &Before) {
-    switch_to(window, b.on, (!b.on).then_some(b.layout));
+    if switch_to(window, b.on, (!b.on).then_some(b.layout)) {
+        expect_back(window);
+    }
     with(|app| {
         // Past this time nothing would settle it again (TIMER_UNLOCK).
         if app.unlocked_at.elapsed() < Duration::from_millis(UNLOCK_MS as u64) {
@@ -1918,11 +1939,6 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
     if switched {
         with(|app| {
             app.given = Some((Instant::now(), layout));
-            app.held = if app.home == state::LANG_VI {
-                Default::default()
-            } else {
-                state::Held::new(typing_process(last), !on, layout, unsafe { GetTickCount64() })
-            };
             // The app confirms once it has the focus again.
             app.tried = true;
             app.on = !on;
