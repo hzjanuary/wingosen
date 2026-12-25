@@ -237,9 +237,10 @@ While Ngó Sen is off Windows' keyboard list the icon is faded, its tip says so,
 double-click opens the check page (`--check`) instead of switching. A notification says it once per removal,
 kept as KeyboardRemovalTold beside the settings; it does not add Ngó Sen back by itself, as some take it off on purpose.
 
-"Không hiện" (TrayIcon=hidden) leaves out the icon; the tray program goes on with everything else. On Windows 11
-the input method's own V button then stands beside Windows' VIE, with the same menu; otherwise VIE stands alone, so
-the taskbar never shows two V. On Windows 10 there is no button either. A notice then comes from an icon of its own, taken away after 30 seconds or the click.
+"Không hiện" (TrayIcon=hidden) leaves out the icon and the input method's own V button; the tray program goes on
+with everything else. One exception: on Windows 11 with the keyboard listed under English ("Kiểu cũ"), Windows shows
+ENG for both, so the V button stands beside ENG while typing Vietnamese, with the usual menu. A notice then comes
+from an icon of its own, taken away after 30 seconds or the click.
 
 "Báo khi đổi Anh / Việt" (SwitchNotice, bottom right by default) names the corner where the tray program
 shows a small box, the V or E icon with "Tiếng Việt" or "Tiếng Anh", for 2 seconds. It comes when the keyboard

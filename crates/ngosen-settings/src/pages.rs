@@ -587,8 +587,8 @@ fn advanced(s: &State) -> Vec<Block> {
             row("Cách bỏ dấu", "Dấu nằm ở đâu khi chữ có hai nguyên âm.", "", Side::Choice("ModernStyle")).last(),
         ],
     );
-    let icon = if s.value("TrayIcon") == "hidden" && !s.windows10 {
-        "Khi gõ tiếng Việt, chữ V của Ngó Sen hiện cạnh ENG/VIE của Windows; bấm vào đó để mở menu."
+    let icon = if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) && !s.windows10 {
+        "Khi gõ tiếng Việt, chữ V hiện cạnh ENG của Windows để phân biệt; bấm vào đó để mở menu."
     } else if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) {
         "Thanh tác vụ luôn hiện ENG, nên không còn dấu hiệu nào cho biết đang gõ tiếng Việt hay tiếng Anh. Mở cài đặt từ menu Start."
     } else if s.value("TrayIcon") == "hidden" {
@@ -1103,9 +1103,11 @@ mod tests {
         assert!(help(&page(&s, 2, None), "Biểu tượng trên thanh tác vụ").starts_with("Xem ENG/VIE"));
         s.style = Some(Style::English);
         assert!(help(&page(&s, 2, None), "Biểu tượng trên thanh tác vụ").contains("không còn dấu hiệu nào"));
-        // Windows 11 has the V button instead.
+        // Windows 11 has the V button there, and only there.
         s.windows10 = false;
-        assert!(help(&page(&s, 2, None), "Biểu tượng trên thanh tác vụ").contains("chữ V của Ngó Sen"));
+        assert!(help(&page(&s, 2, None), "Biểu tượng trên thanh tác vụ").contains("chữ V hiện cạnh ENG"));
+        s.style = Some(Style::Windows);
+        assert!(help(&page(&s, 2, None), "Biểu tượng trên thanh tác vụ").starts_with("Xem ENG/VIE"));
     }
 
     #[test]

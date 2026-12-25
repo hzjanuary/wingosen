@@ -39,9 +39,15 @@ pub fn tray_hidden(value: Option<&str>) -> bool {
 /// Whether the V button stands beside Windows' ENG/VIE, so that the taskbar
 /// shows one V and not two. `placed`: the background program once put its icon
 /// on the Windows 11 taskbar; `shown`: it runs and Windows has the icon, on the
-/// taskbar or behind the arrow.
-pub fn mode_button_wanted(windows_10: bool, hidden: bool, placed: bool, shown: bool) -> bool {
-    if windows_10 { !hidden && !shown } else { hidden || !placed || !shown }
+/// taskbar or behind the arrow. An icon the user hid has no button for it,
+/// but under English (`english`) on Windows 11: Windows shows ENG for both
+/// there, and only the button tells.
+pub fn mode_button_wanted(windows_10: bool, english: bool, hidden: bool, placed: bool, shown: bool) -> bool {
+    match (windows_10, hidden) {
+        (true, _) => !hidden && !shown,
+        (false, true) => english,
+        (false, false) => !placed || !shown,
+    }
 }
 
 /// What a release completed.

@@ -151,15 +151,19 @@ fn tray_icon_values_mean_what_the_window_says() {
 #[test]
 fn the_taskbar_shows_one_v() {
     use wingosen_typing::mode_button_wanted as button;
-    // Windows 11: the icon on the taskbar, or the button in its place.
-    assert!(!button(false, false, true, true));
-    assert!(button(false, false, false, true), "the icon is still behind the arrow");
-    assert!(button(false, true, true, false), "the user hid the icon");
-    assert!(button(false, false, true, false), "the program does not start with Windows");
-    // Windows 10: VIE alone when the icon is hidden.
-    assert!(!button(true, false, false, true));
-    assert!(button(true, false, false, false), "the program is not running");
-    assert!(!button(true, true, false, false));
+    for english in [false, true] {
+        // Windows 11: the icon on the taskbar, or the button in its place.
+        assert!(!button(false, english, false, true, true));
+        assert!(button(false, english, false, false, true), "the icon is still behind the arrow");
+        assert!(button(false, english, false, true, false), "the program does not start with Windows");
+        // Windows 10: nothing when the icon is hidden.
+        assert!(!button(true, english, false, false, true));
+        assert!(button(true, english, false, false, false), "the program is not running");
+        assert!(!button(true, english, true, false, false));
+    }
+    // Hidden on Windows 11: VIE tells, ENG for both does not.
+    assert!(!button(false, false, true, true, true));
+    assert!(button(false, true, true, true, true));
 }
 
 #[test]
