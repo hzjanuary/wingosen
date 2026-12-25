@@ -587,7 +587,9 @@ fn advanced(s: &State) -> Vec<Block> {
             row("Cách bỏ dấu", "Dấu nằm ở đâu khi chữ có hai nguyên âm.", "", Side::Choice("ModernStyle")).last(),
         ],
     );
-    let icon = if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) {
+    let icon = if s.value("TrayIcon") == "hidden" && !s.windows10 {
+        "Khi gõ tiếng Việt, chữ V của Ngó Sen hiện cạnh ENG/VIE của Windows; bấm vào đó để mở menu."
+    } else if s.value("TrayIcon") == "hidden" && s.style == Some(Style::English) {
         "Thanh tác vụ luôn hiện ENG, nên không còn dấu hiệu nào cho biết đang gõ tiếng Việt hay tiếng Anh. Mở cài đặt từ menu Start."
     } else if s.value("TrayIcon") == "hidden" {
         "Xem ENG/VIE của Windows để biết đang gõ tiếng gì. Mở cài đặt từ menu Start."
@@ -1096,10 +1098,14 @@ mod tests {
     fn hiding_the_icon_warns_where_the_taskbar_says_nothing() {
         let mut s = defaults();
         s.values.insert("TrayIcon", "hidden");
+        s.windows10 = true;
         s.style = Some(Style::Windows);
         assert!(help(&page(&s, 2, None), "Biểu tượng trên thanh tác vụ").starts_with("Xem ENG/VIE"));
         s.style = Some(Style::English);
         assert!(help(&page(&s, 2, None), "Biểu tượng trên thanh tác vụ").contains("không còn dấu hiệu nào"));
+        // Windows 11 has the V button instead.
+        s.windows10 = false;
+        assert!(help(&page(&s, 2, None), "Biểu tượng trên thanh tác vụ").contains("chữ V của Ngó Sen"));
     }
 
     #[test]
