@@ -155,6 +155,7 @@ fn the_taskbar_shows_one_v() {
     assert!(!button(false, false, true, true));
     assert!(button(false, false, false, true), "the icon is still behind the arrow");
     assert!(button(false, true, true, false), "the user hid the icon");
+    assert!(button(false, false, true, false), "the program does not start with Windows");
     // Windows 10: VIE alone when the icon is hidden.
     assert!(!button(true, false, false, true));
     assert!(button(true, false, false, false), "the program is not running");

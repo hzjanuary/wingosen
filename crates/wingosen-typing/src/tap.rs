@@ -37,10 +37,11 @@ pub fn tray_hidden(value: Option<&str>) -> bool {
 }
 
 /// Whether the V button stands beside Windows' ENG/VIE, so that the taskbar
-/// shows one V and not two. `placed`: the background program's icon is on the
-/// Windows 11 taskbar; `shown`: Windows took that icon, wherever it is.
+/// shows one V and not two. `placed`: the background program once put its icon
+/// on the Windows 11 taskbar; `shown`: it runs and Windows has the icon, on the
+/// taskbar or behind the arrow.
 pub fn mode_button_wanted(windows_10: bool, hidden: bool, placed: bool, shown: bool) -> bool {
-    if windows_10 { !hidden && !shown } else { hidden || !placed }
+    if windows_10 { !hidden && !shown } else { hidden || !placed || !shown }
 }
 
 /// What a release completed.
