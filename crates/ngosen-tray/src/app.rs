@@ -1275,8 +1275,11 @@ impl App {
             }
             self.show(false);
         }
-        if pid == self.fg_pid && tid == self.field().0 && self.held.taken_back(on, unsafe { GetTickCount64() }) {
-            self.switch_again(!on);
+        if pid == self.fg_pid
+            && tid == self.field().0
+            && let Some(layout) = self.held.taken_back(on, unsafe { GetTickCount64() })
+        {
+            self.switch_again(!on, layout);
         }
         if !on {
             unsafe { SetTimer(Some(self.hwnd), TIMER_RECHECK, RECHECK_MS, None) };
@@ -1287,11 +1290,11 @@ impl App {
     /// follows the switch, then returns to the keyboard it had before the click.
     /// In the Windows style `switch_to` waits for that by the layout, which is
     /// the same for both keyboards under English.
-    fn switch_again(&mut self, on: bool) {
+    fn switch_again(&mut self, on: bool, layout: Option<u32>) {
         let done = if on {
             profiles::activate_ngosen(self.home).map(|_| None)
         } else {
-            profiles::activate_other(self.given.and_then(|(_, layout)| layout), self.home)
+            profiles::activate_other(layout, self.home)
         };
         if let Ok(Some(hkl)) = done
             && !hkl.is_invalid()
@@ -1440,17 +1443,14 @@ impl App {
     fn list_changed(&mut self) {
         let told = sys::dword(REMOVAL_TOLD) == Some(1);
         let news = state::list_news(sys::ngosen_listed(), told);
-        let home = home_language();
-        let moved = home != self.home;
-        self.home = home;
-        // Off the list, `home` says Vietnamese whatever it was: the icon stays
-        // as it is, to tell of the removal.
-        if matches!(news, Some(ListNews::Listed)) {
-            self.follow_hidden();
-        }
-        if moved {
+        // Off the list there is no language to read: the last one stays, and
+        // with it the old style's icon, to tell of the removal.
+        let home = if matches!(news, Some(ListNews::Listed)) { home_language() } else { self.home };
+        if home != self.home {
             // The settings window moved it between Vietnamese and English.
             sys::log(&format!("tray: Ngo Sen listed under {home:04x}"));
+            self.home = home;
+            self.follow_hidden();
             self.shown = None;
             self.show(true);
         }
@@ -1876,6 +1876,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
         app.sign_in = Default::default();
         // An earlier one from the settings window no longer counts.
         app.asked = None;
+        app.held = Default::default();
         app.back = None;
         let shell = app.shell_switched().and_then(|w| app.keyboard_in(w)).map(|(_, _, hkl)| hkl);
         app.switched_in_shell = None;
@@ -1921,7 +1922,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
             app.held = if app.home == state::LANG_VI {
                 Default::default()
             } else {
-                state::Held::new(!on, unsafe { GetTickCount64() })
+                state::Held::new(!on, layout, unsafe { GetTickCount64() })
             };
             // The app confirms once it has the focus again.
             app.tried = true;

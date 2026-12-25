@@ -297,23 +297,25 @@ const HELD_MS: u64 = 500;
 
 /// A switch this program made that the app may take back once.
 #[derive(Default)]
-pub struct Held(Option<(bool, u64)>);
+pub struct Held(Option<(bool, Option<u32>, u64)>);
 
 impl Held {
-    /// `on`: what was switched to; `now` in ms.
-    pub fn new(on: bool, now: u64) -> Self {
-        Self(Some((on, now)))
+    /// `on`: what was switched to, off with the other keyboard's `layout`;
+    /// `now` in ms.
+    pub fn new(on: bool, layout: Option<u32>, now: u64) -> Self {
+        Self(Some((on, layout, now)))
     }
 
-    /// The app reports `on`; true when that undoes the switch, told once.
-    pub fn taken_back(&mut self, on: bool, now: u64) -> bool {
-        let Some((want, at)) = self.0 else { return false };
+    /// The app reports `on`; gives the layout when that undoes the switch,
+    /// told once.
+    pub fn taken_back(&mut self, on: bool, now: u64) -> Option<Option<u32>> {
+        let (want, layout, at) = self.0?;
         let late = now.saturating_sub(at) > HELD_MS;
         let back = !late && on != want;
         if late || back {
             self.0 = None;
         }
-        back
+        back.then_some(layout)
     }
 }
 
@@ -475,15 +477,15 @@ mod tests {
     #[test]
     fn a_switch_taken_back_at_once_is_made_again_once() {
         for want in [true, false] {
-            let mut h = Held::new(want, 1000);
-            assert!(!h.taken_back(want, 1050), "the app follows");
-            assert!(h.taken_back(!want, 1100), "then goes back");
-            assert!(!h.taken_back(want, 1150));
-            assert!(!h.taken_back(!want, 1200), "only once");
+            let mut h = Held::new(want, Some(7), 1000);
+            assert_eq!(h.taken_back(want, 1050), None, "the app follows");
+            assert_eq!(h.taken_back(!want, 1100), Some(Some(7)), "then goes back");
+            assert_eq!(h.taken_back(want, 1150), None);
+            assert_eq!(h.taken_back(!want, 1200), None, "only once");
         }
         // Later it is the user's own switch.
-        assert!(!Held::new(true, 1000).taken_back(false, 1501));
-        assert!(!Held::default().taken_back(false, 0));
+        assert_eq!(Held::new(true, None, 1000).taken_back(false, 1501), None);
+        assert_eq!(Held::default().taken_back(false, 0), None);
     }
 
     #[test]
