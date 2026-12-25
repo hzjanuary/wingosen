@@ -291,6 +291,32 @@ pub fn back_after_sign_in(left_on: Option<u32>, at_sign_in: bool) -> bool {
     left_on == Some(1) && at_sign_in
 }
 
+/// How long after a switch, in ms, an app may still go back on it. Short: the
+/// user's own switch right after a click looks the same.
+const HELD_MS: u64 = 500;
+
+/// A switch this program made that the app may take back once.
+#[derive(Default)]
+pub struct Held(Option<(bool, u64)>);
+
+impl Held {
+    /// `on`: what was switched to; `now` in ms.
+    pub fn new(on: bool, now: u64) -> Self {
+        Self(Some((on, now)))
+    }
+
+    /// The app reports `on`; true when that undoes the switch, told once.
+    pub fn taken_back(&mut self, on: bool, now: u64) -> bool {
+        let Some((want, at)) = self.0 else { return false };
+        let late = now.saturating_sub(at) > HELD_MS;
+        let back = !late && on != want;
+        if late || back {
+            self.0 = None;
+        }
+        back
+    }
+}
+
 /// What a selection of the icon is.
 #[derive(Debug, PartialEq)]
 pub enum Selected<B> {
@@ -445,6 +471,20 @@ impl Corner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_taken_back_at_once_is_made_again_once() {
+        for want in [true, false] {
+            let mut h = Held::new(want, 1000);
+            assert!(!h.taken_back(want, 1050), "the app follows");
+            assert!(h.taken_back(!want, 1100), "then goes back");
+            assert!(!h.taken_back(want, 1150));
+            assert!(!h.taken_back(!want, 1200), "only once");
+        }
+        // Later it is the user's own switch.
+        assert!(!Held::new(true, 1000).taken_back(false, 1501));
+        assert!(!Held::default().taken_back(false, 0));
+    }
 
     #[test]
     fn only_a_settled_switch_is_told() {

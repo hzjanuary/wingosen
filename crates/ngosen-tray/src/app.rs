@@ -274,6 +274,8 @@ struct App {
     ending: Option<bool>,
     /// This program's last switch, until the app reports it, and the layout it went to off Ngo Sen.
     given: Option<(Instant, Option<u32>)>,
+    /// That switch, with Ngo Sen listed under English: an app may take it back.
+    held: state::Held,
     /// Failed tries to be told of locking (TIMER_WATCH_LOCK).
     watch_tries: u32,
     /// SwitchHotkey as last acted on, whether Windows gave the chord or not.
@@ -416,6 +418,7 @@ pub fn main() {
             sign_in: Default::default(),
             ending: None,
             given: None,
+            held: Default::default(),
             watch_tries: 0,
             hotkey: None,
             warned: Vec::new(),
@@ -1272,9 +1275,30 @@ impl App {
             }
             self.show(false);
         }
+        if pid == self.fg_pid && tid == self.field().0 && self.held.taken_back(on, unsafe { GetTickCount64() }) {
+            self.switch_again(!on);
+        }
         if !on {
             unsafe { SetTimer(Some(self.hwnd), TIMER_RECHECK, RECHECK_MS, None) };
         }
+    }
+
+    /// Back in front after a click on the icon, an app under Windows 11 first
+    /// follows the switch, then returns to the keyboard it had before the click.
+    /// In the Windows style `switch_to` waits for that by the layout, which is
+    /// the same for both keyboards under English.
+    fn switch_again(&mut self, on: bool) {
+        let done = if on {
+            profiles::activate_ngosen(self.home).map(|_| None)
+        } else {
+            profiles::activate_other(self.given.and_then(|(_, layout)| layout), self.home)
+        };
+        if let Ok(Some(hkl)) = done
+            && !hkl.is_invalid()
+        {
+            ask_field(self.last_app, hkl);
+        }
+        sys::log(&format!("tray: the app went back, switched again to {on}: {done:?}"));
     }
 
     /// The thread's window closed with Ngo Sen on.
@@ -1894,6 +1918,11 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
     if switched {
         with(|app| {
             app.given = Some((Instant::now(), layout));
+            app.held = if app.home == state::LANG_VI {
+                Default::default()
+            } else {
+                state::Held::new(!on, unsafe { GetTickCount64() })
+            };
             // The app confirms once it has the focus again.
             app.tried = true;
             app.on = !on;
