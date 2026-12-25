@@ -31,10 +31,16 @@ pub fn tray_letters(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.eq_ignore_ascii_case("letters"))
 }
 
-/// TrayIcon=hidden shows no icon and no V button: Windows' own ENG/VIE tells
-/// the language.
+/// TrayIcon=hidden shows no icon beside the clock.
 pub fn tray_hidden(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.eq_ignore_ascii_case("hidden"))
+}
+
+/// Whether the V button stands beside Windows' ENG/VIE, so that the taskbar
+/// shows one V and not two. `placed`: the background program's icon is on the
+/// Windows 11 taskbar; `shown`: Windows took that icon, wherever it is.
+pub fn mode_button_wanted(windows_10: bool, hidden: bool, placed: bool, shown: bool) -> bool {
+    if windows_10 { !hidden && !shown } else { hidden || !placed }
 }
 
 /// What a release completed.

@@ -149,6 +149,19 @@ fn tray_icon_values_mean_what_the_window_says() {
 }
 
 #[test]
+fn the_taskbar_shows_one_v() {
+    use wingosen_typing::mode_button_wanted as button;
+    // Windows 11: the icon on the taskbar, or the button in its place.
+    assert!(!button(false, false, true, true));
+    assert!(button(false, false, false, true), "the icon is still behind the arrow");
+    assert!(button(false, true, true, false), "the user hid the icon");
+    // Windows 10: VIE alone when the icon is hidden.
+    assert!(!button(true, false, false, true));
+    assert!(button(true, false, false, false), "the program is not running");
+    assert!(!button(true, true, false, false));
+}
+
+#[test]
 fn macro_switches_mean_what_the_window_says() {
     use wingosen_typing::{capitalize_macros, chat_shorthand_on, macros_on};
     let switches: [(&str, fn(Option<u32>) -> bool); 3] =
