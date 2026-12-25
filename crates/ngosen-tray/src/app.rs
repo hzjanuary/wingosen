@@ -1276,8 +1276,7 @@ impl App {
             self.show(false);
         }
         if pid == self.fg_pid
-            && tid == self.field().0
-            && let Some(layout) = self.held.taken_back(on, unsafe { GetTickCount64() })
+            && let Some(layout) = self.held.taken_back(pid, on, unsafe { GetTickCount64() })
         {
             self.switch_again(!on, layout);
         }
@@ -1922,7 +1921,7 @@ fn switch_to(last: HWND, to_ngosen: bool, layout: Option<u32>) -> bool {
             app.held = if app.home == state::LANG_VI {
                 Default::default()
             } else {
-                state::Held::new(!on, layout, unsafe { GetTickCount64() })
+                state::Held::new(typing_process(last), !on, layout, unsafe { GetTickCount64() })
             };
             // The app confirms once it has the focus again.
             app.tried = true;

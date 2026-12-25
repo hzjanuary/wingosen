@@ -297,25 +297,44 @@ const HELD_MS: u64 = 500;
 
 /// A switch this program made that the app may take back once.
 #[derive(Default)]
-pub struct Held(Option<(bool, Option<u32>, u64)>);
+pub struct Held(Option<HeldSwitch>);
+
+struct HeldSwitch {
+    /// The app switched for: another one's reports say nothing of it.
+    pid: u32,
+    on: bool,
+    layout: Option<u32>,
+    at: u64,
+    /// The app has reported `on`; an opposite report before that is an old one.
+    followed: bool,
+}
 
 impl Held {
     /// `on`: what was switched to, off with the other keyboard's `layout`;
     /// `now` in ms.
-    pub fn new(on: bool, layout: Option<u32>, now: u64) -> Self {
-        Self(Some((on, layout, now)))
+    pub fn new(pid: u32, on: bool, layout: Option<u32>, now: u64) -> Self {
+        Self(Some(HeldSwitch { pid, on, layout, at: now, followed: false }))
     }
 
-    /// The app reports `on`; gives the layout when that undoes the switch,
-    /// told once.
-    pub fn taken_back(&mut self, on: bool, now: u64) -> Option<Option<u32>> {
-        let (want, layout, at) = self.0?;
-        let late = now.saturating_sub(at) > HELD_MS;
-        let back = !late && on != want;
-        if late || back {
+    /// The app `pid` reports `on`; gives the layout when that undoes the
+    /// switch, told once.
+    pub fn taken_back(&mut self, pid: u32, on: bool, now: u64) -> Option<Option<u32>> {
+        let h = self.0.as_mut()?;
+        if now.saturating_sub(h.at) > HELD_MS {
             self.0 = None;
+            return None;
         }
-        back.then_some(layout)
+        if pid != h.pid {
+            return None;
+        }
+        if on == h.on {
+            h.followed = true;
+            return None;
+        }
+        if !h.followed {
+            return None;
+        }
+        self.0.take().map(|h| h.layout)
     }
 }
 
@@ -477,15 +496,19 @@ mod tests {
     #[test]
     fn a_switch_taken_back_at_once_is_made_again_once() {
         for want in [true, false] {
-            let mut h = Held::new(want, Some(7), 1000);
-            assert_eq!(h.taken_back(want, 1050), None, "the app follows");
-            assert_eq!(h.taken_back(!want, 1100), Some(Some(7)), "then goes back");
-            assert_eq!(h.taken_back(want, 1150), None);
-            assert_eq!(h.taken_back(!want, 1200), None, "only once");
+            let mut h = Held::new(1, want, Some(7), 1000);
+            assert_eq!(h.taken_back(1, !want, 1020), None, "a report from before the switch");
+            assert_eq!(h.taken_back(1, want, 1050), None, "the app follows");
+            assert_eq!(h.taken_back(2, !want, 1080), None, "another app");
+            assert_eq!(h.taken_back(1, !want, 1100), Some(Some(7)), "then goes back");
+            assert_eq!(h.taken_back(1, want, 1150), None);
+            assert_eq!(h.taken_back(1, !want, 1200), None, "only once");
         }
         // Later it is the user's own switch.
-        assert_eq!(Held::new(true, None, 1000).taken_back(false, 1501), None);
-        assert_eq!(Held::default().taken_back(false, 0), None);
+        let mut h = Held::new(1, true, None, 1000);
+        assert_eq!(h.taken_back(1, true, 1050), None);
+        assert_eq!(h.taken_back(1, false, 1501), None);
+        assert_eq!(Held::default().taken_back(1, false, 0), None);
     }
 
     #[test]

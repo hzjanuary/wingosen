@@ -93,6 +93,12 @@ pub fn activate_other(layout: Option<u32>, home: u16) -> Result<Option<HKL>> {
             crate::sys::log(&format!("tray: Ngo Sen not switched off by itself: {e}"));
         }
     }
-    unsafe { mgr.ActivateProfile(p.dwProfileType, p.langid, &p.clsid, &p.guidProfile, p.hkl, FLAGS)? };
+    if let Err(e) = unsafe { mgr.ActivateProfile(p.dwProfileType, p.langid, &p.clsid, &p.guidProfile, p.hkl, FLAGS) } {
+        if home != LANG_VI {
+            // Switched off above: the caller is told nothing changed.
+            let _ = activate_ngosen(home);
+        }
+        return Err(e);
+    }
     Ok(Some(p.hkl))
 }
