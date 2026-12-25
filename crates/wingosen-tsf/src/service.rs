@@ -7040,13 +7040,11 @@ impl TextService_Impl {
     /// stands in, as it does after the user closed the icon. On Windows 10
     /// it is left out wherever the icon is: coming and going with V/E, it moved
     /// the icon, and the window behind the arrow, from under a second click.
-    /// An icon the user hid has no button for it, but on Windows 11 with the
-    /// keyboard under English, where Windows shows ENG for both.
+    /// Never there when the user hid the icon.
     fn fit_button(&self) {
         let wanted = wingosen_typing::mode_button_wanted(
             config::windows_10(),
-            crate::tray::under_english(),
-            config::tray_hidden(),
+            config::tray_hidden(crate::tray::under_english()),
             config::tray_icon_placed(),
             crate::tray::icon_shown(),
         );

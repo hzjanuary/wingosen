@@ -238,8 +238,8 @@ double-click opens the check page (`--check`) instead of switching. A notificati
 kept as KeyboardRemovalTold beside the settings; it does not add Ngó Sen back by itself, as some take it off on purpose.
 
 "Không hiện" (TrayIcon=hidden) leaves out the icon and the input method's own V button; the tray program goes on
-with everything else. One exception: on Windows 11 with the keyboard listed under English ("Kiểu cũ"), Windows shows
-ENG for both, so the V button stands beside ENG while typing Vietnamese, with the usual menu. A notice then comes
+with everything else. One exception: with the keyboard listed under English
+("Kiểu cũ"), Windows shows ENG for both, so the icon stays. A notice then comes
 from an icon of its own, taken away after 30 seconds or the click.
 
 "Báo khi đổi Anh / Việt" (SwitchNotice, bottom right by default) names the corner where the tray program

@@ -223,7 +223,8 @@ struct App {
     place_tries: u32,
     threads: Threads,
     icons: Option<Icons>,
-    /// TrayIcon=hidden: no icon, everything else goes on.
+    /// TrayIcon=hidden, and Ngo Sen listed under Vietnamese: no icon,
+    /// everything else goes on.
     hidden: bool,
     /// What the icon shows: V when true, and the charset its tip names.
     /// None until it is added.
@@ -383,6 +384,7 @@ pub fn main() {
         // user's (Windows 10, 2026-12-24). 0x3FF is the first an app may ask.
         let _ = windows::Win32::System::Threading::SetProcessShutdownParameters(0x3FF, 0);
     }
+    let home = home_language();
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
             hwnd,
@@ -390,10 +392,10 @@ pub fn main() {
             place_tries: 0,
             threads: Threads::default(),
             icons: None,
-            hidden: icon_hidden(),
+            hidden: icon_hidden(home),
             shown: None,
             removed: sys::ngosen_listed() == Some(false),
-            home: home_language(),
+            home,
             last_app: HWND::default(),
             fg_pid: 0,
             switched_in_shell: None,
@@ -860,7 +862,7 @@ impl App {
 
     /// Follows TrayIcon as soon as it is saved.
     fn follow_hidden(&mut self) {
-        let hidden = icon_hidden();
+        let hidden = icon_hidden(self.home);
         if hidden == self.hidden {
             return;
         }
@@ -1419,6 +1421,7 @@ impl App {
             // The settings window moved it between Vietnamese and English.
             sys::log(&format!("tray: Ngo Sen listed under {home:04x}"));
             self.home = home;
+            self.follow_hidden();
             self.shown = None;
             self.show(true);
         }
@@ -1576,8 +1579,8 @@ fn notice_corner() -> Option<Corner> {
     Corner::from_setting(sys::string(w!("SwitchNotice")).as_deref())
 }
 
-fn icon_hidden() -> bool {
-    wingosen_typing::tray_hidden(sys::string(w!("TrayIcon")).as_deref())
+fn icon_hidden(home: u16) -> bool {
+    wingosen_typing::tray_hidden(sys::string(w!("TrayIcon")).as_deref(), home != state::LANG_VI)
 }
 
 /// The version of this program.
